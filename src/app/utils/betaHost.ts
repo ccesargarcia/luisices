@@ -3,10 +3,30 @@ const VERCEL_BETA_HOSTS = new Set([
   'loja.beta.luisices.com.br',
 ]);
 
+const VERCEL_DEV_HOSTS = new Set(
+  (import.meta.env.VITE_VERCEL_DEV_HOSTS || '')
+    .split(',')
+    .map((host: string) => host.trim().toLowerCase().replace(/\.$/, ''))
+    .filter(Boolean),
+);
+
+function getBrowserHostname(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.location.hostname.toLowerCase().replace(/\.$/, '');
+}
+
 export function isVercelBetaHost(): boolean {
-  if (typeof window === 'undefined') return false;
-  const host = window.location.hostname.toLowerCase().replace(/\.$/, '');
-  return VERCEL_BETA_HOSTS.has(host);
+  const host = getBrowserHostname();
+  return host !== null && VERCEL_BETA_HOSTS.has(host);
+}
+
+export function isVercelDevHost(): boolean {
+  const host = getBrowserHostname();
+  return host !== null && VERCEL_DEV_HOSTS.has(host);
+}
+
+export function isVercelFrontendHost(): boolean {
+  return isVercelBetaHost() || isVercelDevHost();
 }
 
 export function getVercelBetaApiUrl(path: string): string {

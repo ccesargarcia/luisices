@@ -8,6 +8,8 @@ O registro começou em 12/10/2026 com as entregas recentes verificadas em produ�
 
 ### Alterado
 
+- Pipeline de desenvolvimento associa `dev.luisices.com.br` à Vercel sem alterar seu DNS; Firebase Hosting permanece ativo até seleção explícita após validação. O corte DNS segue bloqueado até preservar o recebimento de e-mails no domínio Dev.
+- O frontend Dev só identifica a telemetria Vercel quando servido pela build Vercel; o backend continua roteado para o GCP nesta etapa.
 - Inicialização das Functions carrega os domínios sob demanda e prefere REST no Firestore Admin em nuvem, mantendo escala para zero, controles de acesso e compatibilidade do deploy seletivo; emuladores preservam o transporte padrão sem credenciais reais.
 - Pipeline DEV seleciona Functions por dependências desde a última publicação bem-sucedida, publica nomes explícitos em grupos de até seis e não amplia automaticamente o deploy após falha. Auditoria de secrets exibe somente presença, sem trechos dos valores.
 

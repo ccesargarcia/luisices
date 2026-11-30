@@ -514,12 +514,14 @@ jobs:
   deploy-frontend:
     name: 🎨 Build e Deploy Frontend (Dev)
     needs: [detect-changes, functions-validation]
+    # Só desativa Firebase Hosting após validar Vercel e concluir o corte DNS manualmente.
     if: |
       always() &&
       needs.detect-changes.result == 'success' &&
       needs.detect-changes.outputs.skip_dev_deploy != 'true' &&
       (needs.functions-validation.result == 'success' || needs.functions-validation.result == 'skipped') &&
-      needs.detect-changes.outputs.frontend == 'true'
+      needs.detect-changes.outputs.frontend == 'true' &&
+      vars.DEV_FRONTEND_HOSTING_PROVIDER != 'vercel'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

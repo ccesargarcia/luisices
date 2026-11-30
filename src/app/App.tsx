@@ -5,12 +5,12 @@ import { router, isStoreRoute } from './routes';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ThemeProvider } from './components/common/ThemeProvider';
 import { Toaster } from './components/ui/sonner';
-import { isVercelBetaHost } from './utils/betaHost';
+import { isVercelFrontendHost } from './utils/betaHost';
 
 const THEME_OPTIONS = ['light', 'dark', 'system', 'deep-ocean', 'forest-glow', 'sunset-amber'];
 
 export function VercelBetaTelemetry() {
-  if (!isVercelBetaHost()) return null;
+  if (!isVercelFrontendHost()) return null;
   return (
     <>
       <SpeedInsights />

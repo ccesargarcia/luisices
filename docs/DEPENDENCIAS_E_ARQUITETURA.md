@@ -16,6 +16,7 @@ flowchart TD
   SDK --> DATA["Auth, Firestore, RTDB e Storage"]
   SDK --> PROXY["Cloudflare API Worker"]
   PROXY --> FN["Cloud Functions por domínio"]
+  VERCEL["Frontend Vercel Beta / Dev (preparação)"] --> SDK
   FN --> DATA
   FN --> AI["Gemini"]
   FN --> MAIL["Resend"]
@@ -100,7 +101,7 @@ O cache é em memória e não é compartilhado por todas as instâncias. O orça
 
 ## Publicação e configuração
 
-A [configuração Firebase](../firebase.json) aponta para regras e índices versionados. O workflow [DEV](../.github/workflows/deploy-dev.yml) pode publicar Hosting, Functions, Firestore/RTDB/Storage e índices. O frontend de DEV depende do sucesso do deploy de Functions quando ambos mudam. O [workflow de produção](../.github/workflows/deploy.yml) publica o frontend por artefato no GitHub Pages e regras; o [workflow de Functions](../.github/workflows/deploy-functions-manual.yml) publica automaticamente o backend quando `functions/**` ou `firebase.json` mudam na `main`, além da execução manual.
+A [configuração Firebase](../firebase.json) aponta para regras e índices versionados. O workflow [DEV](../.github/workflows/deploy-dev.yml) pode publicar Hosting, Functions, Firestore/RTDB/Storage e índices. O frontend Dev permanece no Firebase Hosting por padrão; após validação e corte DNS manual, a variável `DEV_FRONTEND_HOSTING_PROVIDER=vercel` pula somente o deploy de Hosting, sem suspender deploys do backend ou regras. O workflow [Vercel Dev](../.github/workflows/deploy-vercel-dev.yml) publica em paralelo a build com credenciais Firebase Dev e associa `dev.luisices.com.br` ao projeto sem alterar DNS. O [workflow de produção](../.github/workflows/deploy.yml) publica o frontend por artefato no GitHub Pages e regras; o [workflow de Functions](../.github/workflows/deploy-functions-manual.yml) publica automaticamente o backend quando `functions/**` ou `firebase.json` mudam na `main`, além da execução manual.
 
 Parâmetros secretos devem ser fornecidos pelos mecanismos de secrets do ambiente. Templates públicos devem conter somente nomes e placeholders. Rotação, permissões de contas de serviço e estado de deploy precisam ser verificados na infraestrutura; não são comprovados por este documento.
 

@@ -82,6 +82,7 @@ jobs:
           fi
           printf 'VITE_STORAGE_CDN_URL=%s\n' "$STORAGE_CDN_URL" >> .env.local
           printf 'VITE_FUNCTIONS_CUSTOM_DOMAIN=%s\n' "$FUNCTIONS_CUSTOM_DOMAIN" >> .env.local
+          printf 'VITE_VERCEL_DEV_HOSTS=dev.luisices.com.br\n' >> .env.local
           if [ -n "$SENTRY_DSN" ]; then
             printf 'VITE_SENTRY_DSN=%s\n' "$SENTRY_DSN" >> .env.local
           fi
@@ -165,7 +166,11 @@ jobs:
               }
             }
 
-            const domains = new Set(['beta.luisices.com.br', 'loja.beta.luisices.com.br']);
+            const domains = new Set([
+              'beta.luisices.com.br',
+              'loja.beta.luisices.com.br',
+              'dev.luisices.com.br',
+            ]);
             const targets = project.targets?.production?.alias || [];
             for (const alias of targets) domains.add(alias);
             if (project.name) domains.add(`${project.name}.vercel.app`);
@@ -180,6 +185,61 @@ jobs:
             console.log(`Projeto Vercel detectado: ${project.name} (${project.id})`);
           })().catch((err) => {
             console.error(err);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Associar domínio Dev à Vercel (sem alterar DNS)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          PROJECT_ID: ${{ steps.vercel-project.outputs.project_id }}
+          ORG_ID: ${{ steps.vercel-project.outputs.org_id }}
+        run: |
+          node <<'NODE'
+          const customDomain = 'dev.luisices.com.br';
+          const token = process.env.VERCEL_TOKEN;
+          const projectId = process.env.PROJECT_ID;
+          const orgId = process.env.ORG_ID || '';
+          const teamQuery = orgId.startsWith('team_') ? `?teamId=${encodeURIComponent(orgId)}` : '';
+          const domainUrl = `https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(customDomain)}${teamQuery}`;
+
+          async function getProjectDomain() {
+            return fetch(domainUrl, { headers: { Authorization: `Bearer ${token}` } });
+          }
+
+          (async () => {
+            const existing = await getProjectDomain();
+            if (existing.ok) {
+              console.log(`Domínio ${customDomain} já associado ao projeto Vercel; nenhum registro DNS foi alterado.`);
+              return;
+            }
+            if (existing.status !== 404) {
+              throw new Error(`Falha ao verificar ${customDomain} no projeto Vercel: HTTP ${existing.status}`);
+            }
+
+            const res = await fetch(`https://api.vercel.com/v10/projects/${encodeURIComponent(projectId)}/domains${teamQuery}`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ name: customDomain }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+              console.log(`Domínio ${customDomain} associado ao projeto Vercel; nenhum registro DNS foi alterado.`);
+              return;
+            }
+            if (res.status === 409 || data?.error?.code === 'domain_already_in_use') {
+              const attached = await getProjectDomain();
+              if (attached.ok) {
+                console.log(`Domínio ${customDomain} já associado ao projeto Vercel; nenhum registro DNS foi alterado.`);
+                return;
+              }
+            }
+            throw new Error(`Falha ao associar ${customDomain} ao projeto Vercel: HTTP ${res.status} (${data?.error?.code || 'sem código'})`);
+          })().catch((err) => {
+            console.error(err.message);
             process.exit(1);
           });
           NODE
