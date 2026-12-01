@@ -14,6 +14,12 @@ O Hosting e os recursos Firebase precisam de contas de serviço separadas por am
 
 A conta de serviço contém credenciais privadas. Armazene o JSON completo somente nas GitHub Actions Secrets e limite as permissões da conta ao necessário para o deploy correspondente.
 
+## Promoção manual do Beta na Vercel
+
+O workflow [`deploy-vercel-beta.yml`](workflows/deploy-vercel-beta.yml) exige a secret `VERCEL_TOKEN` em GitHub Actions, com acesso ao projeto fixo `luisices`. As variáveis de runtime são mantidas diretamente na Vercel, no alvo Production desse projeto; entre elas, a trava operacional `LUISICES_DEPLOYMENT_ENV=beta`. Não copie valores da Vercel para o GitHub.
+
+Nesta etapa de validação da migração do hosting, o frontend Beta usa intencionalmente o backend Firebase Dev por meio de `FIREBASE_SERVICE_ACCOUNT_DEV`. Essa escolha compartilha dados e serviços de backend com Dev; o workflow Beta não altera credenciais nem recursos Firebase.
+
 ## Testes Playwright
 
 Os testes E2E do CI rodam contra emuladores locais, não contra o banco real de produção. `TEST_USER_EMAIL` e `TEST_USER_PASSWORD` são configurações de teste usadas por alguns workflows; consulte [playwright.yml](workflows/playwright.yml), [screen-audit.yml](workflows/screen-audit.yml) e [test-actions.yml](workflows/test-actions.yml) para saber quando são necessárias.

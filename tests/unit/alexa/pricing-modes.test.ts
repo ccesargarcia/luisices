@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 const {
   formatCurrencyPtBr,
   parseAndValidatePrice,
@@ -10,7 +10,12 @@ const { commitOrderFromDraft } = require('../../../functions/alexa/orderService'
 const { clearDynamicEntitiesCache, fetchCatalogProductsForDynamicEntities } = require('../../../functions/alexa/dynamicEntities');
 
 describe('Alexa: Precificação Unitária, Total e Resolução de Ambiguidades', () => {
-  beforeEach(() => clearDynamicEntitiesCache());
+  // Fixtures usam 20/11/2026; fixa o relógio antes dessa data para estabilizar a validação.
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-10-24T15:00:00.000Z'), toFake: ['Date'] });
+    clearDynamicEntitiesCache();
+  });
+  afterEach(() => vi.useRealTimers());
   const baseConfig = {
     environment: 'dev',
     timezone: 'America/Sao_Paulo',
