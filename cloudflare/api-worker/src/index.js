@@ -215,6 +215,7 @@ const handler = {
     // Nunca confiar em headers internos de proteção de origem enviados pelo cliente
     forwardHeaders.delete('x-origin-secret');
     forwardHeaders.delete('x-cf-origin-token');
+    forwardHeaders.delete('x-luisices-mcp-origin');
 
     // Assegurar User-Agent válido caso o cliente MCP envie sem User-Agent
     if (!forwardHeaders.has('User-Agent') || !forwardHeaders.get('User-Agent')) {

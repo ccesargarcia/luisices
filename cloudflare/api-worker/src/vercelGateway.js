@@ -179,7 +179,7 @@ export async function proxyVercelDevRequest(request, env, route) {
   const url = new URL(request.url);
   const upstreamUrl = new URL(`${url.pathname}${url.search}`, parsedOrigin);
   const headers = new Headers(request.headers);
-  for (const name of ['host', 'x-beta-edge-secret', 'x-vercel-edge-secret', 'x-origin-secret', 'x-cf-origin-token']) {
+  for (const name of ['host', 'x-beta-edge-secret', 'x-vercel-edge-secret', 'x-origin-secret', 'x-cf-origin-token', 'x-luisices-mcp-origin']) {
     headers.delete(name);
   }
   headers.set('x-vercel-edge-secret', originSecret);

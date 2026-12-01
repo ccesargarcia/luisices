@@ -260,8 +260,23 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const headers = options.headers as Headers;
       expect(headers.get('x-origin-secret')).toBe('super-secret-token-12345');
       expect(headers.get('x-cf-origin-token')).toBe('super-secret-token-12345');
+      expect(headers.get('x-luisices-mcp-origin')).toBeNull();
       expect(headers.get('x-forwarded-for')).toBe('200.100.50.25');
       expect(headers.get('x-forwarded-proto')).toBe('https');
+    });
+
+    it('remove a identidade OAuth interna enviada pelo cliente antes de encaminhar para GCP Dev', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'online' }), { status: 200 }));
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/.well-known/oauth-authorization-server', {
+        headers: { 'x-luisices-mcp-origin': 'https://api.beta.luisices.com.br' },
+      });
+
+      await apiWorker.fetch(request, { ENVIRONMENT: 'dev', ORIGIN_SECRET: 'trusted-dev-worker-secret' }, {});
+
+      const [, options] = mockFetch.mock.calls[0];
+      expect((options.headers as Headers).get('x-luisices-mcp-origin')).toBeNull();
+      expect((options.headers as Headers).get('x-origin-secret')).toBe('trusted-dev-worker-secret');
     });
 
     it('encaminha mídia privada da galeria ao endpoint correto mantendo bearer e sem cache público', async () => {

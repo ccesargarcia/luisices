@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const { isAllowedVercelMcpOrigin, resolveTrustedMcpOAuthOrigin } = require('../../functions/mcp/endpoint.js');
+const { isAllowedVercelMcpOrigin, resolveTrustedMcpOAuthOrigin, resolveMcpOAuthApiOrigin } = require('../../functions/mcp/endpoint.js');
 
 const originalAppOrigin = process.env.VERCEL_MCP_APP_ORIGIN;
 const originalAllowedOrigins = process.env.VERCEL_MCP_ALLOWED_APP_ORIGINS;
@@ -57,6 +57,19 @@ describe('origens autorizadas do MCP Vercel', () => {
     } finally {
       if (originalSecret === undefined) delete process.env.ORIGIN_SECRET;
       else process.env.ORIGIN_SECRET = originalSecret;
+    }
+  });
+
+  it('usa a origem Beta em desafios e URLs de autorização durante o rollback GCP', () => {
+    const originalMcpOrigin = process.env.VERCEL_MCP_ORIGIN;
+    delete process.env.VERCEL_MCP_ORIGIN;
+    try {
+      expect(resolveMcpOAuthApiOrigin({ mcpOAuthOrigin: 'https://api.beta.luisices.com.br' }, 'api.dev.luisices.com.br'))
+        .toBe('https://api.beta.luisices.com.br');
+      expect(resolveMcpOAuthApiOrigin({}, 'api.dev.luisices.com.br')).toBe('https://api.dev.luisices.com.br');
+    } finally {
+      if (originalMcpOrigin === undefined) delete process.env.VERCEL_MCP_ORIGIN;
+      else process.env.VERCEL_MCP_ORIGIN = originalMcpOrigin;
     }
   });
 });

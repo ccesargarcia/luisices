@@ -16,4 +16,4 @@
 - [ ] **T8 — Fechamento operacional:** manter Firebase Hosting até resolver MX/corte DNS; atualizar evidências depois da pipeline.
 - [ ] **T9 — Paridade de Functions Dev:** publicar frontend, `/api`, MCP e OAuth no projeto isolado `luisices-dev`; rotear chamadas via `api.dev`; manter projeto Beta e dados compartilhados.
 - [ ] **T10 — Rollback GCP/Firebase:** manter switch global GCP e switches Worker Dev/Beta, documentar e validar retorno de chamadas, MCP/OAuth e Hosting; DNS permanece inalterado nesta entrega.
-  - Implementado nesta revisão: fallback Beta ao GCP preserva issuer/resource OAuth `api.beta` com indicação por requisição autenticada; documentação detalha a sequência completa de Hosting/Functions/GCP. A validação remota e o corte/retorno DNS continuam pendentes.
+  - Implementado nesta revisão: fallback Beta ao GCP preserva issuer/resource OAuth `api.beta` e URLs de desafio por indicação autenticada da requisição; Workers Beta e Dev descartam esse cabeçalho quando enviado pelo cliente. Documentação detalha a sequência completa de Hosting/Functions/GCP. A validação remota e o corte/retorno DNS continuam pendentes.

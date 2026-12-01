@@ -69,6 +69,10 @@ function resolveTrustedMcpOAuthOrigin(req) {
   return { allowed: true, origin: suppliedOrigin };
 }
 
+function resolveMcpOAuthApiOrigin(req, apiDomain) {
+  return req?.mcpOAuthOrigin || process.env.VERCEL_MCP_ORIGIN || `https://${apiDomain}`;
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -333,21 +337,17 @@ const chatGptToolsEndpoint = onRequest(
     const matchTool = rawPath.match(/^tools\/([a-zA-Z0-9_]+)$/);
 
     const isProd = process.env.GCLOUD_PROJECT === 'papelaria-dashboard' || process.env.GCP_PROJECT === 'papelaria-dashboard';
-    // Domínio público fixo por ambiente; não derive issuer/challenges de Host fornecido pelo cliente.
+    // Domínio público fixo por ambiente ou identidade Beta autenticada pelo Worker; nunca derive de Host do cliente.
     const apiDomain = process.env.VERCEL_MCP_DOMAIN || (isProd ? 'api.luisices.com.br' : 'api.dev.luisices.com.br');
 
-    const protocol = 'https';
     const trustedOAuthOrigin = resolveTrustedMcpOAuthOrigin(req);
     if (!trustedOAuthOrigin.allowed) {
       return res.status(trustedOAuthOrigin.statusCode || 403).json({ error: trustedOAuthOrigin.error });
     }
     if (trustedOAuthOrigin.origin) req.mcpOAuthOrigin = trustedOAuthOrigin.origin;
 
-    const baseUrl = req.mcpOAuthOrigin
-      ? `${req.mcpOAuthOrigin}/chatGptToolsEndpoint`
-      : process.env.VERCEL_MCP_ORIGIN
-      ? process.env.VERCEL_MCP_ORIGIN
-      : `https://${apiDomain}/chatGptToolsEndpoint`;
+    const oauthApiOrigin = resolveMcpOAuthApiOrigin(req, apiDomain);
+    const baseUrl = process.env.VERCEL_MCP_ORIGIN || `${oauthApiOrigin}/chatGptToolsEndpoint`;
     const originHeader = req.headers.origin || req.headers.Origin;
     const hasOrigin = originHeader !== undefined && originHeader !== null && originHeader !== '';
 
@@ -624,9 +624,9 @@ const chatGptToolsEndpoint = onRequest(
         description_for_model: 'Ferramentas do sistema Luisices para consultar pedidos por status/data, detalhes de clientes, resumo operacional e calcular precificação (modo Margem de Lucro % por padrão).',
         auth: {
           type: 'oauth',
-          client_url: `${protocol}://${apiDomain}/oauth/authorize`,
+          client_url: `${oauthApiOrigin}/oauth/authorize`,
           scope: 'orders:read orders:draft orders:create orders:update customers:read customers:create customers:update payments:read payments:write financial:read team:read pricing:estimate whatsapp:compose gallery:read',
-          authorization_url: `${protocol}://${apiDomain}/oauth/token`,
+          authorization_url: `${oauthApiOrigin}/oauth/token`,
           authorization_content_type: 'application/x-www-form-urlencoded',
           verification_tokens: {},
         },
@@ -684,7 +684,7 @@ const chatGptToolsEndpoint = onRequest(
         }
         if ((authResult.status || 401) === 401) {
           const authorization = req.headers.authorization || req.headers.Authorization || '';
-          res.setHeader('WWW-Authenticate', buildBearerChallenge(/^Bearer\s+\S+/i.test(authorization), `${protocol}://${apiDomain}`));
+          res.setHeader('WWW-Authenticate', buildBearerChallenge(/^Bearer\s+\S+/i.test(authorization), oauthApiOrigin));
         }
         return res.status(authResult.status || 401).json({
           jsonrpc: '2.0',
@@ -693,7 +693,7 @@ const chatGptToolsEndpoint = onRequest(
             code: -32001,
             message: authResult.message || 'Falha de autenticação. Realize o login via OAuth 2.1.',
             data: {
-              authorization_uri: `${protocol}://${apiDomain}/oauth/authorize`,
+              authorization_uri: `${oauthApiOrigin}/oauth/authorize`,
             },
           },
         });
@@ -932,12 +932,12 @@ const chatGptToolsEndpoint = onRequest(
         if (authResult.status === 429) res.setHeader('Retry-After', String(3600 - (Math.floor(Date.now() / 1000) % 3600)));
         if (authResult.status === 401) {
           const authorization = req.headers.authorization || req.headers.Authorization || '';
-          res.setHeader('WWW-Authenticate', buildBearerChallenge(/^Bearer\s+\S+/i.test(authorization), `${protocol}://${apiDomain}`));
+          res.setHeader('WWW-Authenticate', buildBearerChallenge(/^Bearer\s+\S+/i.test(authorization), oauthApiOrigin));
         }
         return res.status(authResult.status).json({
           error: authResult.code,
           message: authResult.message,
-          authorization_uri: `${protocol}://${apiDomain}/oauth/authorize`,
+          authorization_uri: `${oauthApiOrigin}/oauth/authorize`,
         });
       }
 
@@ -1058,6 +1058,7 @@ module.exports = {
   chatGptToolsEndpoint,
   isAllowedVercelMcpOrigin,
   resolveTrustedMcpOAuthOrigin,
+  resolveMcpOAuthApiOrigin,
   executeScopedToolByName,
   publicToolError,
   buildBearerChallenge,
