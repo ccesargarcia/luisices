@@ -1,7 +1,7 @@
 # Estabilidade dos testes de data Alexa e diagnóstico Vitest
 
 - **ID:** `vitest-alexa-date-fixtures`
-- **Status:** Em andamento
+- **Status:** Concluída
 - **Atualizado em:** 2026-12-01
 - **Referências:** `.github/workflows/pr-checks.yml`; `.github/TROUBLESHOOT_TESTS.md`; `tests/unit/alexa/pricing-modes.test.ts`
 
@@ -32,4 +32,4 @@ Executar o arquivo de teste Alexa, a suíte unitária e `npm run typecheck`; con
 
 ## Evidências
 
-O teste Alexa focalizado passou: 31/31. A suíte local passou: 145 arquivos e 1.535 testes aprovados, 1 ignorado; typecheck passou. A worktree usou Vitest 5.1.1 instalado no workspace, enquanto o lockfile da PR resolve 5.0.1; o reteste do CI com as versões travadas ainda é necessário. Nenhum deploy foi executado.
+O teste Alexa focalizado passou: 31/31. A suíte local passou: 145 arquivos e 1.535 testes aprovados, 1 ignorado; typecheck passou. A worktree usou Vitest 5.1.1 instalado no workspace, enquanto o lockfile da PR resolve 5.0.1. O CI da PR passou com as dependências do lockfile no commit `b3b3004`; a revisão Codex desse commit terminou sem achados. Nenhum deploy foi executado.
