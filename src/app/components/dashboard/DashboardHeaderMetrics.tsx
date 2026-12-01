@@ -65,6 +65,7 @@ interface DashboardHeaderMetricsProps {
   deliveryAlertDays: number;
   orders: Order[];
   onOrderClick: (order: Order) => void;
+  prioritizeAlerts?: boolean;
 }
 
 export function DashboardHeaderMetrics({
@@ -79,6 +80,7 @@ export function DashboardHeaderMetrics({
   deliveryAlertDays,
   orders,
   onOrderClick,
+  prioritizeAlerts = false,
 }: DashboardHeaderMetricsProps) {
   const showCard = (id: string) => visibleCards.includes(id);
 
@@ -119,7 +121,13 @@ export function DashboardHeaderMetrics({
     : (ledgerStats.totalPaid > 0 ? ledgerStats.totalPaid : 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
+      {prioritizeAlerts && (
+        <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
+          {showCard('overdue') && <OverdueOrders orders={orders} onOrderClick={onOrderClick} />}
+          {showCard('delivery') && <DeliveryAlerts orders={orders} daysThreshold={deliveryAlertDays} onOrderClick={onOrderClick} />}
+        </div>
+      )}
       <SectionErrorBoundary title="Métricas Financeiras">
         <div data-kpi-grid data-count={firstGridCount} className={`grid gap-4 lg:gap-6 ${firstGridClass}`}>
           {showCard('total') && (
@@ -356,10 +364,10 @@ export function DashboardHeaderMetrics({
       )}
 
       {/* Alertas de Entrega */}
-      {showCard('delivery') && <DeliveryAlerts orders={orders} daysThreshold={deliveryAlertDays} onOrderClick={onOrderClick} />}
+      {!prioritizeAlerts && showCard('delivery') && <DeliveryAlerts orders={orders} daysThreshold={deliveryAlertDays} onOrderClick={onOrderClick} />}
 
       {/* Pedidos Atrasados */}
-      {showCard('overdue') && <OverdueOrders orders={orders} onOrderClick={onOrderClick} />}
+      {!prioritizeAlerts && showCard('overdue') && <OverdueOrders orders={orders} onOrderClick={onOrderClick} />}
     </div>
   );
 }

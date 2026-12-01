@@ -468,6 +468,78 @@
     border-color: #38bdf8 !important;
   }
 
+  /* Redesign visual disponível somente nos hosts Beta autorizados pelo gate do frontend. */
+  .beta-dashboard-redesign {
+    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  }
+
+  .beta-dashboard-redesign [data-slot='card'] {
+    min-width: 0;
+    border-color: var(--glass-border);
+    background: color-mix(in srgb, var(--card) 88%, transparent);
+    box-shadow: var(--glass-shadow);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+
+  .beta-dashboard-redesign [data-kpi-grid] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .beta-dashboard-redesign-toaster[data-sonner-toaster] {
+    top: max(1rem, env(safe-area-inset-top)) !important;
+    right: max(1rem, env(safe-area-inset-right)) !important;
+    left: max(1rem, env(safe-area-inset-left)) !important;
+    width: auto !important;
+    max-width: 26rem;
+    margin-left: auto;
+  }
+
+  .beta-dashboard-redesign-toaster [data-sonner-toast] {
+    width: min(100%, 26rem) !important;
+    max-width: calc(100vw - 2rem) !important;
+    border: 1px solid var(--glass-border) !important;
+    border-left: 3px solid var(--primary) !important;
+    border-radius: calc(var(--radius) + 0.25rem) !important;
+    background: color-mix(in srgb, var(--card) 94%, transparent) !important;
+    color: var(--card-foreground) !important;
+    box-shadow: var(--glass-shadow) !important;
+    backdrop-filter: blur(20px) !important;
+    -webkit-backdrop-filter: blur(20px) !important;
+  }
+
+  .beta-dashboard-redesign-toaster [data-sonner-toast][data-type='error'] {
+    border-left-color: var(--destructive) !important;
+  }
+
+  .beta-dashboard-redesign-toaster [data-sonner-toast][data-type='warning'] {
+    border-left-color: var(--secondary) !important;
+  }
+
+  .beta-dashboard-redesign-toaster [data-sonner-toast][data-type='info'] {
+    border-left-color: var(--accent-foreground) !important;
+  }
+
+  @media (min-width: 1024px) {
+    .beta-dashboard-redesign [data-kpi-grid][data-count='3'] {
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    }
+
+    .beta-dashboard-redesign [data-kpi-grid][data-count='4'] {
+      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    }
+  }
+
+  @media (max-width: 639px) {
+    .beta-dashboard-redesign-toaster[data-sonner-toaster] {
+      max-width: none;
+    }
+
+    .beta-dashboard-redesign-toaster [data-sonner-toast] {
+      margin-inline: auto !important;
+    }
+  }
+
   h1 {
     font-size: var(--text-2xl);
     font-weight: var(--font-weight-medium);
