@@ -108,6 +108,7 @@ export async function assertActiveSessionFromBearer(
   auth: Auth,
   firestore: Firestore,
   rawAuthorization: string | string[] | undefined,
+  options: { allowMissingProfile?: boolean } = {},
 ) {
   const authHeader = Array.isArray(rawAuthorization) ? rawAuthorization[0] : String(rawAuthorization || '');
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
@@ -123,11 +124,18 @@ export async function assertActiveSessionFromBearer(
   }
 
   const profileSnap = await firestore.collection('userProfiles').doc(decoded.uid).get();
-  if (!profileSnap.exists || profileSnap.data()?.active === false) {
+  if (!profileSnap.exists) {
+    if (options.allowMissingProfile) {
+      return { uid: decoded.uid, token: decoded, profile: undefined };
+    }
     throw new ApiHttpError(403, 'permission-denied', 'Perfil de usuário inativo ou inexistente.');
   }
 
   const profile = profileSnap.data() || {};
+  if (profile.active === false) {
+    throw new ApiHttpError(403, 'permission-denied', 'Perfil de usuário inativo ou inexistente.');
+  }
+
   const authTime = decoded.auth_time;
   if (
     profile.tokensValidAfterTime &&

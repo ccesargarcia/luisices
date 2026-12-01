@@ -74,6 +74,7 @@ export function Register() {
       await firebaseAuthService.register(email, password, name, inviteToken);
       if (inviteToken) {
         await firebaseAuthService.reloadCurrentUser();
+        await firebaseAuthService.logout();
       }
       trackSignUp('email');
       navigate(`/login?verificationSent=${inviteToken ? 'invite' : 'signup'}&email=${encodeURIComponent(email)}`);

@@ -5,7 +5,7 @@ import {
   getFirebaseAdmin,
   mapCoreErrorToHttp,
 } from './_firebaseAdmin.js';
-import { dispatchUsersAction, PUBLIC_USER_ACTIONS } from './_usersActionDispatcher.js';
+import { dispatchUsersAction, PUBLIC_USER_ACTIONS, AUTH_ONLY_USER_ACTIONS } from './_usersActionDispatcher.js';
 
 const require = createRequire(import.meta.url);
 
@@ -46,7 +46,16 @@ export default async function handler(
     let callableAuth: { uid: string; token: unknown } | null = null;
     let authProfile: unknown = undefined;
 
-    if (!PUBLIC_USER_ACTIONS.has(action)) {
+    if (AUTH_ONLY_USER_ACTIONS.has(action)) {
+      const session = await assertActiveSessionFromBearer(
+        auth,
+        firestore,
+        req.headers?.authorization,
+        { allowMissingProfile: true },
+      );
+      callableAuth = { uid: session.uid, token: session.token };
+      authProfile = session.profile;
+    } else if (!PUBLIC_USER_ACTIONS.has(action)) {
       const session = await assertActiveSessionFromBearer(
         auth,
         firestore,

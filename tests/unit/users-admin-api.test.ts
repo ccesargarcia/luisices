@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import handler from '../../api/users-admin';
-import { dispatchUsersAction, PUBLIC_USER_ACTIONS } from '../../api/_usersActionDispatcher';
+import {
+  dispatchUsersAction,
+  PUBLIC_USER_ACTIONS,
+  AUTH_ONLY_USER_ACTIONS,
+} from '../../api/_usersActionDispatcher';
+import { assertActiveSessionFromBearer } from '../../api/_firebaseAdmin';
 
 const originalOriginSecret = process.env.BETA_VERCEL_ORIGIN_SECRET;
 
@@ -69,6 +74,10 @@ describe('Vercel Users admin API edge-origin gate & dispatcher', () => {
     ]);
   });
 
+  it('marks only sendVerificationEmail as auth-only onboarding action allowing missing profile', () => {
+    expect([...AUTH_ONLY_USER_ACTIONS].sort()).toEqual(['sendVerificationEmail']);
+  });
+
   it.each([
     'validateUserInvitation',
     'completeUserInvitation',
@@ -94,5 +103,89 @@ describe('Vercel Users admin API edge-origin gate & dispatcher', () => {
 
   it.each(['unknown', 'constructor', '__proto__'])('rejects invalid or inherited action %s', async (action) => {
     await expect(dispatchUsersAction(action, {}, {})).rejects.toMatchObject({ code: 'invalid-argument' });
+  });
+});
+
+describe('assertActiveSessionFromBearer (invite registration & revocation guards)', () => {
+  function createMockSessionDeps({
+    verifyResult,
+    verifyError,
+    profileSnap,
+  }: {
+    verifyResult?: { uid: string; auth_time?: number };
+    verifyError?: Error;
+    profileSnap?: { exists: boolean; data: () => Record<string, unknown> };
+  }) {
+    const verifyIdToken = verifyError
+      ? vi.fn().mockRejectedValue(verifyError)
+      : vi.fn().mockResolvedValue(verifyResult ?? { uid: 'uid-1', auth_time: 2000 });
+    const get = vi.fn().mockResolvedValue(profileSnap ?? { exists: false, data: () => ({}) });
+    const doc = vi.fn().mockReturnValue({ get });
+    const collection = vi.fn().mockReturnValue({ doc });
+    return {
+      auth: { verifyIdToken } as any,
+      firestore: { collection } as any,
+      verifyIdToken,
+      collection,
+      doc,
+    };
+  }
+
+  it('rejects missing Bearer token with 401 unauthenticated even when allowMissingProfile is true', async () => {
+    const { auth, firestore } = createMockSessionDeps({});
+    await expect(
+      assertActiveSessionFromBearer(auth, firestore, undefined, { allowMissingProfile: true }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'unauthenticated' });
+  });
+
+  it('rejects invalid or revoked ID token with 401 unauthenticated even when allowMissingProfile is true', async () => {
+    const { auth, firestore, verifyIdToken } = createMockSessionDeps({
+      verifyError: new Error('token revoked'),
+    });
+    await expect(
+      assertActiveSessionFromBearer(auth, firestore, 'Bearer bad-token', { allowMissingProfile: true }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'unauthenticated' });
+    expect(verifyIdToken).toHaveBeenCalledWith('bad-token', true);
+  });
+
+  it('allows newly registered user without userProfiles document when allowMissingProfile is true', async () => {
+    const token = { uid: 'invited-uid', email: 'novo@luisices.com.br', auth_time: 2000 };
+    const { auth, firestore, verifyIdToken } = createMockSessionDeps({
+      verifyResult: token,
+      profileSnap: { exists: false, data: () => ({}) },
+    });
+
+    await expect(
+      assertActiveSessionFromBearer(auth, firestore, 'Bearer fresh-token', { allowMissingProfile: true }),
+    ).resolves.toEqual({ uid: 'invited-uid', token, profile: undefined });
+    expect(verifyIdToken).toHaveBeenCalledWith('fresh-token', true);
+  });
+
+  it('rejects missing userProfiles document with 403 permission-denied in default mode', async () => {
+    const { auth, firestore } = createMockSessionDeps({
+      profileSnap: { exists: false, data: () => ({}) },
+    });
+    await expect(
+      assertActiveSessionFromBearer(auth, firestore, 'Bearer valid-token'),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'permission-denied' });
+  });
+
+  it('rejects existing inactive profile (active: false) with 403 even when allowMissingProfile is true', async () => {
+    const { auth, firestore } = createMockSessionDeps({
+      profileSnap: { exists: true, data: () => ({ active: false }) },
+    });
+    await expect(
+      assertActiveSessionFromBearer(auth, firestore, 'Bearer valid-token', { allowMissingProfile: true }),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'permission-denied' });
+  });
+
+  it('rejects revoked session by tokensValidAfterTime with 401 even when allowMissingProfile is true', async () => {
+    const { auth, firestore } = createMockSessionDeps({
+      verifyResult: { uid: 'uid-1', auth_time: 1000 },
+      profileSnap: { exists: true, data: () => ({ active: true, tokensValidAfterTime: 1500 }) },
+    });
+    await expect(
+      assertActiveSessionFromBearer(auth, firestore, 'Bearer valid-token', { allowMissingProfile: true }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'unauthenticated' });
   });
 });

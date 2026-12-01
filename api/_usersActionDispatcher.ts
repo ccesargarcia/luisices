@@ -6,6 +6,10 @@ export const PUBLIC_USER_ACTIONS = new Set([
   'sendPasswordResetEmail',
 ]);
 
+export const AUTH_ONLY_USER_ACTIONS = new Set([
+  'sendVerificationEmail',
+]);
+
 export async function dispatchUsersAction(
   action: string,
   request: unknown,

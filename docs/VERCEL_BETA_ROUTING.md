@@ -2,6 +2,8 @@
 
 Este guia documenta os projetos Vercel separados de Beta e Dev. Beta usa `beta.luisices.com.br` e `loja.beta.luisices.com.br` no projeto `luisices`; Dev usa `dev.luisices.com.br`, `loja.dev.luisices.com.br`, `catalogo.dev.luisices.com.br` e `lojinha.dev.luisices.com.br` no projeto `luisices-dev`. Ambos partem do mesmo repositório, mas têm publicação, aliases e rollback independentes. Os dois projetos publicam frontend e as Functions selecionadas em `api/`; ambos usam o Firebase Dev existente como backend de dados. O gateway Cloudflare mantém o roteamento de API e a possibilidade de voltar ao GCP.
 
+> Para o inventário completo do que ainda falta migrar (Etapa 3 em Dev/Beta e Etapa 4 em Produção) e do que permanece no GCP, consulte [Pendências de migração Vercel](MIGRACAO_VERCEL_PENDENCIAS.md) e o backlog executável em [specs/features/vercel-migration-roadmap/tasks.md](../specs/features/vercel-migration-roadmap/tasks.md).
+
 ---
 
 ## 1. Domínios e Deploy Paralelo
@@ -56,7 +58,7 @@ Para evitar dependência de `@sentry/node` e `firebase-functions` (exclusivos de
 
 *(Nota: o webhook de entrada da Amazon Alexa `alexaWebhook` e o servidor MCP oficial em `api.dev.luisices.com.br` continuam ativos no GCP em paralelo; na Vercel, `https://beta.luisices.com.br` expõe o servidor MCP completo com OAuth 2.1 apontando para `beta.luisices.com.br`.)*
 
-- **Inicialização compartilhada na Vercel:** [api/_firebaseAdmin.ts](../api/_firebaseAdmin.ts) inicializa o `firebase-admin` com `preferRest: true` e valida sessões ativas via `assertActiveSessionFromBearer`.
+- **Inicialização compartilhada na Vercel:** [api/_firebaseAdmin.ts](../api/_firebaseAdmin.ts) inicializa o `firebase-admin` com `preferRest: true` e valida sessões ativas via `assertActiveSessionFromBearer`. Para `sendVerificationEmail` em `POST /api/users-admin`, o handler exige Bearer Firebase válido (`verifyIdToken(..., true)` com checagem de revogação) e permite apenas a ausência inicial de `userProfiles/{uid}` durante o cadastro por convite, mantendo o bloqueio (`403`/`401`) para contas inativas (`active === false`) ou revogadas (`tokensValidAfterTime`).
 - **Convenção `api/_*.ts` e dispatchers de domínio:** em projetos Vite com pasta `api/`, todo arquivo sem prefixo `_` é publicado pela Vercel como 1 Serverless Function pública. Helpers internos devem usar prefixo `_` (`api/_firebaseAdmin.ts`, `api/_aiActionDispatcher.ts`, `api/_orderTrackingActionDispatcher.ts`) e novas operações devem ser consolidadas em dispatchers de domínio para reduzir *cold starts* e preservar compatibilidade com o limite histórico de 12 Serverless Functions por deployment no plano Hobby (`NO_MORE_FUNCTIONS`).
 - **Galeria interna:** [firebaseGalleryImageService.ts](../src/services/firebaseGalleryImageService.ts) mantém cache LRU em memória na sessão (até 80 blobs, limpo ao trocar de usuário) e deduplicação de fetches simultâneos; [galleryCore.js](../functions/media/galleryCore.js) mantém cache de 15s de `userProfiles`.
 

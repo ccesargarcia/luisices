@@ -107,6 +107,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(u);
 
       if (u) {
+        const isInviteRegistrationFlow =
+          typeof window !== 'undefined' &&
+          window.location.pathname === '/registrar' &&
+          !u.emailVerified;
+        if (isInviteRegistrationFlow) {
+          setUserProfile(null);
+          setLoading(false);
+          return;
+        }
+
         let heartbeatTimer: any = null;
         let onlineHandler: (() => void) | null = null;
         let deviceSessionSyncInFlight: Promise<void> | null = null;
