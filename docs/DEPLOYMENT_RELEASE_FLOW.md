@@ -51,9 +51,27 @@ O ruleset `Protect main: require validated PR` está ativo no GitHub e exige:
 
 Os dois checks executam a suíte antes do merge usando emuladores, incluindo unitários, integrações, lint, build e E2E. Nenhum teste automatizado escreve em dados reais de produção. Após o merge, o workflow publica apenas componentes identificados como alterados; uma checagem curta e não destrutiva confirma a saúde da aplicação.
 
-## Entradas de deploy manual
+## Promoção manual do Beta na Vercel
 
-Os dispatches manuais dos workflows de Functions, Cloudflare e índices estão limitados a `dev`. O Pages de produção, as Rules de produção e os deploys de produção dos Workers/Functions são reutilizáveis e chamados pelo orquestrador. Isso reduz caminhos que poderiam publicar apenas parte de uma versão em produção.
+O workflow `.github/workflows/deploy-vercel-beta.yml` publica manualmente no projeto Vercel `luisices`, cujo ambiente Production atende os domínios Beta já associados ao projeto. Ele não é acionado por `push`, `pull_request` nem pelo merge deste PR. O ambiente `dev` e o Beta permanecem deploys distintos: Dev segue o fluxo de desenvolvimento; Beta só recebe um SHA escolhido explicitamente.
+
+Procedimento:
+
+1. Confirme que os checks e a validação do commit terminaram em `develop`.
+2. Copie o SHA completo de 40 caracteres desse commit. O workflow exige que ele pertença ao histórico atual de `develop` e faz checkout exatamente desse SHA.
+3. Em **Actions → Deploy to Vercel (Beta Manual Promotion) → Run workflow**, escolha `develop`, informe o SHA e confirme que o ambiente Production do projeto Vercel está configurado para Beta.
+4. O workflow baixa as variáveis Production do projeto fixo e exige `LUISICES_DEPLOYMENT_ENV=beta`. O marcador reduz o risco de selecionar um ambiente errado, mas não valida cada credencial: antes de habilitar a promoção, revise no painel Vercel os valores e integrações usados pelo Beta. O deploy é bloqueado até esse marcador existir.
+5. O job verifica, por requisições HTTP de leitura, a disponibilidade do gateway `https://api.beta.luisices.com.br/mcp`; depois compila e publica o SHA aprovado com `vercel deploy --prebuilt --prod`.
+
+### Efeitos e limites
+
+A única escrita externa do fluxo é a criação/publicação de um deployment Production no projeto Vercel fixo, que atualiza os aliases Beta já configurados nesse projeto. O workflow não altera a branch Production da Vercel, associa domínios, modifica DNS Cloudflare, sincroniza variáveis/secrets remotos nem altera domínios autorizados do Firebase Auth. A associação dos domínios e a autorização Firebase precisam estar prontas antes da promoção. O projeto, o time e o ambiente-alvo são fixos no workflow para evitar descoberta ambígua de projetos.
+
+O workflow usa as variáveis Production já mantidas na Vercel; ele não as cria nem as corrige. Em uma inspeção anterior, havia variáveis com nomes de desenvolvimento nesse ambiente. Por isso, antes da primeira promoção, confirme no painel que as credenciais e URLs são as pretendidas para o Beta; não copie secrets `DEV_*` automaticamente para Production. O nome de uma variável, por si só, não prova qual projeto/conta seu valor acessa.
+
+A verificação MCP é somente uma precondição de disponibilidade. Ela não publica nem altera o Worker, rotas OAuth ou contratos MCP. A promoção atualiza o frontend Beta, portanto uma mudança no frontend ainda pode alterar a experiência de login e a origem que conversa com o MCP; valide esse fluxo após a publicação. Não há impacto nos contratos do Copiloto/Gemini nem nas ferramentas/esquemas MCP por este workflow isoladamente.
+
+Os dispatches manuais dos workflows de Functions, Cloudflare e índices continuam limitados a `dev`. O Pages de produção, as Rules de produção e os deploys de produção dos Workers/Functions são reutilizáveis e chamados pelo orquestrador. A promoção Beta na Vercel é uma exceção manual e separada, não é uma publicação em `main`.
 
 ## Secrets e permissões
 
