@@ -47,6 +47,17 @@ try {
   captureApiError = () => {};
 }
 
+function isAllowedVercelMcpOrigin(originHeader) {
+  if (typeof originHeader !== 'string' || !originHeader) return false;
+  const configuredOrigins = [
+    process.env.VERCEL_MCP_APP_ORIGIN,
+    ...(process.env.VERCEL_MCP_ALLOWED_APP_ORIGINS || '').split(','),
+  ]
+    .map((origin) => typeof origin === 'string' ? origin.trim() : '')
+    .filter(Boolean);
+  return configuredOrigins.includes(originHeader);
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -322,7 +333,7 @@ const chatGptToolsEndpoint = onRequest(
     const hasOrigin = originHeader !== undefined && originHeader !== null && originHeader !== '';
 
     if (isVercelMcpRuntime && rawPath === 'mcp' && hasOrigin
-        && (Array.isArray(originHeader) || originHeader !== 'https://beta.luisices.com.br')) {
+        && !isAllowedVercelMcpOrigin(originHeader)) {
       return res.status(403).json({ error: 'origin_not_allowed' });
     }
 
@@ -1026,6 +1037,7 @@ const chatGptToolsEndpoint = onRequest(
 
 module.exports = {
   chatGptToolsEndpoint,
+  isAllowedVercelMcpOrigin,
   executeScopedToolByName,
   publicToolError,
   buildBearerChallenge,
