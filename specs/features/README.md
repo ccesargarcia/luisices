@@ -11,6 +11,7 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [github-pages-origin-monitoring](github-pages-origin-monitoring/spec.md) | Certificado TLS de origem do GitHub Pages | Promoção pendente | Monitor independente da borda Cloudflare; publicação em `main` e heartbeat Kuma ainda pendentes. |
 | [copilot-mcp-quality](copilot-mcp-quality/spec.md) | Consistência e avaliação de IA | Em andamento | T1–T3, T5 e T6 concluídas; a avaliação Gemini live (T4) permanece sem resultado pontuado e o fechamento final depende dessa evidência. |
 | [vercel-beta-manual-promotion](vercel-beta-manual-promotion/spec.md) | Promoção manual do Beta na Vercel | Pronta | Workflow e documentação revisados; configurar marcador/revisar Production antes da primeira execução. |
+| [vitest-alexa-date-fixtures](vitest-alexa-date-fixtures/spec.md) | Fixtures de data e diagnóstico Vitest | Em andamento | Suíte e typecheck locais passaram; aguarda CI e revisão Codex no novo head. |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
 ## Baseline do sistema existente

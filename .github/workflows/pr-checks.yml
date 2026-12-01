@@ -60,7 +60,7 @@ jobs:
           printf 'VITE_USE_FIREBASE_EMULATOR=true\n' >> .env.local
 
       - name: Testes Unitários (Vitest)
-        run: npm run test:unit
+        run: npm run test:unit -- --reporter=dot
 
       - name: Validar Build do Frontend (Typecheck + Vite)
         run: npm run build
