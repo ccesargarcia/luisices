@@ -4,6 +4,7 @@ import {
   buildWhatsAppAlertMessage,
   dispatchAlertChannels,
   evaluateThresholdAlerts,
+  findOpenIssueByTitle,
   getRolling30DaysUtcRange,
   parseFocusJsonl,
   sendWhatsAppAlert,
@@ -100,5 +101,30 @@ describe('check-vercel-usage', () => {
 
     expect(secondChannel).toHaveBeenCalledTimes(1);
     expect(thirdChannel).toHaveBeenCalledTimes(1);
+  });
+
+  it('paginates open issues lookup before creating duplicate alert issues', async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      number: i + 1,
+      title: `PR/Issue #${i + 1}`,
+      pull_request: i % 2 === 0 ? {} : undefined,
+    }));
+    const page2 = [
+      { number: 105, title: '🚨 Alerta de uso Vercel >= 80%' },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => page1 })
+      .mockResolvedValueOnce({ ok: true, json: async () => page2 });
+
+    const res = await findOpenIssueByTitle({
+      repo: 'ccesargarcia/luisices',
+      token: 'gh-token',
+      title: '🚨 Alerta de uso Vercel >= 80%',
+      fetchImpl: fetchMock,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({ ok: true, issue: { number: 105, title: '🚨 Alerta de uso Vercel >= 80%' } });
   });
 });
