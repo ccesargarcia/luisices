@@ -1,5 +1,10 @@
 import { withSentry, captureException, getTraceData } from '@sentry/cloudflare';
-import { getVercelGatewayRoute, proxyVercelDevRequest, vercelDisabledResponse } from './vercelGateway.js';
+import {
+  getVercelGatewayRoute,
+  isVercelDevCanaryOrigin,
+  proxyVercelDevRequest,
+  vercelDisabledResponse,
+} from './vercelGateway.js';
 
 /**
  * Cloudflare Worker: Reverse Proxy & API Gateway com Proteção de Origem
@@ -29,7 +34,11 @@ const handler = {
     const url = new URL(request.url);
     const isDev = url.hostname === 'api.dev.luisices.com.br' || env.ENVIRONMENT === 'dev';
     const vercelRoute = isDev ? getVercelGatewayRoute(url.pathname) : null;
-    if (vercelRoute && env.VERCEL_API_ROUTING_ENABLED === 'true') {
+    if (
+      vercelRoute
+      && env.VERCEL_API_ROUTING_ENABLED === 'true'
+      && isVercelDevCanaryOrigin(request, env.VERCEL_API_ROUTING_ORIGINS)
+    ) {
       return proxyVercelDevRequest(request, env, vercelRoute);
     }
     if (vercelRoute && vercelRoute.kind === 'api') {

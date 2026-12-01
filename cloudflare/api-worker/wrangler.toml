@@ -47,8 +47,9 @@ routes = [
 ENVIRONMENT = "dev"
 BACKEND_ORIGIN = "https://us-central1-luisices-dev.cloudfunctions.net"
 VERCEL_API_ORIGIN = "https://luisices-dev.vercel.app"
-# Keep GCP as the active fallback until the Dev DNS cut is explicitly approved.
-VERCEL_API_ROUTING_ENABLED = "false"
+# Canary only the isolated Vercel Dev app; the Firebase Dev host stays on GCP.
+VERCEL_API_ROUTING_ENABLED = "true"
+VERCEL_API_ROUTING_ORIGINS = "https://luisices-dev.vercel.app"
 
   [env.dev.observability]
   enabled = true

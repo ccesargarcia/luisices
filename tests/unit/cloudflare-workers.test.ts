@@ -269,14 +269,139 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'online' }), { status: 200 }));
       vi.stubGlobal('fetch', mockFetch);
       const request = new Request('https://api.dev.luisices.com.br/.well-known/oauth-authorization-server', {
-        headers: { 'x-luisices-mcp-origin': 'https://api.beta.luisices.com.br' },
+        headers: {
+          Origin: 'https://dev.luisices.com.br',
+          'x-luisices-mcp-origin': 'https://api.beta.luisices.com.br',
+        },
       });
 
-      await apiWorker.fetch(request, { ENVIRONMENT: 'dev', ORIGIN_SECRET: 'trusted-dev-worker-secret' }, {});
+      await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'trusted-dev-worker-secret',
+      }, {});
 
       const [, options] = mockFetch.mock.calls[0];
       expect((options.headers as Headers).get('x-luisices-mcp-origin')).toBeNull();
       expect((options.headers as Headers).get('x-origin-secret')).toBe('trusted-dev-worker-secret');
+      expect(mockFetch.mock.calls[0][0]).toBe('https://us-central1-luisices-dev.cloudfunctions.net/chatGptToolsEndpoint/.well-known/oauth-authorization-server');
+    });
+
+    it('mantém descoberta MCP sem Origin no endpoint GCP mesmo com o canário ativo', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ issuer: 'https://api.dev.luisices.com.br' }), { status: 200 }));
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/.well-known/oauth-authorization-server');
+
+      await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'trusted-dev-worker-secret',
+      }, {});
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe('https://us-central1-luisices-dev.cloudfunctions.net/chatGptToolsEndpoint/.well-known/oauth-authorization-server');
+    });
+
+    it('encaminha APIs Vercel somente quando a origem é o host isolado luisices-dev.vercel.app', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://luisices-dev.vercel.app',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer firebase-id-token',
+        },
+        body: JSON.stringify({}),
+      });
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      }, {});
+
+      expect(response.status).toBe(200);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/api/users-admin');
+      expect((mockFetch.mock.calls[0][1].headers as Headers).get('x-vercel-edge-secret')).toBe('origin-secret');
+      expect((mockFetch.mock.calls[0][1].headers as Headers).get('Authorization')).toBe('Bearer firebase-id-token');
+    });
+
+    it('mantém dev.luisices.com.br no caminho de fallback GCP durante o canário Vercel', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://dev.luisices.com.br',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      });
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      }, {});
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: { code: 'vercel-disabled' } });
+      expect(response.headers.get('Access-Control-Allow-Origin')).toBe('https://dev.luisices.com.br');
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('não encaminha para Vercel chamadas sem Origin, preservando o fallback GCP', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      }, {});
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: { code: 'vercel-disabled' } });
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('rejeita origem parecida, mas não idêntica, ao alias Vercel permitido', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://luisices-dev.vercel.app.attacker.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      });
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      }, {});
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: 'origin-not-allowed' } });
+      expect(mockFetch).not.toHaveBeenCalled();
     });
 
     it('encaminha mídia privada da galeria ao endpoint correto mantendo bearer e sem cache público', async () => {
@@ -304,6 +429,7 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const env = {
         ENVIRONMENT: 'dev',
         VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
         VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
         ORIGIN_SECRET: 'origin-secret',
       };

@@ -55,6 +55,31 @@ export function getVercelGatewayRoute(pathname) {
   return routeFor(pathname);
 }
 
+export function isVercelDevCanaryOrigin(request, configuredOrigins) {
+  const origin = request.headers.get('origin');
+  if (!origin || typeof configuredOrigins !== 'string') return false;
+
+  let parsedOrigin;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:' || parsed.origin !== origin) return false;
+    parsedOrigin = parsed.origin;
+  } catch {
+    return false;
+  }
+
+  return configuredOrigins.split(',').some((value) => {
+    const candidate = value.trim();
+    if (!candidate) return false;
+    try {
+      const parsed = new URL(candidate);
+      return parsed.protocol === 'https:' && parsed.origin === candidate && parsed.origin === parsedOrigin;
+    } catch {
+      return false;
+    }
+  });
+}
+
 function corsHeaders(request, route) {
   const origin = request.headers.get('origin');
   const isAllowedOrigin = !origin || ALLOWED_ORIGINS.has(origin);
