@@ -49,7 +49,7 @@ BACKEND_ORIGIN = "https://us-central1-luisices-dev.cloudfunctions.net"
 VERCEL_API_ORIGIN = "https://luisices-dev.vercel.app"
 # Allow Vercel Dev alias and Dev custom domains; Firebase Hosting builds do not set VITE_VERCEL_DEV_HOSTS so they keep calling GCP directly until DNS cutover.
 VERCEL_API_ROUTING_ENABLED = "true"
-VERCEL_API_ROUTING_ORIGINS = "https://luisices-dev.vercel.app,https://dev.luisices.com.br,https://loja.dev.luisices.com.br"
+VERCEL_API_ROUTING_ORIGINS = "https://luisices-dev.vercel.app,https://dev.luisices.com.br,https://loja.dev.luisices.com.br,https://catalogo.dev.luisices.com.br,https://lojinha.dev.luisices.com.br"
 
   [env.dev.observability]
   enabled = true

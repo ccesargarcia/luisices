@@ -36,6 +36,8 @@ const MCP_METHODS = new Map([
 const ALLOWED_ORIGINS = new Set([
   'https://dev.luisices.com.br',
   'https://loja.dev.luisices.com.br',
+  'https://catalogo.dev.luisices.com.br',
+  'https://lojinha.dev.luisices.com.br',
   'https://luisices-dev.vercel.app',
 ]);
 const MCP_BODY_LIMIT = 64 * 1024;

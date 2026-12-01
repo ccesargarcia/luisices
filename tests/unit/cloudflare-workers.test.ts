@@ -405,7 +405,7 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
     });
 
     it('encaminha APIs Vercel para dev.luisices.com.br quando configurado em VERCEL_API_ROUTING_ORIGINS e bloqueia origem externa', async () => {
-      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+      const mockFetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }));
@@ -413,7 +413,7 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const env = {
         ENVIRONMENT: 'dev',
         VERCEL_API_ROUTING_ENABLED: 'true',
-        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app,https://dev.luisices.com.br,https://loja.dev.luisices.com.br',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app,https://dev.luisices.com.br,https://loja.dev.luisices.com.br,https://catalogo.dev.luisices.com.br,https://lojinha.dev.luisices.com.br',
         VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
         ORIGIN_SECRET: 'origin-secret',
       };
@@ -429,9 +429,24 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       }), env, {});
 
       expect(devResponse.status).toBe(200);
+      expect(devResponse.headers.get('Access-Control-Allow-Origin')).toBe('https://dev.luisices.com.br');
       expect(mockFetch).toHaveBeenCalledTimes(1);
       expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/api/users-admin');
       expect((mockFetch.mock.calls[0][1].headers as Headers).get('x-vercel-edge-secret')).toBe('origin-secret');
+
+      for (const [index, storeOrigin] of ['https://catalogo.dev.luisices.com.br', 'https://lojinha.dev.luisices.com.br'].entries()) {
+        const storeResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+          method: 'GET',
+          headers: {
+            Origin: storeOrigin,
+          },
+        }), env, {});
+
+        expect(storeResponse.status).toBe(200);
+        expect(storeResponse.headers.get('Access-Control-Allow-Origin')).toBe(storeOrigin);
+        expect(mockFetch.mock.calls[index + 1][0].toString()).toBe('https://luisices-dev.vercel.app/api/public-catalog-products');
+        expect((mockFetch.mock.calls[index + 1][1].headers as Headers).get('x-vercel-edge-secret')).toBe('origin-secret');
+      }
 
       const rejectedResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/users-admin', {
         method: 'POST',
@@ -444,7 +459,7 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
 
       expect(rejectedResponse.status).toBe(403);
       expect(await rejectedResponse.json()).toMatchObject({ error: { code: 'origin-not-allowed' } });
-      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledTimes(3);
     });
 
     it('encaminha mídia privada da galeria ao endpoint correto mantendo bearer e sem cache público', async () => {
