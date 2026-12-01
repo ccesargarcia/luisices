@@ -1,31 +1,33 @@
-# Plano de implementação — dev-vercel-hosting
+# Plano de implementação — separação Vercel Beta/Dev
 
 ## Abordagem
 
-Tratar o Dev como uma preparação em paralelo. O workflow Vercel associa o domínio de frontend e inclui o host na allowlist Firebase Auth, sem usar APIs Cloudflare para o DNS Dev. O workflow Firebase mantém Hosting como comportamento padrão, com seleção explícita por variável de repositório para o momento posterior ao corte DNS. Backend e domínio `api.dev` ficam intocados nesta primeira etapa.
+Manter o projeto `luisices` dedicado ao Beta e criar/publicar Dev pelo projeto `luisices-dev`. Dev publica automaticamente de `develop` como saída estática Build Output API, sem funções Beta; Beta recebe somente promoções manuais de SHA. A transferência do domínio ocorre via API Vercel, sem mutação DNS. Firebase Hosting continua como origem ativa até o MX de `dev.luisices.com.br` ter solução e o corte ser validado.
 
 ## Componentes existentes
 
 | Área | Arquivos/módulos atuais | Alteração proposta |
 |---|---|---|
-| Publicação Vercel | `.github/workflows/deploy-vercel-dev.yml` | Associar `dev.luisices.com.br`; incluir host em Authorized Domains; manter `customDomains` Cloudflare apenas Beta |
-| Publicação Firebase | `.github/workflows/deploy-dev.yml` | Pular somente o job de Hosting quando `vars.DEV_FRONTEND_HOSTING_PROVIDER == 'vercel'` |
-| Host frontend | `src/app/utils/betaHost.ts`, `src/app/App.tsx`, `.github/workflows/deploy-vercel-dev.yml` | Reconhecer Dev para telemetria somente na build Vercel; manter elegibilidade backend restrita ao Beta |
-| Documentação | `docs/VERCEL_BETA_ROUTING.md`, `docs/DEPENDENCIAS_E_ARQUITETURA.md`, `docs/README.md` | Documentar estágios, limites e reversão |
+| Publicação Vercel Dev | `.github/workflows/deploy-vercel-dev.yml`, `scripts/package-vercel-dev-output.mjs` | Build local Vite, pacote estático isolado, transferência de domínio e Firebase Authorized Domains |
+| Publicação Vercel Beta | `.github/workflows/deploy-vercel-beta.yml` | Promoção manual de SHA; Beta-only aliases, DNS CNAME e secrets de Functions |
+| Publicação Firebase | `.github/workflows/deploy-dev.yml` | Pular somente Hosting quando `vars.DEV_FRONTEND_HOSTING_PROVIDER == 'vercel'` |
+| Host frontend | `src/app/utils/betaHost.ts`, `src/app/App.tsx`, `.github/workflows/deploy-vercel-dev.yml` | Reconhecer Dev somente no build Vercel isolado; manter backend no GCP |
+| Documentação | `docs/VERCEL_BETA_ROUTING.md`, `docs/DEPENDENCIAS_E_ARQUITETURA.md`, `docs/README.md` | Documentar projetos, gatilhos de release, bloqueio DNS e reversão |
 | Spec | `specs/features/dev-vercel-hosting/` e catálogo | Registrar critérios e status sem alegar corte/deploy |
 
 ## Contratos, dados e compatibilidade
 
 - Contratos/API/schema: nenhuma API alterada; Cloud Functions e MCP continuam no GCP.
-- Dados/migração: somente inclusão aditiva do host Dev em Firebase Auth Authorized Domains; sem alteração de documentos de negócio.
-- Integrações/ambientes: frontend Dev Vercel e Firebase coexistem. `api.dev` permanece no Worker `functions-dev` e Cloud Functions `luisices-dev`.
+- Dados/migração: somente inclusão aditiva de domínio em Firebase Auth Authorized Domains; sem alteração de documentos de negócio.
+- Integrações/ambientes: frontend Dev Firebase e Vercel coexistem até corte. APIs Dev continuam em GCP/Worker `functions-dev`; o projeto Vercel Dev não publica funções API.
+- Limite: projetos Vercel ficam separados, mas esta mudança não cria isolamento de Firestore entre os backends já existentes.
 
 ## Segurança e integridade
 
 - Autorização e ownership: Auth continua no Firebase `luisices-dev`; não se abre origem de APIs nem se altera segredo.
-- Validação/redação/limites: o step de domínio valida resposta HTTP; não imprime token; DNS Dev não é chamado.
+- Validação/redação/limites: os steps verificam status HTTP, não imprimem token e não chamam APIs Cloudflare para Dev.
 - Transações/idempotência/valores: não aplicável.
-- Ameaças/casos de abuso: impedir corte prematuro ao manter Firebase Hosting ativo por padrão e excluir Dev do update automático DNS Beta.
+- Ameaças/casos de abuso: saída Dev não inclui API/MCP Beta; workflow Dev não tem permissões de Cloudflare e não atualiza projeto/domínios Beta; Firebase Hosting permanece padrão antes do corte DNS.
 
 ## UX e documentação
 
@@ -40,9 +42,9 @@ Tratar o Dev como uma preparação em paralelo. O workflow Vercel associa o dom�
 ## Validação e riscos
 
 - Typecheck: `npm run typecheck`.
-- Testes/validações específicas: revisão de diffs/workflow e `git diff --check`; nenhum deploy, teste automatizado ou alteração DNS.
-- Risco e mitigação: se desligar Firebase Hosting antes do corte, o endereço pode continuar apontando ao Firebase sem novas builds; variável só deve ser ativada depois de validar DNS e acesso pelo domínio.
+- Testes/validações específicas: `npm run typecheck`, parser YAML, inspeção de Build Output API e resultado de CI/deploy da pipeline Dev.
+- Risco e mitigação: o domínio pode continuar apontando ao Firebase após associação na Vercel; não ativar `DEV_FRONTEND_HOSTING_PROVIDER=vercel` antes de resolver MX e validar DNS, autenticação e SPA.
 
 ## Reversão
 
-Remover/reverter a associação Vercel se necessário, retirar `dev.luisices.com.br` da lista de Authorized Domains somente se não houver consumidor ativo, e restaurar/remover a variável `DEV_FRONTEND_HOSTING_PROVIDER` para que Firebase Hosting volte a publicar. A entrada DNS permanece operação manual separada.
+Reverter primeiro a associação de `dev.luisices.com.br` ao projeto Beta e removê-la de `luisices-dev`, se necessário; isso não muda DNS. Manter ou restaurar `DEV_FRONTEND_HOSTING_PROVIDER` para Firebase até o corte confirmado. O Beta permanece na última implantação até nova promoção manual.

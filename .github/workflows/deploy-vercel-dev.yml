@@ -1,4 +1,4 @@
-name: Deploy to Vercel (Dev Parallel)
+name: Deploy to Vercel (Dev Isolado)
 
 on:
   push:
@@ -6,28 +6,12 @@ on:
       - develop
     paths:
       - 'src/**'
-      - 'api/**'
-      - 'functions/media/galleryCore.js'
-      - 'functions/orders/catalog.js'
-      - 'functions/orders/catalogCore.js'
-      - 'functions/orders/index.js'
-      - 'functions/orders/superfrete.js'
-      - 'functions/orders/trackingCore.js'
-      - 'functions/orders/trackingAdminCore.js'
-      - 'functions/orders/publicCatalogOrderCore.js'
-      - 'functions/ai/**'
-      - 'functions/alexa/**'
-      - 'functions/common/**'
-      - 'functions/email/**'
-      - 'functions/mcp/**'
-      - 'functions/users/**'
-      - 'functions/whatsapp/**'
       - 'public/**'
       - 'index.html'
       - 'vite.config.*'
       - 'package*.json'
       - 'tsconfig*.json'
-      - 'vercel.json'
+      - 'scripts/package-vercel-dev-output.mjs'
       - '.github/workflows/deploy-vercel-dev.yml'
   workflow_dispatch:
 
@@ -35,17 +19,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: "vercel-dev"
+  group: vercel-dev
   cancel-in-progress: true
 
 jobs:
   deploy-vercel-dev:
-    name: ▲ Deploy Vercel (Dev Paralelo)
+    name: ▲ Deploy Vercel Dev isolado
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -53,10 +39,10 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Instalar dependências do Frontend
+      - name: Instalar dependências do frontend
         run: npm ci --legacy-peer-deps
 
-      - name: Criar .env.local com secrets de DEV
+      - name: Criar configuração Firebase de Dev
         env:
           API_KEY: ${{ secrets.DEV_VITE_FIREBASE_API_KEY }}
           AUTH_DOMAIN: ${{ secrets.DEV_VITE_FIREBASE_AUTH_DOMAIN }}
@@ -70,6 +56,7 @@ jobs:
           FUNCTIONS_CUSTOM_DOMAIN: ${{ secrets.DEV_VITE_FUNCTIONS_CUSTOM_DOMAIN || 'https://api.dev.luisices.com.br' }}
           SENTRY_DSN: ${{ secrets.DEV_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}
         run: |
+          : > .env.local
           printf 'VITE_FIREBASE_API_KEY=%s\n' "$API_KEY" >> .env.local
           printf 'VITE_FIREBASE_AUTH_DOMAIN=%s\n' "$AUTH_DOMAIN" >> .env.local
           printf 'VITE_FIREBASE_PROJECT_ID=%s\n' "$PROJECT_ID" >> .env.local
@@ -82,417 +69,108 @@ jobs:
           fi
           printf 'VITE_STORAGE_CDN_URL=%s\n' "$STORAGE_CDN_URL" >> .env.local
           printf 'VITE_FUNCTIONS_CUSTOM_DOMAIN=%s\n' "$FUNCTIONS_CUSTOM_DOMAIN" >> .env.local
+          printf 'VITE_SENTRY_DSN=%s\n' "$SENTRY_DSN" >> .env.local
           printf 'VITE_VERCEL_DEV_HOSTS=dev.luisices.com.br\n' >> .env.local
-          if [ -n "$SENTRY_DSN" ]; then
-            printf 'VITE_SENTRY_DSN=%s\n' "$SENTRY_DSN" >> .env.local
-          fi
 
-      - name: Descobrir projeto Vercel e gerar .vercel/project.json
-        id: vercel-project
+      - name: Build frontend Dev
+        run: npm run build
+
+      - name: Preparar saída estática sem APIs Vercel
+        env:
+          VERCEL_PROJECT_ID: prj_a1dCjXw70P6ivtIc81ic6QY487wI
+          VERCEL_ORG_ID: team_xHdIC3D6Ap0h3WLYWz9ywzNI
+        run: node scripts/package-vercel-dev-output.mjs
+
+      - name: Transferir domínio Dev ao projeto isolado (sem alterar DNS)
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
+          VERCEL_PROJECT_ID: prj_a1dCjXw70P6ivtIc81ic6QY487wI
+          VERCEL_ORG_ID: team_xHdIC3D6Ap0h3WLYWz9ywzNI
         run: |
           node <<'NODE'
-          const fs = require('node:fs');
           const token = process.env.VERCEL_TOKEN;
-          if (!token) {
-            console.error('VERCEL_TOKEN não configurado nos Secrets do GitHub.');
-            process.exit(1);
-          }
-          const repoName = (process.env.GITHUB_REPO || '').split('/').pop()?.toLowerCase() || 'luisices';
-          const headers = { Authorization: `Bearer ${token}` };
-
-          async function fetchJson(url) {
-            const res = await fetch(url, { headers });
-            if (!res.ok) throw new Error(`${url} -> ${res.status} ${await res.text()}`);
-            return res.json();
-          }
-
-          async function tryFetchJson(url) {
-            try {
-              return await fetchJson(url);
-            } catch (err) {
-              console.warn(`Aviso ao consultar ${url}: ${err.message}`);
-              return null;
-            }
-          }
-
-          (async () => {
-            const userData = await tryFetchJson('https://api.vercel.com/v2/user');
-            const userId = userData?.user?.id || userData?.id;
-            const candidates = [];
-
-            const personal = await tryFetchJson('https://api.vercel.com/v9/projects?limit=100');
-            for (const p of personal?.projects || []) {
-              candidates.push({ project: p, orgId: p.accountId || userId });
-            }
-
-            const teamsData = await tryFetchJson('https://api.vercel.com/v2/teams?limit=50');
-            for (const t of teamsData?.teams || []) {
-              const teamProjects = await tryFetchJson(`https://api.vercel.com/v9/projects?limit=100&teamId=${encodeURIComponent(t.id)}`);
-              for (const p of teamProjects?.projects || []) {
-                candidates.push({ project: p, orgId: t.id || p.accountId });
-              }
-            }
-
-            const match =
-              candidates.find(({ project }) => project.link?.repo?.toLowerCase() === repoName) ||
-              candidates.find(({ project }) => project.name?.toLowerCase() === repoName) ||
-              candidates.find(({ project }) => project.name?.toLowerCase().includes(repoName));
-
-            if (!match || !match.orgId) {
-              console.error('Não foi possível localizar o projeto na Vercel para o repositório:', repoName);
-              process.exit(1);
-            }
-
-            const { project, orgId } = match;
-            fs.mkdirSync('.vercel', { recursive: true });
-            fs.writeFileSync('.vercel/project.json', JSON.stringify({ projectId: project.id, orgId }, null, 2));
-
-            // Garante que a Production Branch do projeto Vercel seja 'develop' para que merges em 'main'
-            // nunca disparem deploy automático na Vercel sobrescrevendo beta.luisices.com.br.
-            if (project.link?.productionBranch !== 'develop') {
-              const teamQuery = String(orgId).startsWith('team_') ? `?teamId=${encodeURIComponent(orgId)}` : '';
-              try {
-                const branchRes = await fetch(`https://api.vercel.com/v9/projects/${encodeURIComponent(project.id)}/branch${teamQuery}`, {
-                  method: 'PATCH',
-                  headers: { ...headers, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ branch: 'develop' }),
-                });
-                console.log('Atualização de Production Branch na Vercel (/branch):', branchRes.status);
-              } catch (e) {
-                console.warn('Aviso ao atualizar Production Branch na Vercel:', e.message);
-              }
-            }
-
-            const domains = new Set([
-              'beta.luisices.com.br',
-              'loja.beta.luisices.com.br',
-              'dev.luisices.com.br',
-            ]);
-            const targets = project.targets?.production?.alias || [];
-            for (const alias of targets) domains.add(alias);
-            if (project.name) domains.add(`${project.name}.vercel.app`);
-
-            const out = process.env.GITHUB_OUTPUT;
-            if (out) {
-              fs.appendFileSync(out, `project_id=${project.id}\n`);
-              fs.appendFileSync(out, `org_id=${orgId}\n`);
-              fs.appendFileSync(out, `project_name=${project.name}\n`);
-              fs.appendFileSync(out, `domains=${Array.from(domains).join(',')}\n`);
-            }
-            console.log(`Projeto Vercel detectado: ${project.name} (${project.id})`);
-          })().catch((err) => {
-            console.error(err);
-            process.exit(1);
-          });
-          NODE
-
-      - name: Associar domínio Dev à Vercel (sem alterar DNS)
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          PROJECT_ID: ${{ steps.vercel-project.outputs.project_id }}
-          ORG_ID: ${{ steps.vercel-project.outputs.org_id }}
-        run: |
-          node <<'NODE'
+          const projectId = process.env.VERCEL_PROJECT_ID;
+          const teamId = process.env.VERCEL_ORG_ID;
           const customDomain = 'dev.luisices.com.br';
-          const token = process.env.VERCEL_TOKEN;
-          const projectId = process.env.PROJECT_ID;
-          const orgId = process.env.ORG_ID || '';
-          const teamQuery = orgId.startsWith('team_') ? `?teamId=${encodeURIComponent(orgId)}` : '';
-          const domainUrl = `https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(customDomain)}${teamQuery}`;
+          const query = `?teamId=${encodeURIComponent(teamId)}`;
+          const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+          const api = (path) => `https://api.vercel.com${path}${path.includes('?') ? '&' : '?'}teamId=${encodeURIComponent(teamId)}`;
 
-          async function getProjectDomain() {
-            return fetch(domainUrl, { headers: { Authorization: `Bearer ${token}` } });
+          async function getProjectDomain(id) {
+            return fetch(api(`/v9/projects/${encodeURIComponent(id)}/domains/${encodeURIComponent(customDomain)}`), { headers });
           }
 
           (async () => {
-            const existing = await getProjectDomain();
-            if (existing.ok) {
-              console.log(`Domínio ${customDomain} já associado ao projeto Vercel; nenhum registro DNS foi alterado.`);
+            const listRes = await fetch(`https://api.vercel.com/v9/projects?limit=100${query}`, { headers });
+            const listData = await listRes.json();
+            if (!listRes.ok) throw new Error(`Falha ao listar projetos Vercel: HTTP ${listRes.status}`);
+            const betaProject = (listData.projects || []).find((project) => project.name === 'luisices');
+            if (!betaProject) throw new Error('Projeto Vercel Beta luisices não foi encontrado; nenhum domínio foi movido.');
+            if (betaProject.id === projectId) throw new Error('Os IDs dos projetos Beta e Dev coincidem; recusando mover domínio.');
+
+            const alreadyOnDev = await getProjectDomain(projectId);
+            if (alreadyOnDev.ok) {
+              console.log(`${customDomain} já está associado ao projeto Vercel Dev.`);
               return;
             }
-            if (existing.status !== 404) {
-              throw new Error(`Falha ao verificar ${customDomain} no projeto Vercel: HTTP ${existing.status}`);
+            if (alreadyOnDev.status !== 404) {
+              throw new Error(`Não foi possível consultar o domínio no projeto Dev: HTTP ${alreadyOnDev.status}`);
             }
 
-            const res = await fetch(`https://api.vercel.com/v10/projects/${encodeURIComponent(projectId)}/domains${teamQuery}`, {
+            const onBeta = await getProjectDomain(betaProject.id);
+            if (onBeta.ok) {
+              const removeRes = await fetch(api(`/v9/projects/${encodeURIComponent(betaProject.id)}/domains/${encodeURIComponent(customDomain)}`), { method: 'DELETE', headers });
+              if (!removeRes.ok) throw new Error(`Falha ao remover o domínio do projeto Beta: HTTP ${removeRes.status}`);
+              console.log(`${customDomain} removido do projeto Beta; nenhum registro DNS foi alterado.`);
+            } else if (onBeta.status !== 404) {
+              throw new Error(`Não foi possível consultar o domínio no projeto Beta: HTTP ${onBeta.status}`);
+            }
+
+            const addRes = await fetch(api(`/v10/projects/${encodeURIComponent(projectId)}/domains`), {
               method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json',
-              },
+              headers,
               body: JSON.stringify({ name: customDomain }),
             });
-            const data = await res.json().catch(() => ({}));
-            if (res.ok) {
-              console.log(`Domínio ${customDomain} associado ao projeto Vercel; nenhum registro DNS foi alterado.`);
-              return;
-            }
-            if (res.status === 409 || data?.error?.code === 'domain_already_in_use') {
-              const attached = await getProjectDomain();
-              if (attached.ok) {
-                console.log(`Domínio ${customDomain} já associado ao projeto Vercel; nenhum registro DNS foi alterado.`);
-                return;
-              }
-            }
-            throw new Error(`Falha ao associar ${customDomain} ao projeto Vercel: HTTP ${res.status} (${data?.error?.code || 'sem código'})`);
-          })().catch((err) => {
-            console.error(err.message);
-            process.exit(1);
-          });
-          NODE
-
-      - name: Configurar domínios beta (Vercel + Cloudflare DNS)
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          PROJECT_ID: ${{ steps.vercel-project.outputs.project_id }}
-          ORG_ID: ${{ steps.vercel-project.outputs.org_id }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          node <<'NODE'
-          const customDomains = ['beta.luisices.com.br', 'loja.beta.luisices.com.br'];
-          const vercelToken = process.env.VERCEL_TOKEN;
-          const projectId = process.env.PROJECT_ID;
-          const orgId = process.env.ORG_ID || '';
-          const cfToken = process.env.CLOUDFLARE_API_TOKEN;
-
-          async function ensureVercelDomain(customDomain) {
-            const teamQuery = orgId.startsWith('team_') ? `?teamId=${encodeURIComponent(orgId)}` : '';
-            const res = await fetch(`https://api.vercel.com/v10/projects/${encodeURIComponent(projectId)}/domains${teamQuery}`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${vercelToken}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ name: customDomain }),
-            });
-            const data = await res.json();
-            if (res.ok || data?.error?.code === 'domain_already_in_use' || res.status === 409) {
-              console.log(`Domínio ${customDomain} vinculado ao projeto Vercel.`);
-            } else {
-              console.warn(`Aviso ao vincular domínio ${customDomain} na Vercel:`, res.status, JSON.stringify(data));
-            }
-          }
-
-          async function getRecommendedCnameTarget(customDomain) {
-            const teamQuery = orgId.startsWith('team_') ? `?teamId=${encodeURIComponent(orgId)}` : '';
-            try {
-              const res = await fetch(`https://api.vercel.com/v6/domains/${encodeURIComponent(customDomain)}/config${teamQuery}`, {
-                headers: { Authorization: `Bearer ${vercelToken}` },
-              });
-              if (res.ok) {
-                const cfg = await res.json();
-                const recommended = cfg?.recommendedCNAME?.[0]?.value;
-                if (typeof recommended === 'string' && recommended.trim()) {
-                  return recommended.trim().replace(/\.$/, '');
-                }
-              }
-            } catch {}
-            return 'd9a25377cf05a4e4.vercel-dns-017.com';
-          }
-
-          async function ensureCloudflareCname(customDomain, cnameTarget, proxied = false) {
-            if (!cfToken) {
-              throw new Error('CLOUDFLARE_API_TOKEN ausente; não é possível configurar o DNS Beta.');
-            }
-            const cfHeaders = {
-              Authorization: `Bearer ${cfToken}`,
-              'Content-Type': 'application/json',
-            };
-            const zoneRes = await fetch('https://api.cloudflare.com/client/v4/zones?name=luisices.com.br', { headers: cfHeaders });
-            const zoneData = await zoneRes.json();
-            const zoneId = zoneData?.result?.[0]?.id;
-            if (!zoneId) {
-              throw new Error('Zona luisices.com.br não encontrada na Cloudflare.');
+            if (!addRes.ok) {
+              const addData = await addRes.json().catch(() => ({}));
+              throw new Error(`Falha ao associar o domínio ao projeto Dev: HTTP ${addRes.status} (${addData?.error?.code || 'sem código'}). O DNS não foi alterado.`);
             }
 
-            const recRes = await fetch(`https://api.cloudflare.com/client/v4/zones/${zoneId}/dns_records?name=${encodeURIComponent(customDomain)}`, { headers: cfHeaders });
-            const recData = await recRes.json();
-            const existing = recData?.result?.[0];
-            const payload = {
-              type: 'CNAME',
-              name: customDomain,
-              content: cnameTarget,
-              ttl: 1,
-              proxied,
-            };
-
-            if (existing) {
-              if (existing.type === 'CNAME' && existing.content === cnameTarget && existing.proxied === proxied) {
-                console.log(`DNS CNAME ${customDomain} -> ${cnameTarget} já configurado na Cloudflare.`);
-                return;
-              }
-              const updRes = await fetch(`https://api.cloudflare.com/client/v4/zones/${zoneId}/dns_records/${existing.id}`, {
-                method: 'PUT',
-                headers: cfHeaders,
-                body: JSON.stringify(payload),
-              });
-              const updData = await updRes.json();
-              if (!updData.success) throw new Error(`Cloudflare PUT falhou: ${JSON.stringify(updData)}`);
-              console.log(`DNS CNAME ${customDomain} -> ${cnameTarget} atualizado na Cloudflare (proxy ${proxied ? 'ativo' : 'desativado'}).`);
-            } else {
-              const createRes = await fetch(`https://api.cloudflare.com/client/v4/zones/${zoneId}/dns_records`, {
-                method: 'POST',
-                headers: cfHeaders,
-                body: JSON.stringify(payload),
-              });
-              const createData = await createRes.json();
-              if (!createData.success) throw new Error(`Cloudflare POST falhou: ${JSON.stringify(createData)}`);
-              console.log(`DNS CNAME ${customDomain} -> ${cnameTarget} criado na Cloudflare (proxy ${proxied ? 'ativo' : 'desativado'}).`);
-            }
-          }
-
-          (async () => {
-            for (const customDomain of customDomains) {
-              await ensureVercelDomain(customDomain);
-              const cnameTarget = await getRecommendedCnameTarget(customDomain);
-              await ensureCloudflareCname(customDomain, cnameTarget);
-            }
-          })().catch((err) => {
-            console.warn('Aviso ao configurar domínios beta:', err.message);
-            process.exit(1);
-          });
-          NODE
-
-      - name: Sincronizar secrets da Vercel Function (luisices-dev)
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          PROJECT_ID: ${{ steps.vercel-project.outputs.project_id }}
-          ORG_ID: ${{ steps.vercel-project.outputs.org_id }}
-          FIREBASE_SERVICE_ACCOUNT_DEV: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
-          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.DEV_VITE_FIREBASE_STORAGE_BUCKET }}
-          GEMINI_API_KEY: ${{ secrets.DEV_GEMINI_API_KEY }}
-          ORDER_TRACKING_ENCRYPTION_KEY: ${{ secrets.DEV_ORDER_TRACKING_ENCRYPTION_KEY }}
-          ALEXA_IDENTITY_HMAC_KEY: ${{ secrets.DEV_ALEXA_IDENTITY_HMAC_KEY }}
-          SUPERFRETE_SANDBOX_TOKEN: ${{ secrets.SUPERFRETE_SANDBOX_TOKEN }}
-          RESEND_API_KEY: ${{ secrets.DEV_RESEND_API_KEY || secrets.RESEND_API_KEY }}
-          EVOLUTION_API_KEY: ${{ secrets.DEV_EVOLUTION_API_KEY || secrets.EVOLUTION_API_KEY }}
-          BETA_VERCEL_ORIGIN_SECRET: ${{ secrets.DEV_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}
-        run: |
-          node <<'NODE'
-          const token = process.env.VERCEL_TOKEN;
-          const projectId = process.env.PROJECT_ID;
-          const orgId = process.env.ORG_ID || '';
-          const teamQuery = orgId.startsWith('team_') ? `&teamId=${encodeURIComponent(orgId)}` : '';
-
-          async function upsertEnv(key, value) {
-            if (!value) return;
-            const res = await fetch(`https://api.vercel.com/v10/projects/${encodeURIComponent(projectId)}/env?upsert=true${teamQuery}`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                key,
-                value,
-                type: 'encrypted',
-                target: ['production'],
-              }),
-            });
-            if (!res.ok) {
-              throw new Error(`Falha ao sincronizar ${key} na Vercel: ${res.status} ${await res.text()}`);
-            }
-            console.log(`Env ${key} sincronizada na Vercel (production).`);
-          }
-
-          (async () => {
-            if (!process.env.BETA_VERCEL_ORIGIN_SECRET) {
-              throw new Error('DEV_ORIGIN_SECRET ou ORIGIN_SECRET é obrigatório para proteger as APIs Beta.');
-            }
-            await upsertEnv('FIREBASE_SERVICE_ACCOUNT_DEV', process.env.FIREBASE_SERVICE_ACCOUNT_DEV);
-            await upsertEnv('VITE_FIREBASE_STORAGE_BUCKET', process.env.VITE_FIREBASE_STORAGE_BUCKET);
-            await upsertEnv('GEMINI_API_KEY', process.env.GEMINI_API_KEY);
-            await upsertEnv('ORDER_TRACKING_ENCRYPTION_KEY', process.env.ORDER_TRACKING_ENCRYPTION_KEY);
-            await upsertEnv('ALEXA_IDENTITY_HMAC_KEY', process.env.ALEXA_IDENTITY_HMAC_KEY);
-            await upsertEnv('SUPERFRETE_SANDBOX_TOKEN', process.env.SUPERFRETE_SANDBOX_TOKEN);
-            await upsertEnv('RESEND_API_KEY', process.env.RESEND_API_KEY);
-            await upsertEnv('EVOLUTION_API_KEY', process.env.EVOLUTION_API_KEY);
-            await upsertEnv('BETA_VERCEL_ORIGIN_SECRET', process.env.BETA_VERCEL_ORIGIN_SECRET);
-            await upsertEnv('VERCEL_MCP_ORIGIN', 'https://api.beta.luisices.com.br');
-            await upsertEnv('VERCEL_MCP_DOMAIN', 'api.beta.luisices.com.br');
-            await upsertEnv('VERCEL_MCP_APP_ORIGIN', 'https://beta.luisices.com.br');
-            await upsertEnv('VERCEL_MCP_DOCUMENTATION_URL', 'https://api.beta.luisices.com.br/openapi.json');
-          })().catch((err) => {
-            console.error(err);
-            process.exit(1);
-          });
-          NODE
-
-      - name: Aguardar gateway MCP público no Worker Beta
-        run: |
-          node <<'NODE'
-          const endpoint = 'https://api.beta.luisices.com.br/mcp';
-          const maxAttempts = 60;
-          (async () => {
-            for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-              try {
-                const optRes = await fetch(endpoint, { method: 'OPTIONS', signal: AbortSignal.timeout(3000) });
-                const allowHeaders = optRes.headers.get('access-control-allow-headers') || '';
-                if (optRes.status === 204 && allowHeaders.includes('MCP-Protocol-Version')) {
-                  console.log('Gateway MCP Beta ativo na borda Cloudflare (OPTIONS 204); liberando publicação Vercel.');
-                  return;
-                }
-                const response = await fetch(endpoint, { signal: AbortSignal.timeout(3000) });
-                if (response.status === 200) {
-                  console.log('Gateway MCP Beta respondeu 200; liberando a publicação Vercel.');
-                  return;
-                }
-                console.log(`Gateway MCP Beta ainda não está pronto (HTTP ${response.status}; tentativa ${attempt}/${maxAttempts}).`);
-              } catch {
-                console.log(`Gateway MCP Beta indisponível (tentativa ${attempt}/${maxAttempts}).`);
-              }
-              await new Promise((resolve) => setTimeout(resolve, 5000));
-            }
-            throw new Error('Worker Beta não publicou /mcp; publicação Vercel interrompida antes da troca do issuer OAuth.');
+            const verified = await getProjectDomain(projectId);
+            if (!verified.ok) throw new Error(`A API não confirmou o domínio no projeto Dev: HTTP ${verified.status}`);
+            console.log(`${customDomain} associado ao projeto Vercel Dev; nenhum registro DNS foi alterado.`);
           })().catch((error) => {
             console.error(error.message);
-            process.exitCode = 1;
+            process.exit(1);
           });
           NODE
 
-      - name: Build e Deploy Prebuilt na Vercel (Dev)
+      - name: Publicar somente os arquivos estáticos no Vercel Dev
         id: vercel-deploy
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          cp .env.local .env.local.bak
-          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
-          cp .env.local.bak .env.local
-          rm -f .env.local.bak
-          npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
-          DEPLOY_URL=$(npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN" | tail -n 1 | tr -d '\r')
-          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
-          echo "Vercel deploy concluído: $DEPLOY_URL"
+          DEPLOY_URL="$(npx --yes vercel@68.0.0 deploy --prebuilt --prod --yes --cwd .vercel-dev-output)"
+          if [ -z "$DEPLOY_URL" ]; then
+            echo 'A CLI não retornou a URL da implantação.' >&2
+            exit 1
+          fi
+          printf 'url=%s\n' "$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+          echo "Deploy Dev concluído: $DEPLOY_URL"
 
-      - name: Sincronizar domínios Vercel no Firebase Auth (luisices-dev)
-        continue-on-error: true
+      - name: Sincronizar domínio Dev no Firebase Auth
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
-          VERCEL_DOMAINS: ${{ steps.vercel-project.outputs.domains }}
           DEPLOY_URL: ${{ steps.vercel-deploy.outputs.url }}
         run: |
           node <<'NODE'
           const crypto = require('node:crypto');
           const saRaw = process.env.FIREBASE_SERVICE_ACCOUNT;
-          if (!saRaw) process.exit(0);
+          if (!saRaw) throw new Error('FIREBASE_SERVICE_ACCOUNT_DEV ausente.');
           const sa = JSON.parse(saRaw);
           const projectId = sa.project_id || 'luisices-dev';
-
-          const desiredDomains = new Set(
-            (process.env.VERCEL_DOMAINS || '')
-              .split(',')
-              .map((d) => d.trim().toLowerCase())
-              .filter(Boolean)
-          );
-          if (process.env.DEPLOY_URL) {
-            try {
-              desiredDomains.add(new URL(process.env.DEPLOY_URL).hostname.toLowerCase());
-            } catch {}
-          }
-          if (desiredDomains.size === 0) process.exit(0);
+          const desiredDomains = new Set(['dev.luisices.com.br', 'luisices-dev.vercel.app']);
+          if (process.env.DEPLOY_URL) desiredDomains.add(new URL(process.env.DEPLOY_URL).hostname.toLowerCase());
 
           function base64url(input) {
             return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -509,18 +187,16 @@ jobs:
               exp: now + 3600,
             }));
             const unsigned = `${header}.${claim}`;
-            const signature = base64url(crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key));
-            const res = await fetch('https://oauth2.googleapis.com/token', {
+            const signature = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key, 'base64url');
+            const assertion = `${unsigned}.${signature}`;
+            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
               method: 'POST',
               headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-              body: new URLSearchParams({
-                grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-                assertion: `${unsigned}.${signature}`,
-              }),
+              body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
             });
-            const data = await res.json();
-            if (!res.ok) throw new Error(`Token error: ${JSON.stringify(data)}`);
-            return data.access_token;
+            const tokenData = await tokenRes.json();
+            if (!tokenRes.ok) throw new Error(`Token error: ${JSON.stringify(tokenData)}`);
+            return tokenData.access_token;
           }
 
           (async () => {
@@ -529,28 +205,23 @@ jobs:
             const getRes = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
             const cfg = await getRes.json();
             if (!getRes.ok) throw new Error(`Get config error: ${JSON.stringify(cfg)}`);
-
             const current = new Set(cfg.authorizedDomains || []);
-            const missing = Array.from(desiredDomains).filter((d) => !current.has(d));
+            const missing = Array.from(desiredDomains).filter((domain) => !current.has(domain));
             if (missing.length === 0) {
-              console.log('Todos os domínios Vercel já estão autorizados no Firebase Auth.');
+              console.log('Os domínios do projeto Dev já estão autorizados no Firebase Auth.');
               return;
             }
-
             const updated = Array.from(new Set([...current, ...missing]));
             const patchRes = await fetch(`${url}?updateMask=authorizedDomains`, {
               method: 'PATCH',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json',
-              },
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
               body: JSON.stringify({ authorizedDomains: updated }),
             });
             const patchData = await patchRes.json();
             if (!patchRes.ok) throw new Error(`Patch config error: ${JSON.stringify(patchData)}`);
-            console.log('Domínios adicionados ao Firebase Auth:', missing.join(', '));
-          })().catch((err) => {
-            console.warn('Aviso ao sincronizar Authorized Domains:', err.message);
+            console.log('Domínios Dev adicionados ao Firebase Auth:', missing.join(', '));
+          })().catch((error) => {
+            console.error(error.message);
             process.exit(1);
           });
           NODE
@@ -559,8 +230,9 @@ jobs:
         if: always()
         run: |
           {
-            echo "### ▲ Vercel (Dev Paralelo)"
-            echo "- **Projeto:** \`${{ steps.vercel-project.outputs.project_name }}\`"
+            echo '### ▲ Vercel Dev isolado'
+            echo '- **Projeto:** `luisices-dev`'
             echo "- **URL do Deploy:** ${{ steps.vercel-deploy.outputs.url }}"
-            echo "- **Domínios:** \`${{ steps.vercel-project.outputs.domains }}\`"
+            echo "- **Commit:** `${GITHUB_SHA}`"
+            echo '- **DNS:** não alterado por esta pipeline'
           } >> "$GITHUB_STEP_SUMMARY"
