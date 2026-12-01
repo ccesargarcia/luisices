@@ -140,9 +140,11 @@ jobs:
         id: vercel-deploy
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        shell: bash
         run: |
+          set -euo pipefail
           npx --yes vercel@68.0.0 build --prod
-          DEPLOY_URL=$(npx --yes vercel@68.0.0 deploy --prebuilt --prod | tail -n 1 | tr -d '\r')
+          DEPLOY_URL="$(npx --yes vercel@68.0.0 deploy --prebuilt --prod | tail -n 1 | tr -d '\r')"
           echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
           echo "Vercel deploy concluído: $DEPLOY_URL"
 

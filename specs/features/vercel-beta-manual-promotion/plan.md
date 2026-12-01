@@ -22,7 +22,7 @@ Manter um único workflow `workflow_dispatch` para promover um SHA aprovado de `
 ## Segurança e integridade
 
 - Autorização e ownership: GitHub Actions Secret `VERCEL_TOKEN` com acesso ao projeto fixo.
-- Validação/redação/limites: SHA completo ancestral do `develop`; marcador Beta; sem logs de variáveis; token via env do processo; resumo não usa substituição de comando para o SHA.
+- Validação/redação/limites: SHA completo ancestral do `develop`; marcador Beta; sem logs de variáveis; token via env do processo; resumo não usa substituição de comando para o SHA; `pipefail` propaga erros do CLI.
 - Transações/idempotência/valores: concorrência sem cancelamento para não interromper deploy em execução.
 - Ameaças/casos de abuso: seleção acidental de projeto ou ambiente mitigada por IDs fixos, confirmação e marcador. A revisão de valores Production continua manual.
 

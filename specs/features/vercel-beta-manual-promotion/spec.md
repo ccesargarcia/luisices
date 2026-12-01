@@ -35,6 +35,7 @@ O Beta precisa de deploy separado do fluxo automático de Dev. A primeira versã
 - **RF-4:** O gateway MCP Beta é consultado como pré-condição; nenhum Worker ou configuração MCP é alterado.
 - **RF-5:** O job não sincroniza variáveis ou secrets, DNS/domínios nem Firebase Auth; publica o build prebuilt em Production.
 - **RF-6:** O resumo final registra projeto, deployment e SHA com texto literal, sem avaliar conteúdo do SHA como shell.
+- **RF-7:** Uma falha no CLI de deploy propaga código diferente de zero e não é apresentada como sucesso.
 
 ## Critérios de aceitação
 
@@ -44,6 +45,7 @@ O Beta precisa de deploy separado do fluxo automático de Dev. A primeira versã
 - **CA-4 (RF-4):** Gateway indisponível bloqueia o deploy; a consulta é somente HTTP de leitura.
 - **CA-5 (RF-5):** O diff e o workflow confirmam ausência de escrita em Cloudflare, Firebase Auth e variáveis Vercel; nenhum deploy em `main` é acionado.
 - **CA-6 (RF-6):** O resumo imprime o SHA como valor literal e sem crases que possam disparar substituição de comando.
+- **CA-7 (RF-7):** Comando Vercel de deploy não zero causa falha do step mesmo que `tail` e `tr` terminem com zero.
 
 ## Requisitos não funcionais e integridade
 
