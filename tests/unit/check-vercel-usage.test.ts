@@ -1,0 +1,89 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  aggregateVercelMetrics,
+  buildWhatsAppAlertMessage,
+  evaluateThresholdAlerts,
+  getCurrentMonthUtcRange,
+  parseFocusJsonl,
+  sendWhatsAppAlert,
+} from '../../scripts/check-vercel-usage.mjs';
+
+describe('check-vercel-usage', () => {
+  it('computes current month UTC range starting on day 1', () => {
+    const now = new Date('2026-12-15T14:30:00.000Z');
+    const range = getCurrentMonthUtcRange(now);
+    expect(range.from).toBe('2026-12-01T00:00:00.000Z');
+    expect(range.to).toBe('2026-12-15T14:30:00.000Z');
+  });
+
+  it('parses FOCUS JSONL and flags metrics at or above 80%', () => {
+    const jsonl = [
+      JSON.stringify({
+        ServiceName: 'Fast Data Transfer',
+        ConsumedQuantity: 85_000_000_000,
+        ConsumedUnit: 'bytes',
+      }),
+      JSON.stringify({
+        ServiceName: 'Function Invocations',
+        ConsumedQuantity: 450_000,
+        ConsumedUnit: 'invocations',
+      }),
+      JSON.stringify({
+        ServiceName: 'Active CPU Time',
+        ConsumedQuantity: 11_520,
+        ConsumedUnit: 'seconds',
+      }),
+    ].join('\n');
+
+    const records = parseFocusJsonl(jsonl);
+    expect(records).toHaveLength(3);
+
+    const metrics = aggregateVercelMetrics(records);
+    const fdt = metrics.find((m) => m.key === 'fastDataTransferGb');
+    const cpu = metrics.find((m) => m.key === 'activeCpuHours');
+    const inv = metrics.find((m) => m.key === 'functionInvocations');
+
+    expect(fdt?.used).toBe(85);
+    expect(fdt?.percent).toBe(85);
+    expect(cpu?.used).toBe(3.2);
+    expect(cpu?.percent).toBe(80);
+    expect(inv?.percent).toBe(45);
+
+    const alerts = evaluateThresholdAlerts(metrics, 80);
+    expect(alerts.map((a) => a.key)).toEqual(['fastDataTransferGb', 'activeCpuHours']);
+  });
+
+  it('builds and sends WhatsApp alert via Evolution API when configured', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    const text = buildWhatsAppAlertMessage({
+      alerts: [
+        { env: 'beta', label: 'Fast Data Transfer', percent: 85, used: 85, limit: 100, unit: 'GB' },
+      ],
+      thresholdPercent: 80,
+      from: '2026-12-01T00:00:00.000Z',
+      to: '2026-12-15T14:30:00.000Z',
+    });
+
+    expect(text).toContain('Alerta Vercel (>= 80%)');
+    expect(text).toContain('BETA');
+    expect(text).toContain('Fast Data Transfer');
+
+    const result = await sendWhatsAppAlert({
+      apiUrl: 'https://evo.example.com/',
+      instance: 'luisices-main',
+      apiKey: 'secret-key',
+      recipients: '+55 (11) 99999-0000',
+      text,
+      fetchImpl: fetchMock,
+    });
+
+    expect(result).toEqual({ sent: 1, skipped: false });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://evo.example.com/message/sendText/luisices-main',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { apikey: 'secret-key', 'Content-Type': 'application/json' },
+      }),
+    );
+  });
+});
