@@ -53,9 +53,17 @@ O ruleset `Protect main: require validated PR` está ativo no GitHub e exige:
 
 Os dois checks executam a suíte antes do merge usando emuladores, incluindo unitários, integrações, lint, build e E2E. Nenhum teste automatizado escreve em dados reais de produção. Após o merge, o workflow publica apenas componentes identificados como alterados; uma checagem curta e não destrutiva confirma a saúde da aplicação.
 
+## Promoção manual do Beta na Vercel
+
+O workflow `.github/workflows/deploy-vercel-beta.yml` publica no projeto Vercel `luisices` somente por acionamento manual, escolhendo `develop` e informando um SHA completo presente no histórico atual dessa branch. A execução exige a confirmação do operador e a variável Production `LUISICES_DEPLOYMENT_ENV=beta`; o CLI usa a secret `VERCEL_TOKEN` do GitHub Actions. O workflow consulta o gateway MCP Beta somente para verificar disponibilidade e então cria um deployment Production prebuilt. Merge em `main` e deploy automático de Dev não iniciam essa promoção.
+
+O Beta desta migração valida a hospedagem/frontend na Vercel e usa intencionalmente o backend Firebase Dev, incluindo a conta de serviço `FIREBASE_SERVICE_ACCOUNT_DEV`. Portanto, os deploys Vercel são independentes, mas dados e chamadas de backend continuam compartilhados com Dev. O workflow não altera DNS, domínios, branch de produção, variáveis Vercel, Firebase Auth, Workers ou Functions.
+
+Impacto em IA: Copiloto/Gemini não muda. MCP/ChatGPT não tem contrato, ferramenta, escopo ou OAuth alterado; o gateway é apenas consultado em modo read-only como pré-condição da publicação.
+
 ## Entradas de deploy manual
 
-Os dispatches manuais dos workflows de Functions, Cloudflare e índices estão limitados a `dev`. O Pages de produção, as Rules de produção e os deploys de produção dos Workers/Functions são reutilizáveis e chamados pelo orquestrador. Isso reduz caminhos que poderiam publicar apenas parte de uma versão em produção.
+Os dispatches manuais de Functions, Cloudflare e índices continuam limitados a `dev`. A promoção Beta da Vercel é um fluxo independente descrito acima. O Pages de produção, as Rules de produção e os deploys de produção dos Workers/Functions são reutilizáveis e chamados pelo orquestrador. Isso reduz caminhos que poderiam publicar apenas parte de uma versão em produção.
 
 ## Secrets e permissões
 
