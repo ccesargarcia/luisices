@@ -1,7 +1,7 @@
 # Monitoramento de Uso de Recursos da Vercel (Alerta ≥ 80%)
 
 - **ID:** `vercel-usage-monitoring`
-- **Status:** Em andamento
+- **Status:** Bloqueada (aguardando plano Vercel Pro/Enterprise para `/v1/billing/charges`)
 - **Responsável:** Equipe Luisices / Antigravity
 - **Atualizado em:** `2026-12-01`
 - **Referências:**
