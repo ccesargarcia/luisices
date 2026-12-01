@@ -27,6 +27,8 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_DEV_TOKEN: ${{ secrets.VERCEL_DEV_TOKEN }}
+          VERCEL_BETA_TEAM_ID: 'team_xHdIC3D6Ap0h3WLYWz9ywzNI'
+          VERCEL_DEV_TEAM_ID: 'team_xHdIC3D6Ap0h3WLYWz9ywzNI'
           UPTIME_KUMA_VERCEL_USAGE_PUSH_URL: ${{ secrets.UPTIME_KUMA_VERCEL_USAGE_PUSH_URL }}
           EVOLUTION_API_URL: ${{ secrets.EVOLUTION_API_URL }}
           EVOLUTION_INSTANCE: ${{ secrets.EVOLUTION_INSTANCE }}
