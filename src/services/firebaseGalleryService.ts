@@ -25,7 +25,7 @@ import { db, auth, functions } from '../lib/firebase';
 import type { GalleryItem } from '../app/types';
 import { firebaseStorageService } from './firebaseStorageService';
 import { extractGalleryStoragePath } from './firebaseGalleryImageService';
-import { getVercelBetaApiUrl } from '../app/utils/betaHost';
+import { getVercelApiUrl } from '../app/utils/betaHost';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 
 const storageService = firebaseStorageService;
@@ -221,7 +221,7 @@ export class FirebaseGalleryService {
         const user = auth.currentUser;
         if (!user) throw new Error('É necessário estar autenticado.');
         const idToken = await user.getIdToken();
-        const response = await fetch(getVercelBetaApiUrl('/api/ai-chat'), {
+        const response = await fetch(getVercelApiUrl('/api/ai-chat'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

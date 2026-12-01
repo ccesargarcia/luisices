@@ -15,7 +15,7 @@ import { deleteObject, getBytes, ref } from 'firebase/storage';
 import { httpsCallable } from 'firebase/functions';
 import { auth, db, functions, storage } from '../lib/firebase';
 import { SendEmailPayload, EmailUsage } from '../app/types';
-import { getVercelBetaApiUrl } from '../app/utils/betaHost';
+import { getVercelApiUrl } from '../app/utils/betaHost';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 import {
   cacheReceivedEmailBody,
@@ -38,7 +38,7 @@ async function callBetaEmailApi<T>(action: string, payload: Record<string, unkno
   const user = auth.currentUser;
   if (!user) throw new Error('Entre na sua conta para utilizar o módulo de E-mail.');
   const idToken = await user.getIdToken();
-  const response = await fetch(getVercelBetaApiUrl('/api/communications-admin'), {
+  const response = await fetch(getVercelApiUrl('/api/communications-admin'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

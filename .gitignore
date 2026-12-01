@@ -20,7 +20,6 @@ cloudflare-status-report.md
 # Firebase
 .firebase/
 .vercel/
-.vercel-dev-output/
 firebase-debug.log
 firestore-debug.log
 database-debug.log

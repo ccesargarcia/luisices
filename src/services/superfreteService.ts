@@ -1,13 +1,13 @@
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
-import { getVercelBetaApiUrl } from '../app/utils/betaHost';
+import { getVercelApiUrl } from '../app/utils/betaHost';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 
 async function callBetaSuperfreteApi<T>(action: string, payload: Record<string, unknown>): Promise<T> {
   const user = auth.currentUser;
   if (!user) throw new Error('Entre na sua conta para utilizar a SuperFrete.');
   const idToken = await user.getIdToken();
-  const response = await fetch(getVercelBetaApiUrl('/api/order-tracking'), {
+  const response = await fetch(getVercelApiUrl('/api/order-tracking'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

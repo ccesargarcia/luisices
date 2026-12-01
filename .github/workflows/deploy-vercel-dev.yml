@@ -98,13 +98,13 @@ jobs:
           ORG_ID: team_xHdIC3D6Ap0h3WLYWz9ywzNI
           FIREBASE_SERVICE_ACCOUNT_DEV: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
           VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.DEV_VITE_FIREBASE_STORAGE_BUCKET }}
-          GEMINI_API_KEY: ${{ secrets.DEV_GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.DEV_GEMINI_API_KEY || secrets.DEV_GEMINI || secrets.GEMINI_API_KEY }}
           ORDER_TRACKING_ENCRYPTION_KEY: ${{ secrets.DEV_ORDER_TRACKING_ENCRYPTION_KEY }}
           ALEXA_IDENTITY_HMAC_KEY: ${{ secrets.DEV_ALEXA_IDENTITY_HMAC_KEY || secrets.ALEXA_IDENTITY_HMAC_KEY }}
           SUPERFRETE_SANDBOX_TOKEN: ${{ secrets.SUPERFRETE_SANDBOX_TOKEN }}
           RESEND_API_KEY: ${{ secrets.DEV_RESEND_API_KEY || secrets.RESEND_API_KEY }}
           EVOLUTION_API_KEY: ${{ secrets.DEV_EVOLUTION_API_KEY || secrets.EVOLUTION_API_KEY }}
-          VERCEL_EDGE_ORIGIN_SECRET: ${{ secrets.DEV_ORIGIN_SECRET }}
+          VERCEL_EDGE_ORIGIN_SECRET: ${{ secrets.DEV_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}
         run: |
           node <<'NODE'
           const projectId = process.env.PROJECT_ID;
@@ -113,6 +113,7 @@ jobs:
           const required = [
             'FIREBASE_SERVICE_ACCOUNT_DEV',
             'VITE_FIREBASE_STORAGE_BUCKET',
+            'GEMINI_API_KEY',
             'ORDER_TRACKING_ENCRYPTION_KEY',
             'ALEXA_IDENTITY_HMAC_KEY',
             'SUPERFRETE_SANDBOX_TOKEN',
@@ -197,7 +198,6 @@ jobs:
       - name: Sincronizar domínio Dev no Firebase Auth
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
-          DEPLOY_URL: ${{ steps.vercel-deploy.outputs.url }}
         run: |
           node <<'NODE'
           const crypto = require('node:crypto');
@@ -205,8 +205,11 @@ jobs:
           if (!saRaw) throw new Error('FIREBASE_SERVICE_ACCOUNT_DEV ausente.');
           const sa = JSON.parse(saRaw);
           const projectId = sa.project_id || 'luisices-dev';
-          const desiredDomains = new Set(['dev.luisices.com.br', 'luisices-dev.vercel.app']);
-          if (process.env.DEPLOY_URL) desiredDomains.add(new URL(process.env.DEPLOY_URL).hostname.toLowerCase());
+          const desiredDomains = new Set([
+            'dev.luisices.com.br',
+            'loja.dev.luisices.com.br',
+            'luisices-dev.vercel.app',
+          ]);
 
           function base64url(input) {
             return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');

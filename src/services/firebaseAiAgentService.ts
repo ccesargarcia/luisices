@@ -2,7 +2,7 @@ import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
 import { AiOrderDraft, AiWhatsAppDraft, AiPricingEstimate } from '../app/types';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
-import { getVercelBetaApiUrl } from '../app/utils/betaHost';
+import { getVercelApiUrl } from '../app/utils/betaHost';
 
 export interface AiAgentChatResponse {
   success: boolean;
@@ -39,7 +39,7 @@ export class FirebaseAiAgentService {
         const user = auth.currentUser;
         if (!user) throw new Error('Sessão necessária para usar o Copiloto de IA.');
         const idToken = await user.getIdToken();
-        const response = await fetch(getVercelBetaApiUrl('/api/ai-chat'), {
+        const response = await fetch(getVercelApiUrl('/api/ai-chat'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

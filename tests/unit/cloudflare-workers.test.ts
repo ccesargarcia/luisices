@@ -404,6 +404,49 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(mockFetch).not.toHaveBeenCalled();
     });
 
+    it('encaminha APIs Vercel para dev.luisices.com.br quando configurado em VERCEL_API_ROUTING_ORIGINS e bloqueia origem externa', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      vi.stubGlobal('fetch', mockFetch);
+      const env = {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app,https://dev.luisices.com.br,https://loja.dev.luisices.com.br',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      };
+
+      const devResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://dev.luisices.com.br',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer firebase-id-token',
+        },
+        body: JSON.stringify({}),
+      }), env, {});
+
+      expect(devResponse.status).toBe(200);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/api/users-admin');
+      expect((mockFetch.mock.calls[0][1].headers as Headers).get('x-vercel-edge-secret')).toBe('origin-secret');
+
+      const rejectedResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      }), env, {});
+
+      expect(rejectedResponse.status).toBe(403);
+      expect(await rejectedResponse.json()).toMatchObject({ error: { code: 'origin-not-allowed' } });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
     it('encaminha mídia privada da galeria ao endpoint correto mantendo bearer e sem cache público', async () => {
       const mockFetch = vi.fn().mockResolvedValue(new Response('private-image', {
         status: 200,

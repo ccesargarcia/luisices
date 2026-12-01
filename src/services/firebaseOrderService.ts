@@ -26,7 +26,7 @@ import { MAX_ORDER_TAGS } from '../app/utils/orderLimits';
 import { firebaseLedgerService } from './firebaseLedgerService';
 import { firebaseCustomerService } from './firebaseCustomerService';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation } from './pendingOrderOperations';
-import { getVercelBetaApiUrl } from '../app/utils/betaHost';
+import { getVercelApiUrl } from '../app/utils/betaHost';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 
 async function callBetaOrderAdminApi<T>(action: string, payload: Record<string, unknown>): Promise<T> {
@@ -35,7 +35,7 @@ async function callBetaOrderAdminApi<T>(action: string, payload: Record<string, 
     throw Object.assign(new Error('Requer autenticação.'), { code: 'unauthenticated' });
   }
   const idToken = await user.getIdToken();
-  const response = await fetch(getVercelBetaApiUrl('/api/order-tracking'), {
+  const response = await fetch(getVercelApiUrl('/api/order-tracking'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

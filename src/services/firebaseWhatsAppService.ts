@@ -3,14 +3,14 @@ import { httpsCallable } from 'firebase/functions';
 import { db, functions, auth } from '../lib/firebase';
 import { WhatsAppMessage, WhatsAppConversation } from '../app/types';
 import { normalizePhoneForWhatsApp } from '../app/utils/whatsapp';
-import { getVercelBetaApiUrl } from '../app/utils/betaHost';
+import { getVercelApiUrl } from '../app/utils/betaHost';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 
 async function callBetaWhatsAppApi<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const user = auth.currentUser;
   if (!user) throw new Error('Entre na sua conta para utilizar o WhatsApp.');
   const idToken = await user.getIdToken();
-  const response = await fetch(getVercelBetaApiUrl('/api/communications-admin'), {
+  const response = await fetch(getVercelApiUrl('/api/communications-admin'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

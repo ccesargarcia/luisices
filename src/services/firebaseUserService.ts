@@ -18,7 +18,7 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import { auth, db, functions } from '../lib/firebase';
 import { UserProfile, UserRole, Permission, ADMIN_PERMISSIONS, DEFAULT_USER_PERMISSIONS, EMPLOYEE_PERMISSIONS } from '../app/types';
-import { getVercelBetaApiUrl } from '../app/utils/betaHost';
+import { getVercelApiUrl } from '../app/utils/betaHost';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 
 const USERS_COLLECTION = 'userProfiles';
@@ -39,7 +39,7 @@ export async function callBetaUsersApi<T>(
     const idToken = await user.getIdToken();
     headers.Authorization = `Bearer ${idToken}`;
   }
-  const response = await fetch(getVercelBetaApiUrl('/api/users-admin'), {
+  const response = await fetch(getVercelApiUrl('/api/users-admin'), {
     method: 'POST',
     headers,
     cache: 'no-store',
