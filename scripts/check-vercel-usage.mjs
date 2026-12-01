@@ -1,0 +1,312 @@
+#!/usr/bin/env node
+import { appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+export const HOBBY_METRIC_LIMITS = [
+  {
+    key: 'fastDataTransferGb',
+    label: 'Fast Data Transfer',
+    unit: 'GB',
+    limit: 100,
+    matchers: [/fast\s*data\s*transfer/i, /bandwidth/i],
+  },
+  {
+    key: 'fastOriginTransferGb',
+    label: 'Fast Origin Transfer',
+    unit: 'GB',
+    limit: 10,
+    matchers: [/fast\s*origin\s*transfer/i, /origin\s*transfer/i],
+  },
+  {
+    key: 'functionInvocations',
+    label: 'Function Invocations',
+    unit: 'invocations',
+    limit: 1_000_000,
+    matchers: [/function\s*invocation/i, /serverless.*invocation/i, /edge.*invocation/i],
+  },
+  {
+    key: 'cdnRequests',
+    label: 'CDN Requests',
+    unit: 'requests',
+    limit: 1_000_000,
+    matchers: [/edge\s*request/i, /cdn\s*request/i],
+  },
+  {
+    key: 'activeCpuHours',
+    label: 'Active CPU Time',
+    unit: 'CPU-hours',
+    limit: 4,
+    matchers: [/active\s*cpu/i, /function\s*cpu/i],
+  },
+  {
+    key: 'provisionedMemoryGbHours',
+    label: 'Provisioned Memory Time',
+    unit: 'GB-hours',
+    limit: 360,
+    matchers: [/provisioned\s*memory/i, /gb-?hours/i],
+  },
+];
+
+export function getCurrentMonthUtcRange(now = new Date()) {
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
+  return {
+    from: from.toISOString(),
+    to: now.toISOString(),
+  };
+}
+
+export function parseFocusJsonl(rawText) {
+  if (!rawText || typeof rawText !== 'string') return [];
+  const records = [];
+  for (const line of rawText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      records.push(JSON.parse(trimmed));
+    } catch {
+      // Ignore malformed trailing lines
+    }
+  }
+  return records;
+}
+
+function normalizeQuantityToMetricUnit(quantity, consumedUnit, targetUnit) {
+  const value = Number(quantity) || 0;
+  if (value === 0) return 0;
+  const u = String(consumedUnit || '').toLowerCase();
+
+  if (targetUnit === 'GB') {
+    if (u === 'bytes' || u === 'b') return value / 1e9;
+    if (u === 'kb' || u === 'kilobytes') return value / 1e6;
+    if (u === 'mb' || u === 'megabytes') return value / 1e3;
+    if (u === 'tb' || u === 'terabytes') return value * 1e3;
+    return value;
+  }
+
+  if (targetUnit === 'CPU-hours' || targetUnit === 'GB-hours') {
+    if (u.includes('second') || u === 's' || u === 'gb-seconds') return value / 3600;
+    if (u.includes('minute') || u === 'm') return value / 60;
+    return value;
+  }
+
+  return value;
+}
+
+export function aggregateVercelMetrics(records) {
+  const totals = Object.fromEntries(HOBBY_METRIC_LIMITS.map((m) => [m.key, 0]));
+
+  for (const rec of records) {
+    const descriptor = [
+      rec?.ServiceName,
+      rec?.ChargeDescription,
+      rec?.ResourceType,
+      rec?.SkuId,
+      rec?.PricingCategory,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const qty = rec?.ConsumedQuantity ?? rec?.PricingQuantity ?? 0;
+    const unit = rec?.ConsumedUnit ?? rec?.PricingUnit ?? '';
+
+    for (const metric of HOBBY_METRIC_LIMITS) {
+      if (metric.matchers.some((rx) => rx.test(descriptor))) {
+        totals[metric.key] += normalizeQuantityToMetricUnit(qty, unit, metric.unit);
+        break;
+      }
+    }
+  }
+
+  return HOBBY_METRIC_LIMITS.map((metric) => {
+    const used = Number(totals[metric.key].toFixed(2));
+    const percent = Number(((used / metric.limit) * 100).toFixed(1));
+    return {
+      ...metric,
+      used,
+      percent,
+    };
+  });
+}
+
+export function evaluateThresholdAlerts(metrics, thresholdPercent = 80) {
+  return metrics.filter((m) => m.percent >= thresholdPercent);
+}
+
+async function fetchVercelBillingCharges({ token, teamId, from, to }) {
+  const url = new URL('https://api.vercel.com/v1/billing/charges');
+  url.searchParams.set('from', from);
+  url.searchParams.set('to', to);
+  if (teamId) url.searchParams.set('teamId', teamId);
+
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/x-ndjson, application/json',
+    },
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text);
+      message = parsed?.error?.message || parsed?.message || message;
+    } catch {
+      if (text) message = `${message}: ${text.slice(0, 180)}`;
+    }
+    return { ok: false, status: res.status, message, records: [] };
+  }
+
+  return { ok: true, status: res.status, records: parseFocusJsonl(text) };
+}
+
+async function notifyUptimeKuma(pushUrl, status, msg) {
+  if (!pushUrl) return;
+  const url = new URL(pushUrl);
+  url.searchParams.set('status', status);
+  url.searchParams.set('msg', msg.slice(0, 200));
+  const res = await fetch(url);
+  if (!res.ok) {
+    console.warn(`Uptime Kuma recusou o heartbeat (HTTP ${res.status}).`);
+  }
+}
+
+async function upsertAlertIssue({ repo, token, title, body }) {
+  if (!repo || !token) return;
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+  };
+
+  const listRes = await fetch(
+    `https://api.github.com/repos/${repo}/issues?state=open&per_page=30`,
+    { headers },
+  );
+  if (!listRes.ok) {
+    console.warn(`Não foi possível listar issues do repositório (HTTP ${listRes.status}).`);
+    return;
+  }
+
+  const issues = await listRes.json();
+  const existing = Array.isArray(issues)
+    ? issues.find((issue) => !issue.pull_request && issue.title === title)
+    : null;
+
+  if (existing) {
+    await fetch(`https://api.github.com/repos/${repo}/issues/${existing.number}/comments`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ body }),
+    });
+    return;
+  }
+
+  await fetch(`https://api.github.com/repos/${repo}/issues`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ title, body }),
+  });
+}
+
+function writeStepSummary(markdown) {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (summaryPath) {
+    appendFileSync(summaryPath, `${markdown}\n`);
+  }
+}
+
+async function main() {
+  const thresholdPercent = Number(process.env.ALERT_THRESHOLD_PERCENT || '80');
+  const { from, to } = getCurrentMonthUtcRange();
+
+  const targets = [
+    { name: 'beta', token: process.env.VERCEL_TOKEN, teamId: process.env.VERCEL_BETA_TEAM_ID },
+    { name: 'dev', token: process.env.VERCEL_DEV_TOKEN, teamId: process.env.VERCEL_DEV_TEAM_ID },
+  ].filter((t) => Boolean(t.token));
+
+  if (targets.length === 0) {
+    throw new Error('Nenhum token Vercel configurado (VERCEL_TOKEN / VERCEL_DEV_TOKEN).');
+  }
+
+  const allAlerts = [];
+  const restrictedTargets = [];
+  const summaryLines = [
+    `## Monitoramento Vercel (${from.slice(0, 10)} → ${to.slice(0, 10)} UTC)`,
+    `Limite de alerta configurado: **${thresholdPercent}%**\n`,
+  ];
+
+  for (const target of targets) {
+    const result = await fetchVercelBillingCharges({
+      token: target.token,
+      teamId: target.teamId,
+      from,
+      to,
+    });
+
+    if (!result.ok) {
+      summaryLines.push(`### Ambiente \`${target.name}\``);
+      summaryLines.push(`- Consulta \`/v1/billing/charges\` indisponível: **${result.message}** (HTTP ${result.status}).`);
+      if (result.status === 402 || result.status === 403) {
+        summaryLines.push(
+          '- Nota: a API FOCUS `/v1/billing/charges` da Vercel costuma exigir plano Pro/Enterprise ou permissão de billing no token.',
+        );
+      }
+      restrictedTargets.push({ name: target.name, status: result.status, message: result.message });
+      continue;
+    }
+
+    const metrics = aggregateVercelMetrics(result.records);
+    const alerts = evaluateThresholdAlerts(metrics, thresholdPercent);
+    summaryLines.push(`### Ambiente \`${target.name}\` (${result.records.length} registros FOCUS)`);
+    summaryLines.push('| Recurso | Uso | Limite Hobby | % | Status |');
+    summaryLines.push('|---|---:|---:|---:|---|');
+    for (const m of metrics) {
+      const icon = m.percent >= thresholdPercent ? '🚨 ALERTA' : '✅ OK';
+      summaryLines.push(`| ${m.label} | ${m.used} ${m.unit} | ${m.limit} ${m.unit} | ${m.percent}% | ${icon} |`);
+    }
+    summaryLines.push('');
+
+    for (const a of alerts) {
+      allAlerts.push({ env: target.name, ...a });
+    }
+  }
+
+  const markdown = summaryLines.join('\n');
+  console.log(markdown);
+  writeStepSummary(markdown);
+
+  const pushUrl = process.env.UPTIME_KUMA_VERCEL_USAGE_PUSH_URL;
+  if (allAlerts.length > 0) {
+    const summaryMsg = allAlerts
+      .map((a) => `${a.env}:${a.label}=${a.percent}%`)
+      .join(', ');
+    await notifyUptimeKuma(pushUrl, 'down', `Vercel >=${thresholdPercent}%: ${summaryMsg}`);
+    await upsertAlertIssue({
+      repo: process.env.GITHUB_REPOSITORY,
+      token: process.env.GITHUB_TOKEN,
+      title: `🚨 Alerta de uso Vercel >= ${thresholdPercent}%`,
+      body: markdown,
+    });
+    throw new Error(`Alerta de consumo Vercel >= ${thresholdPercent}%: ${summaryMsg}`);
+  }
+
+  if (restrictedTargets.length === targets.length) {
+    await notifyUptimeKuma(
+      pushUrl,
+      'down',
+      `Vercel billing API restrita (${restrictedTargets.map((t) => `${t.name}:${t.status}`).join(', ')})`,
+    );
+    console.warn('Nenhum ambiente retornou métricas de billing (provável restrição do plano Hobby no endpoint /v1/billing/charges).');
+    return;
+  }
+
+  await notifyUptimeKuma(pushUrl, 'up', `Vercel uso abaixo de ${thresholdPercent}%`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(err?.message || err);
+    process.exit(1);
+  });
+}
