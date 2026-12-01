@@ -317,7 +317,12 @@ export function Dashboard() {
       }
     } catch (err) {
       console.error('Erro ao atualizar status:', err);
-      toast.error('Erro ao atualizar status do pedido');
+      const code = (err as { code?: string })?.code;
+      toast.error(
+        code === 'permission-denied'
+          ? 'Você não tem permissão para alterar o status deste pedido.'
+          : 'Erro ao atualizar status do pedido'
+      );
     }
   };
 
@@ -335,7 +340,12 @@ export function Dashboard() {
       toast.success('Pedido removido!');
     } catch (err) {
       console.error('Erro ao deletar pedido:', err);
-      toast.error('Não foi possível remover o pedido. Tente novamente.');
+      const code = (err as { code?: string })?.code;
+      toast.error(
+        code === 'permission-denied'
+          ? 'Você não tem permissão para excluir este pedido.'
+          : 'Não foi possível remover o pedido. Tente novamente.'
+      );
     }
   };
 
@@ -996,7 +1006,7 @@ export function Dashboard() {
         canUnarchive={canUnarchive}
         bulkArchiving={bulkArchiving}
         bulkOrderDeleting={bulkOrderDeleting}
-        hasDeletePermission={hasPermission((p) => p.orders?.delete ?? false) || userProfile?.role === 'user'}
+        hasDeletePermission={hasPermission((p) => p.orders?.delete ?? false)}
         onToggleSelectAllVisibleOrders={toggleSelectAllVisibleOrders}
         onToggleSelectAllTabOrders={toggleSelectAllTabOrders}
         onClearSelection={() => setSelectedOrderIds([])}

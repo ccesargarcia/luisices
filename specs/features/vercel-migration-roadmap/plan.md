@@ -5,7 +5,7 @@
 Executar o restante da migração para a Vercel em duas ondas independentes e reversíveis, detalhadas em [docs/MIGRACAO_VERCEL_PENDENCIAS.md](../../../docs/MIGRACAO_VERCEL_PENDENCIAS.md) e especificadas em [spec.md](spec.md):
 
 1. **Etapa 3 (Paridade 100% Dev/Beta):** destravar no Worker `functions-dev` o roteamento do servidor MCP/OAuth público já implantado em `luisices-dev` (`api/mcp-server.ts`) inclusive para clientes externos sem `Origin`, alinhar o rate limiting MCP para hash SHA-256 do `Authorization` (paridade com `functions-beta`), migrar as 2 chamadas `httpsCallable` residuais no cliente (`recordUserPasswordChange` e `sendWhatsAppDirectMessage`) para `executeWithGcpFallback` e concluir as verificações operacionais pendentes (`T10`, `storage.cors.dev.json` e `deploy-vercel-beta.yml` em `main`).
-2. **Etapa 4 (Produção — condicionada a gate comercial):** após aprovação do plano Vercel Pro, criar projeto isolado `luisices-prod`, workflow próprio, roteamento gradual em `functions-prod` (`wrangler.toml` `[env.production]`), suporte no `betaHost.ts` e corte DNS preservando registros de e-mail (`MX`/SPF/DKIM) e plano de reversão ao GitHub Pages.
+2. **Etapa 4 (Produção — condicionada a gate comercial):** após aprovação comercial para Produção (o antigo teto de 12 Functions do plano Hobby já foi removido na conta Vercel), criar projeto isolado `luisices-prod`, workflow próprio, roteamento gradual em `functions-prod` (`wrangler.toml` `[env.production]`), suporte no `betaHost.ts` e corte DNS preservando registros de e-mail (`MX`/SPF/DKIM) e plano de reversão ao GitHub Pages.
 
 ## Componentes existentes
 

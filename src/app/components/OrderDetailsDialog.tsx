@@ -4,6 +4,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, ExchangeItem, GalleryItem, UserProfile, canAccessArchivedOrders, canAccessEmails } from '../types';
+import { canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
 import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
 import { useUserSettings } from '../../hooks/useUserSettings';
@@ -71,6 +72,8 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
 
   const canArchive = isAdmin || canAccessArchivedOrders(userProfile?.permissions, 'create');
   const canUnarchive = isAdmin || canAccessArchivedOrders(userProfile?.permissions, 'edit');
+  const canEditOrder = canEditOrderRecord(userProfile?.role, userProfile?.permissions, order, user?.uid);
+  const canDeleteOrder = canDeleteOrderRecord(userProfile?.role, userProfile?.permissions, order, user?.uid);
   const canShareTracking = Boolean(order && !order.isArchived && ['pending', 'in-progress'].includes(order.status)
     && (isAdmin || (hasPermission(p => p.orders?.view ?? false)
       && (order.userId === user?.uid || order.assignedTo === user?.uid))));
@@ -795,7 +798,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                       {isDuplicating ? 'Duplicando...' : 'Duplicar'}
                     </Button>
                   )}
-                  {hasPermission(p => p.orders?.edit ?? false) && (
+                  {canEditOrder && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -972,7 +975,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
               {/* Anexos */}
               <OrderAttachmentsSection
                 attachments={localAttachments}
-                canEdit={hasPermission(p => p.orders?.edit ?? false)}
+                canEdit={canEditOrder}
                 isUploading={isUploadingAttachment}
                 uploadProgress={attachmentUploadProgress}
                 onUploadAttachment={handleUploadAttachment}
@@ -984,6 +987,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 <Select
                   value={order.status}
                   onValueChange={(value: OrderStatus) => onUpdateStatus(order.id, value)}
+                  disabled={!canEditOrder}
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -995,11 +999,16 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     <SelectItem value="cancelled">Cancelado</SelectItem>
                   </SelectContent>
                 </Select>
+                {!canEditOrder && (
+                  <p className="text-xs text-muted-foreground">
+                    Você não tem permissão de edição para alterar o status deste pedido.
+                  </p>
+                )}
               </div>
             </DialogBody>
 
             <DialogFooter className="p-4 sm:p-6 pt-3 border-t border-border flex items-center justify-between">
-              {onDeleteOrder && (hasPermission(p => p.orders?.delete ?? false) || order.userId === user?.uid) ? (
+              {onDeleteOrder && canDeleteOrder ? (
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
                     <Button variant="outline" className="gap-2 text-destructive border-destructive hover:bg-destructive hover:text-destructive-foreground">

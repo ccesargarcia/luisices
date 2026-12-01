@@ -1565,16 +1565,18 @@ export class FirebaseOrderService {
     };
     const archivedOrderPermission = profile?.permissions?.archivedOrders
       ?? profile?.permissions?.orders;
-    const employeeCanDelete = data.isArchived === true
+    const userCanDelete = data.isArchived === true
       ? hasDeletePermission(archivedOrderPermission)
       : hasDeletePermission(profile?.permissions?.orders);
-    const canDelete = data.userId === userId
-      || profile?.role === 'admin'
+    const isActiveProfile = profile?.active !== false;
+    const canDelete = profile?.role === 'admin'
       || (
-        profile?.role === 'funcionario'
-        && profile.active === true
-        && data.assignedTo === userId
-        && employeeCanDelete
+        isActiveProfile
+        && userCanDelete
+        && (
+          data.userId === userId
+          || (profile?.role === 'funcionario' && data.assignedTo === userId)
+        )
       );
 
     if (!canDelete) {

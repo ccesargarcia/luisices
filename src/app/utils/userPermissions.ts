@@ -1,4 +1,37 @@
-import { DEFAULT_USER_PERMISSIONS, type Permission } from '../types';
+import { DEFAULT_USER_PERMISSIONS, type Permission, type UserRole } from '../types';
+
+/** Retorna true quando o usuário pode editar o pedido (status/dados/anexos), espelhando `canUpdateOrder` em `firestore.rules`. */
+export function canEditOrderRecord(
+  role?: UserRole,
+  permissions?: Permission | null,
+  order?: { userId?: string | null; assignedTo?: string | null } | null,
+  currentUid?: string | null,
+): boolean {
+  if (role === 'admin') return true;
+  if (!permissions?.orders?.edit || !order || !currentUid) return false;
+  if (order.userId === currentUid) return true;
+  return role === 'funcionario' && order.assignedTo === currentUid;
+}
+
+/** Retorna true quando o usuário pode excluir (soft delete) o pedido, espelhando `hasOrderDeletePermission` e `canUpdateOrder` em `firestore.rules`. */
+export function canDeleteOrderRecord(
+  role?: UserRole,
+  permissions?: Permission | null,
+  order?: { userId?: string | null; assignedTo?: string | null; isArchived?: boolean | null } | null,
+  currentUid?: string | null,
+): boolean {
+  if (role === 'admin') return true;
+  if (!order || !currentUid) return false;
+  const targetPerm = order.isArchived
+    ? (permissions?.archivedOrders ?? permissions?.orders)
+    : permissions?.orders;
+  const hasDelete = typeof targetPerm === 'boolean'
+    ? targetPerm
+    : Boolean(targetPerm?.delete);
+  if (!hasDelete) return false;
+  if (order.userId === currentUid) return true;
+  return role === 'funcionario' && order.assignedTo === currentUid;
+}
 
 /** Retorna true quando o perfil pode acessar e gerenciar pedidos recebidos da lojinha (alinhado a `catalogOrders` em `firestore.rules`). */
 export function canAccessStoreOrders(p?: Permission | null): boolean {

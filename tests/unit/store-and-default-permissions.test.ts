@@ -12,6 +12,8 @@ import {
   canAccessStoreOrders,
   canAccessStoreProducts,
   canAccessWhatsApp,
+  canDeleteOrderRecord,
+  canEditOrderRecord,
 } from '../../src/app/utils/userPermissions';
 import { canUseMcpScope } from '../../src/app/utils/mcpProfilePermissions';
 
@@ -84,5 +86,35 @@ describe('Helpers de permissão da Lojinha Online e WhatsApp alinhados ao Firest
     expect(canAccessStoreCustomization(settingsOnly)).toBe(false);
     expect(canAccessStoreOrders(settingsOnly)).toBe(false);
     expect(canAccessStoreModule(settingsOnly)).toBe(false);
+  });
+});
+
+describe('Edição/status e exclusão de pedidos alinhadas às regras do Firestore', () => {
+  it('permite edição de status pelo convidado no próprio pedido (orders.edit=true), mantendo exclusão bloqueada (orders.delete=false)', () => {
+    const ownOrder = { userId: 'invited-1', assignedTo: '' };
+    const otherOrder = { userId: 'other-1', assignedTo: '' };
+    expect(INVITED_USER_PERMISSIONS.orders).toEqual({ view: true, create: true, edit: true, delete: false });
+    expect(canEditOrderRecord('user', INVITED_USER_PERMISSIONS, ownOrder, 'invited-1')).toBe(true);
+    expect(canEditOrderRecord('user', INVITED_USER_PERMISSIONS, otherOrder, 'invited-1')).toBe(false);
+    expect(canDeleteOrderRecord('user', INVITED_USER_PERMISSIONS, ownOrder, 'invited-1')).toBe(false);
+  });
+
+  it('permite edição e exclusão para usuário existente apenas quando possui a permissão e é dono ou funcionário atribuído', () => {
+    const ownOrder = { userId: 'owner-1', assignedTo: 'staff-1', isArchived: false };
+    const archivedOrder = { userId: 'owner-1', assignedTo: 'staff-1', isArchived: true };
+    const canEditOnly: Permission = {
+      ...DEFAULT_USER_PERMISSIONS,
+      orders: { view: true, create: true, edit: true, delete: false },
+      archivedOrders: { view: true, create: true, edit: true, delete: false },
+    };
+
+    expect(canEditOrderRecord('user', canEditOnly, ownOrder, 'owner-1')).toBe(true);
+    expect(canEditOrderRecord('user', canEditOnly, ownOrder, 'other-user')).toBe(false);
+    expect(canDeleteOrderRecord('user', canEditOnly, ownOrder, 'owner-1')).toBe(false);
+    expect(canDeleteOrderRecord('user', DEFAULT_USER_PERMISSIONS, ownOrder, 'owner-1')).toBe(true);
+    expect(canDeleteOrderRecord('funcionario', DEFAULT_USER_PERMISSIONS, ownOrder, 'staff-1')).toBe(true);
+    expect(canDeleteOrderRecord('funcionario', DEFAULT_USER_PERMISSIONS, ownOrder, 'other-staff')).toBe(false);
+    expect(canDeleteOrderRecord('user', canEditOnly, archivedOrder, 'owner-1')).toBe(false);
+    expect(canDeleteOrderRecord('admin', canEditOnly, ownOrder, 'admin-1')).toBe(true);
   });
 });

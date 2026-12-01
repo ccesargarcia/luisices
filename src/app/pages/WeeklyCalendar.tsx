@@ -138,8 +138,14 @@ export function WeeklyCalendar() {
       const order = orders.find((o) => o.id === orderId);
       await firebaseOrderService.updateOrderStatus(orderId, status, order?.version);
       if (selectedOrder) setSelectedOrder({ ...selectedOrder, status, version: (selectedOrder.version || 1) + 1 });
-    } catch {
-      toast.error('Erro ao atualizar status do pedido');
+    } catch (err) {
+      console.error('Erro ao atualizar status:', err);
+      const code = (err as { code?: string })?.code;
+      toast.error(
+        code === 'permission-denied'
+          ? 'Você não tem permissão para alterar o status deste pedido.'
+          : 'Erro ao atualizar status do pedido'
+      );
     }
   };
 
@@ -152,8 +158,14 @@ export function WeeklyCalendar() {
       }
       setDetailsOpen(false);
       setSelectedOrder(null);
-    } catch {
-      toast.error('Não foi possível remover o pedido. Tente novamente.');
+    } catch (err) {
+      console.error('Erro ao deletar pedido:', err);
+      const code = (err as { code?: string })?.code;
+      toast.error(
+        code === 'permission-denied'
+          ? 'Você não tem permissão para excluir este pedido.'
+          : 'Não foi possível remover o pedido. Tente novamente.'
+      );
     }
   };
 
