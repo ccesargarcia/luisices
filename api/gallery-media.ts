@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { ApiHttpError, assertBetaEdgeRequest, getFirebaseAdmin } from './_firebaseAdmin.js';
+import { ApiHttpError, assertVercelEdgeRequest, getFirebaseAdmin } from './_firebaseAdmin.js';
 
 const require = createRequire(import.meta.url);
 const { createGalleryMediaHandler } = require('../functions/media/galleryCore.js');
@@ -20,7 +20,7 @@ export default async function handler(req: unknown, res: {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
     const headers = (req as { headers?: Record<string, string | string[] | undefined> } | null)?.headers;
-    assertBetaEdgeRequest(headers?.['x-beta-edge-secret']);
+    assertVercelEdgeRequest(headers);
     const galleryHandler = getGalleryHandler();
     return await galleryHandler(req, res);
   } catch (error) {

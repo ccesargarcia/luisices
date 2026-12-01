@@ -9,7 +9,7 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Switch } from '../ui/switch';
 import { useAuth } from '../../../contexts/AuthContext';
-import { isVercelBetaHost } from '../../utils/betaHost';
+import { isVercelFrontendHost } from '../../utils/betaHost';
 import {
   type BackendFallbackEvent,
   type BackendErrorSummary,
@@ -123,7 +123,7 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
   const [config, setConfig] = useState<BackendRoutingConfig>(() => getBackendRoutingConfig());
   const [fallbackEvents, setFallbackEvents] = useState<BackendFallbackEvent[]>(() => getBackendFallbackTelemetry());
   const [saving, setSaving] = useState(false);
-  const onBetaHost = isVercelBetaHost();
+  const onVercelHost = isVercelFrontendHost();
 
   useEffect(() => {
     return subscribeBackendRouting((next) => setConfig(next));
@@ -191,7 +191,7 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
       next,
       mode === 'gcp'
         ? 'Todas as rotas migradas para GCP (Firebase) em tempo real.'
-        : 'Todas as rotas configuradas para Vercel (gru1) nos domínios beta.',
+        : 'Todas as rotas configuradas para Vercel nos domínios Dev e Beta.',
     );
   }
 
@@ -228,8 +228,8 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
             Roteamento de Backend (Vercel ↔ GCP)
           </CardTitle>
           <div className="flex items-center gap-2">
-            <Badge variant={onBetaHost ? 'default' : 'secondary'}>
-              {onBetaHost ? 'Host Beta (Vercel ativo)' : 'Host Firebase (sempre GCP)'}
+            <Badge variant={onVercelHost ? 'default' : 'secondary'}>
+              {onVercelHost ? 'Host Vercel (Dev/Beta)' : 'Host Firebase (sempre GCP)'}
             </Badge>
             <Badge variant="outline">
               Global: {config.globalMode === 'vercel' ? 'Vercel (gru1)' : 'GCP (Firebase)'}
@@ -238,18 +238,18 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
         </div>
         <CardDescription className="text-muted-foreground">
           Controle em tempo real qual provedor executa cada API nos domínios{' '}
-          <code className="font-mono text-xs text-foreground">beta.luisices.com.br</code> e{' '}
-          <code className="font-mono text-xs text-foreground">loja.beta.luisices.com.br</code>, sem necessidade de redeploy.
+          <code className="font-mono text-xs text-foreground">dev.luisices.com.br</code> e{' '}
+          <code className="font-mono text-xs text-foreground">beta.luisices.com.br</code>, sem necessidade de redeploy.
         </CardDescription>
       </CardHeader>
 
       <CardContent className="space-y-6">
-        {!onBetaHost && (
+        {!onVercelHost && (
           <div className="flex items-start gap-3 rounded-xl border border-glass-border bg-muted/40 p-3 text-xs text-muted-foreground">
             <ShieldAlert className="size-4 shrink-0 text-primary mt-0.5" />
             <span>
-              Você está acessando fora dos domínios beta. Por segurança, todas as chamadas deste host continuam no GCP;
-              as alterações abaixo têm efeito imediato para usuários em <strong>beta.luisices.com.br</strong>.
+              Você está acessando fora dos domínios Vercel. Por segurança, este host usa GCP;
+              as alterações abaixo têm efeito imediato nos hosts Dev e Beta publicados pela Vercel.
             </span>
           </div>
         )}
@@ -320,7 +320,7 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
           <div className="divide-y divide-border/60 rounded-xl border border-glass-border bg-background/40">
             {ROUTE_DEFINITIONS.map((route) => {
               const override = config.routes[route.key] || 'inherit';
-              const effectiveOnBeta = resolveEffectiveProvider(route.key, config, true);
+              const effectiveOnVercel = resolveEffectiveProvider(route.key, config, true);
               return (
                 <div
                   key={route.key}
@@ -329,13 +329,13 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium text-foreground">{route.label}</span>
-                      <Badge variant={effectiveOnBeta === 'vercel' ? 'default' : 'secondary'} className="text-[11px]">
-                        Em beta: {effectiveOnBeta === 'vercel' ? 'Vercel (gru1)' : 'GCP'}
+                      <Badge variant={effectiveOnVercel === 'vercel' ? 'default' : 'secondary'} className="text-[11px]">
+                        Em Dev/Beta: {effectiveOnVercel === 'vercel' ? 'Vercel' : 'GCP'}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground">{route.description}</p>
                     <p className="text-[11px] font-mono text-muted-foreground truncate">
-                      {effectiveOnBeta === 'vercel' ? route.vercelPath : `Cloud Function: ${route.gcpFunction}`}
+                      {effectiveOnVercel === 'vercel' ? route.vercelPath : `Cloud Function: ${route.gcpFunction}`}
                     </p>
                   </div>
 
@@ -446,7 +446,7 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
                     </div>
                     <p className="truncate text-muted-foreground">
                       {ev.vercelError || ev.gcpError
-                        ? `Beta: ${describeFallbackError(ev.vercelError) || 'sem código'}${ev.gcpError ? ` · GCP: ${describeFallbackError(ev.gcpError) || 'sem código'}` : ''}${typeof ev.durationMs === 'number' ? ` · ${ev.durationMs} ms` : ''}`
+                        ? `Vercel: ${describeFallbackError(ev.vercelError) || 'sem código'}${ev.gcpError ? ` · GCP: ${describeFallbackError(ev.gcpError) || 'sem código'}` : ''}${typeof ev.durationMs === 'number' ? ` · ${ev.durationMs} ms` : ''}`
                         : ev.reason}
                     </p>
                   </div>

@@ -292,6 +292,37 @@ export default {
       }
     }
 
+    if (env.VERCEL_API_ROUTING_ENABLED === 'false') {
+      if (!isMcpRoute) {
+        return jsonError(503, 'vercel-disabled', 'O backend Vercel está desativado; use o fallback GCP.', corsHeaders);
+      }
+      const gcpPath = url.pathname === '/mcp'
+        ? '/chatGptToolsEndpoint'
+        : `/chatGptToolsEndpoint${url.pathname}`;
+      const gcpUrl = new URL(`${gcpPath}${url.search}`, 'https://us-central1-luisices-dev.cloudfunctions.net');
+      headers.delete('x-beta-edge-secret');
+      headers.set('x-origin-secret', originSecret);
+      headers.set('x-cf-origin-token', originSecret);
+      try {
+        const upstream = await fetch(gcpUrl, {
+          method: request.method,
+          headers,
+          body,
+          redirect: 'manual',
+        });
+        const responseHeaders = new Headers(upstream.headers);
+        for (const [name, value] of Object.entries(corsHeaders)) responseHeaders.set(name, value);
+        responseHeaders.set('Cache-Control', 'no-store');
+        return new Response(upstream.body, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: responseHeaders,
+        });
+      } catch {
+        return jsonError(502, 'gcp-upstream-unavailable', 'Não foi possível acessar as Firebase Functions.', corsHeaders);
+      }
+    }
+
     try {
       const upstream = await fetch(upstreamUrl, {
         method: request.method,

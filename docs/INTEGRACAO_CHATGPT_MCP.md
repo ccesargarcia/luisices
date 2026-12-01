@@ -7,7 +7,7 @@
 **Ambiente de Produção:** `https://api.luisices.com.br/chatGptToolsEndpoint`  
 **Ambiente de Desenvolvimento:** `https://api.dev.luisices.com.br/chatGptToolsEndpoint`  
 
-**Beta Vercel:** a URL MCP é `https://api.beta.luisices.com.br/mcp`. Clientes conectados antes da migração precisam autorizar novamente devido à mudança do issuer/resource OAuth. A rota e a identidade OAuth de `https://api.dev.luisices.com.br` permanecem separadas; o estado de publicação e validação está registrado em [mcp-public-beta-gateway](../specs/features/mcp-public-beta-gateway/spec.md).
+**Beta Vercel:** a URL MCP é `https://api.beta.luisices.com.br/mcp`. Clientes conectados antes da migração precisam autorizar novamente devido à mudança do issuer/resource OAuth. Em Dev, `https://api.dev.luisices.com.br/mcp` pode ser encaminhado ao handler MCP Vercel pelo Worker `functions-dev`; com `VERCEL_API_ROUTING_ENABLED=false`, o mesmo gateway mantém o endpoint GCP `chatGptToolsEndpoint`. A identidade Dev permanece separada da Beta.
 **Revisão documental:** 13/11/2026; contratos conferidos contra os registros e executores locais. Isso não comprova publicação remota.
 
 ---

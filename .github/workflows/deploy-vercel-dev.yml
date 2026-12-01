@@ -11,7 +11,10 @@ on:
       - 'vite.config.*'
       - 'package*.json'
       - 'tsconfig*.json'
-      - 'scripts/package-vercel-dev-output.mjs'
+      - 'api/**'
+      - 'functions/**'
+      - 'vercel.json'
+      - 'cloudflare/api-worker/**'
       - '.github/workflows/deploy-vercel-dev.yml'
   workflow_dispatch:
 
@@ -20,7 +23,7 @@ permissions:
 
 concurrency:
   group: vercel-dev
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy-vercel-dev:
@@ -48,7 +51,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Instalar dependências do frontend
+      - name: Instalar dependências
         run: npm ci --legacy-peer-deps
 
       - name: Criar configuração Firebase de Dev
@@ -79,23 +82,110 @@ jobs:
           printf 'VITE_STORAGE_CDN_URL=%s\n' "$STORAGE_CDN_URL" >> .env.local
           printf 'VITE_FUNCTIONS_CUSTOM_DOMAIN=%s\n' "$FUNCTIONS_CUSTOM_DOMAIN" >> .env.local
           printf 'VITE_SENTRY_DSN=%s\n' "$SENTRY_DSN" >> .env.local
-          printf 'VITE_VERCEL_DEV_HOSTS=dev.luisices.com.br\n' >> .env.local
+          printf 'VITE_VERCEL_DEV_HOSTS=dev.luisices.com.br,loja.dev.luisices.com.br,luisices-dev.vercel.app\n' >> .env.local
 
-      - name: Build frontend Dev
-        run: npm run build
+      - name: Vincular ao projeto Vercel Dev fixo
+        run: |
+          mkdir -p .vercel
+          cat > .vercel/project.json <<'JSON'
+          {"projectId":"prj_a1dCjXw70P6ivtIc81ic6QY487wI","orgId":"team_xHdIC3D6Ap0h3WLYWz9ywzNI"}
+          JSON
 
-      - name: Preparar saída estática sem APIs Vercel
+      - name: Provisionar variáveis seguras das Vercel Functions Dev
         env:
-          VERCEL_PROJECT_ID: prj_a1dCjXw70P6ivtIc81ic6QY487wI
-          VERCEL_ORG_ID: team_xHdIC3D6Ap0h3WLYWz9ywzNI
-        run: node scripts/package-vercel-dev-output.mjs
+          VERCEL_TOKEN: ${{ secrets.VERCEL_DEV_TOKEN }}
+          PROJECT_ID: prj_a1dCjXw70P6ivtIc81ic6QY487wI
+          ORG_ID: team_xHdIC3D6Ap0h3WLYWz9ywzNI
+          FIREBASE_SERVICE_ACCOUNT_DEV: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.DEV_VITE_FIREBASE_STORAGE_BUCKET }}
+          GEMINI_API_KEY: ${{ secrets.DEV_GEMINI_API_KEY }}
+          ORDER_TRACKING_ENCRYPTION_KEY: ${{ secrets.DEV_ORDER_TRACKING_ENCRYPTION_KEY }}
+          ALEXA_IDENTITY_HMAC_KEY: ${{ secrets.DEV_ALEXA_IDENTITY_HMAC_KEY || secrets.ALEXA_IDENTITY_HMAC_KEY }}
+          SUPERFRETE_SANDBOX_TOKEN: ${{ secrets.SUPERFRETE_SANDBOX_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.DEV_RESEND_API_KEY || secrets.RESEND_API_KEY }}
+          EVOLUTION_API_KEY: ${{ secrets.DEV_EVOLUTION_API_KEY || secrets.EVOLUTION_API_KEY }}
+          VERCEL_EDGE_ORIGIN_SECRET: ${{ secrets.DEV_ORIGIN_SECRET }}
+        run: |
+          node <<'NODE'
+          const projectId = process.env.PROJECT_ID;
+          const teamId = process.env.ORG_ID;
+          const token = process.env.VERCEL_TOKEN;
+          const required = [
+            'FIREBASE_SERVICE_ACCOUNT_DEV',
+            'VITE_FIREBASE_STORAGE_BUCKET',
+            'ORDER_TRACKING_ENCRYPTION_KEY',
+            'ALEXA_IDENTITY_HMAC_KEY',
+            'SUPERFRETE_SANDBOX_TOKEN',
+            'RESEND_API_KEY',
+            'EVOLUTION_API_KEY',
+            'VERCEL_EDGE_ORIGIN_SECRET',
+          ];
+          for (const key of required) {
+            if (!process.env[key]) throw new Error(`Secret obrigatório ausente para Vercel Dev: ${key}`);
+          }
+          if (!token) throw new Error('VERCEL_DEV_TOKEN ausente.');
 
-      - name: Publicar somente os arquivos estáticos no Vercel Dev
+          const values = [
+            ['LUISICES_DEPLOYMENT_ENV', 'dev', 'plain'],
+            ['FIREBASE_SERVICE_ACCOUNT_DEV', process.env.FIREBASE_SERVICE_ACCOUNT_DEV, 'encrypted'],
+            ['VITE_FIREBASE_STORAGE_BUCKET', process.env.VITE_FIREBASE_STORAGE_BUCKET, 'encrypted'],
+            ['GEMINI_API_KEY', process.env.GEMINI_API_KEY, 'encrypted'],
+            ['ORDER_TRACKING_ENCRYPTION_KEY', process.env.ORDER_TRACKING_ENCRYPTION_KEY, 'encrypted'],
+            ['ALEXA_IDENTITY_HMAC_KEY', process.env.ALEXA_IDENTITY_HMAC_KEY, 'encrypted'],
+            ['SUPERFRETE_SANDBOX_TOKEN', process.env.SUPERFRETE_SANDBOX_TOKEN, 'encrypted'],
+            ['RESEND_API_KEY', process.env.RESEND_API_KEY, 'encrypted'],
+            ['EVOLUTION_API_KEY', process.env.EVOLUTION_API_KEY, 'encrypted'],
+            ['VERCEL_EDGE_ORIGIN_SECRET', process.env.VERCEL_EDGE_ORIGIN_SECRET, 'encrypted'],
+            ['VERCEL_MCP_ORIGIN', 'https://api.dev.luisices.com.br', 'plain'],
+            ['VERCEL_MCP_DOMAIN', 'api.dev.luisices.com.br', 'plain'],
+            ['VERCEL_MCP_APP_ORIGIN', 'https://dev.luisices.com.br', 'plain'],
+            ['VERCEL_MCP_DOCUMENTATION_URL', 'https://api.dev.luisices.com.br/openapi.json', 'plain'],
+          ].filter(([, value]) => value);
+
+          for (const [key, value, type] of values) {
+            const response = await fetch(
+              `https://api.vercel.com/v10/projects/${encodeURIComponent(projectId)}/env?upsert=true&teamId=${encodeURIComponent(teamId)}`,
+              {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key, value, type, target: ['production'] }),
+              },
+            );
+            if (!response.ok) throw new Error(`Falha ao provisionar variável ${key}: HTTP ${response.status}`);
+            console.log(`Variável Production provisionada: ${key}`);
+          }
+          NODE
+
+      - name: Carregar e validar configuração Production Dev
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_DEV_TOKEN }}
+        run: |
+          cp .env.local .env.local.vercel-dev-backup
+          npx --yes vercel@68.0.0 pull --yes --environment=production
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = '.vercel/.env.production.local';
+          if (!fs.existsSync(path)) throw new Error('A Vercel não gerou o ambiente Production esperado.');
+          const lines = fs.readFileSync(path, 'utf8').split(/\r?\n/);
+          const marker = lines.find((line) => line.startsWith('LUISICES_DEPLOYMENT_ENV='));
+          if (!marker || !/^LUISICES_DEPLOYMENT_ENV=(?:"dev"|'dev'|dev)\s*$/.test(marker)) {
+            throw new Error('O projeto Vercel Dev precisa de LUISICES_DEPLOYMENT_ENV=dev.');
+          }
+          console.log('Marcador de ambiente Dev validado sem exibir valores de configuração.');
+          NODE
+          mv .env.local.vercel-dev-backup .env.local
+
+      - name: Build frontend e Vercel Functions Dev
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_DEV_TOKEN }}
+        run: npx --yes vercel@68.0.0 build --prod
+
+      - name: Publicar frontend e Functions no projeto Vercel Dev
         id: vercel-deploy
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_DEV_TOKEN }}
         run: |
-          DEPLOY_URL="$(npx --yes vercel@68.0.0 deploy --prebuilt --prod --yes --cwd .vercel-dev-output)"
+          DEPLOY_URL="$(npx --yes vercel@68.0.0 deploy --prebuilt --prod --yes)"
           if [ -z "$DEPLOY_URL" ]; then
             echo 'A CLI não retornou a URL da implantação.' >&2
             exit 1
@@ -177,6 +267,7 @@ jobs:
           {
             echo '### ▲ Vercel Dev isolado'
             echo '- **Projeto:** `luisices-dev`'
+            echo '- **Frontend e Functions:** publicados juntos; backend de dados segue em `luisices-dev`'
             echo "- **URL do Deploy:** ${{ steps.vercel-deploy.outputs.url }}"
             echo "- **Commit:** `${GITHUB_SHA}`"
             echo '- **DNS:** não alterado por esta pipeline'

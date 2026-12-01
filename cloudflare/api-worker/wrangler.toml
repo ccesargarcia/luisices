@@ -46,6 +46,9 @@ routes = [
 [env.dev.vars]
 ENVIRONMENT = "dev"
 BACKEND_ORIGIN = "https://us-central1-luisices-dev.cloudfunctions.net"
+VERCEL_API_ORIGIN = "https://luisices-dev.vercel.app"
+# Keep GCP as the active fallback until the Dev DNS cut is explicitly approved.
+VERCEL_API_ROUTING_ENABLED = "false"
 
   [env.dev.observability]
   enabled = true
@@ -60,4 +63,28 @@ namespace_id = "6634920188"
 
   [env.dev.ratelimits.simple]
   limit = 30
+  period = 60
+
+[[env.dev.ratelimits]]
+name = "VERCEL_API_LIMITER"
+namespace_id = "6634920188"
+
+  [env.dev.ratelimits.simple]
+  limit = 30
+  period = 60
+
+[[env.dev.ratelimits]]
+name = "VERCEL_GALLERY_LIMITER"
+namespace_id = "995162384091772"
+
+  [env.dev.ratelimits.simple]
+  limit = 240
+  period = 60
+
+[[env.dev.ratelimits]]
+name = "VERCEL_MCP_LIMITER"
+namespace_id = "6634920189"
+
+  [env.dev.ratelimits.simple]
+  limit = 120
   period = 60

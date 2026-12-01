@@ -1,4 +1,5 @@
 import { withSentry, captureException, getTraceData } from '@sentry/cloudflare';
+import { getVercelGatewayRoute, proxyVercelDevRequest, vercelDisabledResponse } from './vercelGateway.js';
 
 /**
  * Cloudflare Worker: Reverse Proxy & API Gateway com Proteção de Origem
@@ -25,6 +26,16 @@ const CORS_HEADERS = {
 const handler = {
   async fetch(request, env, ctx) {
     const workerStartedAt = performance.now();
+    const url = new URL(request.url);
+    const isDev = url.hostname === 'api.dev.luisices.com.br' || env.ENVIRONMENT === 'dev';
+    const vercelRoute = isDev ? getVercelGatewayRoute(url.pathname) : null;
+    if (vercelRoute && env.VERCEL_API_ROUTING_ENABLED === 'true') {
+      return proxyVercelDevRequest(request, env, vercelRoute);
+    }
+    if (vercelRoute && vercelRoute.kind === 'api') {
+      return vercelDisabledResponse(request, vercelRoute);
+    }
+
     // 1. Tratamento imediato de CORS Preflight
     if (request.method === 'OPTIONS') {
       return new Response(null, {
@@ -32,8 +43,6 @@ const handler = {
         headers: CORS_HEADERS,
       });
     }
-
-    const url = new URL(request.url);
 
     // Protege a consulta pública do pedido antes de encaminhar ao Firebase.
     // Limite de 30 chamadas por minuto por IP, separado por ambiente.
@@ -138,7 +147,6 @@ const handler = {
     }
 
     // 2. Determinar backend de destino (Dev vs Prod)
-    const isDev = url.hostname.includes('dev') || env.ENVIRONMENT === 'dev';
     const backendBase = env.BACKEND_ORIGIN || (isDev ? DEFAULT_ORIGINS.dev : DEFAULT_ORIGINS.prod);
 
     // 3. Montar URL de encaminhamento preservando path e query params com proteção contra SSRF
