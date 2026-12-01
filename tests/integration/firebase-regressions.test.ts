@@ -357,6 +357,10 @@ describe('Pedidos e ledger atômicos', () => {
   });
 
   it('soft delete operacional do pedido preserva venda histórica e marca o ledger', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
+    });
     await seed('orders/delete-with-ledger', { ...order, deletedAt: null });
     await seed('salesLedger/delete-with-ledger', {
       userId: 'owner', orderId: 'delete-with-ledger', customerId: 'customer-1',
@@ -482,6 +486,10 @@ describe('Histórico completo dos relatórios', () => {
 
 describe('Pausar e retomar vendas', () => {
   it('atualiza as duas configurações e preserva os demais dados', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, settings: true },
+    });
     await seed('users/owner/settings/profile', { businessName: 'Ateliê' });
     await seed('storeSettings/public', { catalogStoreName: 'Loja' });
     for (const enabled of [false, true]) {

@@ -494,7 +494,9 @@ const createUser = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'Permissões inválidas.');
   }
 
-  const cleanPermissions = permissions ? sanitizeAndValidatePermissions(permissions) : {};
+  const cleanPermissions = permissions
+    ? sanitizeAndValidatePermissions(permissions)
+    : (role === 'user' ? sanitizeAndValidatePermissions(INVITED_USER_PERMISSIONS) : {});
 
   try {
     validateProfileMcpScopes(cleanPermissions);
@@ -653,6 +655,7 @@ const revokeAllSessions = onCall(async (request) => {
 
 /** Solicita logout ao dispositivo; revogação efetiva de tokens usa revokeAllSessions. */
 const { requestDeviceLogout } = require('./deviceLogout');
+const { INVITED_USER_PERMISSIONS } = require('./invitedUserPermissions');
 const revokeDeviceSession = onCall(async (request) => requestDeviceLogout(request, {
   assertActiveSession,
   db: getFirestore(),

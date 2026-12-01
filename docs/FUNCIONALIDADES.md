@@ -115,7 +115,7 @@ Relatórios permitem exportações; o Copiloto não tem ferramenta para gerar/an
 
 ## Administração, sessões e presença
 
-Há papéis `admin`, `funcionario` e `user`, permissões por módulo e verificações no backend/regras. Convites, recuperação de acesso e mudanças administrativas têm fluxos próprios. Novos perfis não administradores (criados manualmente ou via convite) nascem sem acesso à **Lojinha Online** (`store`, `storeProducts`) e ao **Atendimento** (`whatsapp`, `emails`) por padrão, até liberação explícita por um administrador.
+Há papéis `admin`, `funcionario` e `user`, permissões por módulo e verificações no backend/regras. Convites, recuperação de acesso e mudanças administrativas têm fluxos próprios. Novos perfis não administradores (criados manualmente ou via convite) nascem sem acesso à **Lojinha Online** (`store`, `storeProducts`), ao **Atendimento** (`whatsapp`, `emails`) e ao **Copiloto de IA** (`aiCopilot`) por padrão, até liberação explícita por um administrador (mantendo `mcpAccess: true` conforme os escopos do perfil).
 
 A atualização visual de permissões depende de listeners e conectividade. Desconexão individual é cooperativa; revogação global é outra operação. A sincronização entre Auth, Firestore e RTDB pode ter etapas pendentes e não constitui uma transação única entre serviços.
 
