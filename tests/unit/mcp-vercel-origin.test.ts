@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const { isAllowedVercelMcpOrigin } = require('../../functions/mcp/endpoint.js');
+const { isAllowedVercelMcpOrigin, resolveTrustedMcpOAuthOrigin } = require('../../functions/mcp/endpoint.js');
 
 const originalAppOrigin = process.env.VERCEL_MCP_APP_ORIGIN;
 const originalAllowedOrigins = process.env.VERCEL_MCP_ALLOWED_APP_ORIGINS;
@@ -31,5 +31,32 @@ describe('origens autorizadas do MCP Vercel', () => {
     expect(isAllowedVercelMcpOrigin('https://beta.luisices.com.br')).toBe(false);
     expect(isAllowedVercelMcpOrigin(['https://dev.luisices.com.br'])).toBe(false);
     expect(isAllowedVercelMcpOrigin('')).toBe(false);
+  });
+
+  it('preserva a identidade OAuth Beta no GCP somente com segredo de origem válido', () => {
+    const originalSecret = process.env.ORIGIN_SECRET;
+    process.env.ORIGIN_SECRET = 'trusted-worker-secret';
+    try {
+      expect(resolveTrustedMcpOAuthOrigin({
+        headers: {
+          'x-luisices-mcp-origin': 'https://api.beta.luisices.com.br',
+          'x-origin-secret': 'trusted-worker-secret',
+        },
+      })).toEqual({ allowed: true, origin: 'https://api.beta.luisices.com.br' });
+
+      expect(resolveTrustedMcpOAuthOrigin({
+        headers: {
+          'x-luisices-mcp-origin': 'https://api.beta.luisices.com.br',
+          'x-origin-secret': 'attacker-value',
+        },
+      }).allowed).toBe(false);
+      expect(resolveTrustedMcpOAuthOrigin({
+        headers: { 'x-luisices-mcp-origin': 'https://attacker.example' },
+      }).allowed).toBe(false);
+      expect(resolveTrustedMcpOAuthOrigin({ headers: {} })).toEqual({ allowed: true, origin: null });
+    } finally {
+      if (originalSecret === undefined) delete process.env.ORIGIN_SECRET;
+      else process.env.ORIGIN_SECRET = originalSecret;
+    }
   });
 });

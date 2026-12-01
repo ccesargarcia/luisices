@@ -88,7 +88,9 @@ O roteamento é controlado em tempo real via documento `storeSettings/public` (c
 
 ## 5. Rollback completo para Firebase/GCP
 
-O retorno é em camadas e não exige apagar Functions, dados, projetos Vercel ou configurações. O controle `backendRouting.globalMode=gcp` é compartilhado em `storeSettings/public`: ele afeta simultaneamente as sessões Dev e Beta que usam esse documento. O roteamento público MCP/OAuth é independente do controle da interface e requer também o switch do Worker.
+O retorno é reversível e não exige apagar Functions, dados, projetos Vercel ou configurações. Para colocar toda a execução da aplicação novamente no Firebase/GCP, use esta ordem curta: (1) `backendRouting.globalMode=gcp`; (2) publique os Workers Beta e Dev com `VERCEL_API_ROUTING_ENABLED=false`; (3) se o frontend já saiu do Firebase, reative o job Firebase Hosting e restaure os CNAMEs dos domínios de frontend. Firebase Functions, Firestore, Storage, regras e índices continuam sendo publicados e mantidos pelas pipelines GCP; não remova esses recursos nem secrets durante a migração para Vercel.
+
+O controle `backendRouting.globalMode=gcp` é compartilhado em `storeSettings/public`: afeta simultaneamente as sessões Dev e Beta que usam esse documento. O MCP/OAuth público é independente do controle da interface e também exige os switches dos Workers. No rollback Beta, o Worker envia ao handler Firebase a identidade canônica `https://api.beta.luisices.com.br` em um cabeçalho interno, junto ao segredo de origem. O handler só aceita essa identidade exata depois de validar o segredo; assim o GCP mantém issuer/resource, valida os tokens Beta já existentes e redireciona o consentimento para `beta.luisices.com.br`. Chamadas Dev sem esse contexto continuam com issuer `api.dev`. A identidade é vinculada à requisição e não altera variáveis globais da instância.
 
 ### Ativar e validar Dev antes do corte DNS
 
@@ -106,9 +108,9 @@ O retorno é em camadas e não exige apagar Functions, dados, projetos Vercel ou
 
 ### B. Desativar o proxy das Functions Vercel e devolver MCP/OAuth ao GCP
 
-1. No Worker `functions-beta`, defina `VERCEL_API_ROUTING_ENABLED=false` no ambiente `dev` e publique o Worker. As rotas públicas `/mcp`, `/oauth`, `/tools` e descoberta passam a usar `chatGptToolsEndpoint` nas Firebase Functions; chamadas `/api/*` antigas recebem 503 recuperável para acionar o fallback do frontend.
+1. No Worker `functions-beta`, defina `VERCEL_API_ROUTING_ENABLED=false` no ambiente `dev` e publique o Worker. As rotas públicas `/mcp`, `/oauth`, `/tools` e descoberta passam a usar `chatGptToolsEndpoint` nas Firebase Functions mantendo a identidade OAuth Beta; chamadas `/api/*` antigas recebem 503 recuperável para acionar o fallback do frontend.
 2. No Worker `functions-dev`, mantenha ou defina `VERCEL_API_ROUTING_ENABLED=false` e publique. Este é o valor seguro inicial de Dev. As rotas MCP não são encaminhadas à Vercel quando o switch está desligado; seguem o roteamento GCP já existente no Worker.
-3. Verifique os domínios `api.beta` e `api.dev`: operações MCP/OAuth devem responder pelo backend GCP; chamadas administrativas autenticadas devem completar pela Firebase Function equivalente.
+3. Verifique os domínios `api.beta` e `api.dev`: os metadados devem anunciar, respectivamente, issuers `https://api.beta.luisices.com.br` e `https://api.dev.luisices.com.br`; tokens Beta já emitidos devem continuar válidos, e chamadas administrativas autenticadas devem completar pela Firebase Function equivalente.
 4. Não remova `ORIGIN_SECRET`, `VERCEL_EDGE_ORIGIN_SECRET` nem `BETA_VERCEL_ORIGIN_SECRET` durante o rollback. A proteção de origem das Functions GCP e a possibilidade de retorno posterior à Vercel continuam dependendo deles.
 
 ### C. Restaurar o frontend Dev no Firebase Hosting
@@ -128,4 +130,4 @@ O retorno é em camadas e não exige apagar Functions, dados, projetos Vercel ou
 
 Considere o rollback completo apenas quando (a) `globalMode=gcp`, (b) ambos Workers estiverem com o proxy Vercel desligado, (c) domínio(s) frontend desejados resolverem para Firebase Hosting com TLS válido, (d) uma leitura autenticada e uma operação de escrita controlada funcionarem em cada ambiente e (e) MCP/OAuth responderem no GCP. Para voltar à Vercel, publique primeiro Functions/Workers com rotas habilitadas, mude o modo global para Vercel por rota ou globalmente e, por último, altere o DNS do frontend; no Dev, resolva antes o MX do hostname raiz.
 
-**Limites conhecidos:** o rollback mantém o Cloudflare Worker como gateway nas URLs `api.*`; portanto, o plano devolve execução/API e Hosting ao GCP/Firebase sem retirar a camada DNS/proxy Cloudflare. A confirmação do site Firebase Beta e dos seus domínios é um gate antes de qualquer retorno do frontend Beta.
+**Limites conhecidos:** no estado de rollback, Firebase Hosting e Firebase Functions servem o frontend e executam APIs; Cloudflare continua como DNS e gateway na borda para os hosts `api.*`, mas não executa lógica de negócio nem encaminha tráfego à Vercel. Retirar também a camada Cloudflare exigiria uma mudança separada dos destinos DNS e configuração de domínios Firebase; isso não é necessário para voltar a execução da aplicação ao GCP. A confirmação do site Firebase Beta e dos seus domínios é um gate antes de qualquer retorno do frontend Beta.

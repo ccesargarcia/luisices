@@ -45,7 +45,7 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 - **RF-5:** O Firebase Auth deve autorizar domínio Dev e URL Vercel Dev sem remover domínios existentes.
 - **RF-6:** O workflow Firebase mantém Hosting por padrão e, com `DEV_FRONTEND_HOSTING_PROVIDER=vercel`, pula somente esse job.
 - **RF-7:** A allowlist de telemetria Dev só entra na build `luisices-dev`; as chamadas Vercel passam pelo gateway `api.dev` e mantêm fallback para GCP.
-- **RF-8:** `globalMode=gcp` retorna todas as rotas do frontend Dev/Beta ao Firebase Functions; `VERCEL_API_ROUTING_ENABLED=false` nos Workers Dev/Beta interrompe o proxy Vercel e restaura MCP público ao GCP.
+- **RF-8:** `globalMode=gcp` retorna todas as rotas do frontend Dev/Beta ao Firebase Functions; `VERCEL_API_ROUTING_ENABLED=false` nos Workers Dev/Beta interrompe o proxy Vercel e restaura MCP público ao GCP. O rollback Beta preserva o issuer/resource OAuth `https://api.beta.luisices.com.br` por contexto autenticado da requisição, sem compartilhar estado global com Dev.
 - **RF-9:** O domínio Dev pode voltar ao Firebase Hosting restaurando o CNAME previamente registrado, sem modificar MX; deploy Firebase Hosting pode ser reativado por `DEV_FRONTEND_HOSTING_PROVIDER=firebase`.
 
 ## Critérios de aceitação
@@ -84,8 +84,8 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 - Guias/specs existentes revisados: `docs/VERCEL_BETA_ROUTING.md`, `docs/DEPENDENCIAS_E_ARQUITETURA.md`, `docs/README.md`, workflows Firebase e Vercel, `vercel.json`.
 - Documentação atualizada para a separação: este guia, arquitetura, índices e catálogo de specs.
 - Índices, exemplos, comandos ou links afetados: catálogo `specs/features/README.md` e índice `docs/README.md`.
-- Impacto no MCP/ChatGPT: a superfície Vercel Dev passa a compartilhar paridade de handlers MCP/OAuth com Beta; o endpoint/issuer GCP `api.dev` permanece como rollback e referência separada.
-- Impacto no Copiloto (Gemini): mesmas ações e permissões podem executar nas Vercel Functions; modelos, prompts, ferramentas e orçamento permanecem nos módulos compartilhados. O caminho GCP continua selecionável.
+- Impacto no MCP/ChatGPT: a superfície Vercel Dev passa a compartilhar paridade de handlers MCP/OAuth com Beta; no rollback GCP, `api.dev` e `api.beta` conservam issuers independentes, incluindo validação de tokens e redirect de consentimento Beta.
+- Impacto no Copiloto (Gemini): a migração geral permite as mesmas ações e permissões nas Vercel Functions, com modelos, prompts, ferramentas e orçamento nos módulos compartilhados. Esta correção específica de rollback só altera o contexto MCP/OAuth; não muda execução, prompt, ferramentas ou orçamento do Copiloto.
 
 ## Decisões e dúvidas
 

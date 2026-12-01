@@ -118,7 +118,7 @@ async function validateMcpRequest(req, db) {
 
   // 2. Validação se for Token OAuth 2.1
   if (rawKey.startsWith('lui_oauth_at_')) {
-    return await validateOAuthAccessToken(rawKey, db);
+    return await validateOAuthAccessToken(rawKey, db, req.mcpOAuthOrigin || null);
   }
 
   const keyHash = hashApiKey(rawKey);

@@ -58,6 +58,17 @@ function isAllowedVercelMcpOrigin(originHeader) {
   return configuredOrigins.includes(originHeader);
 }
 
+function resolveTrustedMcpOAuthOrigin(req) {
+  const suppliedOrigin = req?.headers?.['x-luisices-mcp-origin'];
+  if (suppliedOrigin === undefined) return { allowed: true, origin: null };
+  if (suppliedOrigin !== 'https://api.beta.luisices.com.br') {
+    return { allowed: false, statusCode: 403, error: 'Invalid MCP OAuth origin.' };
+  }
+  const originCheck = validateOriginSecret(req);
+  if (!originCheck.allowed) return originCheck;
+  return { allowed: true, origin: suppliedOrigin };
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -326,7 +337,15 @@ const chatGptToolsEndpoint = onRequest(
     const apiDomain = process.env.VERCEL_MCP_DOMAIN || (isProd ? 'api.luisices.com.br' : 'api.dev.luisices.com.br');
 
     const protocol = 'https';
-    const baseUrl = process.env.VERCEL_MCP_ORIGIN
+    const trustedOAuthOrigin = resolveTrustedMcpOAuthOrigin(req);
+    if (!trustedOAuthOrigin.allowed) {
+      return res.status(trustedOAuthOrigin.statusCode || 403).json({ error: trustedOAuthOrigin.error });
+    }
+    if (trustedOAuthOrigin.origin) req.mcpOAuthOrigin = trustedOAuthOrigin.origin;
+
+    const baseUrl = req.mcpOAuthOrigin
+      ? `${req.mcpOAuthOrigin}/chatGptToolsEndpoint`
+      : process.env.VERCEL_MCP_ORIGIN
       ? process.env.VERCEL_MCP_ORIGIN
       : `https://${apiDomain}/chatGptToolsEndpoint`;
     const originHeader = req.headers.origin || req.headers.Origin;
@@ -1038,6 +1057,7 @@ const chatGptToolsEndpoint = onRequest(
 module.exports = {
   chatGptToolsEndpoint,
   isAllowedVercelMcpOrigin,
+  resolveTrustedMcpOAuthOrigin,
   executeScopedToolByName,
   publicToolError,
   buildBearerChallenge,
