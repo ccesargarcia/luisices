@@ -138,10 +138,26 @@ async function readBoundedBody(request, limit) {
   return body;
 }
 
+async function getMcpRateLimitKey(request, clientIp) {
+  const authorization = request.headers.get('authorization')?.trim();
+  if (!authorization) return `mcp:dev:ip:${clientIp}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(authorization));
+  const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `mcp:dev:credential:${fingerprint}`;
+}
+
 export async function proxyVercelDevRequest(request, env, route) {
   const { headers: responseCors, allowed } = corsHeaders(request, route);
   if (!allowed) return jsonError(403, 'origin-not-allowed', 'Origem não permitida.', responseCors);
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: responseCors });
+  if (request.method === 'OPTIONS') {
+    if (route.kind === 'mcp') {
+      const requestedMethod = request.headers.get('access-control-request-method')?.toUpperCase();
+      if (requestedMethod && !route.methods.has(requestedMethod)) {
+        return jsonError(405, 'method-not-allowed', 'Método não permitido.', responseCors);
+      }
+    }
+    return new Response(null, { status: 204, headers: responseCors });
+  }
   if (!route.methods.has(request.method)) {
     return jsonError(405, 'method-not-allowed', 'Método não permitido.', responseCors);
   }
@@ -156,7 +172,7 @@ export async function proxyVercelDevRequest(request, env, route) {
   }
   if (limiter) {
     const key = route.kind === 'mcp'
-      ? `mcp:dev:${clientIp}`
+      ? await getMcpRateLimitKey(request, clientIp)
       : `dev:${pathname}:${clientIp}`;
     const { success } = await limiter.limit({ key });
     if (!success) return jsonError(429, 'resource-exhausted', 'Muitas requisições. Aguarde um pouco e tente novamente.', responseCors);

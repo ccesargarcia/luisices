@@ -34,11 +34,15 @@ const handler = {
     const url = new URL(request.url);
     const isDev = url.hostname === 'api.dev.luisices.com.br' || env.ENVIRONMENT === 'dev';
     const vercelRoute = isDev ? getVercelGatewayRoute(url.pathname) : null;
-    if (
+    const shouldProxyVercelDev = Boolean(
       vercelRoute
       && env.VERCEL_API_ROUTING_ENABLED === 'true'
-      && isVercelDevCanaryOrigin(request, env.VERCEL_API_ROUTING_ORIGINS)
-    ) {
+      && (
+        (vercelRoute.kind === 'mcp' && env.VERCEL_MCP_ROUTING_ENABLED !== 'false')
+        || isVercelDevCanaryOrigin(request, env.VERCEL_API_ROUTING_ORIGINS)
+      ),
+    );
+    if (shouldProxyVercelDev) {
       return proxyVercelDevRequest(request, env, vercelRoute);
     }
     if (vercelRoute && vercelRoute.kind === 'api') {

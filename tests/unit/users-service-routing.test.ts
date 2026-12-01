@@ -44,7 +44,7 @@ vi.mock('../../src/services/backendRoutingService', () => {
   };
 });
 
-import { firebaseUserService } from '../../src/services/firebaseUserService';
+import { firebaseUserService, callBetaUsersApi } from '../../src/services/firebaseUserService';
 import { firebaseAuthService } from '../../src/services/firebaseAuthService';
 
 describe('Users Beta gateway routing & GCP fallback', () => {
@@ -89,5 +89,23 @@ describe('Users Beta gateway routing & GCP fallback', () => {
       email: 'teste@luisices.com.br',
       idempotencyKey: betaPayload.idempotencyKey,
     });
+  });
+
+  it('calls recordUserPasswordChange through api.beta/api/users-admin on Beta hosts', async () => {
+    vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br' } });
+    fetchMock.mockResolvedValue(Response.json({ success: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await callBetaUsersApi<{ success: boolean }>('recordUserPasswordChange', {});
+    expect(res).toEqual({ success: true });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.beta.luisices.com.br/api/users-admin',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ Authorization: 'Bearer firebase-user-token' }),
+        body: JSON.stringify({ action: 'recordUserPasswordChange' }),
+      }),
+    );
+    expect(callableMock).not.toHaveBeenCalled();
   });
 });

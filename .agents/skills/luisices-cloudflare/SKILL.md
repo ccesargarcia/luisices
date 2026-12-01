@@ -16,9 +16,9 @@ This skill outlines the architecture, deployment rules, and diagnosis procedures
 
 Luisices uses Cloudflare for edge routing, caching, and rate limiting:
 
-1. **API Worker (`cloudflare/api-worker/`)**:
-   * **Dev Route:** `api.dev.luisices.com.br/*` ➔ proxies to `https://us-central1-luisices-dev.cloudfunctions.net`
-   * **Beta Custom Domain:** `api.beta.luisices.com.br` ➔ isolated `functions-beta` Worker, deployed only by `deploy-cloudflare-beta.yml`. Its allowlist proxies selected Vercel Beta APIs to `https://beta.luisices.com.br` and requires `BETA_VERCEL_ORIGIN_SECRET`. Order/catalog, MCP admin, Alexa admin and AI chat use the 30/minute binding; AI chat caps bodies forwarded to Vercel at 4 MiB and streams/cancels oversized reads, while private gallery media uses its own 240/minute binding and preserves origin-specific CORS and private streaming. The public MCP gateway is implemented in `feat/mcp-public-beta-gateway` and awaits publication; it uses a dedicated 120/minute binding keyed by bearer hash (IP only for anonymous requests), 64 KiB body cap, exact Beta CORS/Origin policy and explicit route allowlist. The Vercel workflow waits for `/mcp` on this Worker before deploying the new OAuth issuer and origin guard. The workflow updates only the `api.beta` Worker Domain association; `api.dev` remains attached to `functions-dev` and is outside this workflow's scope.
+1. **API Workers (`cloudflare/api-worker/` e `cloudflare/api-beta-worker/`)**:
+   * **Dev Route:** `api.dev.luisices.com.br/*` ➔ Worker `functions-dev`, que encaminha as rotas `/api/*` permitidas e o gateway MCP/OAuth público (`VERCEL_MCP_LIMITER` `6634920189`, 120/min por hash SHA-256 do Bearer ou IP anônimo) para a Vercel Dev (`https://luisices-dev.vercel.app`) com `x-vercel-edge-secret` quando `VERCEL_API_ROUTING_ENABLED === 'true'`, mantendo fallback e rollback imediato para `https://us-central1-luisices-dev.cloudfunctions.net`.
+   * **Beta Custom Domain:** `api.beta.luisices.com.br` ➔ Worker isolado `functions-beta` (`cloudflare/api-beta-worker/`), publicado por `deploy-cloudflare-beta.yml`. Sua allowlist encaminha as APIs Beta e o gateway MCP/OAuth público para `https://beta.luisices.com.br` com `BETA_VERCEL_ORIGIN_SECRET` (30/min para `/api/*`, 240/min para `/api/gallery-media` e 120/min por hash SHA-256 do Bearer ou IP anônimo para MCP/OAuth, com rollback para GCP via `VERCEL_API_ROUTING_ENABLED=false`).
    * **Prod Route:** `api.luisices.com.br/*` ➔ proxies to `https://us-central1-papelaria-dashboard.cloudfunctions.net`
    * **Rate Limiter:** `PUBLIC_ORDER_TRACKING_LIMITER` (30 req / 60s) to protect tracking endpoints from abuse.
    * Beta uses the Dev limiter namespace and a route/IP key for `POST /api/public-catalog-order`, `GET|HEAD /api/public-order-tracking`, and `POST /api/order-tracking`.
@@ -89,3 +89,5 @@ npm run cloudflare:deploy:cdn:prod
    The rate limiters in `api-worker/wrangler.toml` rely on specific Cloudflare KV/Rate-Limit namespaces (`6634920187` for prod, `6634920188` for dev). Do not alter these IDs without auditing Cloudflare first.
 3. **Cache Invalidation**:
    When changing static assets in Firebase Storage, remember that production CDN has a 1-year cache TTL (`31536000`). Use cache busting or purge via Cloudflare API if immediate freshness is required.
+4. **Mandatory Dev ↔ Beta Parity**:
+   Any route, CORS, edge secret header, payload cap, or rate-limit change applied in `cloudflare/api-worker/` (Dev) **must be verified and applied together in `cloudflare/api-beta-worker/` (Beta)** if not already present there (and vice-versa), keeping Worker domains, bindings, and deploy workflows isolated.

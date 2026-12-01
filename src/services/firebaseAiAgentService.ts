@@ -25,6 +25,48 @@ export interface AiAgentChatResponse {
 
 export class FirebaseAiAgentService {
   /**
+   * Executa chamada POST autenticada para uma Vercel Function com mapeamento padronizado de erro/fallback.
+   */
+  private async postVercelJson<T>(
+    path: string,
+    body: Record<string, unknown>,
+    errorLabel: string,
+    options: { signal?: AbortSignal; fallbackOnPayloadTooLarge?: boolean } = {},
+  ): Promise<T> {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Sessão necessária para utilizar este recurso.');
+    const idToken = await user.getIdToken();
+    const response = await fetch(getVercelApiUrl(path), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      cache: 'no-store',
+      body: JSON.stringify(body),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      if (
+        options.fallbackOnPayloadTooLarge
+        && response.status === 413
+        && payload?.error?.code === 'vercel-payload-too-large'
+      ) {
+        throw new VercelInfraError('A solicitação excede 4 MiB no gateway. Reduza a imagem ou habilite o fallback GCP.', 413);
+      }
+      if (response.status >= 500) {
+        throw new VercelInfraError(`Erro no ${errorLabel} (${response.status}).`, response.status);
+      }
+      const err = new Error(payload?.error?.message || `Erro no ${errorLabel} (${response.status}).`);
+      if (payload?.error?.code) Object.assign(err, { code: payload.error.code });
+      Object.assign(err, { status: response.status });
+      throw err;
+    }
+    return payload as T;
+  }
+
+  /**
    * Envia uma mensagem para o Copiloto de IA Interno (Cloud Function segura)
    * Suporta texto e envio multimodal de imagem (base64)
    */
@@ -35,34 +77,12 @@ export class FirebaseAiAgentService {
   ): Promise<AiAgentChatResponse> {
     return executeWithGcpFallback(
       'aiChat',
-      async () => {
-        const user = auth.currentUser;
-        if (!user) throw new Error('Sessão necessária para usar o Copiloto de IA.');
-        const idToken = await user.getIdToken();
-        const response = await fetch(getVercelApiUrl('/api/ai-chat'), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({ message, history, image }),
-          signal: AbortSignal.timeout(65000),
-        });
-        const payload = await response.json().catch(() => null);
-        if (!response.ok) {
-          if (response.status === 413 && payload?.error?.code === 'vercel-payload-too-large') {
-            throw new VercelInfraError('A solicitação excede 4 MiB no gateway. Reduza a imagem ou habilite o fallback GCP.', 413);
-          }
-          if (response.status >= 500) {
-            throw new VercelInfraError(`Erro no Copiloto (${response.status}).`, response.status);
-          }
-          const err = new Error(payload?.error?.message || `Erro no Copiloto (${response.status}).`);
-          if (payload?.error?.code) Object.assign(err, { code: payload.error.code });
-          Object.assign(err, { status: response.status });
-          throw err;
-        }
-        return payload as AiAgentChatResponse;
-      },
+      () => this.postVercelJson<AiAgentChatResponse>(
+        '/api/ai-chat',
+        { message, history, image },
+        'Copiloto',
+        { signal: AbortSignal.timeout(65000), fallbackOnPayloadTooLarge: true },
+      ),
       async () => {
         const callable = httpsCallable<
           {
@@ -98,18 +118,36 @@ export class FirebaseAiAgentService {
     text: string,
     requestId: string = crypto.randomUUID()
   ): Promise<{ success: boolean; message: string }> {
-    const callable = httpsCallable<
-      { phone: string; text: string; requestId: string },
-      { success: boolean; message: string }
-    >(functions, 'sendWhatsAppDirectMessage');
+    const data = await executeWithGcpFallback<{ success: boolean; message: string }>(
+      'communicationsAdmin',
+      () => this.postVercelJson<{ success: boolean; message: string }>(
+        '/api/communications-admin',
+        {
+          action: 'sendWhatsAppDirectMessage',
+          phone,
+          text,
+          requestId,
+        },
+        'envio via WhatsApp',
+      ),
+      async () => {
+        const callable = httpsCallable<
+          { phone: string; text: string; requestId: string },
+          { success: boolean; message: string }
+        >(functions, 'sendWhatsAppDirectMessage');
 
-    const result = await callable({ phone, text, requestId });
-    if (result.data?.success !== true) {
+        const result = await callable({ phone, text, requestId });
+        return result.data;
+      },
+      'sendWhatsAppDirectMessage',
+    );
+
+    if (data?.success !== true) {
       const error = new Error('Envio não confirmado pelo backend. Confira o Atendimento antes de tentar novamente.');
       Object.assign(error, { code: 'unconfirmed' });
       throw error;
     }
-    return result.data;
+    return data;
   }
 
 }
