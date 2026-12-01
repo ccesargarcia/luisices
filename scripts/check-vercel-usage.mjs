@@ -47,8 +47,11 @@ export const HOBBY_METRIC_LIMITS = [
   },
 ];
 
-export function getCurrentMonthUtcRange(now = new Date()) {
-  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
+const REQUEST_TIMEOUT_MS = 10_000;
+const ROLLING_WINDOW_DAYS = 30;
+
+export function getRolling30DaysUtcRange(now = new Date()) {
+  const from = new Date(now.getTime() - ROLLING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   return {
     from: from.toISOString(),
     to: now.toISOString(),
@@ -172,18 +175,23 @@ export async function sendWhatsAppAlert({
   let sent = 0;
 
   for (const number of numbers) {
-    const res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: {
-        apikey: apiKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ number, text }),
-    });
-    if (!res.ok) {
-      console.warn(`Falha ao enviar alerta WhatsApp via Evolution (HTTP ${res.status}).`);
-    } else {
-      sent += 1;
+    try {
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          apikey: apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ number, text }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        console.warn(`Falha ao enviar alerta WhatsApp via Evolution (HTTP ${res.status}).`);
+      } else {
+        sent += 1;
+      }
+    } catch (err) {
+      console.warn(`Erro ao enviar alerta WhatsApp via Evolution: ${err?.message || err}`);
     }
   }
 
@@ -201,6 +209,7 @@ async function fetchVercelBillingCharges({ token, teamId, from, to }) {
       Authorization: `Bearer ${token}`,
       Accept: 'application/x-ndjson, application/json',
     },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 
   const text = await res.text();
@@ -223,7 +232,7 @@ async function notifyUptimeKuma(pushUrl, status, msg) {
   const url = new URL(pushUrl);
   url.searchParams.set('status', status);
   url.searchParams.set('msg', msg.slice(0, 200));
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (!res.ok) {
     console.warn(`Uptime Kuma recusou o heartbeat (HTTP ${res.status}).`);
   }
@@ -239,7 +248,7 @@ async function upsertAlertIssue({ repo, token, title, body }) {
 
   const listRes = await fetch(
     `https://api.github.com/repos/${repo}/issues?state=open&per_page=30`,
-    { headers },
+    { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
   );
   if (!listRes.ok) {
     console.warn(`Não foi possível listar issues do repositório (HTTP ${listRes.status}).`);
@@ -256,6 +265,7 @@ async function upsertAlertIssue({ repo, token, title, body }) {
       method: 'POST',
       headers,
       body: JSON.stringify({ body }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     return;
   }
@@ -264,6 +274,16 @@ async function upsertAlertIssue({ repo, token, title, body }) {
     method: 'POST',
     headers,
     body: JSON.stringify({ title, body }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+}
+
+export async function dispatchAlertChannels(tasks) {
+  const results = await Promise.allSettled(tasks.map((task) => task.run()));
+  results.forEach((res, idx) => {
+    if (res.status === 'rejected') {
+      console.warn(`Falha no canal de alerta "${tasks[idx].name}": ${res.reason?.message || res.reason}`);
+    }
   });
 }
 
@@ -276,7 +296,7 @@ function writeStepSummary(markdown) {
 
 async function main() {
   const thresholdPercent = Number(process.env.ALERT_THRESHOLD_PERCENT || '80');
-  const { from, to } = getCurrentMonthUtcRange();
+  const { from, to } = getRolling30DaysUtcRange();
 
   const targets = [
     { name: 'beta', token: process.env.VERCEL_TOKEN, teamId: process.env.VERCEL_BETA_TEAM_ID },
@@ -290,17 +310,34 @@ async function main() {
   const allAlerts = [];
   const restrictedTargets = [];
   const summaryLines = [
-    `## Monitoramento Vercel (${from.slice(0, 10)} → ${to.slice(0, 10)} UTC)`,
+    `## Monitoramento Vercel — Janela Móvel 30 dias (${from.slice(0, 10)} → ${to.slice(0, 10)} UTC)`,
     `Limite de alerta configurado: **${thresholdPercent}%**\n`,
   ];
 
   for (const target of targets) {
-    const result = await fetchVercelBillingCharges({
-      token: target.token,
-      teamId: target.teamId,
-      from,
-      to,
-    });
+    if (!target.teamId) {
+      const msg = 'teamId explícito não configurado para este ambiente.';
+      summaryLines.push(`### Ambiente \`${target.name}\``);
+      summaryLines.push(`- Coleta inválida: **${msg}**`);
+      restrictedTargets.push({ name: target.name, status: 'CONFIG_ERROR', message: msg });
+      continue;
+    }
+
+    let result;
+    try {
+      result = await fetchVercelBillingCharges({
+        token: target.token,
+        teamId: target.teamId,
+        from,
+        to,
+      });
+    } catch (err) {
+      const msg = err?.message || String(err);
+      summaryLines.push(`### Ambiente \`${target.name}\``);
+      summaryLines.push(`- Falha de rede/timeout ao consultar \`/v1/billing/charges\`: **${msg}**.`);
+      restrictedTargets.push({ name: target.name, status: 'NETWORK_ERROR', message: msg });
+      continue;
+    }
 
     if (!result.ok) {
       summaryLines.push(`### Ambiente \`${target.name}\``);
@@ -335,38 +372,64 @@ async function main() {
   writeStepSummary(markdown);
 
   const pushUrl = process.env.UPTIME_KUMA_VERCEL_USAGE_PUSH_URL;
-  if (allAlerts.length > 0) {
-    const summaryMsg = allAlerts
-      .map((a) => `${a.env}:${a.label}=${a.percent}%`)
-      .join(', ');
-    await notifyUptimeKuma(pushUrl, 'down', `Vercel >=${thresholdPercent}%: ${summaryMsg}`);
-    await sendWhatsAppAlert({
-      apiUrl: process.env.EVOLUTION_API_URL,
-      instance: process.env.EVOLUTION_INSTANCE,
-      apiKey: process.env.EVOLUTION_API_KEY,
-      recipients: process.env.VERCEL_ALERT_WHATSAPP_TO,
-      text: buildWhatsAppAlertMessage({ alerts: allAlerts, thresholdPercent, from, to }),
-    });
-    await upsertAlertIssue({
-      repo: process.env.GITHUB_REPOSITORY,
-      token: process.env.GITHUB_TOKEN,
-      title: `🚨 Alerta de uso Vercel >= ${thresholdPercent}%`,
-      body: markdown,
-    });
-    throw new Error(`Alerta de consumo Vercel >= ${thresholdPercent}%: ${summaryMsg}`);
+  if (allAlerts.length > 0 || restrictedTargets.length > 0) {
+    const parts = [];
+    if (allAlerts.length > 0) {
+      parts.push(
+        `Vercel >=${thresholdPercent}%: ${allAlerts.map((a) => `${a.env}:${a.label}=${a.percent}%`).join(', ')}`,
+      );
+    }
+    if (restrictedTargets.length > 0) {
+      parts.push(
+        `Coleta incompleta (${restrictedTargets.map((t) => `${t.name}:${t.status}`).join(', ')})`,
+      );
+    }
+    const statusMsg = parts.join(' | ');
+
+    const alertChannels = [
+      {
+        name: 'uptime-kuma',
+        run: () => notifyUptimeKuma(pushUrl, 'down', statusMsg),
+      },
+      {
+        name: 'github-issue',
+        run: () =>
+          upsertAlertIssue({
+            repo: process.env.GITHUB_REPOSITORY,
+            token: process.env.GITHUB_TOKEN,
+            title:
+              allAlerts.length > 0
+                ? `🚨 Alerta de uso Vercel >= ${thresholdPercent}%`
+                : '⚠️ Monitoramento Vercel com coleta incompleta',
+            body: markdown,
+          }),
+      },
+    ];
+
+    if (allAlerts.length > 0) {
+      alertChannels.push({
+        name: 'whatsapp-evolution',
+        run: () =>
+          sendWhatsAppAlert({
+            apiUrl: process.env.EVOLUTION_API_URL,
+            instance: process.env.EVOLUTION_INSTANCE,
+            apiKey: process.env.EVOLUTION_API_KEY,
+            recipients: process.env.VERCEL_ALERT_WHATSAPP_TO,
+            text: buildWhatsAppAlertMessage({ alerts: allAlerts, thresholdPercent, from, to }),
+          }),
+      });
+    }
+
+    await dispatchAlertChannels(alertChannels);
+    throw new Error(statusMsg);
   }
 
-  if (restrictedTargets.length === targets.length) {
-    await notifyUptimeKuma(
-      pushUrl,
-      'down',
-      `Vercel billing API restrita (${restrictedTargets.map((t) => `${t.name}:${t.status}`).join(', ')})`,
-    );
-    console.warn('Nenhum ambiente retornou métricas de billing (provável restrição do plano Hobby no endpoint /v1/billing/charges).');
-    return;
-  }
-
-  await notifyUptimeKuma(pushUrl, 'up', `Vercel uso abaixo de ${thresholdPercent}%`);
+  await dispatchAlertChannels([
+    {
+      name: 'uptime-kuma',
+      run: () => notifyUptimeKuma(pushUrl, 'up', `Vercel uso abaixo de ${thresholdPercent}%`),
+    },
+  ]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

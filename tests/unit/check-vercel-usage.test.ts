@@ -2,18 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   aggregateVercelMetrics,
   buildWhatsAppAlertMessage,
+  dispatchAlertChannels,
   evaluateThresholdAlerts,
-  getCurrentMonthUtcRange,
+  getRolling30DaysUtcRange,
   parseFocusJsonl,
   sendWhatsAppAlert,
 } from '../../scripts/check-vercel-usage.mjs';
 
 describe('check-vercel-usage', () => {
-  it('computes current month UTC range starting on day 1', () => {
-    const now = new Date('2026-12-15T14:30:00.000Z');
-    const range = getCurrentMonthUtcRange(now);
-    expect(range.from).toBe('2026-12-01T00:00:00.000Z');
-    expect(range.to).toBe('2026-12-15T14:30:00.000Z');
+  it('computes a rolling 30-day UTC window for Hobby quota', () => {
+    const now = new Date('2026-12-01T14:30:00.000Z');
+    const range = getRolling30DaysUtcRange(now);
+    expect(range.from).toBe('2026-11-01T14:30:00.000Z');
+    expect(range.to).toBe('2026-12-01T14:30:00.000Z');
   });
 
   it('parses FOCUS JSONL and flags metrics at or above 80%', () => {
@@ -60,8 +61,8 @@ describe('check-vercel-usage', () => {
         { env: 'beta', label: 'Fast Data Transfer', percent: 85, used: 85, limit: 100, unit: 'GB' },
       ],
       thresholdPercent: 80,
-      from: '2026-12-01T00:00:00.000Z',
-      to: '2026-12-15T14:30:00.000Z',
+      from: '2026-11-01T14:30:00.000Z',
+      to: '2026-12-01T14:30:00.000Z',
     });
 
     expect(text).toContain('Alerta Vercel (>= 80%)');
@@ -85,5 +86,19 @@ describe('check-vercel-usage', () => {
         headers: { apikey: 'secret-key', 'Content-Type': 'application/json' },
       }),
     );
+  });
+
+  it('isolates alert channel failures so subsequent channels still execute', async () => {
+    const secondChannel = vi.fn().mockResolvedValue(undefined);
+    const thirdChannel = vi.fn().mockResolvedValue(undefined);
+
+    await dispatchAlertChannels([
+      { name: 'uptime-kuma', run: () => Promise.reject(new Error('Kuma timeout')) },
+      { name: 'whatsapp-evolution', run: secondChannel },
+      { name: 'github-issue', run: thirdChannel },
+    ]);
+
+    expect(secondChannel).toHaveBeenCalledTimes(1);
+    expect(thirdChannel).toHaveBeenCalledTimes(1);
   });
 });
