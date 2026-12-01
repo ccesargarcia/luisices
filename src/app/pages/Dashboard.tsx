@@ -42,6 +42,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { getLedgerDateRangeQueryInput, useSalesLedger } from '../../hooks/useSalesLedger';
 import { DEFAULT_DASHBOARD_CARDS } from '../utils/dashboardCards';
+import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import { calculatePaymentBalance } from '../utils/financialMath';
 import { parseLocalDate } from '../utils/date';
 import { exportOrdersToExcel } from '../utils/exportData';
@@ -855,7 +856,7 @@ export function Dashboard() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className={cn('space-y-6', isBetaDashboardRedesignEnabled() && 'beta-dashboard-redesign min-w-0')}>
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-border/60 pb-6">
         <div>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
@@ -912,6 +913,7 @@ export function Dashboard() {
         deliveryAlertDays={settings?.deliveryAlertDays ?? 3}
         orders={orders}
         onOrderClick={handleOrderClick}
+        prioritizeAlerts={isBetaDashboardRedesignEnabled()}
       />
 
       <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-center">
