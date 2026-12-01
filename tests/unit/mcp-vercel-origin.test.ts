@@ -2,7 +2,12 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const { isAllowedVercelMcpOrigin, resolveTrustedMcpOAuthOrigin, resolveMcpOAuthApiOrigin } = require('../../functions/mcp/endpoint.js');
+const {
+  isAllowedVercelMcpOrigin,
+  resolveTrustedMcpOAuthOrigin,
+  resolveMcpOAuthApiOrigin,
+  resolveMcpPublicBaseUrl,
+} = require('../../functions/mcp/endpoint.js');
 
 const originalAppOrigin = process.env.VERCEL_MCP_APP_ORIGIN;
 const originalAllowedOrigins = process.env.VERCEL_MCP_ALLOWED_APP_ORIGINS;
@@ -67,6 +72,20 @@ describe('origens autorizadas do MCP Vercel', () => {
       expect(resolveMcpOAuthApiOrigin({ mcpOAuthOrigin: 'https://api.beta.luisices.com.br' }, 'api.dev.luisices.com.br'))
         .toBe('https://api.beta.luisices.com.br');
       expect(resolveMcpOAuthApiOrigin({}, 'api.dev.luisices.com.br')).toBe('https://api.dev.luisices.com.br');
+    } finally {
+      if (originalMcpOrigin === undefined) delete process.env.VERCEL_MCP_ORIGIN;
+      else process.env.VERCEL_MCP_ORIGIN = originalMcpOrigin;
+    }
+  });
+
+  it('anuncia URLs públicas do schema sem prefixo interno da Function no rollback Beta', () => {
+    const originalMcpOrigin = process.env.VERCEL_MCP_ORIGIN;
+    delete process.env.VERCEL_MCP_ORIGIN;
+    try {
+      expect(resolveMcpPublicBaseUrl({ mcpOAuthOrigin: 'https://api.beta.luisices.com.br' }, 'api.dev.luisices.com.br'))
+        .toBe('https://api.beta.luisices.com.br');
+      expect(resolveMcpPublicBaseUrl({}, 'api.dev.luisices.com.br'))
+        .toBe('https://api.dev.luisices.com.br/chatGptToolsEndpoint');
     } finally {
       if (originalMcpOrigin === undefined) delete process.env.VERCEL_MCP_ORIGIN;
       else process.env.VERCEL_MCP_ORIGIN = originalMcpOrigin;

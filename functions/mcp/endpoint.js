@@ -73,6 +73,12 @@ function resolveMcpOAuthApiOrigin(req, apiDomain) {
   return req?.mcpOAuthOrigin || process.env.VERCEL_MCP_ORIGIN || `https://${apiDomain}`;
 }
 
+function resolveMcpPublicBaseUrl(req, apiDomain) {
+  if (process.env.VERCEL_MCP_ORIGIN) return process.env.VERCEL_MCP_ORIGIN;
+  if (req?.mcpOAuthOrigin) return req.mcpOAuthOrigin;
+  return `https://${apiDomain}/chatGptToolsEndpoint`;
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -347,7 +353,7 @@ const chatGptToolsEndpoint = onRequest(
     if (trustedOAuthOrigin.origin) req.mcpOAuthOrigin = trustedOAuthOrigin.origin;
 
     const oauthApiOrigin = resolveMcpOAuthApiOrigin(req, apiDomain);
-    const baseUrl = process.env.VERCEL_MCP_ORIGIN || `${oauthApiOrigin}/chatGptToolsEndpoint`;
+    const baseUrl = resolveMcpPublicBaseUrl(req, apiDomain);
     const originHeader = req.headers.origin || req.headers.Origin;
     const hasOrigin = originHeader !== undefined && originHeader !== null && originHeader !== '';
 
@@ -1059,6 +1065,7 @@ module.exports = {
   isAllowedVercelMcpOrigin,
   resolveTrustedMcpOAuthOrigin,
   resolveMcpOAuthApiOrigin,
+  resolveMcpPublicBaseUrl,
   executeScopedToolByName,
   publicToolError,
   buildBearerChallenge,
