@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { buildOpenApiSchema, TOOLS_METADATA } from '../../functions/mcp/openapi.js';
+import { validateToolArguments } from '../../functions/mcp/validation.js';
 import apiWorker from '../../cloudflare/api-worker/src/index.js';
 
 describe('MCP & ChatGPT Plugin / OpenAPI 3.0.3 Specification', () => {
@@ -87,6 +88,17 @@ describe('MCP & ChatGPT Plugin / OpenAPI 3.0.3 Specification', () => {
         { type: 'number', minimum: 0, exclusiveMinimum: true },
         expect.objectContaining({ type: 'string', pattern: expect.any(String) }),
       ]));
+    });
+
+    it('publica apenas application/json nos endpoints /tools/* e fornece exemplo válido em create_order para o Swagger UI', () => {
+      const schema = buildOpenApiSchema('https://api.dev.luisices.com.br/chatGptToolsEndpoint');
+      for (const tool of TOOLS_METADATA) {
+        const content = schema.paths[`/tools/${tool.name}`].post.requestBody.content;
+        expect(Object.keys(content)).toEqual(['application/json']);
+      }
+      const createOrderExample = schema.paths['/tools/create_order'].post.requestBody.content['application/json'].example;
+      expect(createOrderExample).toBeDefined();
+      expect(() => validateToolArguments('create_order', { ...createOrderExample })).not.toThrow();
     });
   });
 
