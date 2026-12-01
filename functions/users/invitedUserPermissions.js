@@ -1,7 +1,7 @@
 const INVITED_USER_PERMISSIONS = {
   dashboard: true,
   orders: { view: true, create: true, edit: true, delete: false },
-  archivedOrders: { view: true, create: true, edit: true, delete: true },
+  archivedOrders: { view: true, create: true, edit: true, delete: false },
   customers: { view: true, create: true, edit: false, delete: false },
   whatsapp: false,
   aiCopilot: true,

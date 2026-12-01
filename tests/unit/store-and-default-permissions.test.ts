@@ -94,6 +94,7 @@ describe('Edição/status e exclusão de pedidos alinhadas às regras do Firesto
     const ownOrder = { userId: 'invited-1', assignedTo: '' };
     const otherOrder = { userId: 'other-1', assignedTo: '' };
     expect(INVITED_USER_PERMISSIONS.orders).toEqual({ view: true, create: true, edit: true, delete: false });
+    expect(INVITED_USER_PERMISSIONS.archivedOrders).toEqual({ view: true, create: true, edit: true, delete: false });
     expect(canEditOrderRecord('user', INVITED_USER_PERMISSIONS, ownOrder, 'invited-1')).toBe(true);
     expect(canEditOrderRecord('user', INVITED_USER_PERMISSIONS, otherOrder, 'invited-1')).toBe(false);
     expect(canDeleteOrderRecord('user', INVITED_USER_PERMISSIONS, ownOrder, 'invited-1')).toBe(false);

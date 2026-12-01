@@ -79,7 +79,7 @@ export function QuoteDetailsDialog({
 }: QuoteDetailsDialogProps) {
   const { settings } = useUserSettings();
   const { customers } = useFirebaseCustomers();
-  const { hasPermission } = useAuth();
+  const { isAdmin, hasPermission } = useAuth();
   const [approving, setApproving] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -138,8 +138,11 @@ Equipe ${settings?.businessName || 'Luisices'}`;
 
   if (!quote) return null;
 
-  const canApprove = quote.status === 'draft' || quote.status === 'sent';
-  const canReject = quote.status === 'draft' || quote.status === 'sent';
+  const canEditQuotePermission = isAdmin || hasPermission((p) => p.quotes?.edit ?? false);
+  const canCreateOrderPermission = isAdmin || hasPermission((p) => p.orders?.create ?? false);
+  const canApprove = (quote.status === 'draft' || quote.status === 'sent') && canEditQuotePermission && canCreateOrderPermission;
+  const canReject = (quote.status === 'draft' || quote.status === 'sent') && canEditQuotePermission;
+  const canMarkSent = quote.status === 'draft' && canEditQuotePermission;
   const canEdit = quote.status !== 'approved';
 
   async function handleApprove() {
@@ -543,7 +546,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 E-mail
               </Button>
             )}
-            {canEdit && hasPermission((p) => p.quotes?.edit ?? false) && (
+            {canEdit && canEditQuotePermission && (
               <Button
                 variant="outline"
                 onClick={() => {
@@ -554,7 +557,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 <Pencil className="size-4 mr-2" /> Editar
               </Button>
             )}
-            {quote.status === 'draft' && (
+            {canMarkSent && (
               <Button variant="outline" onClick={handleMarkSent} disabled={marking}>
                 {marking ? (
                   <Loader2 className="size-4 mr-2 animate-spin" />
@@ -593,7 +596,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 Aprovar e Gerar Pedido
               </Button>
             )}
-            {!canApprove && !canReject && !canEdit && (
+            {!canApprove && !canReject && !(canEdit && canEditQuotePermission) && (
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Fechar
               </Button>
