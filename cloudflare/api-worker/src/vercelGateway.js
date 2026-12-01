@@ -156,10 +156,24 @@ export async function proxyVercelDevRequest(request, env, route) {
     const bodyLimit = route.kind === 'mcp' ? MCP_BODY_LIMIT : pathname === '/api/ai-chat' ? AI_BODY_LIMIT : undefined;
     const declaredLength = Number(request.headers.get('content-length'));
     if (bodyLimit && Number.isFinite(declaredLength) && declaredLength > bodyLimit) {
-      return jsonError(413, 'payload-too-large', 'O corpo da solicitação excede o limite do gateway.', responseCors);
+      const isAiChat = pathname === '/api/ai-chat';
+      return jsonError(
+        413,
+        isAiChat ? 'vercel-payload-too-large' : 'payload-too-large',
+        isAiChat ? 'A solicitação excede o limite de 4 MiB do gateway Vercel.' : 'O corpo da solicitação excede o limite do gateway.',
+        responseCors,
+      );
     }
     body = bodyLimit ? await readBoundedBody(request, bodyLimit) : await request.arrayBuffer();
-    if (body === null) return jsonError(413, 'payload-too-large', 'O corpo da solicitação excede o limite do gateway.', responseCors);
+    if (body === null) {
+      const isAiChat = pathname === '/api/ai-chat';
+      return jsonError(
+        413,
+        isAiChat ? 'vercel-payload-too-large' : 'payload-too-large',
+        isAiChat ? 'A solicitação excede o limite de 4 MiB do gateway Vercel.' : 'O corpo da solicitação excede o limite do gateway.',
+        responseCors,
+      );
+    }
   }
 
   const url = new URL(request.url);

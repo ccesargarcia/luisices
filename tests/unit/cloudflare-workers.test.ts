@@ -281,6 +281,35 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     });
 
+    it('preserva o código de fallback GCP quando a mensagem IA excede 4 MiB', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const oversizedBody = JSON.stringify({ message: 'a'.repeat(4 * 1024 * 1024 + 1) });
+      const origin = 'https://luisices-dev.vercel.app';
+      const env = {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      };
+
+      for (const includeLength of [true, false]) {
+        const headers = new Headers({ Origin: origin, 'Content-Type': 'application/json' });
+        if (includeLength) headers.set('Content-Length', String(new TextEncoder().encode(oversizedBody).byteLength));
+        const request = new Request('https://api.dev.luisices.com.br/api/ai-chat', {
+          method: 'POST',
+          headers,
+          body: oversizedBody,
+        });
+        const response = await apiWorker.fetch(request, env, {});
+
+        expect(response.status).toBe(413);
+        expect(await response.json()).toMatchObject({ error: { code: 'vercel-payload-too-large' } });
+      }
+
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
     it('deve retornar status 502 e capturar exceção quando comunicação com backend falhar', async () => {
       const mockFetch = vi.fn().mockRejectedValue(new Error('Backend connection refused'));
       vi.stubGlobal('fetch', mockFetch);
