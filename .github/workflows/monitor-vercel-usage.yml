@@ -1,8 +1,6 @@
 name: Monitorar uso de recursos da Vercel
 
 on:
-  schedule:
-    - cron: '23 */6 * * *'
   workflow_dispatch:
 
 permissions:
