@@ -127,4 +127,33 @@ describe('check-vercel-usage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(res).toEqual({ ok: true, issue: { number: 105, title: '🚨 Alerta de uso Vercel >= 80%' } });
   });
+
+  it('tracks Sandbox CPU/Memory separately from Functions quotas', () => {
+    const records = [
+      {
+        ServiceName: 'Sandbox Active CPU',
+        ConsumedQuantity: 3.5,
+        ConsumedUnit: 'CPU-hours',
+      },
+      {
+        ServiceName: 'Sandbox Provisioned Memory',
+        ConsumedQuantity: 210,
+        ConsumedUnit: 'GB-hours',
+      },
+    ];
+
+    const metrics = aggregateVercelMetrics(records);
+    const fnCpu = metrics.find((m) => m.key === 'activeCpuHours');
+    const fnMem = metrics.find((m) => m.key === 'provisionedMemoryGbHours');
+    const sbCpu = metrics.find((m) => m.key === 'sandboxCpuHours');
+    const sbMem = metrics.find((m) => m.key === 'sandboxMemoryGbHours');
+
+    expect(fnCpu?.used).toBe(0);
+    expect(fnMem?.used).toBe(0);
+    expect(sbCpu?.used).toBe(3.5);
+    expect(sbCpu?.percent).toBe(70);
+    expect(sbMem?.used).toBe(210);
+    expect(sbMem?.percent).toBe(50);
+    expect(evaluateThresholdAlerts(metrics, 80)).toEqual([]);
+  });
 });

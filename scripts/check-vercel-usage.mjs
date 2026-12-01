@@ -32,18 +32,34 @@ export const HOBBY_METRIC_LIMITS = [
     matchers: [/edge\s*request/i, /cdn\s*request/i],
   },
   {
+    key: 'sandboxCpuHours',
+    label: 'Sandbox Active CPU',
+    unit: 'CPU-hours',
+    limit: 5,
+    matchers: [/sandbox.*active\s*cpu/i, /sandbox.*cpu/i],
+  },
+  {
+    key: 'sandboxMemoryGbHours',
+    label: 'Sandbox Provisioned Memory',
+    unit: 'GB-hours',
+    limit: 420,
+    matchers: [/sandbox.*provisioned\s*memory/i, /sandbox.*memory/i],
+  },
+  {
     key: 'activeCpuHours',
-    label: 'Active CPU Time',
+    label: 'Active CPU Time (Functions)',
     unit: 'CPU-hours',
     limit: 4,
     matchers: [/active\s*cpu/i, /function\s*cpu/i],
+    excludeMatchers: [/sandbox/i],
   },
   {
     key: 'provisionedMemoryGbHours',
-    label: 'Provisioned Memory Time',
+    label: 'Provisioned Memory Time (Functions)',
     unit: 'GB-hours',
     limit: 360,
     matchers: [/provisioned\s*memory/i, /gb-?hours/i],
+    excludeMatchers: [/sandbox/i],
   },
 ];
 
@@ -113,6 +129,9 @@ export function aggregateVercelMetrics(records) {
     const unit = rec?.ConsumedUnit ?? rec?.PricingUnit ?? '';
 
     for (const metric of HOBBY_METRIC_LIMITS) {
+      if (metric.excludeMatchers?.some((rx) => rx.test(descriptor))) {
+        continue;
+      }
       if (metric.matchers.some((rx) => rx.test(descriptor))) {
         totals[metric.key] += normalizeQuantityToMetricUnit(qty, unit, metric.unit);
         break;
