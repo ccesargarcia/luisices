@@ -87,7 +87,8 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 
 - **Confirmado:** projeto `luisices-dev` criado sem deploy inicial; Beta permanece no projeto `luisices`; `dev.luisices.com.br` está associado ao projeto Dev; o usuário escolheu promoção manual do Beta.
 - **Implementação proposta:** Dev publica estáticos automaticamente de `develop`; Beta só atualiza por dispatch manual de SHA completo presente em `develop`.
-- **Em aberto:** adicionar o secret `VERCEL_DEV_TOKEN` no GitHub com acesso ao projeto Dev e validar o deploy; validar o host após corte DNS; a separação do backend/dados segue fora desta alteração.
+- **Pré-condição para Beta manual:** incorporar `deploy-vercel-beta.yml` à branch padrão `main`; GitHub não habilita `workflow_dispatch` enquanto a definição estiver apenas em `develop`.
+- **Em aberto:** validar o host após corte DNS; a separação do backend/dados segue fora desta alteração.
 - **Bloqueio de DNS identificado na auditoria Cloudflare (30/11/2026):** `dev.luisices.com.br` tem CNAME proxied para `luisices-dev.web.app` e MX para `receive-sae1.forge.rmta.net`; o webhook aceita destinatários `@dev.luisices.com.br`. A convivência e o provedor de recebimento devem ser resolvidos antes de substituir o CNAME por Vercel. Nenhum registro foi alterado.
 
 ## Validação
@@ -95,9 +96,9 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 - `npm run typecheck` foi executado sem erros.
 - Os workflows Dev, Beta e Firebase foram analisados por parser YAML; todos passaram.
 - `npm run build` e o empacotador `.vercel-dev-output` foram executados; a build exibiu seis avisos de placeholders de assets não resolvidos, que permanecem para resolução em runtime.
-- A primeira execução da pipeline passou pela build e pelo empacotador, mas a transferência de domínio falhou porque `VERCEL_TOKEN` não tinha acesso ao novo projeto. O domínio foi associado via integração Vercel e confirmado em `luisices-dev`; a pipeline foi alterada para exigir `VERCEL_DEV_TOKEN` e não gerenciar domínios.
-- A repetição ainda falhou no mesmo ponto porque o token antigo não enxerga o projeto Dev. `VERCEL_DEV_TOKEN` precisa ser cadastrado no GitHub para liberar a publicação.
-- `git diff --check` passou. A publicação está bloqueada até cadastrar o token próprio do Dev no GitHub.
+- A primeira execução revelou que `VERCEL_TOKEN` não tinha acesso ao projeto novo. O domínio foi associado via integração Vercel e confirmado em `luisices-dev`; a pipeline passou a usar o secret independente `VERCEL_DEV_TOKEN`.
+- Após o cadastro do secret, a execução [46546614465](https://github.com/ccesargarcia/luisices/actions/runs/46546614465) concluiu em sucesso; deployment `dpl_AitQCKgB9T7ScxU3NxcaaJiHQQ92` ficou `READY` em `https://luisices-bn3l8um79-luisices.vercel.app`.
+- `git diff --check` passou. Nenhum registro DNS foi alterado; o domínio personalizado ainda não serve a Vercel enquanto o CNAME permanecer apontando para Firebase Hosting.
 - DNS não deve ser alterado nesta etapa; o MX permanece até solução de e-mail.
 
 ## Evidências de conclusão

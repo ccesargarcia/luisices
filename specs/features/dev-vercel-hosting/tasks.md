@@ -10,7 +10,7 @@
   - Evidência: workflow Beta manual validado pelo parser YAML; os deploys Vercel automáticos por Git permanecem desativados em `vercel.json`.
 - [x] **T5 — Transferência do domínio:** remover `dev.luisices.com.br` do projeto Beta e associar ao Dev sem tocar DNS.
   - Evidência: consulta remota de projetos mostrou o domínio ausente de `luisices` e associado/validado em `luisices-dev`; nenhum registro DNS foi alterado.
-- [ ] **T6 — CI e deploy Dev:** cadastrar `VERCEL_DEV_TOKEN`, executar pipeline e verificar deployment READY/URL.
-  - Evidência: build e empacotamento passaram no Actions; a autenticação do `VERCEL_TOKEN` atual não tem acesso ao novo projeto.
+- [x] **T6 — CI e deploy Dev:** cadastrar `VERCEL_DEV_TOKEN`, executar pipeline e verificar deployment READY/URL.
+  - Evidência: workflow [46546614465](https://github.com/ccesargarcia/luisices/actions/runs/46546614465) passou; deployment `dpl_AitQCKgB9T7ScxU3NxcaaJiHQQ92` está `READY` em `https://luisices-bn3l8um79-luisices.vercel.app`.
 - [x] **T7 — Documentação e impacto de IA:** atualizar guia Vercel, arquitetura, changelog e catálogos; Gemini/MCP não são afetados no código ou contratos.
 - [ ] **T8 — Fechamento operacional:** manter Firebase Hosting até resolver MX/corte DNS; atualizar evidências depois da pipeline.
