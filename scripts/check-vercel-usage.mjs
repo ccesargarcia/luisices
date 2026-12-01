@@ -132,6 +132,64 @@ export function evaluateThresholdAlerts(metrics, thresholdPercent = 80) {
   return metrics.filter((m) => m.percent >= thresholdPercent);
 }
 
+export function buildWhatsAppAlertMessage({ alerts, thresholdPercent, from, to }) {
+  const lines = [
+    `🚨 *Alerta Vercel (>= ${thresholdPercent}%)*`,
+    `Período UTC: ${from.slice(0, 10)} → ${to.slice(0, 10)}`,
+    '',
+    ...alerts.map(
+      (a) => `• *${a.env.toUpperCase()}* — ${a.label}: *${a.percent}%* (${a.used}/${a.limit} ${a.unit})`,
+    ),
+    '',
+    'Verifique o painel da Vercel para evitar pausa de recursos.',
+  ];
+  return lines.join('\n');
+}
+
+export async function sendWhatsAppAlert({
+  apiUrl,
+  instance,
+  apiKey,
+  recipients,
+  text,
+  fetchImpl = fetch,
+}) {
+  if (!apiUrl || !instance || !apiKey || !recipients) {
+    return { sent: 0, skipped: true };
+  }
+
+  const numbers = String(recipients)
+    .split(',')
+    .map((n) => n.replace(/\D/g, ''))
+    .filter((n) => n.length >= 10);
+
+  if (numbers.length === 0) {
+    return { sent: 0, skipped: true };
+  }
+
+  const baseUrl = String(apiUrl).replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/message/sendText/${encodeURIComponent(instance)}`;
+  let sent = 0;
+
+  for (const number of numbers) {
+    const res = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        apikey: apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ number, text }),
+    });
+    if (!res.ok) {
+      console.warn(`Falha ao enviar alerta WhatsApp via Evolution (HTTP ${res.status}).`);
+    } else {
+      sent += 1;
+    }
+  }
+
+  return { sent, skipped: false };
+}
+
 async function fetchVercelBillingCharges({ token, teamId, from, to }) {
   const url = new URL('https://api.vercel.com/v1/billing/charges');
   url.searchParams.set('from', from);
@@ -282,6 +340,13 @@ async function main() {
       .map((a) => `${a.env}:${a.label}=${a.percent}%`)
       .join(', ');
     await notifyUptimeKuma(pushUrl, 'down', `Vercel >=${thresholdPercent}%: ${summaryMsg}`);
+    await sendWhatsAppAlert({
+      apiUrl: process.env.EVOLUTION_API_URL,
+      instance: process.env.EVOLUTION_INSTANCE,
+      apiKey: process.env.EVOLUTION_API_KEY,
+      recipients: process.env.VERCEL_ALERT_WHATSAPP_TO,
+      text: buildWhatsAppAlertMessage({ alerts: allAlerts, thresholdPercent, from, to }),
+    });
     await upsertAlertIssue({
       repo: process.env.GITHUB_REPOSITORY,
       token: process.env.GITHUB_TOKEN,

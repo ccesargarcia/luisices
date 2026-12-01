@@ -24,7 +24,7 @@ Os ambientes Dev (`dev.luisices.com.br`) e Beta (`beta.luisices.com.br`) estão 
 
 - **RF-1:** Consultar `GET https://api.vercel.com/v1/billing/charges` para o intervalo `[início do mês UTC, agora]` para cada ambiente com token configurado.
 - **RF-2:** Mapear registros JSONL (FOCUS v1.3) para as métricas Hobby (`Fast Data Transfer`, `Fast Origin Transfer`, `Function Invocations`, `CDN Requests`, `Active CPU Time`, `Provisioned Memory Time`).
-- **RF-3:** Alertar quando `percent >= 80` (configurável via `ALERT_THRESHOLD_PERCENT`), enviando push `down` ao Uptime Kuma (se configurado), abrindo/atualizando Issue no GitHub e falhando o step para notificação do GitHub Actions.
+- **RF-3:** Alertar quando `percent >= 80` (configurável via `ALERT_THRESHOLD_PERCENT`), enviando push `down` ao Uptime Kuma (se configurado), mensagem WhatsApp via Evolution API (`EVOLUTION_API_URL`, `EVOLUTION_INSTANCE`, `EVOLUTION_API_KEY`, `VERCEL_ALERT_WHATSAPP_TO`), abrindo/atualizando Issue no GitHub e falhando o step para notificação do GitHub Actions.
 
 ## Impacto na documentação
 
