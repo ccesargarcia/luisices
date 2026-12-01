@@ -252,6 +252,8 @@ export default {
     const upstreamUrl = new URL(url.pathname + url.search, 'https://beta.luisices.com.br');
     const headers = new Headers(request.headers);
     headers.delete('host');
+    // This internal routing hint is set only by the GCP rollback branch below.
+    headers.delete('x-luisices-mcp-origin');
     headers.set('x-beta-edge-secret', originSecret);
     headers.set('x-forwarded-host', url.hostname);
     headers.set('x-forwarded-proto', 'https');
@@ -289,6 +291,41 @@ export default {
         }
       } else {
         body = await request.arrayBuffer();
+      }
+    }
+
+    if (env.VERCEL_API_ROUTING_ENABLED === 'false') {
+      if (!isMcpRoute) {
+        return jsonError(503, 'vercel-disabled', 'O backend Vercel está desativado; use o fallback GCP.', corsHeaders);
+      }
+      const gcpPath = url.pathname === '/mcp'
+        ? '/chatGptToolsEndpoint'
+        : `/chatGptToolsEndpoint${url.pathname}`;
+      const gcpUrl = new URL(`${gcpPath}${url.search}`, 'https://us-central1-luisices-dev.cloudfunctions.net');
+      headers.delete('x-beta-edge-secret');
+      // Preserve Beta's public OAuth issuer when the request rolls back to the shared GCP Dev handler.
+      // Never forward a caller-supplied value; the GCP handler also requires the origin secret.
+      headers.delete('x-luisices-mcp-origin');
+      headers.set('x-origin-secret', originSecret);
+      headers.set('x-cf-origin-token', originSecret);
+      headers.set('x-luisices-mcp-origin', 'https://api.beta.luisices.com.br');
+      try {
+        const upstream = await fetch(gcpUrl, {
+          method: request.method,
+          headers,
+          body,
+          redirect: 'manual',
+        });
+        const responseHeaders = new Headers(upstream.headers);
+        for (const [name, value] of Object.entries(corsHeaders)) responseHeaders.set(name, value);
+        responseHeaders.set('Cache-Control', 'no-store');
+        return new Response(upstream.body, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: responseHeaders,
+        });
+      } catch {
+        return jsonError(502, 'gcp-upstream-unavailable', 'Não foi possível acessar as Firebase Functions.', corsHeaders);
       }
     }
 

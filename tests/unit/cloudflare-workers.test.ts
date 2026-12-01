@@ -260,8 +260,23 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const headers = options.headers as Headers;
       expect(headers.get('x-origin-secret')).toBe('super-secret-token-12345');
       expect(headers.get('x-cf-origin-token')).toBe('super-secret-token-12345');
+      expect(headers.get('x-luisices-mcp-origin')).toBeNull();
       expect(headers.get('x-forwarded-for')).toBe('200.100.50.25');
       expect(headers.get('x-forwarded-proto')).toBe('https');
+    });
+
+    it('remove a identidade OAuth interna enviada pelo cliente antes de encaminhar para GCP Dev', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'online' }), { status: 200 }));
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/.well-known/oauth-authorization-server', {
+        headers: { 'x-luisices-mcp-origin': 'https://api.beta.luisices.com.br' },
+      });
+
+      await apiWorker.fetch(request, { ENVIRONMENT: 'dev', ORIGIN_SECRET: 'trusted-dev-worker-secret' }, {});
+
+      const [, options] = mockFetch.mock.calls[0];
+      expect((options.headers as Headers).get('x-luisices-mcp-origin')).toBeNull();
+      expect((options.headers as Headers).get('x-origin-secret')).toBe('trusted-dev-worker-secret');
     });
 
     it('encaminha mídia privada da galeria ao endpoint correto mantendo bearer e sem cache público', async () => {
@@ -279,6 +294,35 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(targetUrl).toBe('https://functions.example/galleryMedia?itemId=item_1');
       expect((options.headers as Headers).get('Authorization')).toBe('Bearer firebase-id-token');
       expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    });
+
+    it('preserva o código de fallback GCP quando a mensagem IA excede 4 MiB', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const oversizedBody = JSON.stringify({ message: 'a'.repeat(4 * 1024 * 1024 + 1) });
+      const origin = 'https://luisices-dev.vercel.app';
+      const env = {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      };
+
+      for (const includeLength of [true, false]) {
+        const headers = new Headers({ Origin: origin, 'Content-Type': 'application/json' });
+        if (includeLength) headers.set('Content-Length', String(new TextEncoder().encode(oversizedBody).byteLength));
+        const request = new Request('https://api.dev.luisices.com.br/api/ai-chat', {
+          method: 'POST',
+          headers,
+          body: oversizedBody,
+        });
+        const response = await apiWorker.fetch(request, env, {});
+
+        expect(response.status).toBe(413);
+        expect(await response.json()).toMatchObject({ error: { code: 'vercel-payload-too-large' } });
+      }
+
+      expect(mockFetch).not.toHaveBeenCalled();
     });
 
     it('deve retornar status 502 e capturar exceção quando comunicação com backend falhar', async () => {

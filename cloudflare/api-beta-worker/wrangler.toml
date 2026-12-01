@@ -9,6 +9,9 @@ name = "functions-beta"
 
 [env.dev.vars]
 ENVIRONMENT = "dev"
+# Runtime rollback switch; set to false to route public MCP/OAuth to GCP and
+# return retryable 503s for Vercel API calls (the frontend falls back to GCP).
+VERCEL_API_ROUTING_ENABLED = "true"
 
 [[env.dev.ratelimits]]
 name = "BETA_VERCEL_API_LIMITER"

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { ApiHttpError, assertBetaEdgeRequest, getFirebaseAdmin } from './_firebaseAdmin.js';
+import { ApiHttpError, assertVercelEdgeRequest, getFirebaseAdmin } from './_firebaseAdmin.js';
 
 const require = createRequire(import.meta.url);
 const { handleGetPublicCatalogProducts } = require('../functions/orders/catalogCore.js');
@@ -23,7 +23,7 @@ export default async function handler(
   }
 
   try {
-    assertBetaEdgeRequest(req.headers?.['x-beta-edge-secret']);
+    assertVercelEdgeRequest(req.headers);
     const { firestore } = getFirebaseAdmin();
     const result = await handleGetPublicCatalogProducts(
       {},

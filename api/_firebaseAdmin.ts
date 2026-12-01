@@ -90,8 +90,11 @@ export class ApiHttpError extends Error {
   }
 }
 
-export function assertBetaEdgeRequest(rawHeader: string | string[] | undefined) {
-  const expected = process.env.BETA_VERCEL_ORIGIN_SECRET || '';
+export function assertVercelEdgeRequest(
+  headers: Record<string, string | string[] | undefined> | undefined,
+) {
+  const expected = process.env.VERCEL_EDGE_ORIGIN_SECRET || process.env.BETA_VERCEL_ORIGIN_SECRET || '';
+  const rawHeader = headers?.['x-vercel-edge-secret'] ?? headers?.['x-beta-edge-secret'];
   const supplied = Array.isArray(rawHeader) ? rawHeader[0] || '' : String(rawHeader || '');
   if (!expected || !supplied) throw new ApiHttpError(403, 'permission-denied', 'Origem não autorizada.');
   const expectedBuffer = Buffer.from(expected);

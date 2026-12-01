@@ -6,7 +6,10 @@ const firestoreMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../src/lib/firebase', () => ({ db: {} }));
-vi.mock('../../src/app/utils/betaHost', () => ({ isVercelBetaHost: () => true }));
+vi.mock('../../src/app/utils/betaHost', () => ({
+  isVercelBetaHost: () => true,
+  isVercelFrontendHost: () => true,
+}));
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn((...path: unknown[]) => path),
   onSnapshot: vi.fn(),

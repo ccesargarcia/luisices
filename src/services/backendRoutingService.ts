@@ -1,6 +1,6 @@
 import { doc, onSnapshot, runTransaction, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { isVercelBetaHost } from '../app/utils/betaHost';
+import { isVercelFrontendHost } from '../app/utils/betaHost';
 
 export type BackendProvider = 'vercel' | 'gcp';
 export type RouteOverride = 'inherit' | BackendProvider;
@@ -197,9 +197,9 @@ export async function saveBackendRoutingConfig(
 export function resolveEffectiveProvider(
   routeKey: BackendRouteKey,
   config: BackendRoutingConfig = getBackendRoutingConfig(),
-  isBetaHost: boolean = isVercelBetaHost(),
+  isVercelHost: boolean = isVercelFrontendHost(),
 ): BackendProvider {
-  if (!isBetaHost) return 'gcp';
+  if (!isVercelHost) return 'gcp';
   const override = config.routes[routeKey];
   return override === 'inherit' ? config.globalMode : override;
 }
@@ -362,7 +362,7 @@ function recordFallbackEvent(
     routeKey,
     operation: safeOperation,
     timestamp: new Date().toISOString(),
-    reason: `Beta: ${formatBackendErrorSummary(vercelError)}${gcpError ? ` · GCP: ${formatBackendErrorSummary(gcpError)}` : ''}`,
+    reason: `Vercel: ${formatBackendErrorSummary(vercelError)}${gcpError ? ` · GCP: ${formatBackendErrorSummary(gcpError)}` : ''}`,
     ...(vercelError?.status ? { status: vercelError.status } : {}),
     ...(vercelError ? { vercelError } : {}),
     ...(gcpError ? { gcpError } : {}),

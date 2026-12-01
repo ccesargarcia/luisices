@@ -29,7 +29,12 @@ export function isVercelFrontendHost(): boolean {
   return isVercelBetaHost() || isVercelDevHost();
 }
 
-export function getVercelBetaApiUrl(path: string): string {
+export function getVercelApiUrl(path: string): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return isVercelBetaHost() ? `https://api.beta.luisices.com.br${normalizedPath}` : normalizedPath;
+  if (isVercelBetaHost()) return `https://api.beta.luisices.com.br${normalizedPath}`;
+  if (isVercelDevHost()) return `https://api.dev.luisices.com.br${normalizedPath}`;
+  return normalizedPath;
 }
+
+/** @deprecated Use getVercelApiUrl for both Beta and Dev deployments. */
+export const getVercelBetaApiUrl = getVercelApiUrl;

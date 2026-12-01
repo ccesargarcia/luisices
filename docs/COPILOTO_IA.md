@@ -4,7 +4,7 @@ Revisão: **13/11/2026**. A implementação descrita abaixo é baseada no códig
 
 ## Onde o comportamento é definido
 
-No host Beta, o envio do chat e o enriquecimento visual (`enrichGalleryItem`, `enrichStoreProduct` e `getUsage`) podem ser roteados pelo gateway `api.beta.luisices.com.br` em `POST /api/ai-chat` (com Vertex AI `southamerica-east1` e fallback automático para `GEMINI_API_KEY`). O Worker aceita `POST /api/ai-chat` com limite de corpo de 4 MiB para Vercel; corpos acima disso usam o fallback GCP somente quando o fallback automático está ativo e permanecem sujeitos aos limites da callable. Esse caminho não altera ferramentas, prompt, autorização ou orçamento.
+Nos hosts Beta e Dev reconhecidos pela build Vercel, o envio do chat e o enriquecimento visual (`enrichGalleryItem`, `enrichStoreProduct` e `getUsage`) podem ser roteados pelos gateways `api.beta.luisices.com.br` e `api.dev.luisices.com.br` em `POST /api/ai-chat` (com Vertex AI `southamerica-east1` e fallback automático para `GEMINI_API_KEY`). O Worker encaminha até 4 MiB para Vercel; corpos acima disso usam o fallback GCP somente quando o fallback automático está ativo e permanecem sujeitos aos limites da callable. A origem Dev pode ser validada pelo domínio estável `luisices-dev.vercel.app` antes do corte DNS. Esse caminho não altera ferramentas, prompt, autorização ou orçamento e pode voltar ao GCP pelo roteamento global.
 
 | Arquivo | Papel |
 |---|---|

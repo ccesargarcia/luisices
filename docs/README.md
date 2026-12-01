@@ -31,7 +31,7 @@ Este diretório consolida a documentação técnica oficial, arquitetura viva e 
 | **[Backend Cloud Functions](../functions/README.md)** | Organização de micro-serviços, triggers, webhooks e tarefas agendadas no Firebase Gen2 / Cloud Run. |
 | **[Fluxo coordenado de deploy](DEPLOYMENT_RELEASE_FLOW.md)** | Integração em `develop`, release em `main`, execução seletiva e proteção para PRs Beta-only. |
 | **[Desempenho das Functions](DESEMPENHO_FUNCTIONS.md)** | Carregamento por domínio, preferência REST, escala para zero, medição e validação de cold start. |
-| **[Vercel Beta e Dev](VERCEL_BETA_ROUTING.md)** | Projetos e deploys Vercel isolados, promoção manual do Beta, publicação estática Dev, corte DNS pendente, Functions `gru1`, roteamento e fallback. |
+| **[Vercel Beta e Dev](VERCEL_BETA_ROUTING.md)** | Projetos e deploys Vercel isolados, promoção manual do Beta, Functions em Dev/Beta, roteamento e runbook de rollback para Firebase/GCP. |
 
 ---
 

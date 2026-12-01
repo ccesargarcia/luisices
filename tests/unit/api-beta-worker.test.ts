@@ -137,6 +137,30 @@ describe('Cloudflare Worker API Beta isolado', () => {
     expect(new TextDecoder().decode(options.body)).toBe(body);
   });
 
+  it('mantém o issuer OAuth Beta quando o Worker retorna MCP/OAuth ao handler GCP', async () => {
+    const upstreamFetch = vi.fn().mockResolvedValue(Response.json({ issuer: 'https://api.beta.luisices.com.br' }));
+    const mcpLimit = vi.fn().mockResolvedValue({ success: true });
+    vi.stubGlobal('fetch', upstreamFetch);
+
+    const response = await betaWorker.fetch(
+      new Request('https://api.beta.luisices.com.br/.well-known/oauth-authorization-server', {
+        headers: { 'x-luisices-mcp-origin': 'https://attacker.example' },
+      }),
+      {
+        BETA_VERCEL_ORIGIN_SECRET: originSecret,
+        VERCEL_API_ROUTING_ENABLED: 'false',
+        BETA_VERCEL_MCP_LIMITER: { limit: mcpLimit },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    const [targetUrl, options] = upstreamFetch.mock.calls[0];
+    expect(targetUrl.toString()).toBe('https://us-central1-luisices-dev.cloudfunctions.net/chatGptToolsEndpoint/.well-known/oauth-authorization-server');
+    expect(options.headers.get('x-beta-edge-secret')).toBeNull();
+    expect(options.headers.get('x-origin-secret')).toBe(originSecret);
+    expect(options.headers.get('x-luisices-mcp-origin')).toBe('https://api.beta.luisices.com.br');
+  });
+
   it('preserva os aliases públicos legados dos manifestos MCP', async () => {
     const upstreamFetch = vi.fn().mockResolvedValue(Response.json({ name: 'Luisices MCP' }));
     const mcpLimit = vi.fn().mockResolvedValue({ success: true });

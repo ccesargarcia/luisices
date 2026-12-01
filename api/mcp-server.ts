@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { ApiHttpError, assertBetaEdgeRequest, getFirebaseAdmin } from './_firebaseAdmin.js';
+import { ApiHttpError, assertVercelEdgeRequest, getFirebaseAdmin } from './_firebaseAdmin.js';
 
 export const maxDuration = 30;
 
@@ -36,7 +36,7 @@ export default async function handler(
   }
 
   try {
-    assertBetaEdgeRequest(req.headers?.['x-beta-edge-secret']);
+    assertVercelEdgeRequest(req.headers);
   } catch (error) {
     const statusCode = error instanceof ApiHttpError ? error.statusCode : 403;
     return res.status(statusCode).json({ error: { code: 'permission-denied', message: 'Origem não autorizada.' } });

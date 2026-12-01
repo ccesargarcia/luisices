@@ -143,6 +143,7 @@ describe('OAuth 2.1 & Protected Resource Metadata for MCP / ChatGPT', () => {
 
   describe('3. Validação de Access Token OAuth 2.1 & Isolamento de Usuários', () => {
     it('deve validar com sucesso token OAuth ativo vinculado ao colaborador correto', async () => {
+      const issuer = { value: 'https://api.dev.luisices.com.br' };
       const mockDb: any = {
         collection: (colName: string) => {
           if (colName === 'oauthAccessTokens') {
@@ -157,8 +158,8 @@ describe('OAuth 2.1 & Protected Resource Metadata for MCP / ChatGPT', () => {
                     sessionId: 'sess_active',
                     authTime: Math.floor(Date.now() / 1000),
                     scopes: ['orders:read', 'customers:read'],
-                    iss: 'https://api.dev.luisices.com.br',
-                    aud: 'https://api.dev.luisices.com.br',
+                    iss: issuer.value,
+                    aud: issuer.value,
                     expiresAt: Date.now() + 3600000,
                   }),
                 }),
@@ -166,7 +167,7 @@ describe('OAuth 2.1 & Protected Resource Metadata for MCP / ChatGPT', () => {
             };
           }
           if (colName === 'oauthSessions') {
-            return { doc: () => ({ get: async () => ({ exists: true, data: () => ({ userId: 'user_colab_123', clientId: 'client_aaaaaaaaaaaaaaaaaaaaaaaa', iss: 'https://api.dev.luisices.com.br', aud: 'https://api.dev.luisices.com.br', expiresAt: Date.now() + 3600000, active: true, revoked: false }) }) }) };
+            return { doc: () => ({ get: async () => ({ exists: true, data: () => ({ userId: 'user_colab_123', clientId: 'client_aaaaaaaaaaaaaaaaaaaaaaaa', iss: issuer.value, aud: issuer.value, expiresAt: Date.now() + 3600000, active: true, revoked: false }) }) }) };
           }
           if (colName === 'oauthClients') {
             return { doc: () => ({ get: async () => ({ exists: true, data: () => ({ enabled: true }) }) }) };
@@ -211,6 +212,11 @@ describe('OAuth 2.1 & Protected Resource Metadata for MCP / ChatGPT', () => {
       expect(result.keyData.userId).toBe('user_colab_123');
       expect(result.userProfile.email).toBe('test-user@example.invalid');
       expect(result.scope.uid).toBe('user_colab_123');
+
+      issuer.value = 'https://api.beta.luisices.com.br';
+      const betaResult = await validateOAuthAccessToken(accessToken('valid'), mockDb, issuer.value);
+      expect(betaResult.success).toBe(true);
+      expect(betaResult.keyData.userId).toBe('user_colab_123');
     });
 
     it('deve rejeitar token OAuth expirado', async () => {

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
-  assertBetaEdgeRequest,
+  assertVercelEdgeRequest,
   assertActiveSessionFromBearer,
   getFirebaseAdmin,
   mapCoreErrorToHttp,
@@ -43,7 +43,7 @@ export default async function handler(
   res.setHeader('Cache-Control', 'no-store');
 
   try {
-    assertBetaEdgeRequest(req.headers?.['x-beta-edge-secret']);
+    assertVercelEdgeRequest(req.headers);
     if (req.method === 'OPTIONS') {
       return res.status(204).send('');
     }
