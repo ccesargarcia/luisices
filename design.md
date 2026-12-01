@@ -159,10 +159,6 @@ background-attachment: fixed;
 8. **Cabeçalho Global no Celular:** Manter logo e ações essenciais em uma única linha. Agrupar busca, copiloto e filtro de equipe em um menu de ações secundárias quando faltar espaço, respeitando permissões e personalização. Não colocar o logo sozinho em uma linha nem espalhar os controles com `justify-between`. Verificar a composição visual além da ausência de overflow.
 9. **Ícones Compactos:** Ao ocultar o texto de uma ação, fornecer nome acessível (`aria-label`). Preservar o alvo de toque mínimo de 44px em mobile; um ícone visual de 16px não exige uma área clicável de 16px.
 
-### Feedbacks visuais no redesign Beta
-- Toasts do dashboard Beta usam superfícies do tema (`--card`, `--glass-border`) e borda lateral com tokens semânticos por tipo; não adicionar cores hexadecimais nos componentes.
-- Posicionar os toasts dentro da safe area superior e limitar a largura à viewport no celular. Preservar os estilos atuais nos hosts fora do Beta e permitir rollback pelo gate `isBetaDashboardRedesignEnabled()`.
-
 ---
 
 ## 📧 7. Conteúdo HTML Externo & Fluidez da Rolagem

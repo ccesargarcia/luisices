@@ -55,9 +55,7 @@ A agenda organiza entregas. Não existe no Copiloto uma ferramenta dedicada para
 
 O autoarquivamento atual é acionado pela interface do dashboard conforme dados carregados e preferências. Não deve ser apresentado como agendamento autônomo garantido no servidor quando ninguém abre o sistema.
 
-O redesign visual do dashboard está isolado aos hosts `beta.luisices.com.br` e `loja.beta.luisices.com.br`. No Beta, alertas podem aparecer antes das métricas e cartões/toasts usam superfícies responsivas alinhadas ao tema; os mesmos dados, preferências, permissões e ações de pedidos permanecem. O interruptor `BETA_DASHBOARD_REDESIGN_ENABLED` em `betaHost.ts` permite voltar ao visual clássico sem alterar os demais ambientes. Esta mudança não altera ferramentas, dados ou permissões do Copiloto (Gemini) nem do MCP/ChatGPT.
-
-Fontes: [Dashboard](../src/app/pages/Dashboard.tsx), [métricas do dashboard](../src/app/components/dashboard/DashboardHeaderMetrics.tsx), [gate de host Beta](../src/app/utils/betaHost.ts), [serviço de pedidos](../src/services/firebaseOrderService.ts), [agenda](../src/app/pages/WeeklyCalendar.tsx).
+Fontes: [Dashboard](../src/app/pages/Dashboard.tsx), [serviço de pedidos](../src/services/firebaseOrderService.ts), [agenda](../src/app/pages/WeeklyCalendar.tsx).
 
 ## Frete e etiquetas SuperFrete
 

@@ -2,7 +2,6 @@
 
 import { useTheme } from "next-themes";
 import { Toaster as Sonner, ToasterProps } from "sonner";
-import { isBetaDashboardRedesignEnabled } from "../../utils/betaHost";
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme();
@@ -18,7 +17,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme={effectiveTheme}
-      className={`toaster group z-toast${isBetaDashboardRedesignEnabled() ? " beta-dashboard-redesign-toaster" : ""}`}
+      className="toaster group z-toast"
       toastOptions={{
         classNames: {
           toast:
