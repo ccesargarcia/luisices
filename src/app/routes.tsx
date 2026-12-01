@@ -5,6 +5,12 @@ import { PermissionRoute } from './components/PermissionRoute';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Loader2 } from 'lucide-react';
 import { canAccessPricing, canAccessArchivedOrders, canAccessEmails } from './types';
+import {
+  canAccessStoreCustomization,
+  canAccessStoreOrders,
+  canAccessStoreProducts,
+  canAccessWhatsApp,
+} from './utils/userPermissions';
 
 /**
  * Carregador lazy resiliente a falhas de rede e descompasso de chunks pós-deploy.
@@ -303,7 +309,7 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'whatsapp',
-        element: <Lazy><PermissionRoute check={p => p.whatsapp ?? false}><WhatsAppChat /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={p => canAccessWhatsApp(p)}><WhatsAppChat /></PermissionRoute></Lazy>,
       },
       {
         path: 'chat-whatsapp',
@@ -351,15 +357,15 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'personalizar-lojinha',
-        element: <Lazy><PermissionRoute check={p => Boolean(p?.store || p?.settings)}><StoreCustomization /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={p => canAccessStoreCustomization(p)}><StoreCustomization /></PermissionRoute></Lazy>,
       },
       {
         path: 'produtos-lojinha',
-        element: <Lazy><PermissionRoute check={p => p.storeProducts?.view ?? p.store ?? false}><StoreProducts /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={p => canAccessStoreProducts(p)}><StoreProducts /></PermissionRoute></Lazy>,
       },
       {
         path: 'pedidos-lojinha',
-        element: <Lazy><PermissionRoute check={p => Boolean(p.store || p.storeProducts?.view || p.orders?.view)}><StoreOrders /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={p => canAccessStoreOrders(p)}><StoreOrders /></PermissionRoute></Lazy>,
       },
       {
         path: 'lojinha/pedidos',

@@ -258,8 +258,8 @@ const PERMISSION_CATEGORIES: ModuleCategory[] = [
       },
       {
         key: 'store',
-        label: 'Configuração da Loja',
-        description: 'Banners, aparência, modo de exibição e links públicos',
+        label: 'Pedidos & Configuração da Loja',
+        description: 'Pedidos recebidos da lojinha, banners, aparência, modo de exibição e links públicos',
         type: 'boolean',
       },
     ],

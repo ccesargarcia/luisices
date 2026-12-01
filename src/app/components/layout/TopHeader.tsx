@@ -51,6 +51,7 @@ export interface TopHeaderProps {
   canCreateCustomer: boolean;
   canAccessAiCopilot: boolean;
   canAccessSettings: boolean;
+  canAccessStoreCustomization: boolean;
   onOpenNewOrder: () => void;
   onOpenNewCustomer: () => void;
   onOpenAiCopilot: () => void;
@@ -85,6 +86,7 @@ export function TopHeader({
   canCreateCustomer,
   canAccessAiCopilot,
   canAccessSettings,
+  canAccessStoreCustomization,
   onOpenNewOrder,
   onOpenNewCustomer,
   onOpenAiCopilot,
@@ -386,7 +388,7 @@ export function TopHeader({
                   <ExternalLink className="size-3 ml-auto opacity-50" />
                 </a>
               </DropdownMenuItem>
-              {canAccessSettings && (
+              {canAccessStoreCustomization && (
                 <DropdownMenuItem onClick={() => navigate('/personalizar-lojinha')} className="cursor-pointer">
                   <Store className="size-4 mr-2" />
                   Personalizar Lojinha

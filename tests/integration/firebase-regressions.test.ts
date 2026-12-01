@@ -408,6 +408,14 @@ describe('Pedidos e ledger atômicos', () => {
   });
 
   it('conversões concorrentes e repetidas retornam um único pedido e uma única venda', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: {
+        ...DEFAULT_USER_PERMISSIONS,
+        store: true,
+        storeProducts: { view: true, create: true, edit: true, delete: false },
+      },
+    });
     const catalog = {
       id: 'catalog', orderCode: 'LJ-1000', status: 'received' as const, subtotal: 100, totalItems: 1,
       items: [{ productId: 'p', productName: 'Convite', price: 100, quantity: 1, leadTimeDays: 2 }],

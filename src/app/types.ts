@@ -660,13 +660,13 @@ export const DEFAULT_USER_PERMISSIONS: Permission = {
   users:     { view: false, create: false, edit: false, delete: false },
   emails:    { view: false, create: false, edit: false, delete: false },
   pricing:   { view: true, create: true, edit: true, delete: true },
-  store:     true,
-  storeProducts: { view: true, create: true, edit: true, delete: false },
-  whatsapp:  true,
+  store:     false,
+  storeProducts: { view: false, create: false, edit: false, delete: false },
+  whatsapp:  false,
   aiCopilot: true,
   superfrete: false,
   mcpAccess: true,
-  mcpScopes: ['orders:read', 'orders:draft', 'orders:create', 'customers:read', 'pricing:estimate', 'whatsapp:compose', 'gallery:read'],
+  mcpScopes: ['orders:read', 'orders:draft', 'orders:create', 'customers:read', 'pricing:estimate', 'gallery:read'],
 };
 
 export const EMPLOYEE_PERMISSIONS: Permission = {

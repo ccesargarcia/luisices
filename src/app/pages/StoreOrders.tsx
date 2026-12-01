@@ -69,6 +69,11 @@ export function StoreOrders() {
       },
       (err) => {
         console.error('Erro ao escutar pedidos da lojinha:', err);
+        if ((err as { code?: string })?.code === 'permission-denied') {
+          toast.error('Você não tem permissão para acessar os pedidos da lojinha.');
+          setLoading(false);
+          return;
+        }
         // Tentar busca manual única caso onSnapshot falhe
         firebaseCatalogOrderService.getCatalogOrders()
           .then((list) => {

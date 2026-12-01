@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { completeUserInvitationCore } = require('../../functions/users/completeUserInvitationCore.js');
 const { activateInvitedAccountCore } = require('../../functions/users/invitationActivationCore.js');
+const { INVITED_USER_PERMISSIONS } = require('../../functions/users/invitedUserPermissions.js');
 
 class TestHttpsError extends Error {
   code: string;
@@ -217,5 +218,22 @@ describe('activateInvitedAccountCore', () => {
       ...expired, HttpsError: TestHttpsError, now: () => now,
     })).rejects.toMatchObject({ code: 'failed-precondition' });
     expect(expired.writes).toEqual([]);
+  });
+
+  it('keeps INVITED_USER_PERMISSIONS without online store or atendimento access by default', () => {
+    expect(INVITED_USER_PERMISSIONS.store).toBe(false);
+    expect(INVITED_USER_PERMISSIONS.storeProducts).toEqual({
+      view: false,
+      create: false,
+      edit: false,
+      delete: false,
+    });
+    expect(INVITED_USER_PERMISSIONS.whatsapp).toBe(false);
+    expect(INVITED_USER_PERMISSIONS.emails).toEqual({
+      view: false,
+      create: false,
+      edit: false,
+      delete: false,
+    });
   });
 });

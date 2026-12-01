@@ -83,7 +83,7 @@ Fontes: [Quotes](../src/app/pages/Quotes.tsx), [Pricing](../src/app/pages/Pricin
 
 ## Loja pública
 
-Vitrine com produtos, imagens, opções comerciais, personalização e envio de encomendas. O catálogo público recebe campos liberados pelo backend; produtos ocultos e metadados internos não são expostos. O envio passa por `submitPublicCatalogOrder`, que revalida disponibilidade, preço e pedido mínimo; a tela de gestão trata a conversão em pedido interno.
+Vitrine com produtos, imagens, opções comerciais, personalização e envio de encomendas. O catálogo público recebe campos liberados pelo backend; produtos ocultos e metadados internos não são expostos. O envio passa por `submitPublicCatalogOrder`, que revalida disponibilidade, preço e pedido mínimo; a tela de gestão (`/pedidos-lojinha`) e a personalização (`/personalizar-lojinha`) exigem a permissão `store` (alinhada às `firestore.rules` de `catalogOrders`), enquanto `/produtos-lojinha` aceita `storeProducts.view` ou `store`.
 
 O enriquecimento visual por IA sugere textos e campos do produto. Prazo, preço, disponibilidade e selos comerciais precisam de conferência humana; uma fotografia não comprova estoque, prazo de fabricação ou popularidade.
 
@@ -115,7 +115,7 @@ Relatórios permitem exportações; o Copiloto não tem ferramenta para gerar/an
 
 ## Administração, sessões e presença
 
-Há papéis `admin`, `funcionario` e `user`, permissões por módulo e verificações no backend/regras. Convites, recuperação de acesso e mudanças administrativas têm fluxos próprios.
+Há papéis `admin`, `funcionario` e `user`, permissões por módulo e verificações no backend/regras. Convites, recuperação de acesso e mudanças administrativas têm fluxos próprios. Novos perfis não administradores (criados manualmente ou via convite) nascem sem acesso à **Lojinha Online** (`store`, `storeProducts`) e ao **Atendimento** (`whatsapp`, `emails`) por padrão, até liberação explícita por um administrador.
 
 A atualização visual de permissões depende de listeners e conectividade. Desconexão individual é cooperativa; revogação global é outra operação. A sincronização entre Auth, Firestore e RTDB pode ter etapas pendentes e não constitui uma transação única entre serviços.
 
