@@ -238,6 +238,41 @@ async function notifyUptimeKuma(pushUrl, status, msg) {
   }
 }
 
+export async function findOpenIssueByTitle({ repo, token, title, fetchImpl = fetch }) {
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+  };
+
+  let page = 1;
+  while (true) {
+    const listRes = await fetchImpl(
+      `https://api.github.com/repos/${repo}/issues?state=open&per_page=100&page=${page}`,
+      { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+    );
+    if (!listRes.ok) {
+      console.warn(`Não foi possível listar issues do repositório (HTTP ${listRes.status}).`);
+      return { ok: false, issue: null };
+    }
+
+    const issues = await listRes.json();
+    if (!Array.isArray(issues) || issues.length === 0) {
+      return { ok: true, issue: null };
+    }
+
+    const existing = issues.find((issue) => !issue.pull_request && issue.title === title);
+    if (existing) {
+      return { ok: true, issue: existing };
+    }
+
+    if (issues.length < 100) {
+      return { ok: true, issue: null };
+    }
+    page += 1;
+  }
+}
+
 async function upsertAlertIssue({ repo, token, title, body }) {
   if (!repo || !token) return;
   const headers = {
@@ -246,22 +281,11 @@ async function upsertAlertIssue({ repo, token, title, body }) {
     'Content-Type': 'application/json',
   };
 
-  const listRes = await fetch(
-    `https://api.github.com/repos/${repo}/issues?state=open&per_page=30`,
-    { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
-  );
-  if (!listRes.ok) {
-    console.warn(`Não foi possível listar issues do repositório (HTTP ${listRes.status}).`);
-    return;
-  }
+  const lookup = await findOpenIssueByTitle({ repo, token, title });
+  if (!lookup.ok) return;
 
-  const issues = await listRes.json();
-  const existing = Array.isArray(issues)
-    ? issues.find((issue) => !issue.pull_request && issue.title === title)
-    : null;
-
-  if (existing) {
-    await fetch(`https://api.github.com/repos/${repo}/issues/${existing.number}/comments`, {
+  if (lookup.issue) {
+    await fetch(`https://api.github.com/repos/${repo}/issues/${lookup.issue.number}/comments`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ body }),
