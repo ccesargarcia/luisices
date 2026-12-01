@@ -8,6 +8,7 @@ import { Label } from '../components/ui/label';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../components/ui/card';
 import { Alert, AlertDescription } from '../components/ui/alert';
 import { ThemeToggle } from '../components/common/ThemeToggle';
+import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import { Loader2, LogIn, Mail, Lock, Eye, EyeOff, Package2, Store, ArrowRight } from 'lucide-react';
 
 export function Login() {
@@ -58,6 +59,8 @@ export function Login() {
     }
   };
 
+  const isBetaLogin = isBetaDashboardRedesignEnabled();
+
   return (
     <div className="min-h-screen flex items-center justify-center p-4 relative login-bg">
       <div className="absolute inset-0 bg-black/45 backdrop-blur-[2px]" />
@@ -68,9 +71,33 @@ export function Login() {
       </div>
 
       <div className="relative z-10 w-full max-w-md">
-        <Card className="w-full bg-card/90 backdrop-blur-xl border border-white/25 dark:border-white/10 shadow-2xl rounded-2xl overflow-hidden">
-          <CardHeader className="space-y-3 text-center pb-4 pt-6">
-            <div className="mx-auto size-14 rounded-2xl bg-primary/10 dark:bg-primary/20 border border-primary/20 flex items-center justify-center shadow-xs">
+        <Card
+          className={
+            isBetaLogin
+              ? 'relative w-full bg-card/85 backdrop-blur-2xl border border-glass-border shadow-[var(--glass-shadow)] rounded-3xl overflow-hidden'
+              : 'w-full bg-card/90 backdrop-blur-xl border border-white/25 dark:border-white/10 shadow-2xl rounded-2xl overflow-hidden'
+          }
+        >
+          {isBetaLogin && (
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-16 -right-16 size-44 rounded-full bg-[var(--atmospheric-blush)] blur-3xl opacity-60"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-16 -left-16 size-44 rounded-full bg-[var(--atmospheric-lavender)] blur-3xl opacity-60"
+              />
+            </>
+          )}
+          <CardHeader className="relative space-y-3 text-center pb-4 pt-6">
+            <div
+              className={
+                isBetaLogin
+                  ? 'mx-auto size-14 rounded-2xl bg-primary/15 border border-glass-border flex items-center justify-center shadow-xs'
+                  : 'mx-auto size-14 rounded-2xl bg-primary/10 dark:bg-primary/20 border border-primary/20 flex items-center justify-center shadow-xs'
+              }
+            >
               <Package2 className="size-7 text-primary" />
             </div>
             <div className="space-y-1">
@@ -110,7 +137,11 @@ export function Login() {
                     placeholder="seu@email.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="pl-10 h-10 text-sm bg-background/60"
+                    className={
+                      isBetaLogin
+                        ? 'pl-10 h-11 rounded-xl border-glass-border text-sm bg-background/70'
+                        : 'pl-10 h-10 text-sm bg-background/60'
+                    }
                     required
                     autoComplete="email"
                   />
@@ -138,7 +169,11 @@ export function Login() {
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="pl-10 pr-10 h-10 text-sm bg-background/60"
+                    className={
+                      isBetaLogin
+                        ? 'pl-10 pr-10 h-11 rounded-xl border-glass-border text-sm bg-background/70'
+                        : 'pl-10 pr-10 h-10 text-sm bg-background/60'
+                    }
                     required
                     autoComplete="current-password"
                   />
@@ -158,7 +193,11 @@ export function Login() {
             <CardFooter className="flex flex-col space-y-4 px-6 pb-6 pt-2">
               <Button
                 type="submit"
-                className="w-full h-10 font-semibold shadow-xs active:scale-[0.98] transition-transform cursor-pointer"
+                className={
+                  isBetaLogin
+                    ? 'w-full h-11 rounded-xl font-semibold shadow-sm active:scale-[0.98] transition-transform cursor-pointer'
+                    : 'w-full h-10 font-semibold shadow-xs active:scale-[0.98] transition-transform cursor-pointer'
+                }
                 disabled={loading}
               >
                 {loading ? (
