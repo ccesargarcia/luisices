@@ -32,6 +32,7 @@ Este diretório consolida a documentação técnica oficial, arquitetura viva e 
 | **[Fluxo coordenado de deploy](DEPLOYMENT_RELEASE_FLOW.md)** | Integração em `develop`, release em `main`, execução seletiva e proteção para PRs Beta-only. |
 | **[Desempenho das Functions](DESEMPENHO_FUNCTIONS.md)** | Carregamento por domínio, preferência REST, escala para zero, medição e validação de cold start. |
 | **[Vercel Beta e Dev](VERCEL_BETA_ROUTING.md)** | Projetos e deploys Vercel isolados, promoção manual do Beta, Functions em Dev/Beta, roteamento e runbook de rollback para Firebase/GCP. |
+| **[Pendências de migração Vercel](MIGRACAO_VERCEL_PENDENCIAS.md)** | Inventário do que já está na Vercel, pendências recomendadas para Dev/Beta e Produção, e serviços que permanecem no GCP. |
 
 ---
 
