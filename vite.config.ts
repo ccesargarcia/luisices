@@ -22,6 +22,12 @@ export default defineConfig(() => {
     server: {
       port: 3000,
       host: '0.0.0.0',
+      proxy: {
+        '/api': {
+          target: 'https://api.beta.luisices.com.br',
+          changeOrigin: true,
+        },
+      },
     },
 
     // File types to support raw imports. Never add .css, .tsx, or .ts files to this.

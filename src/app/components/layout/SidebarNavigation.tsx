@@ -10,6 +10,7 @@ import {
 } from '../ui/dropdown-menu';
 import { Badge } from '../ui/badge';
 import { cn } from '../ui/utils';
+import { isBetaDashboardRedesignEnabled } from '../../utils/betaHost';
 import {
   Package2,
   ChevronDown,
@@ -67,11 +68,15 @@ export function SidebarNavigation({
   onToggleStoreSubmenu,
 }: SidebarNavigationProps) {
   const hasLogo = Boolean(logo);
+  const isBetaShell = isBetaDashboardRedesignEnabled();
 
   return (
     <aside
       className={cn(
-        'hidden md:flex fixed inset-y-0 left-0 z-40 flex-col border-r border-white/40 bg-sidebar/70 py-4 shadow-[0_8px_32px_rgb(123_84_85_/_8%)] backdrop-blur-2xl transition-[width] duration-300',
+        'hidden md:flex fixed inset-y-0 left-0 z-40 flex-col py-4 backdrop-blur-2xl transition-[width] duration-300',
+        isBetaShell
+          ? 'border-r border-glass-border bg-sidebar/80 shadow-[var(--glass-shadow)]'
+          : 'border-r border-white/40 bg-sidebar/70 shadow-[0_8px_32px_rgb(123_84_85_/_8%)]',
         sidebarCollapsed ? 'w-20' : 'w-72',
       )}
     >

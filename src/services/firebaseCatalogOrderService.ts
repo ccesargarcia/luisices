@@ -72,9 +72,20 @@ class FirebaseCatalogOrderService {
         return Array.isArray(data?.products) ? data.products : [];
       },
       async () => {
-        const getProducts = httpsCallable<void, { products: PublicCatalogProduct[] }>(functions, 'getPublicCatalogProducts');
-        const response = await getProducts();
-        return Array.isArray(response.data?.products) ? response.data.products : [];
+        try {
+          const getProducts = httpsCallable<void, { products: PublicCatalogProduct[] }>(functions, 'getPublicCatalogProducts');
+          const response = await getProducts();
+          return Array.isArray(response.data?.products) ? response.data.products : [];
+        } catch (err) {
+          if (import.meta.env.DEV) {
+            const devRes = await fetch('/api/public-catalog-products', { method: 'GET', cache: 'no-store' });
+            if (devRes.ok) {
+              const devData = await devRes.json();
+              return Array.isArray(devData?.products) ? devData.products : [];
+            }
+          }
+          throw err;
+        }
       },
     );
   }

@@ -52,6 +52,7 @@ import {
 import { firebaseCatalogOrderService } from '../../services/firebaseCatalogOrderService';
 import { secureRandomId } from '../utils/random';
 import { toCdnUrl } from '../utils/cdnUtils';
+import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import {
   Select,
   SelectContent,
@@ -1267,6 +1268,8 @@ export function PublicCatalog() {
     };
   };
 
+  const isBetaStorefront = isBetaDashboardRedesignEnabled();
+
   return (
     <div className={isDarkMode ? 'dark' : 'light'} style={{ '--store-primary': businessInfo.primaryColor || '#613d3e', ...getButtonVars() } as React.CSSProperties}>
 
@@ -1340,17 +1343,27 @@ export function PublicCatalog() {
 
         {/* 2. BARRA DE AÇÕES DA LOJINHA: BUSCA, SACOLA, REDES & TEMA */}
         <section aria-label="Busca e sacola da loja" className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4">
-          <div className="bg-white/90 dark:bg-[#1f191b]/90 backdrop-blur-md rounded-2xl sm:rounded-3xl border border-stone-200/70 dark:border-[#ebcdcd]/15 p-3 sm:p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
+          <div
+            className={
+              isBetaStorefront
+                ? 'bg-card/80 backdrop-blur-xl rounded-3xl border border-glass-border p-3 sm:p-4 shadow-[var(--glass-shadow)] flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4'
+                : 'bg-white/90 dark:bg-[#1f191b]/90 backdrop-blur-md rounded-2xl sm:rounded-3xl border border-stone-200/70 dark:border-[#ebcdcd]/15 p-3 sm:p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4'
+            }
+          >
             
             {/* Campo de Busca Principal Amplo */}
             <div className="w-full sm:flex-1 relative">
-              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400 dark:text-stone-500" />
+              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="text"
                 placeholder="Buscar produtos, temas, lembranças..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-xl sm:rounded-2xl bg-stone-100/90 dark:bg-[#161214]/90 border border-stone-200/80 dark:border-stone-700 text-[#221a1a] dark:text-[#e8e0e3] placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--store-primary,#613d3e)]/30 dark:focus:ring-[#f4b7b9]/30 transition-all shadow-inner"
+                className={
+                  isBetaStorefront
+                    ? 'w-full min-h-[44px] pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-2xl bg-background/70 border border-glass-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all'
+                    : 'w-full pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-xl sm:rounded-2xl bg-stone-100/90 dark:bg-[#161214]/90 border border-stone-200/80 dark:border-stone-700 text-[#221a1a] dark:text-[#e8e0e3] placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--store-primary,#613d3e)]/30 dark:focus:ring-[#f4b7b9]/30 transition-all shadow-inner'
+                }
               />
               {searchQuery && (
                 <button
@@ -1500,7 +1513,25 @@ export function PublicCatalog() {
             
             {/* Bloco de Apresentação da Loja & Selos de Confiança (Opcional) */}
             {businessInfo.showHero && (
-              <section className="relative rounded-3xl bg-white/80 dark:bg-[#1f191b]/85 backdrop-blur-md border border-white/60 dark:border-[#ebcdcd]/15 p-5 sm:p-7 shadow-[0_8px_30px_rgb(0_0_0/4%)] dark:shadow-[0_16px_40px_-8px_rgb(0_0_0/50%)] space-y-3.5">
+              <section
+                className={
+                  isBetaStorefront
+                    ? 'relative overflow-hidden rounded-3xl bg-card/80 backdrop-blur-xl border border-glass-border p-5 sm:p-7 shadow-[var(--glass-shadow)] space-y-3.5'
+                    : 'relative rounded-3xl bg-white/80 dark:bg-[#1f191b]/85 backdrop-blur-md border border-white/60 dark:border-[#ebcdcd]/15 p-5 sm:p-7 shadow-[0_8px_30px_rgb(0_0_0/4%)] dark:shadow-[0_16px_40px_-8px_rgb(0_0_0/50%)] space-y-3.5'
+                }
+              >
+                {isBetaStorefront && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-20 -right-16 size-56 rounded-full bg-[var(--atmospheric-blush)] blur-3xl"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -bottom-20 left-10 size-48 rounded-full bg-[var(--atmospheric-lavender)] blur-3xl"
+                    />
+                  </>
+                )}
                 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3.5">
@@ -1874,7 +1905,11 @@ export function PublicCatalog() {
               displayedProducts.map((prod, index) => (
                 <article
                   key={prod.id}
-                  className="group flex flex-col h-full rounded-2xl bg-white/70 dark:bg-[#1f191b]/85 backdrop-blur-md border border-white/60 dark:border-[#ebcdcd]/15 shadow-xs hover:shadow-xl hover:-translate-y-1 transition-all duration-200 overflow-hidden"
+                  className={
+                    isBetaStorefront
+                      ? 'group flex flex-col h-full rounded-3xl bg-card/80 backdrop-blur-xl border border-glass-border shadow-[var(--glass-shadow)] hover:shadow-xl hover:-translate-y-1 transition-all duration-200 overflow-hidden'
+                      : 'group flex flex-col h-full rounded-2xl bg-white/70 dark:bg-[#1f191b]/85 backdrop-blur-md border border-white/60 dark:border-[#ebcdcd]/15 shadow-xs hover:shadow-xl hover:-translate-y-1 transition-all duration-200 overflow-hidden'
+                  }
                 >
                   {/* Imagem do Produto (Proporção customizável: Quadrado 1:1 ou Retrato 4:5 Lookbook) */}
                   <div 
@@ -2465,7 +2500,13 @@ export function PublicCatalog() {
 
         {/* 4. Barra Fixa Inferior de Conversão: Adaptativa (Bottom bar no mobile com safe-area / Floating Dock no desktop) */}
         {featureFlags.enableOnlineOrders !== false && totalItemsCount > 0 && !isCartOpen && !selectedProductPreview && (
-          <aside className="fixed bottom-0 inset-x-0 sm:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-floating-bar p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-2.5 sm:px-5 bg-white/95 dark:bg-[#161214]/95 backdrop-blur-xl border-t sm:border border-stone-200/80 dark:border-[#ebcdcd]/20 sm:rounded-2xl shadow-2xl animate-in slide-in-from-bottom-4 duration-200">
+          <aside
+            className={
+              isBetaStorefront
+                ? 'fixed bottom-0 inset-x-0 sm:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-floating-bar p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-2.5 sm:px-5 bg-card/90 backdrop-blur-2xl border-t sm:border border-glass-border sm:rounded-2xl shadow-[var(--glass-shadow)] animate-in slide-in-from-bottom-4 duration-200'
+                : 'fixed bottom-0 inset-x-0 sm:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-floating-bar p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-2.5 sm:px-5 bg-white/95 dark:bg-[#161214]/95 backdrop-blur-xl border-t sm:border border-stone-200/80 dark:border-[#ebcdcd]/20 sm:rounded-2xl shadow-2xl animate-in slide-in-from-bottom-4 duration-200'
+            }
+          >
             <div className="max-w-md sm:w-[480px] mx-auto flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="relative p-2 rounded-xl bg-[var(--store-primary,#613d3e)]/10 dark:bg-[#f4b7b9]/15 text-[var(--store-primary,#613d3e)] dark:text-[#f4b7b9]">

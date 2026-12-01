@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getVercelBetaApiUrl } from '../../src/app/utils/betaHost';
+import { getVercelBetaApiUrl, isBetaDashboardRedesignEnabled } from '../../src/app/utils/betaHost';
 
 describe('betaHost API URL selection', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -18,5 +18,16 @@ describe('betaHost API URL selection', () => {
 
     expect(getVercelBetaApiUrl('/api/public-catalog-products'))
       .toBe('/api/public-catalog-products');
+  });
+
+  it('enables Beta dashboard redesign only on Beta hosts by default', () => {
+    vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br', search: '' } });
+    expect(isBetaDashboardRedesignEnabled()).toBe(true);
+
+    vi.stubGlobal('window', { location: { hostname: 'app.luisices.com.br', search: '' } });
+    expect(isBetaDashboardRedesignEnabled()).toBe(false);
+
+    vi.stubGlobal('window', { location: { hostname: 'dev.luisices.com.br', search: '' } });
+    expect(isBetaDashboardRedesignEnabled()).toBe(false);
   });
 });

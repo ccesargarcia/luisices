@@ -20,6 +20,49 @@ export function isVercelBetaHost(): boolean {
   return host !== null && VERCEL_BETA_HOSTS.has(host);
 }
 
+const BETA_REDESIGN_PREVIEW_STORAGE_KEY = 'luisices-beta-redesign-preview';
+
+function syncBetaRedesignPreviewFromUrl(): boolean | null {
+  if (!import.meta.env.DEV || typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const param = params.get('betaRedesign');
+    if (param === '1') {
+      window.localStorage.setItem(BETA_REDESIGN_PREVIEW_STORAGE_KEY, '1');
+      return true;
+    }
+    if (param === '0') {
+      window.localStorage.removeItem(BETA_REDESIGN_PREVIEW_STORAGE_KEY);
+      return false;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+// Sincroniza o parâmetro antes de redirects de rota (ex.: `/` -> `/dashboard`)
+syncBetaRedesignPreviewFromUrl();
+
+/**
+ * Habilita o redesign do Dashboard exclusivamente em hosts Beta (`beta.luisices.com.br` /
+ * `loja.beta.luisices.com.br`). Em desenvolvimento local (`import.meta.env.DEV`), permite
+ * pré-visualização via `?betaRedesign=1` (ou `0` para desativar) sem vazar para builds Dev/Prod.
+ */
+export function isBetaDashboardRedesignEnabled(): boolean {
+  if (isVercelBetaHost()) return true;
+  if (!import.meta.env.DEV || typeof window === 'undefined') return false;
+
+  const fromUrl = syncBetaRedesignPreviewFromUrl();
+  if (fromUrl !== null) return fromUrl;
+
+  try {
+    return window.localStorage.getItem(BETA_REDESIGN_PREVIEW_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function isVercelDevHost(): boolean {
   const host = getBrowserHostname();
   return host !== null && VERCEL_DEV_HOSTS.has(host);

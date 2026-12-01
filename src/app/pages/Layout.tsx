@@ -47,6 +47,7 @@ import { TopHeader } from '../components/layout/TopHeader';
 import { Footer } from '../components/layout/Footer';
 import { MobileNavigation, MobileNavItem } from '../components/layout/MobileNavigation';
 import { GlobalSearchDialog } from '../components/layout/GlobalSearchDialog';
+import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 
 /** Converte Date para string "YYYY-MM-DD" local (evita shift UTC à noite no Brasil) */
 function toLocalDateStr(d: Date): string {
@@ -335,6 +336,8 @@ export function Layout() {
                   ? 'md:border-b md:border-border md:bg-card'
                   : settings?.headerStyle === 'bordered'
                   ? 'md:border-b md:border-border/80 md:bg-background/95'
+                  : isBetaDashboardRedesignEnabled()
+                  ? 'md:border-b md:border-glass-border md:bg-card/80 md:backdrop-blur-xl'
                   : 'md:border-b md:border-white/40 md:bg-card/85 md:backdrop-blur-2xl'
               )
             : cn(
