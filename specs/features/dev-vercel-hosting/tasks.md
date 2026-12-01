@@ -5,10 +5,12 @@
 - [x] **T2 — Política de release:** Dev automático em `develop`, Beta somente por promoção manual de commit SHA.
   - Evidência: escolha explícita do usuário “Beta manual”.
 - [x] **T3 — Projeto Dev estático:** criar empacotador Build Output API sem `/api`/MCP e novo workflow dirigido a `luisices-dev`.
-  - Evidência: script `scripts/package-vercel-dev-output.mjs`; aguarda typecheck/parser e CI.
+  - Evidência: script `scripts/package-vercel-dev-output.mjs`; typecheck, parser YAML e empacotamento local passaram.
 - [x] **T4 — Separar workflow Beta:** mover pipeline Beta para `deploy-vercel-beta.yml`, retirar domínio Dev e limitar gatilho a `workflow_dispatch` com validação do SHA.
-  - Evidência: workflow criado/ajustado localmente; aguarda parser e execução.
-- [ ] **T5 — Transferência do domínio:** remover `dev.luisices.com.br` do projeto Beta e associar ao Dev sem tocar DNS; conferir resultado remoto depois do deploy.
-- [ ] **T6 — CI e deploy Dev:** typecheck, validar workflows, executar pipeline e verificar deployment READY/URL.
+  - Evidência: workflow Beta manual validado pelo parser YAML; os deploys Vercel automáticos por Git permanecem desativados em `vercel.json`.
+- [x] **T5 — Transferência do domínio:** remover `dev.luisices.com.br` do projeto Beta e associar ao Dev sem tocar DNS.
+  - Evidência: consulta remota de projetos mostrou o domínio ausente de `luisices` e associado/validado em `luisices-dev`; nenhum registro DNS foi alterado.
+- [ ] **T6 — CI e deploy Dev:** cadastrar `VERCEL_DEV_TOKEN`, executar pipeline e verificar deployment READY/URL.
+  - Evidência: build e empacotamento passaram no Actions; a autenticação do `VERCEL_TOKEN` atual não tem acesso ao novo projeto.
 - [x] **T7 — Documentação e impacto de IA:** atualizar guia Vercel, arquitetura, changelog e catálogos; Gemini/MCP não são afetados no código ou contratos.
 - [ ] **T8 — Fechamento operacional:** manter Firebase Hosting até resolver MX/corte DNS; atualizar evidências depois da pipeline.

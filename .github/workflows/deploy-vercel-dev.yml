@@ -28,6 +28,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Validar token do projeto Vercel Dev
+        env:
+          VERCEL_DEV_TOKEN: ${{ secrets.VERCEL_DEV_TOKEN }}
+        run: |
+          if [ -z "$VERCEL_DEV_TOKEN" ]; then
+            echo 'Configure o secret VERCEL_DEV_TOKEN com acesso ao projeto luisices-dev.' >&2
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -81,74 +90,10 @@ jobs:
           VERCEL_ORG_ID: team_xHdIC3D6Ap0h3WLYWz9ywzNI
         run: node scripts/package-vercel-dev-output.mjs
 
-      - name: Transferir domínio Dev ao projeto isolado (sem alterar DNS)
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_PROJECT_ID: prj_a1dCjXw70P6ivtIc81ic6QY487wI
-          VERCEL_ORG_ID: team_xHdIC3D6Ap0h3WLYWz9ywzNI
-        run: |
-          node <<'NODE'
-          const token = process.env.VERCEL_TOKEN;
-          const projectId = process.env.VERCEL_PROJECT_ID;
-          const teamId = process.env.VERCEL_ORG_ID;
-          const customDomain = 'dev.luisices.com.br';
-          const query = `?teamId=${encodeURIComponent(teamId)}`;
-          const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-          const api = (path) => `https://api.vercel.com${path}${path.includes('?') ? '&' : '?'}teamId=${encodeURIComponent(teamId)}`;
-
-          async function getProjectDomain(id) {
-            return fetch(api(`/v9/projects/${encodeURIComponent(id)}/domains/${encodeURIComponent(customDomain)}`), { headers });
-          }
-
-          (async () => {
-            const listRes = await fetch(`https://api.vercel.com/v9/projects?limit=100${query}`, { headers });
-            const listData = await listRes.json();
-            if (!listRes.ok) throw new Error(`Falha ao listar projetos Vercel: HTTP ${listRes.status}`);
-            const betaProject = (listData.projects || []).find((project) => project.name === 'luisices');
-            if (!betaProject) throw new Error('Projeto Vercel Beta luisices não foi encontrado; nenhum domínio foi movido.');
-            if (betaProject.id === projectId) throw new Error('Os IDs dos projetos Beta e Dev coincidem; recusando mover domínio.');
-
-            const alreadyOnDev = await getProjectDomain(projectId);
-            if (alreadyOnDev.ok) {
-              console.log(`${customDomain} já está associado ao projeto Vercel Dev.`);
-              return;
-            }
-            if (alreadyOnDev.status !== 404) {
-              throw new Error(`Não foi possível consultar o domínio no projeto Dev: HTTP ${alreadyOnDev.status}`);
-            }
-
-            const onBeta = await getProjectDomain(betaProject.id);
-            if (onBeta.ok) {
-              const removeRes = await fetch(api(`/v9/projects/${encodeURIComponent(betaProject.id)}/domains/${encodeURIComponent(customDomain)}`), { method: 'DELETE', headers });
-              if (!removeRes.ok) throw new Error(`Falha ao remover o domínio do projeto Beta: HTTP ${removeRes.status}`);
-              console.log(`${customDomain} removido do projeto Beta; nenhum registro DNS foi alterado.`);
-            } else if (onBeta.status !== 404) {
-              throw new Error(`Não foi possível consultar o domínio no projeto Beta: HTTP ${onBeta.status}`);
-            }
-
-            const addRes = await fetch(api(`/v10/projects/${encodeURIComponent(projectId)}/domains`), {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ name: customDomain }),
-            });
-            if (!addRes.ok) {
-              const addData = await addRes.json().catch(() => ({}));
-              throw new Error(`Falha ao associar o domínio ao projeto Dev: HTTP ${addRes.status} (${addData?.error?.code || 'sem código'}). O DNS não foi alterado.`);
-            }
-
-            const verified = await getProjectDomain(projectId);
-            if (!verified.ok) throw new Error(`A API não confirmou o domínio no projeto Dev: HTTP ${verified.status}`);
-            console.log(`${customDomain} associado ao projeto Vercel Dev; nenhum registro DNS foi alterado.`);
-          })().catch((error) => {
-            console.error(error.message);
-            process.exit(1);
-          });
-          NODE
-
       - name: Publicar somente os arquivos estáticos no Vercel Dev
         id: vercel-deploy
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_DEV_TOKEN }}
         run: |
           DEPLOY_URL="$(npx --yes vercel@68.0.0 deploy --prebuilt --prod --yes --cwd .vercel-dev-output)"
           if [ -z "$DEPLOY_URL" ]; then

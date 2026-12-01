@@ -8,7 +8,7 @@ O registro começou em 12/10/2026 com as entregas recentes verificadas em produ�
 
 ### Alterado
 
-- Vercel Dev e Beta passam a ter projetos e ciclos de publicação separados: `luisices-dev` publica frontend estático automaticamente de `develop`, enquanto Beta exige promoção manual por SHA. A associação do domínio Dev não altera DNS; Firebase Hosting permanece ativo até seleção explícita após validação e o corte segue bloqueado pelo MX.
+- Vercel Dev e Beta passam a ter projetos, tokens e ciclos de publicação separados: `luisices-dev` publica frontend estático automaticamente de `develop` usando `VERCEL_DEV_TOKEN`, enquanto Beta exige promoção manual por SHA com `VERCEL_TOKEN`. A associação do domínio Dev não altera DNS; Firebase Hosting permanece ativo até seleção explícita após validação e o corte segue bloqueado pelo MX.
 - O frontend Dev só identifica a telemetria Vercel na build do projeto `luisices-dev`; suas rotas `/api` não são publicadas na Vercel e o backend continua no GCP.
 - Inicialização das Functions carrega os domínios sob demanda e prefere REST no Firestore Admin em nuvem, mantendo escala para zero, controles de acesso e compatibilidade do deploy seletivo; emuladores preservam o transporte padrão sem credenciais reais.
 - Pipeline DEV seleciona Functions por dependências desde a última publicação bem-sucedida, publica nomes explícitos em grupos de até seis e não amplia automaticamente o deploy após falha. Auditoria de secrets exibe somente presença, sem trechos dos valores.

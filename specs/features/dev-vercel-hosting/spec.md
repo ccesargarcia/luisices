@@ -29,7 +29,7 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 
 | Ator | Ações permitidas | Restrições/negações |
 |---|---|---|
-| GitHub Actions (deploy Vercel Dev) | Publicar estáticos em `luisices-dev`; transferir o domínio Dev entre projetos Vercel; autorizar host no Firebase Auth | Não publica `/api`; não altera DNS nem modifica o projeto Beta |
+| GitHub Actions (deploy Vercel Dev) | Publicar estáticos em `luisices-dev` com token exclusivo do projeto; autorizar host no Firebase Auth | Não publica `/api`; não altera domínios nem DNS nem modifica o projeto Beta |
 | GitHub Actions (promoção Vercel Beta) | Promover manualmente um SHA de `develop` em `luisices` | Exige dispatch manual e SHA válido no histórico de `develop`; não é disparado pelo deploy Dev |
 | GitHub Actions (deploy Firebase Dev) | Publicar frontend no Firebase quando o provedor configurado não for `vercel`; publicar demais recursos conforme seus jobs | `DEV_FRONTEND_HOSTING_PROVIDER=vercel` pula somente o job de Hosting |
 | Operador do domínio | Alterar o CNAME Dev manualmente após validação e aprovação operacional | Esta implementação não realiza essa alteração |
@@ -38,7 +38,7 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 
 - **RF-1:** Deploys Dev devem usar explicitamente `luisices-dev`, sem associar aliases Beta nem chamar APIs Cloudflare.
 - **RF-2:** A saída Dev deve conter somente arquivos estáticos e nenhum handler de `/api`, MCP ou OAuth.
-- **RF-3:** O workflow Dev pode transferir `dev.luisices.com.br` do projeto Beta para Dev de forma idempotente e sem alterar DNS.
+- **RF-3:** `dev.luisices.com.br` deve estar associado somente a `luisices-dev`; a pipeline Dev não gerencia associações de domínio nem DNS.
 - **RF-4:** O workflow Beta só pode publicar por dispatch manual com SHA completo e ancestral de `develop`; deploy Dev não deve dispará-lo.
 - **RF-5:** O Firebase Auth deve autorizar domínio Dev e URL Vercel Dev sem remover domínios existentes.
 - **RF-6:** O workflow Firebase mantém Hosting por padrão e, com `DEV_FRONTEND_HOSTING_PROVIDER=vercel`, pula somente esse job.
@@ -47,7 +47,7 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 ## Critérios de aceitação
 
 - **CA-1 (RF-1/RF-2):** `package-vercel-dev-output.mjs` gera Build Output API estático com fallback SPA; rotas `/api`, `/mcp`, `/oauth`, `/tools` e `/.well-known` retornam 404.
-- **CA-2 (RF-3):** O step verifica associação, transfere domínio quando necessário, confirma o projeto Dev e nunca chama Cloudflare.
+- **CA-2 (RF-3):** A associação Vercel foi confirmada somente em `luisices-dev`; o workflow não chama a API de domínios nem Cloudflare.
 - **CA-3 (RF-4):** O workflow Beta só possui `workflow_dispatch` e valida SHA completo, checkout correspondente e ancestralidade em `develop`.
 - **CA-4 (RF-5):** Firebase Auth recebe domínios novos por união com os atuais, sem apagar entradas.
 - **CA-5 (RF-6):** Firebase Hosting continua ativo por padrão; a variável condiciona somente esse job.
@@ -62,7 +62,7 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 
 ## Erros e casos-limite
 
-- Token Vercel inválido ou domínio associado a outra equipe/projeto deve falhar claramente no step de associação.
+- `VERCEL_DEV_TOKEN` precisa ter acesso ao projeto `luisices-dev`; a pipeline falha antes do build se o secret estiver ausente.
 - Sem a variável de seleção, Firebase Hosting continua ativo.
 - Um CNAME ainda apontando ao Firebase significa que o domínio continuará servido pelo Firebase, mesmo com domínio associado à Vercel.
 - A associação de domínio entre projetos Vercel não isola os dados Firebase usados pelos backends atuais.
@@ -85,9 +85,9 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 
 ## Decisões e dúvidas
 
-- **Confirmado:** projeto `luisices-dev` criado sem deploy inicial; Beta permanece no projeto `luisices`; o usuário escolheu promoção manual do Beta.
+- **Confirmado:** projeto `luisices-dev` criado sem deploy inicial; Beta permanece no projeto `luisices`; `dev.luisices.com.br` está associado ao projeto Dev; o usuário escolheu promoção manual do Beta.
 - **Implementação proposta:** Dev publica estáticos automaticamente de `develop`; Beta só atualiza por dispatch manual de SHA completo presente em `develop`.
-- **Em aberto:** validar a pipeline Dev e a transferência de domínio; validar o host após corte DNS; a separação do backend/dados segue fora desta alteração.
+- **Em aberto:** adicionar o secret `VERCEL_DEV_TOKEN` no GitHub com acesso ao projeto Dev e validar o deploy; validar o host após corte DNS; a separação do backend/dados segue fora desta alteração.
 - **Bloqueio de DNS identificado na auditoria Cloudflare (30/11/2026):** `dev.luisices.com.br` tem CNAME proxied para `luisices-dev.web.app` e MX para `receive-sae1.forge.rmta.net`; o webhook aceita destinatários `@dev.luisices.com.br`. A convivência e o provedor de recebimento devem ser resolvidos antes de substituir o CNAME por Vercel. Nenhum registro foi alterado.
 
 ## Validação
@@ -95,7 +95,9 @@ Antes desta mudança, Beta e Dev usavam o mesmo projeto Vercel `luisices`; cada 
 - `npm run typecheck` foi executado sem erros.
 - Os workflows Dev, Beta e Firebase foram analisados por parser YAML; todos passaram.
 - `npm run build` e o empacotador `.vercel-dev-output` foram executados; a build exibiu seis avisos de placeholders de assets não resolvidos, que permanecem para resolução em runtime.
-- `git diff --check` passou. A execução remota da pipeline e o estado final dos domínios ainda dependem do push.
+- A primeira execução da pipeline passou pela build e pelo empacotador, mas a transferência de domínio falhou porque `VERCEL_TOKEN` não tinha acesso ao novo projeto. O domínio foi associado via integração Vercel e confirmado em `luisices-dev`; a pipeline foi alterada para exigir `VERCEL_DEV_TOKEN` e não gerenciar domínios.
+- A repetição ainda falhou no mesmo ponto porque o token antigo não enxerga o projeto Dev. `VERCEL_DEV_TOKEN` precisa ser cadastrado no GitHub para liberar a publicação.
+- `git diff --check` passou. A publicação está bloqueada até cadastrar o token próprio do Dev no GitHub.
 - DNS não deve ser alterado nesta etapa; o MX permanece até solução de e-mail.
 
 ## Evidências de conclusão
