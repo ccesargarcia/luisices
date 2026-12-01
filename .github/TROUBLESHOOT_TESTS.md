@@ -19,6 +19,8 @@ Se o login de teste falhar:
 
 Os emuladores Firebase precisam iniciar sem conflito de portas; as suítes de integração usam Java 21 ou superior. Se uma porta estiver ocupada, encerre a execução antiga do emulador ou escolha outra porta na configuração de teste.
 
+O job rápido de PR executa Vitest com o reporter `dot` para mostrar os arquivos, testes e asserções que falharam no log. Ao criar cenários de Alexa com data de entrega fixa, congele o relógio no próprio arquivo de teste em uma data anterior à fixture; assim a validação real de datas continua ativa sem tornar o teste dependente do calendário.
+
 Para reproduzir um cenário, siga [tests/e2e/README.md](../tests/e2e/README.md) e use o emulador. Evite apontar testes que criam ou alteram dados para o Firebase de produção.
 
 ## Permissões negadas

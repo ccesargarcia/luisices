@@ -10,6 +10,7 @@ Este diretório contém os workflows de CI/CD para deploy automático do projeto
 │   ├── deploy.yml                    # Site e regras/índices de produção
 │   ├── deploy-dev.yml                # Validação e deploy seletivo em DEV
 │   ├── deploy-functions-manual.yml   # Functions: produção automática, DEV manual
+│   ├── deploy-vercel-beta.yml        # Promoção manual de SHA aprovado para Beta
 │   ├── deploy-cloudflare.yml         # Workers da Cloudflare
 │   ├── playwright.yml                # Testes Playwright manuais
 │   └── test-actions.yml              # Testes reutilizáveis no CI
@@ -40,13 +41,21 @@ No push para `main` ou acionamento manual, o workflow instala as dependências, 
 
 Alterações somente em documentação, testes, Functions ou workflows são filtradas do deploy do site. O deploy de Functions em produção é tratado por [deploy-functions-manual.yml](workflows/deploy-functions-manual.yml), que roda automaticamente quando `functions/**` ou `firebase.json` mudam em `main`.
 
-### 3. **Testes E2E** (`test-actions.yml` e `playwright.yml`)
+### 3. **Promoção manual do Beta** (`deploy-vercel-beta.yml`)
+
+**Origem:** SHA completo validado no histórico atual de `develop`
+
+**Destino:** ambiente Production do projeto Vercel Beta
+
+O workflow só roda por dispatch manual. Exige confirmação de que o ambiente está configurado para Beta e valida o marcador `LUISICES_DEPLOYMENT_ENV=beta`. Publica o SHA escolhido; não altera DNS, domínios, variáveis remotas, Firebase Auth, Workers ou `main`. Consulte o [fluxo de release](../docs/DEPLOYMENT_RELEASE_FLOW.md#promoção-manual-do-beta-na-vercel) e o [guia de secrets](./SETUP_SECRETS.md#promoção-manual-do-beta-na-vercel) antes de executar.
+
+### 4. **Testes E2E** (`test-actions.yml` e `playwright.yml`)
 
 O workflow reutilizável é chamado pelo deploy de DEV quando a estratégia detecta que E2E é necessário. Também roda em pull requests para `develop` e `main`, e pode ser iniciado manualmente com um alvo específico. Os testes usam a Firebase Emulator Suite; não gravam no banco de produção.
 
 `playwright.yml` permite executar manualmente grupos como `security`, `critical`, `orders`, `order-integrity`, `store` e `screen-audit`. O workflow `test-actions.yml` divide a suíte completa em dois shards e publica relatórios, vídeos e traces como artefatos.
 
-### 4. **Deploy Cloudflare** (`deploy-cloudflare.yml`)
+### 5. **Deploy Cloudflare** (`deploy-cloudflare.yml`)
 
 Mudanças em `cloudflare/**` e scripts relacionados publicam os Workers no ambiente da branch (`develop` ou `main`). O workflow também permite selecionar ambiente e Worker em uma execução manual.
 

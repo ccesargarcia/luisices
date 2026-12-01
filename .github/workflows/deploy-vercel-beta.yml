@@ -1,0 +1,163 @@
+name: Deploy to Vercel (Beta Manual Promotion)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'SHA completo de um commit aprovado e presente em develop'
+        required: true
+        type: string
+      confirm_beta_environment:
+        description: 'Confirme que o ambiente Production do projeto Vercel está configurado para Beta'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "vercel-beta-manual"
+  cancel-in-progress: false
+
+jobs:
+  deploy-vercel-beta:
+    name: ▲ Promover Beta (manual)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validar promoção manual do Beta
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CONFIRM_BETA: ${{ inputs.confirm_beta_environment }}
+        run: |
+          if [ "$GITHUB_REF" != 'refs/heads/develop' ]; then
+            echo 'Execute esta promoção escolhendo a branch develop no seletor do GitHub Actions.' >&2
+            exit 1
+          fi
+          if [ "$CONFIRM_BETA" != 'true' ]; then
+            echo 'Confirme que as variáveis Production do projeto Vercel estão configuradas para o ambiente Beta.' >&2
+            exit 1
+          fi
+          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Informe um SHA completo de 40 caracteres.' >&2
+            exit 1
+          fi
+
+      - name: Checkout do commit aprovado
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Confirmar que o commit pertence ao histórico atual de develop
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          git fetch origin develop --no-tags
+          if ! git merge-base --is-ancestor "$SOURCE_SHA" FETCH_HEAD; then
+            echo 'O commit informado não pertence ao histórico atual de develop.' >&2
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]; then
+            echo 'O checkout não corresponde ao SHA solicitado.' >&2
+            exit 1
+          fi
+          echo "Commit validado para promoção manual do Beta: $SOURCE_SHA"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Instalar dependências do Frontend
+        run: npm ci --legacy-peer-deps
+
+      - name: Vincular ao projeto Vercel Beta fixo
+        run: |
+          mkdir -p .vercel
+          cat > .vercel/project.json <<'JSON'
+          {"projectId":"prj_yjLvl6XMZOWfKFKyiDbf7y8prqmI","orgId":"team_xHdIC3D6Ap0h3WLYWz9ywzNI"}
+          JSON
+
+      - name: Carregar e validar configuração Production do Beta
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo 'VERCEL_TOKEN não configurado nos Secrets do GitHub.' >&2
+            exit 1
+          fi
+          npx --yes vercel@68.0.0 pull --yes --environment=production
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = '.vercel/.env.production.local';
+          if (!fs.existsSync(path)) {
+            throw new Error('A Vercel não gerou o arquivo de ambiente Production esperado.');
+          }
+          const lines = fs.readFileSync(path, 'utf8').split(/\r?\n/);
+          const marker = lines.find((line) => line.startsWith('LUISICES_DEPLOYMENT_ENV='));
+          if (!marker || !/^LUISICES_DEPLOYMENT_ENV=(?:"beta"|'beta'|beta)\s*$/.test(marker)) {
+            throw new Error('Configure LUISICES_DEPLOYMENT_ENV=beta no ambiente Production do projeto Vercel antes de promover.');
+          }
+          console.log('Marcador de ambiente Beta validado sem exibir valores de configuração.');
+          NODE
+
+      - name: Aguardar gateway MCP público no Worker Beta
+        run: |
+          node <<'NODE'
+          const endpoint = 'https://api.beta.luisices.com.br/mcp';
+          const maxAttempts = 60;
+          (async () => {
+            for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+              try {
+                const optRes = await fetch(endpoint, { method: 'OPTIONS', signal: AbortSignal.timeout(3000) });
+                const allowHeaders = optRes.headers.get('access-control-allow-headers') || '';
+                if (optRes.status === 204 && allowHeaders.includes('MCP-Protocol-Version')) {
+                  console.log('Gateway MCP Beta ativo na borda Cloudflare (OPTIONS 204); liberando publicação Vercel.');
+                  return;
+                }
+                const response = await fetch(endpoint, { signal: AbortSignal.timeout(3000) });
+                if (response.status === 200) {
+                  console.log('Gateway MCP Beta respondeu 200; liberando a publicação Vercel.');
+                  return;
+                }
+                console.log(`Gateway MCP Beta ainda não está pronto (HTTP ${response.status}; tentativa ${attempt}/${maxAttempts}).`);
+              } catch {
+                console.log(`Gateway MCP Beta indisponível (tentativa ${attempt}/${maxAttempts}).`);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+            }
+            throw new Error('Worker Beta não publicou /mcp; publicação Vercel interrompida.');
+          })().catch((error) => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Build e Deploy Prebuilt na Vercel (Beta)
+        id: vercel-deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes vercel@68.0.0 build --prod
+          DEPLOY_URL="$(npx --yes vercel@68.0.0 deploy --prebuilt --prod | tail -n 1 | tr -d '\r')"
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+          echo "Vercel deploy concluído: $DEPLOY_URL"
+
+      - name: Resumo do Deploy
+        if: always()
+        env:
+          DEPLOY_URL: ${{ steps.vercel-deploy.outputs.url }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          {
+            echo '### ▲ Vercel Beta (promoção manual)'
+            echo '- **Projeto:** luisices (Beta)'
+            echo "- **URL do Deploy:** $DEPLOY_URL"
+            echo "- **Commit promovido:** $SOURCE_SHA"
+            echo '- **Domínios Beta:** configurados previamente no projeto Vercel'
+          } >> "$GITHUB_STEP_SUMMARY"
