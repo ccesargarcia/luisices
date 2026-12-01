@@ -251,6 +251,12 @@ function buildBearerChallenge(hasBearerCredentials, apiOrigin) {
   return `Bearer ${error}resource_metadata=${JSON.stringify(metadataUrl)}`;
 }
 
+function getOrderSourceFromCredential(keyData) {
+  if (keyData?.authType === 'api-key') return 'mcp-api-key';
+  if (keyData?.orderSource === 'chatgpt-mcp') return 'chatgpt-mcp';
+  return 'mcp-external';
+}
+
 /**
  * Registra log de auditoria assíncrono para observabilidade do MCP e ChatGPT
  */
@@ -855,7 +861,8 @@ const chatGptToolsEndpoint = onRequest(
         try {
           const aiServices = traceMcpStep('services', () => getSharedMcpServices(db));
           const { toolsExecutor } = aiServices;
-          const result = await executeScopedToolByName(toolsExecutor, toolName, toolArgs, scope, keyScopes);
+          const executionScope = { ...scope, orderSource: getOrderSourceFromCredential(keyData) };
+          const result = await executeScopedToolByName(toolsExecutor, toolName, toolArgs, executionScope, keyScopes);
           const executionTimeMs = Date.now() - startTime;
           touchKeyUsage(db, keyHash);
           recordMcpAuditLog(db, {
@@ -997,7 +1004,8 @@ const chatGptToolsEndpoint = onRequest(
 
       const startTime = Date.now();
       try {
-        const result = await executeScopedToolByName(toolsExecutor, toolName, args, scope, keyScopes);
+        const executionScope = { ...scope, orderSource: getOrderSourceFromCredential(keyData) };
+        const result = await executeScopedToolByName(toolsExecutor, toolName, args, executionScope, keyScopes);
         const executionTimeMs = Date.now() - startTime;
 
         // 6. Atualização assíncrona das métricas da chave (lastUsedAt, totalCalls)

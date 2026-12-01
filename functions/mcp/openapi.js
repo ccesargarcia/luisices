@@ -379,7 +379,7 @@ const TOOLS_METADATA = [
           type: 'array',
           maxItems: 20,
           items: { type: 'string', maxLength: 50 },
-          description: 'Tags adicionais para organizar o pedido (a tag "ChatGPT" é adicionada automaticamente).',
+          description: 'Tags adicionais para organizar o pedido. O servidor adiciona uma tag de origem conforme a credencial MCP validada (ChatGPT, API externa ou MCP externo).',
         },
         idempotencyKey: {
           type: 'string',

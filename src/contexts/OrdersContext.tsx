@@ -311,18 +311,24 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     unsubscribers.push(onSnapshot(
       operationalQuery,
       (snapshot) => {
-        // Notificação em tempo real quando um novo pedido do ChatGPT / MCP for adicionado após a carga inicial
+        // Notifica a origem autenticada quando um pedido de integração MCP/API entra após a carga inicial.
         if (operationalLoaded) {
           snapshot.docChanges().forEach((change) => {
             if (change.type === 'added') {
               const data = change.doc.data();
-              const isMcp =
-                data.source === 'chatgpt-mcp' ||
-                data.source === 'chatgpt' ||
-                (Array.isArray(data.tags) && data.tags.some((t: any) => String(t?.name || '').toLowerCase() === 'chatgpt'));
+              const sourceLabels: Record<string, { label: string; icon: string }> = {
+                'chatgpt-mcp': { label: 'conector ChatGPT', icon: '🤖' },
+                chatgpt: { label: 'ChatGPT', icon: '🤖' },
+                'mcp-api-key': { label: 'chave de API', icon: '🔌' },
+                'mcp-external': { label: 'cliente MCP externo', icon: '🔌' },
+              };
+              const legacyChatGptTag = !data.source
+                && Array.isArray(data.tags)
+                && data.tags.some((tag: any) => String(tag?.name || '').toLowerCase() === 'chatgpt');
+              const source = sourceLabels[data.source || (legacyChatGptTag ? 'chatgpt' : '')];
 
-              if (isMcp) {
-                toast.success(`🤖 Novo pedido ${data.orderNumber || ''} criado via ChatGPT!`, {
+              if (source) {
+                toast.success(`${source.icon} Novo pedido ${data.orderNumber || ''} recebido via ${source.label}.`, {
                   description: `${data.customerName || 'Cliente'} • ${data.productName || 'Personalizado'} • Entrega: ${data.deliveryDate || 'A definir'}`,
                   duration: 8000,
                 });

@@ -850,6 +850,12 @@ async function validateOAuthAccessToken(accessToken, db, mcpOAuthOrigin = null) 
       scopes: currentEffectiveScopes,
       keyId: `oauth_${tokenData.userId}`,
       rateLimitPerHour: 120,
+      authType: 'oauth',
+      clientId: tokenData.clientId,
+      orderSource: tokenData.clientId === INTERNAL_OAUTH_CLIENT.clientId
+        || (Array.isArray(client.redirectUris) && client.redirectUris.includes(INTERNAL_OAUTH_CLIENT.redirectUris[0]))
+        ? 'chatgpt-mcp'
+        : 'mcp-external',
     },
     userProfile,
     scope,

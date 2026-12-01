@@ -109,7 +109,7 @@ export interface Order {
   cardColor?: string | null;      // Cor de destaque do card
   realCost?: number;       // Custo real da produção
   version?: number;        // Versão para controle de concorrência
-  source?: 'web' | 'alexa' | 'store' | 'chatgpt-mcp' | 'chatgpt' | string; // Origem do pedido (web, alexa, lojinha, chatgpt)
+  source?: 'web' | 'alexa' | 'store' | 'chatgpt-mcp' | 'chatgpt' | 'mcp-api-key' | 'mcp-external' | string; // Origem confiável do pedido
   createdByUid?: string;   // UID do criador
   voiceDraftId?: string;   // Rascunho de voz de origem
   voiceConfirmationMode?: 'voice_confirm' | 'app_approval';

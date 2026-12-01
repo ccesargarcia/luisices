@@ -140,6 +140,8 @@ async function validateMcpRequest(req, db) {
   if (!keyData || typeof keyData.userId !== 'string' || !keyData.userId.trim() || typeof keyData.keyId !== 'string' || !keyData.keyId.trim()) {
     return { success: false, status: 401, code: 'INVALID_API_KEY', message: 'Chave de acesso inválida ou incompleta.' };
   }
+  // Origem interna derivada do tipo de credencial validada; nunca aceite esse valor no payload.
+  keyData.authType = 'api-key';
 
   // Consulta do perfil do usuário vinculado (sempre atualizado do Firestore para invalidação em tempo real)
   const userSnap = await traceMcpStep('firestore.mcp_user', () =>
