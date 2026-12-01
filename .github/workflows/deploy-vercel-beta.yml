@@ -154,8 +154,8 @@ jobs:
         run: |
           {
             echo '### ▲ Vercel Beta (promoção manual)'
-            echo "- **Projeto:** `luisices` (Beta)"
+            echo '- **Projeto:** luisices (Beta)'
             echo "- **URL do Deploy:** $DEPLOY_URL"
-            echo "- **Commit promovido:** `$SOURCE_SHA`"
+            echo "- **Commit promovido:** $SOURCE_SHA"
             echo '- **Domínios Beta:** configurados previamente no projeto Vercel'
           } >> "$GITHUB_STEP_SUMMARY"

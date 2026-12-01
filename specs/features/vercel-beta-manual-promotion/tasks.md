@@ -2,8 +2,8 @@
 
 - [x] **T1 — RF-1/RF-2:** Fixar projeto Beta e manter validação de SHA/branch, removendo descoberta dinâmica e mutações de projeto/domínio.
   - Evidência: `.github/workflows/deploy-vercel-beta.yml` usa IDs fixos e não contém operações Cloudflare/Firebase Auth.
-- [x] **T2 — RF-3/RF-4/RF-5:** Exigir confirmação e marcador de ambiente; manter readiness MCP somente leitura e publicar build prebuilt.
-  - Evidência: workflow revisado; publicação bloqueia sem confirmação/marcador.
+- [x] **T2 — RF-3/RF-4/RF-5/RF-6:** Exigir confirmação e marcador; manter readiness MCP read-only, publicar build prebuilt e imprimir resumo sem substituição de comando.
+  - Evidência: workflow bloqueia sem confirmação/marcador; SHA é impresso no resumo como texto literal. Prova com valor `$(touch ...)` confirmou que não houve execução de comando.
 - [x] **T3 — Documentação:** Atualizar fluxo de release, guia de secrets e índice de workflows.
   - Evidência: `docs/DEPLOYMENT_RELEASE_FLOW.md`, `.github/SETUP_SECRETS.md`, `.github/README.md`.
 - [x] **T4 — Revisão documental e impacto de IA:** Avaliar Copiloto e MCP e revisar referências tocadas.
