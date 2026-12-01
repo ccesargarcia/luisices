@@ -1,8 +1,10 @@
+import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const { Sentry, sanitizeSpan } = require('../../functions/common/sentry');
-const { traceMcpRequest, traceMcpStep, getRequestTraceAttributes, responseOutcome } = require('../../functions/mcp/tracing');
-const { executeScopedToolByName } = require('../../functions/mcp/endpoint');
+const cjsRequire = createRequire(import.meta.url);
+const { Sentry, sanitizeSpan } = cjsRequire('../../functions/common/sentry');
+const { traceMcpRequest, traceMcpStep, getRequestTraceAttributes, responseOutcome } = cjsRequire('../../functions/mcp/tracing');
+const { executeScopedToolByName } = cjsRequire('../../functions/mcp/endpoint');
 
 function response() {
   return {
@@ -137,5 +139,73 @@ describe('MCP tracing with the real Sentry SDK and local transport', () => {
     expect(attrs['mcp.tool']).toBe('unknown');
     expect(JSON.stringify(attrs)).not.toMatch(/private_customer|synthetic-secret|Private Person/);
     expect(responseOutcome({ error: 'UNAUTHORIZED' }, 401)).toBe('error');
+  });
+});
+
+describe('MCP tracing fallback without @sentry/node or active Sentry client', () => {
+  it('exposes startSpan/isolation/trace fallbacks and passes a functional noop span when @sentry/node is missing', async () => {
+    const Module = cjsRequire('node:module');
+    const sentryPath = cjsRequire.resolve('../../functions/common/sentry');
+    const tracingPath = cjsRequire.resolve('../../functions/mcp/tracing');
+    const savedSentryCache = cjsRequire.cache[sentryPath];
+    const savedTracingCache = cjsRequire.cache[tracingPath];
+    const originalLoad = Module._load;
+
+    delete cjsRequire.cache[sentryPath];
+    delete cjsRequire.cache[tracingPath];
+    Module._load = function mockedLoad(request: string, parent: unknown, isMain: boolean) {
+      if (request === '@sentry/node') {
+        throw Object.assign(new Error("Cannot find module '@sentry/node'"), { code: 'MODULE_NOT_FOUND' });
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+
+    try {
+      const { Sentry: fallbackSentry } = cjsRequire('../../functions/common/sentry');
+      const { traceMcpRequest: fallbackTraceRequest, traceMcpStep: fallbackTraceStep } = cjsRequire('../../functions/mcp/tracing');
+
+      expect(typeof fallbackSentry.startSpan).toBe('function');
+      expect(typeof fallbackSentry.withIsolationScope).toBe('function');
+      expect(typeof fallbackSentry.getActiveSpan).toBe('function');
+      expect(typeof fallbackSentry.continueTrace).toBe('function');
+      expect(fallbackSentry.getClient()).toBeNull();
+      expect(fallbackSentry.getActiveSpan()).toBeNull();
+
+      let capturedAttributesResult: unknown;
+      const result = await fallbackTraceRequest(
+        { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', method: 'tools/list', id: 1 } },
+        response(),
+        async () => fallbackTraceStep('authenticate', async (span: any) => {
+          span.setAttribute('mcp.auth.result', 'rejected');
+          span.setAttributes({ 'mcp.test': true });
+          span.setStatus({ code: 2 });
+          capturedAttributesResult = span.spanContext();
+          return { status: 401 };
+        }),
+      );
+
+      expect(result).toEqual({ status: 401 });
+      expect(capturedAttributesResult).toEqual({ traceFlags: 0, traceId: '' });
+    } finally {
+      Module._load = originalLoad;
+      delete cjsRequire.cache[sentryPath];
+      delete cjsRequire.cache[tracingPath];
+      if (savedSentryCache) cjsRequire.cache[sentryPath] = savedSentryCache;
+      if (savedTracingCache) cjsRequire.cache[tracingPath] = savedTracingCache;
+    }
+  });
+
+  it('delivers a safe noop span to traceMcpStep when Sentry.getClient() returns null', async () => {
+    const getClientSpy = vi.spyOn(Sentry, 'getClient').mockReturnValue(null as any);
+    try {
+      const outcome = await traceMcpStep('authenticate', async (span: any) => {
+        span.setAttribute('mcp.auth.result', 'rejected');
+        span.setStatus({ code: 2 });
+        return { success: false, status: 401 };
+      });
+      expect(outcome).toEqual({ success: false, status: 401 });
+    } finally {
+      getClientSpy.mockRestore();
+    }
   });
 });

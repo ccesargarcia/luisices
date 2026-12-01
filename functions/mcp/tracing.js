@@ -22,8 +22,18 @@ function getRequestTraceAttributes(req) {
   };
 }
 
+const NOOP_SPAN = {
+  setAttribute() {},
+  setAttributes() {},
+  setStatus() {},
+  spanContext: () => ({ traceFlags: 0, traceId: '' }),
+};
+
 function traceMcpStep(phase, work, attributes = {}) {
-  return Sentry.startSpan({ name: `mcp.${phase}`, op: `mcp.${phase}`, attributes }, work);
+  if (!Sentry.getClient() || typeof Sentry.startSpan !== 'function') {
+    return work(NOOP_SPAN);
+  }
+  return Sentry.startSpan({ name: `mcp.${phase}`, op: `mcp.${phase}`, attributes }, (span) => work(span || NOOP_SPAN));
 }
 
 function responseOutcome(body, status) {

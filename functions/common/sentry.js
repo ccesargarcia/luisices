@@ -2,13 +2,28 @@
  * Sentry para Cloud Functions. Este módulo deve ser carregado antes do Firebase
  * Admin e das declarações de triggers para permitir a instrumentação automática.
  */
+const NOOP_SPAN = {
+  setAttribute: () => {},
+  setAttributes: () => {},
+  setStatus: () => {},
+  spanContext: () => ({ traceFlags: 0, traceId: '' }),
+};
+const NOOP_SCOPE = {
+  setTag: () => {},
+  setContext: () => {},
+  setExtra: () => {},
+};
 let Sentry;
 try {
   Sentry = require('@sentry/node');
 } catch {
   Sentry = {
     getClient: () => null,
-    withScope: (fn) => fn({ setTag: () => {}, setContext: () => {}, setExtra: () => {} }),
+    getActiveSpan: () => null,
+    withScope: (fn) => (typeof fn === 'function' ? fn(NOOP_SCOPE) : undefined),
+    withIsolationScope: (fn) => (typeof fn === 'function' ? fn(NOOP_SCOPE) : undefined),
+    startSpan: (_opts, fn) => (typeof fn === 'function' ? fn(NOOP_SPAN) : undefined),
+    continueTrace: (_opts, fn) => (typeof fn === 'function' ? fn() : undefined),
     captureException: () => {},
     flush: async () => false,
     metrics: { distribution: () => {} },
