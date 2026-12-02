@@ -1,4 +1,4 @@
-const SENSITIVE_QUERY_PARAMS = ['token', 'oobCode', 'apiKey', 'code', 'state', 'invite', 'password'];
+const SENSITIVE_QUERY_PARAMS = ['token', 'oobCode', 'apiKey', 'code', 'state', 'invite', 'password', 'email'];
 
 export function sanitizeTelemetryUrl(rawUrl: string): string {
   try {

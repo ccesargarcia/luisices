@@ -367,6 +367,14 @@ function getApiToken() {
  * Callable: Cotação de Frete (SuperFrete).
  * Endpoint interno para consulta de valores e prazos em orçamentos e pedidos.
  */
+function resolveSenderPostalCode(suppliedPostalCode, settingsBusinessZipCode) {
+  const cleanSupplied = sanitizePostalCode(suppliedPostalCode);
+  if (cleanSupplied && cleanSupplied !== '01153000') {
+    return cleanSupplied;
+  }
+  return sanitizePostalCode(settingsBusinessZipCode || '') || cleanSupplied || '01153000';
+}
+
 async function handleCalculateSuperfreteShipping(request) {
     // 1. RBAC: Garante sessão ativa e permissão granular SuperFrete (ou admin)
     const { superfreteSettings } = await authorizeSuperfrete(request);
@@ -379,10 +387,7 @@ async function handleCalculateSuperfreteShipping(request) {
     }
 
     const cleanTo = sanitizePostalCode(toPostalCode);
-    const resolvedFrom = (fromPostalCode && fromPostalCode !== '01153000' ? fromPostalCode : superfreteSettings?.businessZipCode)
-      || fromPostalCode
-      || '01153000';
-    const cleanFrom = sanitizePostalCode(resolvedFrom); // Fallback seguro para testes se não informado
+    const cleanFrom = resolveSenderPostalCode(fromPostalCode, superfreteSettings?.businessZipCode);
 
     // Dimensões padrão caso não venha informado nem pacote nem lista de produtos
     const defaultPackage = {
@@ -525,7 +530,7 @@ async function handleCreateSuperfreteLabel(request) {
           district: superfreteSettings?.businessDistrict || from.district || 'Centro',
           city: superfreteSettings?.businessCity || from.city,
           state_abbr: superfreteSettings?.businessState || from.state_abbr,
-          postal_code: superfreteSettings?.businessZipCode || from.postal_code,
+          postal_code: resolveSenderPostalCode(from.postal_code, superfreteSettings?.businessZipCode),
           document: superfreteSettings?.superfreteSenderDocument || from.document,
         };
 

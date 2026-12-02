@@ -12,6 +12,7 @@ async function forwardVerifiedWebhook({
   releaseClaim,
   fetchImpl = fetch,
   logger = console,
+  timeoutMs = 10_000,
 }) {
   let claimReleaseAttempted = false;
   const release = async () => {
@@ -44,13 +45,21 @@ async function forwardVerifiedWebhook({
     if (svixTimestamp) headers['svix-timestamp'] = svixTimestamp;
     if (svixSignature) headers['svix-signature'] = svixSignature;
 
-    const response = await fetchImpl(url, {
-      method: 'POST',
-      headers,
-      body: rawContent,
-    });
-    const responseBody = await response.json().catch(() => ({}));
-    logger.log('[resendReceivingWebhook] Resultado do encaminhamento:', response.status, responseBody);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        method: 'POST',
+        headers,
+        body: rawContent,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    response.body?.cancel?.().catch(() => {});
+    logger.log('[resendReceivingWebhook] Resultado do encaminhamento:', response.status);
     if (!response.ok) {
       await release();
       return { ok: false };

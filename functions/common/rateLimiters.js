@@ -6,16 +6,33 @@ let RateLimiterMemory;
 try {
   ({ RateLimiterMemory } = require('rate-limiter-flexible'));
 } catch {
+  const MAX_FALLBACK_BUCKETS = 5000;
   RateLimiterMemory = class InMemoryRateLimiter {
     constructor({ points, duration }) {
       this.points = points;
       this.durationMs = duration * 1000;
       this.buckets = new Map();
     }
+    _pruneExpired(now) {
+      for (const [bucketKey, entry] of this.buckets) {
+        if (entry.expiresAt <= now) {
+          this.buckets.delete(bucketKey);
+        }
+      }
+    }
     async consume(key) {
       const now = Date.now();
       const entry = this.buckets.get(key);
       if (!entry || entry.expiresAt <= now) {
+        if (entry) this.buckets.delete(key);
+        if (this.buckets.size >= MAX_FALLBACK_BUCKETS) {
+          this._pruneExpired(now);
+          while (this.buckets.size >= MAX_FALLBACK_BUCKETS) {
+            const oldestKey = this.buckets.keys().next().value;
+            if (oldestKey === undefined) break;
+            this.buckets.delete(oldestKey);
+          }
+        }
         this.buckets.set(key, { count: 1, expiresAt: now + this.durationMs });
         return;
       }

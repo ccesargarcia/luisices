@@ -9,10 +9,11 @@ describe('PR #215 Codex & Copilot review fixes', () => {
 
     const sanitized = sanitizeTelemetryEvent({
       type: 'pageview',
-      url: 'https://beta.luisices.com.br/login?invite=inv-secret&oobCode=oob-123&tab=1',
+      url: 'https://beta.luisices.com.br/login?invite=inv-secret&oobCode=oob-123&email=user@example.com&tab=1',
     });
     expect(sanitized.url).not.toContain('inv-secret');
     expect(sanitized.url).not.toContain('oob-123');
+    expect(sanitized.url).not.toContain('user@example.com');
     expect(sanitized.url).toContain('tab=1');
   });
 
