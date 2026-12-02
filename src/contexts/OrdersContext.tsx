@@ -8,7 +8,7 @@
  */
 
 import { createContext, useContext, useEffect, useState, useMemo, useCallback, ReactNode } from 'react';
-import { collection, query, where, orderBy, onSnapshot, QuerySnapshot, DocumentData, limit } from 'firebase/firestore';
+import { collection, query, where, orderBy, onSnapshot, getDocs, startAfter, QuerySnapshot, QueryDocumentSnapshot, DocumentData, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from './AuthContext';
 import { Order, UserProfile } from '../app/types';
@@ -362,19 +362,59 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     ));
 
     if (userProfile?.role === 'funcionario') {
+      let isAssignedEffectActive = true;
+      const ASSIGNED_PAGE_SIZE = 500;
       const assignedQuery = query(
         collection(db, 'orders'),
         where('assignedTo', '==', user.uid),
         where('deletedAt', '==', null),
         orderBy('createdAt', 'desc'),
-        limit(500)
+        limit(ASSIGNED_PAGE_SIZE)
       );
+      unsubscribers.push(() => {
+        isAssignedEffectActive = false;
+      });
       unsubscribers.push(onSnapshot(
         assignedQuery,
-        (snapshot) => {
-          assignedOrders = mapSnapshot(snapshot);
-          assignedLoaded = true;
-          publish();
+        async (snapshot) => {
+          const headOrders = mapSnapshot(snapshot);
+          if (snapshot.docs.length < ASSIGNED_PAGE_SIZE) {
+            assignedOrders = headOrders;
+            assignedLoaded = true;
+            publish();
+            return;
+          }
+
+          try {
+            const olderActiveOrders: Order[] = [];
+            let cursor: QueryDocumentSnapshot<DocumentData> | null =
+              snapshot.docs[snapshot.docs.length - 1] || null;
+            while (cursor && isAssignedEffectActive) {
+              const nextSnap: QuerySnapshot<DocumentData> = await getDocs(query(
+                collection(db, 'orders'),
+                where('assignedTo', '==', user.uid),
+                where('deletedAt', '==', null),
+                orderBy('createdAt', 'desc'),
+                startAfter(cursor),
+                limit(ASSIGNED_PAGE_SIZE)
+              ));
+              const nextOrders = mapSnapshot(nextSnap).filter(
+                (order) => order.status === 'pending' || order.status === 'in-progress'
+              );
+              olderActiveOrders.push(...nextOrders);
+              if (nextSnap.docs.length < ASSIGNED_PAGE_SIZE) break;
+              cursor = nextSnap.docs[nextSnap.docs.length - 1] || null;
+            }
+            if (!isAssignedEffectActive) return;
+            assignedOrders = [...headOrders, ...olderActiveOrders];
+            assignedLoaded = true;
+            publish();
+          } catch (paginationErr) {
+            if (!isAssignedEffectActive) return;
+            assignedOrders = headOrders;
+            assignedLoaded = true;
+            handleQueryError('pedidos atribuídos (paginação)', paginationErr);
+          }
         },
         (err) => {
           assignedLoaded = true;
