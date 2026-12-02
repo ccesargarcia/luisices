@@ -94,6 +94,11 @@ async function handleGetPublicOrderTrackingCore(token, { getFirestore: getDb } =
       quantityLabel: safeText(raw.quantityLabel, 40) || 'Quantidade',
       deliveryLabel: safeText(raw.deliveryLabel, 40) || 'Previsão de entrega',
       trackingLabel: safeText(raw.trackingLabel, 40) || 'Código de rastreio',
+      whatsapp: safeText(settings.catalogWhatsappPhone, 30),
+      showFloatingWhatsApp: typeof settings.catalogShowFloatingWhatsApp === 'boolean'
+        ? settings.catalogShowFloatingWhatsApp
+        : true,
+      floatingWhatsAppText: safeText(settings.catalogFloatingWhatsAppText, 80) || 'Fale Conosco no WhatsApp',
     };
   }
 

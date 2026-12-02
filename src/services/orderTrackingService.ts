@@ -40,7 +40,11 @@ export interface PublicOrderTracking {
   updatedAt: string;
   shippingStatus: string;
   shippingTrackingNumber: string;
-  trackingTemplate?: Partial<OrderTrackingTemplate>;
+  trackingTemplate?: Partial<OrderTrackingTemplate> & {
+    whatsapp?: string;
+    showFloatingWhatsApp?: boolean;
+    floatingWhatsAppText?: string;
+  };
 }
 
 export interface OrderTrackingLinkResult {
@@ -63,50 +67,55 @@ export interface OrderTrackingLinkRecord {
   createdByName: string;
 }
 
+async function executeTrackingAdmin<T>(
+  action: string,
+  payload: Record<string, unknown>,
+  gcpCall: () => Promise<T>,
+): Promise<T> {
+  return executeWithGcpFallback(
+    'orderTrackingAdmin',
+    () => callBetaTrackingApi<T>(action, payload),
+    async () => {
+      try {
+        return await gcpCall();
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          return await callBetaTrackingApi<T>(action, payload);
+        }
+        throw err;
+      }
+    },
+  );
+}
+
 export const orderTrackingService = {
   async createLink(orderId: string, expirationDays: 7 | 30 | 90 | null): Promise<OrderTrackingLinkResult> {
-    return executeWithGcpFallback(
-      'orderTrackingAdmin',
-      () => callBetaTrackingApi<OrderTrackingLinkResult>('create', { orderId, expirationDays }),
-      async () => {
-        const callable = httpsCallable<{ orderId: string; expirationDays: 7 | 30 | 90 | null }, OrderTrackingLinkResult>(functions, 'createOrderTrackingLink');
-        const result = await callable({ orderId, expirationDays });
-        return result.data;
-      },
-    );
+    return executeTrackingAdmin('create', { orderId, expirationDays }, async () => {
+      const callable = httpsCallable<{ orderId: string; expirationDays: 7 | 30 | 90 | null }, OrderTrackingLinkResult>(functions, 'createOrderTrackingLink');
+      const result = await callable({ orderId, expirationDays });
+      return result.data;
+    });
   },
 
   async revokeLink(orderId: string): Promise<void> {
-    await executeWithGcpFallback(
-      'orderTrackingAdmin',
-      () => callBetaTrackingApi('revoke', { orderId }),
-      async () => {
-        const callable = httpsCallable<{ orderId: string }, { success: boolean; revoked: boolean }>(functions, 'revokeOrderTrackingLink');
-        await callable({ orderId });
-      },
-    );
+    await executeTrackingAdmin('revoke', { orderId }, async () => {
+      const callable = httpsCallable<{ orderId: string }, { success: boolean; revoked: boolean }>(functions, 'revokeOrderTrackingLink');
+      await callable({ orderId });
+    });
   },
 
   async revokeLinkById(linkId: string): Promise<void> {
-    await executeWithGcpFallback(
-      'orderTrackingAdmin',
-      () => callBetaTrackingApi('revokeById', { linkId }),
-      async () => {
-        const callable = httpsCallable<{ linkId: string }, { success: boolean; revoked: boolean }>(functions, 'revokeOrderTrackingLinkById');
-        await callable({ linkId });
-      },
-    );
+    await executeTrackingAdmin('revokeById', { linkId }, async () => {
+      const callable = httpsCallable<{ linkId: string }, { success: boolean; revoked: boolean }>(functions, 'revokeOrderTrackingLinkById');
+      await callable({ linkId });
+    });
   },
 
   async deleteLink(linkId: string): Promise<void> {
-    await executeWithGcpFallback(
-      'orderTrackingAdmin',
-      () => callBetaTrackingApi('delete', { linkId }),
-      async () => {
-        const callable = httpsCallable<{ linkId: string }, { success: boolean; deleted: boolean }>(functions, 'deleteOrderTrackingLink');
-        await callable({ linkId });
-      },
-    );
+    await executeTrackingAdmin('delete', { linkId }, async () => {
+      const callable = httpsCallable<{ linkId: string }, { success: boolean; deleted: boolean }>(functions, 'deleteOrderTrackingLink');
+      await callable({ linkId });
+    });
   },
 
   async deleteLinksBatch(linkIds: string[]): Promise<{ success: boolean; deletedCount: number; failedIds: string[] }> {
@@ -152,12 +161,22 @@ export const orderTrackingService = {
         pageSize: 50,
       }),
       async () => {
-        const callable = httpsCallable<
-          { cursor: string | null; pageSize: number },
-          { links: OrderTrackingLinkRecord[]; nextCursor: string | null }
-        >(functions, 'listOrderTrackingLinks');
-        const result = await callable({ cursor, pageSize: 50 });
-        return result.data;
+        try {
+          const callable = httpsCallable<
+            { cursor: string | null; pageSize: number },
+            { links: OrderTrackingLinkRecord[]; nextCursor: string | null }
+          >(functions, 'listOrderTrackingLinks');
+          const result = await callable({ cursor, pageSize: 50 });
+          return result.data;
+        } catch (err) {
+          if (import.meta.env.DEV) {
+            return await callBetaTrackingApi<{ links: OrderTrackingLinkRecord[]; nextCursor: string | null }>('list', {
+              cursor,
+              pageSize: 50,
+            });
+          }
+          throw err;
+        }
       },
     );
   },
@@ -170,12 +189,20 @@ export const orderTrackingService = {
         return result.link;
       },
       async () => {
-        const callable = httpsCallable<{ orderId: string }, { link: OrderTrackingLinkRecord | null }>(
-          functions,
-          'listOrderTrackingLinks'
-        );
-        const result = await callable({ orderId });
-        return result.data.link;
+        try {
+          const callable = httpsCallable<{ orderId: string }, { link: OrderTrackingLinkRecord | null }>(
+            functions,
+            'listOrderTrackingLinks'
+          );
+          const result = await callable({ orderId });
+          return result.data.link;
+        } catch (err) {
+          if (import.meta.env.DEV) {
+            const result = await callBetaTrackingApi<{ link: OrderTrackingLinkRecord | null }>('list', { orderId });
+            return result.link;
+          }
+          throw err;
+        }
       },
     );
   },
@@ -202,9 +229,23 @@ export const orderTrackingService = {
         return payload as PublicOrderTracking;
       },
       async () => {
-        const callable = httpsCallable<{ token: string }, PublicOrderTracking>(functions, 'getPublicOrderTracking');
-        const result = await callable({ token });
-        return result.data;
+        try {
+          const callable = httpsCallable<{ token: string }, PublicOrderTracking>(functions, 'getPublicOrderTracking');
+          const result = await callable({ token });
+          return result.data;
+        } catch (err) {
+          if (import.meta.env.DEV) {
+            const devRes = await fetch(
+              `/api/public-order-tracking?token=${encodeURIComponent(token)}`,
+              { method: 'GET', cache: 'no-store' }
+            );
+            const devPayload = await devRes.json().catch(() => null);
+            if (devRes.ok && devPayload) {
+              return devPayload as PublicOrderTracking;
+            }
+          }
+          throw err;
+        }
       },
     );
   },
