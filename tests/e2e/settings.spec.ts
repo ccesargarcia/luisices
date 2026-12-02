@@ -18,8 +18,8 @@ test.describe('Configurações', () => {
     // 1. Aba Empresa (ativa por padrão)
     await expect(page.getByRole('heading', { name: 'Informações do Negócio' })).toBeVisible({ timeout: 5000 });
 
-    // 2. Navegar para a aba Operação
-    const opTab = page.getByRole('tab', { name: /Operação/i });
+    // 2. Navegar para a aba Rotina & Prazos
+    const opTab = page.getByRole('tab', { name: /Rotina & Prazos|Operação/i });
     await expect(opTab).toBeVisible({ timeout: 5000 });
     await opTab.click();
     await expect(page).toHaveURL(/tab=operacao/, { timeout: 5000 });
