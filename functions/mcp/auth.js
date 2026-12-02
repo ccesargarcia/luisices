@@ -7,7 +7,12 @@ const { COLLECTIONS, CACHE_TTL_MS, DEFAULT_RATE_LIMIT_PER_HOUR, MCP_SCOPES } = r
 const { getCallerScope } = require('../ai/authorization');
 
 const { validateOAuthAccessToken, getEffectiveUserScopes, consumeSharedRateLimits } = require('./oauth');
-let traceMcpStep = (_phase, work) => work();
+const NOOP_MCP_SPAN = {
+  setAttribute: () => {},
+  setAttributes: () => {},
+  setStatus: () => {},
+};
+let traceMcpStep = (_phase, work) => work(NOOP_MCP_SPAN);
 try {
   ({ traceMcpStep } = require('./tracing'));
 } catch {

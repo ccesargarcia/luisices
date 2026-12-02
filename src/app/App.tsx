@@ -6,6 +6,7 @@ import { AuthProvider } from '../contexts/AuthContext';
 import { ThemeProvider } from './components/common/ThemeProvider';
 import { Toaster } from './components/ui/sonner';
 import { isVercelFrontendHost } from './utils/betaHost';
+import { sanitizeTelemetryEvent } from './utils/telemetrySanitizer';
 
 const THEME_OPTIONS = ['light', 'dark', 'system', 'deep-ocean', 'forest-glow', 'sunset-amber'];
 
@@ -13,8 +14,8 @@ export function VercelBetaTelemetry() {
   if (!isVercelFrontendHost()) return null;
   return (
     <>
-      <SpeedInsights />
-      <Analytics />
+      <SpeedInsights beforeSend={sanitizeTelemetryEvent} />
+      <Analytics beforeSend={sanitizeTelemetryEvent} />
     </>
   );
 }

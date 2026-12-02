@@ -18,6 +18,7 @@ try {
   Sentry = require('@sentry/node');
 } catch {
   Sentry = {
+    init: () => {},
     getClient: () => null,
     getActiveSpan: () => null,
     withScope: (fn) => (typeof fn === 'function' ? fn(NOOP_SCOPE) : undefined),

@@ -8,7 +8,12 @@ const { COLLECTIONS, MCP_SCOPES } = require('./constants');
 const { getCallerScope } = require('../ai/authorization');
 const { moduleAllowsMcpScope } = require('./profilePermissions');
 const { getTrustedClientIp } = require('../originProtection');
-let traceMcpStep = (_phase, work) => work();
+const NOOP_MCP_SPAN = {
+  setAttribute: () => {},
+  setAttributes: () => {},
+  setStatus: () => {},
+};
+let traceMcpStep = (_phase, work) => work(NOOP_MCP_SPAN);
 try {
   ({ traceMcpStep } = require('./tracing'));
 } catch {

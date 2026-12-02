@@ -225,7 +225,7 @@ export async function cacheReceivedEmailBody(
         keep.push(entry);
         totalBytes += entry.size;
       }
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db.transaction([STORE_NAME, KEY_STORE_NAME], 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       store.clear();
       keep.forEach(entry => store.put(entry));
@@ -265,7 +265,7 @@ export async function retainOnlyUserEmailCache(uid: string | null): Promise<void
         request.onsuccess = () => resolve((request.result as Array<{ uid: string; key: CryptoKey }>) || []);
         request.onerror = () => reject(request.error);
       });
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db.transaction([STORE_NAME, KEY_STORE_NAME], 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       entries.filter(entry => !uid || entry.uid !== uid || Date.now() - entry.updatedAt > TTL_MS)
         .forEach(entry => store.delete(entry.key));
