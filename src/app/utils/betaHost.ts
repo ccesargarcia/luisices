@@ -16,7 +16,6 @@ const REDESIGN_DEV_HOSTS = new Set([
 const PRODUCTION_APP_HOSTS = new Set([
   'luisices.com.br',
   'www.luisices.com.br',
-  'app.luisices.com.br',
   'loja.luisices.com.br',
   'catalogo.luisices.com.br',
   'lojinha.luisices.com.br',

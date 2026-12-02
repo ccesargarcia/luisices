@@ -50,7 +50,7 @@ describe('backendRoutingService', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('habilita rotas Edge-Native em Produção mantendo rotas Vercel/admin apenas em Dev/Beta', () => {
-    vi.stubGlobal('window', { location: { hostname: 'app.luisices.com.br', search: '' } });
+    vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });
     expect(shouldUseEdgePublicApiForRoute('publicCatalogProducts')).toBe(true);
     expect(shouldUseEdgePublicApiForRoute('publicOrderTracking')).toBe(true);
     expect(shouldUseEdgePublicApiForRoute('galleryMedia')).toBe(true);
