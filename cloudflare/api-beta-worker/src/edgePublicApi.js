@@ -10,14 +10,24 @@
  */
 
 const TOKEN_AUDIENCE = 'https://oauth2.googleapis.com/token';
-const DATASTORE_SCOPE = 'https://www.googleapis.com/auth/datastore';
+const DATASTORE_AND_STORAGE_SCOPES = [
+  'https://www.googleapis.com/auth/datastore',
+  'https://www.googleapis.com/auth/devstorage.read_only',
+].join(' ');
+const FIREBASE_JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
+const PROFILE_CACHE_TTL_MS = 15_000;
 
 let cachedOAuthToken = {
   clientEmail: '',
   accessToken: '',
   expiresAtMs: 0,
 };
+let cachedJwks = {
+  keys: null,
+  expiresAtMs: 0,
+};
+const cachedProfiles = new Map();
 
 function base64UrlEncodeBytes(bytes) {
   let binary = '';
@@ -83,7 +93,7 @@ export async function getGoogleAccessToken(serviceAccount) {
   const headerB64 = base64UrlEncodeJson({ alg: 'RS256', typ: 'JWT' });
   const claimB64 = base64UrlEncodeJson({
     iss: serviceAccount.clientEmail,
-    scope: DATASTORE_SCOPE,
+    scope: DATASTORE_AND_STORAGE_SCOPES,
     aud: TOKEN_AUDIENCE,
     iat,
     exp,
@@ -508,12 +518,274 @@ async function handleEdgePublicOrderTracking(request, env, ctx, corsHeaders) {
   return response;
 }
 
+function base64UrlDecodeToBytes(str) {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (str.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function fetchFirebaseJwks(forceRefresh = false) {
+  const nowMs = Date.now();
+  if (!forceRefresh && cachedJwks.keys && cachedJwks.expiresAtMs > nowMs) {
+    return cachedJwks.keys;
+  }
+  const response = await fetch(FIREBASE_JWKS_URL, { method: 'GET' });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch Firebase JWKS (${response.status})`);
+  }
+  const cacheControl = response.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 300_000;
+  const body = await response.json();
+  const keys = Array.isArray(body?.keys) ? body.keys : [];
+  cachedJwks = { keys, expiresAtMs: nowMs + maxAgeMs };
+  return keys;
+}
+
+export async function verifyFirebaseIdTokenEdge(idToken, projectId) {
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) throw new Error('Malformed JWT');
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(new TextDecoder().decode(base64UrlDecodeToBytes(headerB64)));
+  const payload = JSON.parse(new TextDecoder().decode(base64UrlDecodeToBytes(payloadB64)));
+
+  if (header?.alg !== 'RS256' || typeof header?.kid !== 'string' || !header.kid) {
+    throw new Error('Invalid JWT header');
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload?.aud !== projectId || payload?.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error('Invalid JWT audience or issuer');
+  }
+  if (typeof payload?.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
+    throw new Error('Invalid JWT subject');
+  }
+  if (!Number.isFinite(payload?.exp) || payload.exp <= nowSec) {
+    throw new Error('Expired JWT');
+  }
+  if (!Number.isFinite(payload?.iat) || payload.iat > nowSec + 300) {
+    throw new Error('Invalid JWT iat');
+  }
+
+  let keys = await fetchFirebaseJwks(false);
+  let jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    keys = await fetchFirebaseJwks(true);
+    jwk = keys.find((k) => k.kid === header.kid);
+  }
+  if (!jwk) throw new Error('Unknown JWT kid');
+
+  const cryptoKey = await crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  );
+  const verified = await crypto.subtle.verify(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    base64UrlDecodeToBytes(sigB64),
+    new TextEncoder().encode(`${headerB64}.${payloadB64}`),
+  );
+  if (!verified) throw new Error('Invalid JWT signature');
+
+  return {
+    uid: payload.sub,
+    auth_time: Number.isFinite(payload.auth_time) ? payload.auth_time : undefined,
+  };
+}
+
+function getGalleryStoragePathEdge(item, requestedPath) {
+  const ownerUid = typeof item?.userId === 'string' ? item.userId : '';
+  const candidate = requestedPath || item?.imagePath || item?.imageUrl;
+  if (!ownerUid || typeof candidate !== 'string' || !candidate) return null;
+  let path = candidate;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.hostname === 'firebasestorage.googleapis.com') {
+      const match = parsed.pathname.match(/\/o\/([^/]+)$/);
+      if (!match) return null;
+      path = decodeURIComponent(match[1]);
+    } else if (parsed.hostname === 'cdn.luisices.com.br' || parsed.hostname === 'cdn-dev.luisices.com.br') {
+      path = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+    } else {
+      return null;
+    }
+  } catch {
+    // Caminho canônico do Storage.
+  }
+  const validOwnerPath = path.startsWith(`users/${ownerUid}/gallery/`) || path.startsWith(`users/${ownerUid}/orders/`);
+  if (!validOwnerPath || path.includes('..') || path.includes('\\') || path.includes('?') || path.includes('#')) {
+    return null;
+  }
+  if (requestedPath && getGalleryStoragePathEdge(item) !== path) return null;
+  return path;
+}
+
+function canReadGalleryItemEdge(uid, profile, item) {
+  if (!uid || !profile || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)) {
+    return false;
+  }
+  if (profile.role === 'admin') return true;
+  const canViewGallery = profile.permissions?.gallery === true || profile.permissions?.gallery?.view === true;
+  return Boolean(canViewGallery && (item.userId === uid || profile.role === 'funcionario'));
+}
+
+async function getCachedProfileEdge(projectId, accessToken, uid) {
+  const nowMs = Date.now();
+  const hit = cachedProfiles.get(uid);
+  if (hit && hit.expiresAtMs > nowMs) {
+    return hit.snap;
+  }
+  const snap = await firestoreGetDoc(
+    projectId,
+    accessToken,
+    `userProfiles/${encodeURIComponent(uid)}`,
+  );
+  if (snap.exists && snap.data?.active !== false) {
+    if (cachedProfiles.size >= 100) cachedProfiles.clear();
+    cachedProfiles.set(uid, { snap, expiresAtMs: nowMs + PROFILE_CACHE_TTL_MS });
+  }
+  return snap;
+}
+
+function textEdgeError(status, message, corsHeaders) {
+  return new Response(message, {
+    status,
+    headers: {
+      ...corsHeaders,
+      'Cache-Control': 'private, no-store',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+      'X-Edge-Handler': 'cloudflare-worker',
+    },
+  });
+}
+
+async function handleEdgeGalleryMedia(request, env, corsHeaders) {
+  const serviceAccount = parseServiceAccount(env);
+  if (!serviceAccount?.projectId) return null;
+
+  const url = new URL(request.url);
+  const itemId = url.searchParams.get('itemId') || '';
+  const requestedPath = url.searchParams.get('path') || '';
+  if (itemId && !/^[A-Za-z0-9_-]{1,150}$/.test(itemId)) {
+    return textEdgeError(400, 'Invalid gallery item', corsHeaders);
+  }
+  if (!itemId && !requestedPath) {
+    return textEdgeError(400, 'Gallery image path required', corsHeaders);
+  }
+
+  const authHeader = String(request.headers.get('authorization') || '');
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    return textEdgeError(401, 'Authentication required', corsHeaders);
+  }
+
+  let decoded;
+  try {
+    decoded = await verifyFirebaseIdTokenEdge(match[1].trim(), serviceAccount.projectId);
+  } catch {
+    return textEdgeError(401, 'Invalid or revoked session', corsHeaders);
+  }
+
+  const accessToken = await getGoogleAccessToken(serviceAccount);
+  const [profileSnap, itemSnap] = await Promise.all([
+    getCachedProfileEdge(serviceAccount.projectId, accessToken, decoded.uid),
+    itemId
+      ? firestoreGetDoc(serviceAccount.projectId, accessToken, `gallery/${encodeURIComponent(itemId)}`)
+      : Promise.resolve(null),
+  ]);
+
+  if (!profileSnap.exists || (itemId && !itemSnap?.exists)) {
+    return textEdgeError(404, 'Gallery image not found', corsHeaders);
+  }
+  const profile = profileSnap.data || {};
+  const item = itemSnap?.data || { userId: decoded.uid, imagePath: requestedPath };
+  if (
+    profile.tokensValidAfterTime
+    && (!Number.isFinite(decoded.auth_time) || decoded.auth_time <= profile.tokensValidAfterTime)
+  ) {
+    return textEdgeError(401, 'Session revoked', corsHeaders);
+  }
+  if (!canReadGalleryItemEdge(decoded.uid, profile, item)) {
+    return textEdgeError(403, 'Gallery access denied', corsHeaders);
+  }
+  const path = getGalleryStoragePathEdge(item, requestedPath || undefined);
+  if (!path) {
+    return textEdgeError(404, 'Gallery image path is invalid', corsHeaders);
+  }
+  if (!itemId && !path.startsWith(`users/${decoded.uid}/gallery/`)) {
+    return textEdgeError(403, 'Gallery access denied', corsHeaders);
+  }
+
+  const bucket = typeof env?.FIREBASE_STORAGE_BUCKET === 'string' && env.FIREBASE_STORAGE_BUCKET.trim()
+    ? env.FIREBASE_STORAGE_BUCKET.trim()
+    : `${serviceAccount.projectId}.firebasestorage.app`;
+  const objectBase = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(path)}`;
+
+  const metaRes = await fetch(objectBase, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (metaRes.status === 404) {
+    return textEdgeError(404, 'Gallery image not found', corsHeaders);
+  }
+  if (!metaRes.ok) {
+    throw new Error(`Storage metadata failed (${metaRes.status})`);
+  }
+  const metadata = await metaRes.json();
+  const contentType = String(metadata?.contentType || 'application/octet-stream');
+  if (!contentType.startsWith('image/')) {
+    return textEdgeError(415, 'Unsupported media type', corsHeaders);
+  }
+
+  const mediaHeaders = {
+    ...corsHeaders,
+    'Content-Type': contentType,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': String(metadata?.size || 0),
+    'Cache-Control': 'private, no-store',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'X-Edge-Handler': 'cloudflare-worker',
+  };
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers: mediaHeaders });
+  }
+
+  const mediaRes = await fetch(`${objectBase}?alt=media`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (mediaRes.status === 404) {
+    return textEdgeError(404, 'Gallery image not found', corsHeaders);
+  }
+  if (!mediaRes.ok) {
+    throw new Error(`Storage media stream failed (${mediaRes.status})`);
+  }
+  return new Response(mediaRes.body, {
+    status: 200,
+    headers: mediaHeaders,
+  });
+}
+
 export async function tryHandleEdgePublicApi(request, env, ctx, corsHeaders) {
   if (!['GET', 'HEAD'].includes(request.method)) return null;
   const { pathname } = new URL(request.url);
 
   if (pathname === '/api/health') {
     return handleEdgeHealth(request, env, corsHeaders);
+  }
+  if (pathname === '/api/gallery-media') {
+    try {
+      return await handleEdgeGalleryMedia(request, env, corsHeaders);
+    } catch (err) {
+      console.warn('edge_gallery_fallback', { message: err?.message || String(err) });
+      return null;
+    }
   }
   if (pathname === '/api/public-catalog-products') {
     try {
@@ -536,4 +808,6 @@ export async function tryHandleEdgePublicApi(request, env, ctx, corsHeaders) {
 
 export function resetEdgeTokenCacheForTests() {
   cachedOAuthToken = { clientEmail: '', accessToken: '', expiresAtMs: 0 };
+  cachedJwks = { keys: null, expiresAtMs: 0 };
+  cachedProfiles.clear();
 }

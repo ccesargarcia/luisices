@@ -1,4 +1,4 @@
-import { generateKeyPairSync, createHash } from 'node:crypto';
+import { generateKeyPairSync, createHash, createSign } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import apiWorker from '../../cloudflare/api-worker/src/index.js';
 import apiBetaWorker from '../../cloudflare/api-beta-worker/src/index.js';
@@ -254,5 +254,99 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
     });
     expect(body.price).toBeUndefined();
     expect(body.customerPhone).toBeUndefined();
+  });
+
+  it('rejeita /api/gallery-media sem Authorization direto na Edge (401)', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/gallery-media?itemId=img-1', {
+      method: 'GET',
+      headers: { Origin: 'https://beta.luisices.com.br' },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('autentica Firebase ID Token via JWKS e faz stream de /api/gallery-media direto do Storage na Edge', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const idTokenKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = idTokenKeys.publicKey.export({ format: 'jwk' });
+    const kid = 'edge-test-kid-1';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const encodeSeg = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+    const signingInput = `${encodeSeg({ alg: 'RS256', typ: 'JWT', kid })}.${encodeSeg({
+      aud: 'luisices-dev',
+      iss: 'https://securetoken.google.com/luisices-dev',
+      sub: 'user-gallery-1',
+      auth_time: nowSec - 60,
+      iat: nowSec - 60,
+      exp: nowSec + 3600,
+    })}`;
+    const signer = createSign('RSA-SHA256');
+    signer.update(signingInput);
+    const idToken = `${signingInput}.${signer.sign(idTokenKeys.privateKey).toString('base64url')}`;
+
+    const mockFetch = vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('securetoken@system.gserviceaccount.com')) {
+        return new Response(JSON.stringify({ keys: [{ ...jwk, kid, use: 'sig', alg: 'RS256' }] }), {
+          status: 200,
+          headers: { 'Cache-Control': 'public, max-age=300' },
+        });
+      }
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-edge-gallery', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.endsWith('/documents/userProfiles/user-gallery-1')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/userProfiles/user-gallery-1',
+          fields: { active: { booleanValue: true }, role: { stringValue: 'admin' } },
+        }), { status: 200 });
+      }
+      if (url.endsWith('/documents/gallery/img-1')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/gallery/img-1',
+          fields: {
+            userId: { stringValue: 'user-gallery-1' },
+            imagePath: { stringValue: 'users/user-gallery-1/gallery/foto.webp' },
+          },
+        }), { status: 200 });
+      }
+      if (url.includes('storage.googleapis.com/storage/v1/b/') && !url.includes('alt=media')) {
+        return new Response(JSON.stringify({ contentType: 'image/webp', size: '11' }), { status: 200 });
+      }
+      if (url.includes('storage.googleapis.com/storage/v1/b/') && url.includes('alt=media')) {
+        return new Response('webp-binary', { status: 200, headers: { 'Content-Type': 'image/webp' } });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/gallery-media?itemId=img-1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://beta.luisices.com.br',
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    expect(res.headers.get('Content-Type')).toBe('image/webp');
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(await res.text()).toBe('webp-binary');
   });
 });
