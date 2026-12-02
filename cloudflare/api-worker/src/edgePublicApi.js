@@ -1,0 +1,539 @@
+/**
+ * Handlers Edge-native (Cloudflare Workers) para Fase 1:
+ * - GET|HEAD /api/health (zero dependências)
+ * - GET|HEAD /api/public-catalog-products (Firestore REST + Edge Cache)
+ * - GET|HEAD /api/public-order-tracking (Firestore REST + Edge Cache curto)
+ *
+ * Quando `FIREBASE_SERVICE_ACCOUNT_JSON` (ou `GOOGLE_SERVICE_ACCOUNT_JSON`) não está
+ * configurado no Worker, os endpoints Firestore retornam `null` para manter fallback
+ * transparente ao upstream Vercel/GCP.
+ */
+
+const TOKEN_AUDIENCE = 'https://oauth2.googleapis.com/token';
+const DATASTORE_SCOPE = 'https://www.googleapis.com/auth/datastore';
+const TOKEN_REFRESH_MARGIN_MS = 60_000;
+
+let cachedOAuthToken = {
+  clientEmail: '',
+  accessToken: '',
+  expiresAtMs: 0,
+};
+
+function base64UrlEncodeBytes(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlEncodeJson(obj) {
+  return base64UrlEncodeBytes(new TextEncoder().encode(JSON.stringify(obj)));
+}
+
+function pemToArrayBuffer(pem) {
+  const cleaned = pem
+    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
+    .replace(/-----END PRIVATE KEY-----/g, '')
+    .replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+export function parseServiceAccount(env) {
+  const raw = env?.FIREBASE_SERVICE_ACCOUNT_JSON || env?.GOOGLE_SERVICE_ACCOUNT_JSON;
+  if (!raw) return null;
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (
+      parsed
+      && typeof parsed.client_email === 'string'
+      && typeof parsed.private_key === 'string'
+    ) {
+      return {
+        projectId: typeof env?.FIREBASE_PROJECT_ID === 'string' && env.FIREBASE_PROJECT_ID.trim()
+          ? env.FIREBASE_PROJECT_ID.trim()
+          : parsed.project_id,
+        clientEmail: parsed.client_email,
+        privateKey: parsed.private_key,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function getGoogleAccessToken(serviceAccount) {
+  const nowMs = Date.now();
+  if (
+    cachedOAuthToken.accessToken
+    && cachedOAuthToken.clientEmail === serviceAccount.clientEmail
+    && cachedOAuthToken.expiresAtMs - TOKEN_REFRESH_MARGIN_MS > nowMs
+  ) {
+    return cachedOAuthToken.accessToken;
+  }
+
+  const iat = Math.floor(nowMs / 1000);
+  const exp = iat + 3600;
+  const headerB64 = base64UrlEncodeJson({ alg: 'RS256', typ: 'JWT' });
+  const claimB64 = base64UrlEncodeJson({
+    iss: serviceAccount.clientEmail,
+    scope: DATASTORE_SCOPE,
+    aud: TOKEN_AUDIENCE,
+    iat,
+    exp,
+  });
+  const signingInput = `${headerB64}.${claimB64}`;
+
+  const cryptoKey = await crypto.subtle.importKey(
+    'pkcs8',
+    pemToArrayBuffer(serviceAccount.privateKey),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    new TextEncoder().encode(signingInput),
+  );
+  const jwt = `${signingInput}.${base64UrlEncodeBytes(new Uint8Array(signature))}`;
+
+  const response = await fetch(TOKEN_AUDIENCE, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${encodeURIComponent(jwt)}`,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Google OAuth token exchange failed (${response.status})`);
+  }
+  const payload = await response.json();
+  if (!payload?.access_token) {
+    throw new Error('Google OAuth token response missing access_token');
+  }
+
+  const expiresInSec = Number.isFinite(Number(payload.expires_in)) ? Number(payload.expires_in) : 3600;
+  cachedOAuthToken = {
+    clientEmail: serviceAccount.clientEmail,
+    accessToken: payload.access_token,
+    expiresAtMs: nowMs + expiresInSec * 1000,
+  };
+  return payload.access_token;
+}
+
+export function decodeFirestoreValue(value) {
+  if (!value || typeof value !== 'object') return undefined;
+  if ('stringValue' in value) return value.stringValue;
+  if ('booleanValue' in value) return value.booleanValue;
+  if ('nullValue' in value) return null;
+  if ('integerValue' in value) return Number(value.integerValue);
+  if ('doubleValue' in value) return Number(value.doubleValue);
+  if ('timestampValue' in value) return value.timestampValue;
+  if ('arrayValue' in value) {
+    const values = Array.isArray(value.arrayValue?.values) ? value.arrayValue.values : [];
+    return values.map(decodeFirestoreValue);
+  }
+  if ('mapValue' in value) {
+    return decodeFirestoreFields(value.mapValue?.fields);
+  }
+  return undefined;
+}
+
+export function decodeFirestoreFields(fields) {
+  const result = {};
+  if (!fields || typeof fields !== 'object') return result;
+  for (const [key, val] of Object.entries(fields)) {
+    result[key] = decodeFirestoreValue(val);
+  }
+  return result;
+}
+
+function docIdFromName(name) {
+  if (typeof name !== 'string') return '';
+  const parts = name.split('/');
+  return parts[parts.length - 1] || '';
+}
+
+async function firestoreGetDoc(projectId, accessToken, docPath) {
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${docPath}`;
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (response.status === 404) {
+    return { exists: false, data: null };
+  }
+  if (!response.ok) {
+    throw new Error(`Firestore GET ${docPath} failed (${response.status})`);
+  }
+  const doc = await response.json();
+  return {
+    exists: true,
+    id: docIdFromName(doc.name),
+    data: decodeFirestoreFields(doc.fields),
+    updateTime: doc.updateTime || null,
+  };
+}
+
+async function firestoreRunQuery(projectId, accessToken, structuredQuery) {
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents:runQuery`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ structuredQuery }),
+  });
+  if (!response.ok) {
+    throw new Error(`Firestore runQuery failed (${response.status})`);
+  }
+  const rows = await response.json();
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((row) => row && row.document)
+    .map((row) => ({
+      id: docIdFromName(row.document.name),
+      data: decodeFirestoreFields(row.document.fields),
+    }));
+}
+
+function getEdgeCache() {
+  return typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+}
+
+function jsonEdgeResponse(request, bodyObj, status, headersObj) {
+  const headers = {
+    ...headersObj,
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Edge-Handler': 'cloudflare-worker',
+  };
+  return new Response(
+    request.method === 'HEAD' ? null : JSON.stringify(bodyObj),
+    { status, headers },
+  );
+}
+
+async function handleEdgeHealth(request, env, corsHeaders) {
+  return jsonEdgeResponse(
+    request,
+    {
+      ok: true,
+      runtime: 'cloudflare-workers',
+      environment: env?.ENVIRONMENT || 'unknown',
+      region: request.cf?.colo || 'edge',
+      timestamp: new Date().toISOString(),
+    },
+    200,
+    {
+      ...corsHeaders,
+      'Cache-Control': 'no-store',
+    },
+  );
+}
+
+function normalizeCatalogProducts(docs) {
+  const products = [];
+  for (const doc of docs) {
+    const data = doc.data || {};
+    const status = data.status || (data.active === false ? 'hidden' : 'active');
+    const rawPrice = Number(data.price ?? data.unitPrice);
+    const priceCents = Math.round(rawPrice * 100);
+    if (
+      !data.name
+      || !Number.isFinite(rawPrice)
+      || rawPrice <= 0
+      || !Number.isSafeInteger(priceCents)
+      || !['active', 'paused'].includes(status)
+    ) {
+      continue;
+    }
+    const rawLead = data.leadTimeDays;
+    const leadTimeDays = rawLead !== undefined && rawLead !== null && Number.isFinite(Number(rawLead))
+      ? Math.max(0, Number(rawLead))
+      : 5;
+    const rawImage = data.imageUrl || data.photoUrl || (Array.isArray(data.images) ? data.images[0] : '');
+    const imageUrl = typeof rawImage === 'string' ? rawImage.trim().slice(0, 2048) : '';
+    const item = {
+      id: doc.id,
+      name: String(data.name).slice(0, 200),
+      price: priceCents / 100,
+      category: typeof data.category === 'string' ? data.category.slice(0, 100) : 'Geral',
+      description: typeof data.description === 'string' ? data.description.slice(0, 4000) : '',
+      imageUrl,
+      leadTimeDays,
+      isCustomizable: data.isCustomizable !== false,
+      status,
+    };
+    if (typeof data.badge === 'string') item.badge = data.badge.slice(0, 80);
+    if (Number.isFinite(Number(data.order))) item.order = Number(data.order);
+    if (typeof data.createdAt === 'string') item.createdAt = data.createdAt;
+    products.push(item);
+  }
+  return products;
+}
+
+async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
+  const serviceAccount = parseServiceAccount(env);
+  if (!serviceAccount?.projectId) return null;
+
+  const url = new URL(request.url);
+  const cache = getEdgeCache();
+  const cacheKey = new Request(`https://${url.hostname}/api/public-catalog-products`, { method: 'GET' });
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) {
+        const headers = new Headers(hit.headers);
+        for (const [k, v] of Object.entries(corsHeaders)) headers.set(k, v);
+        headers.set('X-Edge-Cache', 'HIT');
+        headers.set('X-Edge-Handler', 'cloudflare-worker');
+        return new Response(request.method === 'HEAD' ? null : hit.body, {
+          status: hit.status,
+          headers,
+        });
+      }
+    } catch {
+      // Silencioso: segue para Firestore REST
+    }
+  }
+
+  const accessToken = await getGoogleAccessToken(serviceAccount);
+  const settings = await firestoreGetDoc(serviceAccount.projectId, accessToken, 'storeSettings/public');
+  let bodyPayload = { products: [] };
+  if (settings.exists && settings.data?.storePublished !== false) {
+    const productDocs = await firestoreRunQuery(serviceAccount.projectId, accessToken, {
+      from: [{ collectionId: 'storeProducts' }],
+      select: {
+        fields: [
+          'name', 'price', 'unitPrice', 'category', 'description',
+          'imageUrl', 'photoUrl', 'images', 'leadTimeDays', 'badge',
+          'isCustomizable', 'active', 'status', 'order', 'createdAt',
+        ].map((fieldPath) => ({ fieldPath })),
+      },
+    });
+    bodyPayload = { products: normalizeCatalogProducts(productDocs) };
+  }
+
+  const response = jsonEdgeResponse(request, bodyPayload, 200, {
+    ...corsHeaders,
+    'Cache-Control': 'public, max-age=60, s-maxage=60, stale-while-revalidate=120',
+    'X-Edge-Cache': 'MISS',
+  });
+  if (cache && request.method === 'GET') {
+    const cacheable = response.clone();
+    const putPromise = cache.put(cacheKey, cacheable).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
+  }
+  return response;
+}
+
+function buildTrackingTemplate(settings, ownerUid) {
+  const raw = settings.orderTrackingTemplate && typeof settings.orderTrackingTemplate === 'object'
+    ? settings.orderTrackingTemplate
+    : {};
+  const safeText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+  const safeColor = (value) => (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : '');
+  const logoUrl = safeText(raw.logoUrl, 500);
+
+  const isOwnedTrackingLogo = (value) => {
+    try {
+      const parsed = new URL(value);
+      let storagePath = '';
+      if (['cdn.luisices.com.br', 'cdn-dev.luisices.com.br'].includes(parsed.hostname)) {
+        storagePath = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+      } else if (parsed.hostname === 'firebasestorage.googleapis.com') {
+        const match = parsed.pathname.match(/\/o\/(.+)$/);
+        if (match) storagePath = decodeURIComponent(match[1]);
+      }
+      return storagePath.startsWith(`users/${ownerUid}/tracking-logo/`)
+        && storagePath.split('/').length === 4
+        && !storagePath.split('/').includes('..');
+    } catch {
+      return false;
+    }
+  };
+
+  return {
+    layout: ['classic', 'editorial', 'soft'].includes(raw.layout) ? raw.layout : 'classic',
+    brandName: safeText(raw.brandName, 80) || safeText(settings.businessName, 80),
+    logoUrl: isOwnedTrackingLogo(logoUrl)
+      ? logoUrl
+      : (typeof settings.logo === 'string' && /^https:\/\//i.test(settings.logo) ? settings.logo.slice(0, 500) : ''),
+    title: safeText(raw.title, 100) || 'Acompanhe seu pedido',
+    subtitle: safeText(raw.subtitle, 160) || 'Veja as atualizações do seu pedido por aqui.',
+    footerText: safeText(raw.footerText, 240) || 'Dúvidas? Fale com a nossa equipe.',
+    backgroundColor: safeColor(raw.backgroundColor),
+    surfaceColor: safeColor(raw.surfaceColor),
+    primaryColor: safeColor(raw.primaryColor),
+    textColor: safeColor(raw.textColor),
+    showLogo: typeof raw.showLogo === 'boolean' ? raw.showLogo : true,
+    showProgress: typeof raw.showProgress === 'boolean' ? raw.showProgress : true,
+    showProduct: typeof raw.showProduct === 'boolean' ? raw.showProduct : true,
+    showQuantity: typeof raw.showQuantity === 'boolean' ? raw.showQuantity : true,
+    showDeliveryDate: typeof raw.showDeliveryDate === 'boolean' ? raw.showDeliveryDate : true,
+    showTrackingCode: typeof raw.showTrackingCode === 'boolean' ? raw.showTrackingCode : true,
+    productLabel: safeText(raw.productLabel, 40) || 'Item',
+    quantityLabel: safeText(raw.quantityLabel, 40) || 'Quantidade',
+    deliveryLabel: safeText(raw.deliveryLabel, 40) || 'Previsão de entrega',
+    trackingLabel: safeText(raw.trackingLabel, 40) || 'Código de rastreio',
+    whatsapp: safeText(settings.catalogWhatsappPhone, 30),
+    showFloatingWhatsApp: typeof settings.catalogShowFloatingWhatsApp === 'boolean'
+      ? settings.catalogShowFloatingWhatsApp
+      : true,
+    floatingWhatsAppText: safeText(settings.catalogFloatingWhatsAppText, 80) || 'Fale Conosco no WhatsApp',
+  };
+}
+
+async function handleEdgePublicOrderTracking(request, env, ctx, corsHeaders) {
+  const url = new URL(request.url);
+  const token = url.searchParams.get('token') || '';
+  if (!/^[A-Za-z0-9_-]{40,50}$/.test(token)) {
+    return jsonEdgeResponse(
+      request,
+      { error: { code: 'not-found', message: 'Link de acompanhamento inválido ou desativado.' } },
+      404,
+      { ...corsHeaders, 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const serviceAccount = parseServiceAccount(env);
+  if (!serviceAccount?.projectId) return null;
+
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  const tokenHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+
+  const cache = getEdgeCache();
+  const cacheKey = new Request(`https://${url.hostname}/api/public-order-tracking?hash=${tokenHash}`, { method: 'GET' });
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) {
+        const headers = new Headers(hit.headers);
+        for (const [k, v] of Object.entries(corsHeaders)) headers.set(k, v);
+        headers.set('X-Edge-Cache', 'HIT');
+        headers.set('X-Edge-Handler', 'cloudflare-worker');
+        return new Response(request.method === 'HEAD' ? null : hit.body, {
+          status: hit.status,
+          headers,
+        });
+      }
+    } catch {
+      // Silencioso: segue para Firestore REST
+    }
+  }
+
+  const accessToken = await getGoogleAccessToken(serviceAccount);
+  const orderDocs = await firestoreRunQuery(serviceAccount.projectId, accessToken, {
+    from: [{ collectionId: 'orders' }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath: 'publicTrackingHash' },
+        op: 'EQUAL',
+        value: { stringValue: tokenHash },
+      },
+    },
+    limit: 1,
+  });
+
+  if (orderDocs.length === 0) {
+    return jsonEdgeResponse(
+      request,
+      { error: { code: 'not-found', message: 'Link de acompanhamento inválido ou desativado.' } },
+      404,
+      { ...corsHeaders, 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const order = orderDocs[0].data || {};
+  const expiryIsMissing = !Object.prototype.hasOwnProperty.call(order, 'publicTrackingExpiresAt');
+  const expiresAtMs = typeof order.publicTrackingExpiresAt === 'string'
+    ? Date.parse(order.publicTrackingExpiresAt)
+    : Number.NaN;
+  const isExpired = order.publicTrackingExpiresAt !== null
+    && (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now());
+  if (order.publicTrackingHash !== tokenHash || order.isArchived || expiryIsMissing || isExpired) {
+    return jsonEdgeResponse(
+      request,
+      { error: { code: 'not-found', message: 'Link de acompanhamento inválido ou desativado.' } },
+      404,
+      { ...corsHeaders, 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const ownerUid = typeof order.userId === 'string'
+    ? order.userId
+    : (typeof order.createdByUid === 'string' ? order.createdByUid : '');
+  let trackingTemplate = {};
+  if (ownerUid) {
+    const settingsSnap = await firestoreGetDoc(
+      serviceAccount.projectId,
+      accessToken,
+      `users/${encodeURIComponent(ownerUid)}/settings/profile`,
+    );
+    const settings = settingsSnap.exists ? settingsSnap.data || {} : {};
+    trackingTemplate = buildTrackingTemplate(settings, ownerUid);
+  }
+
+  const bodyPayload = {
+    orderNumber: typeof order.orderNumber === 'string' ? order.orderNumber.slice(0, 100) : '',
+    status: ['pending', 'in-progress', 'completed', 'cancelled'].includes(order.status) ? order.status : 'pending',
+    productName: typeof order.productName === 'string' ? order.productName.slice(0, 160) : 'Pedido personalizado',
+    quantity: Number.isSafeInteger(order.quantity) && order.quantity > 0 ? order.quantity : 1,
+    deliveryDate: typeof order.deliveryDate === 'string' ? order.deliveryDate.slice(0, 40) : '',
+    updatedAt: typeof order.updatedAt === 'string'
+      ? order.updatedAt.slice(0, 40)
+      : (typeof order.createdAt === 'string' ? order.createdAt.slice(0, 40) : ''),
+    shippingStatus: typeof order.shippingStatus === 'string' ? order.shippingStatus.slice(0, 80) : '',
+    shippingTrackingNumber: typeof order.shippingTrackingNumber === 'string' ? order.shippingTrackingNumber.slice(0, 120) : '',
+    trackingTemplate,
+  };
+
+  const response = jsonEdgeResponse(request, bodyPayload, 200, {
+    ...corsHeaders,
+    'Cache-Control': 'public, max-age=20, s-maxage=20',
+    'X-Edge-Cache': 'MISS',
+  });
+  if (cache && request.method === 'GET') {
+    const cacheable = response.clone();
+    const putPromise = cache.put(cacheKey, cacheable).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
+  }
+  return response;
+}
+
+export async function tryHandleEdgePublicApi(request, env, ctx, corsHeaders) {
+  if (!['GET', 'HEAD'].includes(request.method)) return null;
+  const { pathname } = new URL(request.url);
+
+  if (pathname === '/api/health') {
+    return handleEdgeHealth(request, env, corsHeaders);
+  }
+  if (pathname === '/api/public-catalog-products') {
+    try {
+      return await handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders);
+    } catch (err) {
+      console.warn('edge_catalog_fallback', { message: err?.message || String(err) });
+      return null;
+    }
+  }
+  if (pathname === '/api/public-order-tracking') {
+    try {
+      return await handleEdgePublicOrderTracking(request, env, ctx, corsHeaders);
+    } catch (err) {
+      console.warn('edge_tracking_fallback', { message: err?.message || String(err) });
+      return null;
+    }
+  }
+  return null;
+}
+
+export function resetEdgeTokenCacheForTests() {
+  cachedOAuthToken = { clientEmail: '', accessToken: '', expiresAtMs: 0 };
+}

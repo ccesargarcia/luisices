@@ -1,3 +1,5 @@
+import { tryHandleEdgePublicApi } from './edgePublicApi.js';
+
 const VERCEL_API_METHODS = new Map([
   ['/api/health', new Set(['GET', 'HEAD'])],
   ['/api/gallery-media', new Set(['GET', 'HEAD'])],
@@ -146,7 +148,7 @@ async function getMcpRateLimitKey(request, clientIp) {
   return `mcp:dev:credential:${fingerprint}`;
 }
 
-export async function proxyVercelDevRequest(request, env, route) {
+export async function proxyVercelDevRequest(request, env, route, ctx) {
   const { headers: responseCors, allowed } = corsHeaders(request, route);
   if (!allowed) return jsonError(403, 'origin-not-allowed', 'Origem não permitida.', responseCors);
   if (request.method === 'OPTIONS') {
@@ -176,6 +178,11 @@ export async function proxyVercelDevRequest(request, env, route) {
       : `dev:${pathname}:${clientIp}`;
     const { success } = await limiter.limit({ key });
     if (!success) return jsonError(429, 'resource-exhausted', 'Muitas requisições. Aguarde um pouco e tente novamente.', responseCors);
+  }
+
+  if (route.kind === 'api') {
+    const edgeResponse = await tryHandleEdgePublicApi(request, env, ctx, responseCors);
+    if (edgeResponse) return edgeResponse;
   }
 
   const originSecret = typeof env.ORIGIN_SECRET === 'string' ? env.ORIGIN_SECRET.trim() : '';

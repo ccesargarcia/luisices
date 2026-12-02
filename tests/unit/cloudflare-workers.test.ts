@@ -403,10 +403,10 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/.well-known/oauth-authorization-server'), env, {});
       expect(mockFetch.mock.calls[0][0]).toBe('https://us-central1-luisices-dev.cloudfunctions.net/chatGptToolsEndpoint/.well-known/oauth-authorization-server');
 
-      await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/health', {
+      await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
         headers: { Origin: 'https://dev.luisices.com.br' },
       }), env, {});
-      expect(mockFetch.mock.calls[1][0].toString()).toBe('https://luisices-dev.vercel.app/api/health');
+      expect(mockFetch.mock.calls[1][0].toString()).toBe('https://luisices-dev.vercel.app/api/public-catalog-products');
     });
 
     it('encaminha APIs Vercel somente quando a origem é o host isolado luisices-dev.vercel.app', async () => {

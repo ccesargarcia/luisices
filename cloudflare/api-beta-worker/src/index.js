@@ -1,3 +1,5 @@
+import { tryHandleEdgePublicApi } from './edgePublicApi.js';
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
@@ -89,6 +91,7 @@ async function getMcpRateLimitKey(request, clientIp) {
 }
 
 const ALLOWED_ROUTES = new Map([
+  ['/api/health', new Set(['GET', 'HEAD'])],
   [GALLERY_MEDIA_PATH, new Set(['GET', 'HEAD'])],
   ['/api/alexa', new Set(['POST'])],
   [AI_CHAT_PATH, new Set(['POST'])],
@@ -166,7 +169,7 @@ async function readBodyUpToLimit(request, limit) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const isGalleryMedia = url.pathname === GALLERY_MEDIA_PATH;
     const isMcpPath = isMcpPathCandidate(url.pathname);
@@ -216,13 +219,6 @@ export default {
       return jsonError(405, 'method-not-allowed', 'Método não permitido.', corsHeaders);
     }
 
-    const originSecret = typeof env.BETA_VERCEL_ORIGIN_SECRET === 'string'
-      ? env.BETA_VERCEL_ORIGIN_SECRET.trim()
-      : '';
-    if (!originSecret) {
-      return jsonError(503, 'unavailable', 'Serviço temporariamente indisponível.', corsHeaders);
-    }
-
     const clientIp = request.headers.get('cf-connecting-ip') || 'unknown';
     const limiter = isGalleryMedia
       ? env.BETA_VERCEL_GALLERY_LIMITER
@@ -247,6 +243,18 @@ export default {
           corsHeaders,
         );
       }
+    }
+
+    if (!isMcpRoute) {
+      const edgeResponse = await tryHandleEdgePublicApi(request, env, ctx, corsHeaders);
+      if (edgeResponse) return edgeResponse;
+    }
+
+    const originSecret = typeof env.BETA_VERCEL_ORIGIN_SECRET === 'string'
+      ? env.BETA_VERCEL_ORIGIN_SECRET.trim()
+      : '';
+    if (!originSecret) {
+      return jsonError(503, 'unavailable', 'Serviço temporariamente indisponível.', corsHeaders);
     }
 
     const upstreamUrl = new URL(url.pathname + url.search, 'https://beta.luisices.com.br');

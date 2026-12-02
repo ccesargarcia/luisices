@@ -43,7 +43,7 @@ const handler = {
       ),
     );
     if (shouldProxyVercelDev) {
-      return proxyVercelDevRequest(request, env, vercelRoute);
+      return proxyVercelDevRequest(request, env, vercelRoute, ctx);
     }
     if (vercelRoute && vercelRoute.kind === 'api') {
       return vercelDisabledResponse(request, vercelRoute);
