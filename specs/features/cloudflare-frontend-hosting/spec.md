@@ -60,7 +60,7 @@ Como a conta Cloudflare já hospeda os Workers de API (`functions-prod`) e CDN (
 ## Erros e casos-limite
 
 - **Quota/limites de arquivos estáticos:** Workers Static Assets suporta até 20.000 arquivos no Free (e 100.000 no Paid) com até 25 MiB por arquivo; verificar tamanho do `dist/` (~3,3 MiB hoje no zip do Pages, dezenas de arquivos — amplamente dentro do limite).
-- **Conflito entre DNS A/AAAA do GitHub Pages e Custom Domain do Worker:** ao vincular `luisices.com.br` e `www.luisices.com.br` como Custom Domains do Worker na Cloudflare, remover/substituir os antigos registros `A`/`AAAA`/`CNAME` apontando para `github.io` na mesma operação controlada, **sem tocar** nos registros `MX`, `TXT` (SPF/DKIM/DMARC) nem `api`/`cdn`/`dev`/`beta`.
+- **Roteamento via Worker Routes (sem apagar DNS de fallback):** o corte usa Worker Routes (`luisices.com.br/*` e `www.luisices.com.br/*`) em `[env.production]` com os registros `A`/`CNAME` proxied do GitHub Pages preservados, **sem tocar** nos registros `MX`, `TXT` (SPF/DKIM/DMARC) nem `api`/`cdn`/`dev`/`beta`. Para reverter ao GitHub Pages, basta remover ou desabilitar as duas Worker Routes.
 - **Domínios autorizados Firebase Auth:** garantir que `luisices.com.br` e `www.luisices.com.br` continuam autorizados no Firebase Auth de `papelaria-dashboard` (já estão hoje).
 
 ## Dados e contratos afetados
@@ -80,7 +80,7 @@ Como a conta Cloudflare já hospeda os Workers de API (`functions-prod`) e CDN (
 
 - **Confirmado:** Workers Static Assets sem script dinâmico (`run_worker_first` desligado) não consome requisições pagas de Worker e tem banda ilimitada gratuita.
 - **Proposto:** criar `cloudflare/frontend-worker/` usando `wrangler.toml` com `[assets]` (`not_found_handling = "single-page-application"`) e fazer deploy em preview primeiro antes do corte DNS de `luisices.com.br`.
-- **Em aberto:** confirmar se `luisices.com.br` e `www.luisices.com.br` devem ser associados via `custom_domain = true` diretamente no `wrangler.toml` durante a janela de corte DNS.
+- **Confirmado (corte T3):** adotar Worker Routes (`luisices.com.br/*` e `www.luisices.com.br/*`) em `[env.production]` mantendo os registros `A`/`CNAME` do GitHub Pages preservados para rollback instantâneo sem alterar DNS/certificados.
 
 ## Validação
 
