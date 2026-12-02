@@ -41,6 +41,7 @@ const statusChartConfig = {
 export interface BetaDashboardViewProps {
   greeting: string;
   firstName?: string;
+  lastSignInTime?: string;
   isFilterActive: boolean;
   selectedFilterLabel: string;
   totalOrdersCount: number;
@@ -79,9 +80,40 @@ function getFormattedTodayPtBr(): string {
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
+function getCompactTodayPtBr(): string {
+  const now = new Date();
+  const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long' })
+    .format(now)
+    .replace(/-feira$/i, '');
+  const dayMonth = new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: 'long',
+  }).format(now);
+  const label = `${weekday}, ${dayMonth}`;
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function formatLastSignInPtBr(lastSignInTime?: string): string | null {
+  if (!lastSignInTime) return null;
+  const parsed = new Date(lastSignInTime);
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfLogin = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfLogin) / 86_400_000);
+  const timeStr = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(parsed);
+
+  if (diffDays === 0) return `hoje às ${timeStr}`;
+  if (diffDays === 1) return `ontem às ${timeStr}`;
+  const dateStr = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(parsed);
+  return `${dateStr} às ${timeStr}`;
+}
+
 export function BetaDashboardView({
   greeting,
   firstName,
+  lastSignInTime,
   isFilterActive,
   selectedFilterLabel,
   totalOrdersCount,
@@ -176,6 +208,9 @@ export function BetaDashboardView({
       urgentItems: [...overdue, ...upcoming].slice(0, 4),
     };
   }, [orders, deliveryAlertDays]);
+  const useCompactMobileHero = true;
+  const compactDateLabel = useMemo(() => getCompactTodayPtBr(), []);
+  const lastSignInLabel = useMemo(() => formatLastSignInPtBr(lastSignInTime), [lastSignInTime]);
 
   const pipelineGroups = useMemo(() => {
     const pending = orders.filter((o) => o.status === 'pending');
@@ -230,9 +265,9 @@ export function BetaDashboardView({
           className="pointer-events-none absolute -bottom-24 left-8 size-56 rounded-full bg-[var(--atmospheric-lavender)] blur-3xl"
         />
 
-        <div className="relative z-10 space-y-5">
+        <div className={useCompactMobileHero ? 'relative z-10 space-y-3.5 sm:space-y-5' : 'relative z-10 space-y-5'}>
           {/* Top Strip: Selo Artesanal do Ateliê + Bancada Ativa + Data */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className={useCompactMobileHero ? 'hidden sm:flex flex-wrap items-center justify-between gap-3' : 'flex flex-wrap items-center justify-between gap-3'}>
             <div className="flex min-w-0 items-center gap-3">
               <div
                 aria-hidden="true"
@@ -262,21 +297,58 @@ export function BetaDashboardView({
             </div>
           </div>
 
-          {/* Saudação Afetiva + Pulso Imediato (3 mini-cards táteis) */}
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-center">
-            <div className="min-w-0 space-y-2">
-              <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-4xl">
-                {greeting}
-                {firstName ? `, ${firstName}` : ''}!
-              </h1>
-              <div className="border-l-2 border-primary/40 pl-3">
+          {/* Saudação Afetiva + Pulso Imediato */}
+          <div className={useCompactMobileHero ? 'grid gap-3.5 sm:gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-center' : 'grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-center'}>
+            <div className="min-w-0 space-y-1.5 sm:space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h1 className="truncate text-xl font-extrabold tracking-tight text-foreground sm:text-4xl">
+                  {greeting}
+                  {firstName ? `, ${firstName}` : ''}!
+                </h1>
+                {useCompactMobileHero && (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 sm:hidden">
+                    <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    Ateliê ativo
+                  </span>
+                )}
+              </div>
+              {useCompactMobileHero && (
+                <p className="truncate text-xs font-medium text-muted-foreground sm:hidden">
+                  {compactDateLabel}
+                  {lastSignInLabel ? ` · Último acesso: ${lastSignInLabel}` : ''}
+                </p>
+              )}
+              <div className={useCompactMobileHero ? 'hidden sm:block border-l-2 border-primary/40 pl-3' : 'border-l-2 border-primary/40 pl-3'}>
                 <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
                   Visão do Ateliê — acompanhe entregas prioritárias, seu financeiro e a produção em tempo real.
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            {useCompactMobileHero && (
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-glass-border bg-background/60 px-3 py-2 text-[11px] font-medium text-foreground backdrop-blur-md sm:hidden">
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                  <span className="size-2 shrink-0 rounded-full bg-destructive" />
+                  <span className="truncate">
+                    <strong>{overdueCount}</strong> {overdueCount === 1 ? 'Urgente' : 'Urgentes'}
+                  </span>
+                </span>
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                  <span className="size-2 shrink-0 rounded-full bg-amber-500" />
+                  <span className="truncate">
+                    <strong>{todayCount}</strong> Entregas hoje
+                  </span>
+                </span>
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                  <span className="size-2 shrink-0 rounded-full bg-primary" />
+                  <span className="truncate">
+                    <strong>{stats.pending + stats.inProgress}</strong> Produção
+                  </span>
+                </span>
+              </div>
+            )}
+
+            <div className={useCompactMobileHero ? 'hidden sm:grid grid-cols-3 gap-2 sm:gap-3' : 'grid grid-cols-3 gap-2 sm:gap-3'}>
               <div className="min-w-0 rounded-2xl border border-destructive/25 bg-background/60 p-3 backdrop-blur-md">
                 <div className="flex items-center justify-between gap-1">
                   <span className="size-2 shrink-0 rounded-full bg-destructive animate-pulse" />
@@ -325,18 +397,24 @@ export function BetaDashboardView({
           </div>
 
           {/* Barra de Ações */}
-          <div className="flex flex-wrap items-center gap-2.5 border-t border-glass-border pt-4">
-            {newOrderAction}
+          <div className={useCompactMobileHero ? 'flex items-center gap-2 border-t border-glass-border pt-3 sm:flex-wrap sm:gap-2.5 sm:pt-4' : 'flex flex-wrap items-center gap-2.5 border-t border-glass-border pt-4'}>
+            <div className={useCompactMobileHero ? 'min-w-0 flex-1 sm:flex-initial [&>*]:w-full sm:[&>*]:w-auto' : undefined}>
+              {newOrderAction}
+            </div>
             {importOrdersAction}
             <Button
               variant="outline"
               size="default"
               onClick={onExportExcel}
               disabled={!canExport}
-              className="min-h-[44px] rounded-xl border-glass-border bg-background/60 gap-2 backdrop-blur-md sm:min-h-10"
+              aria-label="Exportar Excel"
+              title="Exportar Excel"
+              className={useCompactMobileHero
+                ? 'min-h-[44px] shrink-0 rounded-full border-glass-border bg-background/60 px-3 gap-2 backdrop-blur-md sm:min-h-10 sm:rounded-xl sm:px-4'
+                : 'min-h-[44px] rounded-xl border-glass-border bg-background/60 gap-2 backdrop-blur-md sm:min-h-10'}
             >
-              <Download className="size-4" />
-              <span>Exportar Excel</span>
+              <Download className="size-4 shrink-0" />
+              <span className={useCompactMobileHero ? 'hidden sm:inline' : undefined}>Exportar Excel</span>
             </Button>
           </div>
         </div>

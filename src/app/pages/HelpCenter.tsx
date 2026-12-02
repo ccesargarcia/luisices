@@ -53,7 +53,7 @@ interface GuideSection {
 const MODULE_GUIDES: GuideSection[] = [
   {
     id: 'dashboard',
-    title: 'Dashboard & Indicadores (KPIs)',
+    title: 'Início & Indicadores do Ateliê',
     badge: 'Visão Geral',
     icon: LayoutDashboard,
     description:
@@ -78,14 +78,14 @@ const MODULE_GUIDES: GuideSection[] = [
       },
     ],
     tips: [
-      'Pedidos com data de entrega ultrapassada são destacados automaticamente no card "Pedidos Atrasados".',
-      'Você pode exportar a lista de pedidos filtrados diretamente para Excel clicando no botão "Exportar".',
+      'Pedidos com data de entrega ultrapassada são destacados automaticamente na "Agenda de Entregas".',
+      'Você pode exportar a lista de pedidos filtrados diretamente para Excel clicando no botão "Exportar Excel".',
     ],
   },
   {
     id: 'orders',
     title: 'Gestão de Pedidos & Encomendas',
-    badge: 'Operação do Ateliê',
+    badge: 'Rotina do Ateliê',
     icon: Package,
     description:
       'Abertura rápida de encomendas, controle de prazos de entrega, pagamentos (total ou entrada), observações de personalização e histórico do cliente.',
@@ -119,7 +119,7 @@ const MODULE_GUIDES: GuideSection[] = [
     tips: [
       'Ative a opção "Permuta / Parceria" quando o pedido for feito em troca de divulgação com influenciadores ou parcerias sem cobrança em dinheiro.',
       'Use as cores nos cartões para categorizar visualmente pedidos prioritários ou temas específicos.',
-      'O sistema avisa automaticamente no Dashboard quando uma data de entrega estiver próxima ou atrasada.',
+      'O sistema avisa automaticamente no Início quando uma data de entrega estiver próxima ou atrasada.',
     ],
   },
   {
@@ -219,7 +219,7 @@ const MODULE_GUIDES: GuideSection[] = [
       },
       {
         title: 'Níveis de Acesso (Roles)',
-        desc: 'Administrador (acesso total às configurações e finanças), Funcionário (acesso operacional focado em seus pedidos atribuídos) e Usuário Padrão.',
+        desc: 'Administrador (acesso total às configurações e finanças), Funcionário (acesso focado em seus pedidos atribuídos) e Usuário Padrão.',
       },
       {
         title: 'Matriz Granular de Permissões',
@@ -481,7 +481,7 @@ const MODULE_GUIDES: GuideSection[] = [
       },
       {
         title: 'Status de Conexão em Tempo Real',
-        desc: 'Acompanhe o indicador verde/vermelho no cabeçalho para certificar-se de que a instância da Evolution API está conectada e operacional.',
+        desc: 'Acompanhe o indicador verde/vermelho no cabeçalho para certificar-se de que a conexão com o WhatsApp está ativa.',
       },
     ],
     tips: [
@@ -595,7 +595,7 @@ const FAQ_LIST = [
   },
   {
     q: 'Como funciona a atribuição de pedidos para colaboradores?',
-    a: 'Administradores podem atribuir pedidos individualmente na tela de Novo Pedido, nos Detalhes do Pedido ou em lote selecionando múltiplos pedidos no Dashboard. O funcionário atribuído visualiza suas tarefas em sua própria agenda e lista de tarefas.',
+    a: 'Administradores podem atribuir pedidos individualmente na tela de Novo Pedido, nos Detalhes do Pedido ou em lote selecionando múltiplos pedidos no Início. O funcionário atribuído visualiza suas tarefas em sua própria agenda e lista de tarefas.',
   },
   {
     q: 'O que o funcionário consegue ver no sistema?',
@@ -907,7 +907,7 @@ export function HelpCenter() {
             onClick={() => navigate('/dashboard')}
             className="flex-1 sm:flex-none text-xs h-9 gap-1.5"
           >
-            Ir para o Dashboard
+            Ir para o Início
             <ArrowRight className="size-3.5" />
           </Button>
         </div>

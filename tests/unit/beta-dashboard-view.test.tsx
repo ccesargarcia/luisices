@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BetaDashboardView } from '../../src/app/components/dashboard/BetaDashboardView';
 import type { Order } from '../../src/app/types';
 
@@ -149,5 +149,98 @@ describe('BetaDashboardView', () => {
     expect(html).not.toContain('Agenda de Entregas');
     expect(html).not.toContain('Resumo financeiro');
     expect(html).not.toContain('Pedidos em produção');
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('renders compact mobile hero across Dev, Beta, and Production', () => {
+    vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br', search: '' } });
+    const betaHtml = renderToStaticMarkup(
+      <BetaDashboardView
+        greeting="Boa noite"
+        firstName="Ana"
+        lastSignInTime={new Date().toISOString()}
+        isFilterActive={false}
+        selectedFilterLabel=""
+        totalOrdersCount={0}
+        onClearUserFilter={() => {}}
+        onExportExcel={() => {}}
+        canExport={false}
+        newOrderAction={<button type="button">Novo Pedido</button>}
+        stats={{
+          total: 1,
+          completed: 0,
+          totalRevenue: 0,
+          expectedRevenue: 0,
+          averageOrderValue: 0,
+          inProgress: 1,
+          pending: 0,
+          totalPending: 0,
+          pendingPayments: 0,
+          totalPaid: 0,
+          topProducts: [],
+        }}
+        ledgerStats={{
+          completedCount: 0,
+          completedRevenue: 0,
+          totalPaid: 0,
+          averageTicket: 0,
+        }}
+        visibleCards={[]}
+        currentMonthName="Dezembro"
+        statusChartData={[]}
+        ordersPerWeek={[]}
+        deliveryAlertDays={3}
+        orders={[]}
+        onOrderClick={() => {}}
+      />,
+    );
+    expect(betaHtml).toContain('Ateliê ativo');
+    expect(betaHtml).toContain('Último acesso: hoje às');
+    expect(betaHtml).toContain('Entregas hoje');
+
+    vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });
+    const prodHtml = renderToStaticMarkup(
+      <BetaDashboardView
+        greeting="Boa noite"
+        firstName="Ana"
+        lastSignInTime={new Date().toISOString()}
+        isFilterActive={false}
+        selectedFilterLabel=""
+        totalOrdersCount={0}
+        onClearUserFilter={() => {}}
+        onExportExcel={() => {}}
+        canExport={false}
+        newOrderAction={<button type="button">Novo Pedido</button>}
+        stats={{
+          total: 1,
+          completed: 0,
+          totalRevenue: 0,
+          expectedRevenue: 0,
+          averageOrderValue: 0,
+          inProgress: 1,
+          pending: 0,
+          totalPending: 0,
+          pendingPayments: 0,
+          totalPaid: 0,
+          topProducts: [],
+        }}
+        ledgerStats={{
+          completedCount: 0,
+          completedRevenue: 0,
+          totalPaid: 0,
+          averageTicket: 0,
+        }}
+        visibleCards={[]}
+        currentMonthName="Dezembro"
+        statusChartData={[]}
+        ordersPerWeek={[]}
+        deliveryAlertDays={3}
+        orders={[]}
+        onOrderClick={() => {}}
+      />,
+    );
+    expect(prodHtml).toContain('Ateliê ativo');
+    expect(prodHtml).toContain('Último acesso: hoje às');
   });
 });
