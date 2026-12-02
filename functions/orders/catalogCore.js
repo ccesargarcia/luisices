@@ -1,6 +1,7 @@
 /** Núcleo puro da leitura do catálogo público da loja (compartilhado entre Cloud Functions e Vercel). */
 
-let publicCatalogCache = { version: null, products: null };
+const CATALOG_CACHE_TTL_MS = 60_000;
+let publicCatalogCache = { version: null, products: null, expiresAt: 0 };
 
 /** Handler separado para validar projeção e disponibilidade com um Firestore controlado. */
 async function handleGetPublicCatalogProducts(_request, {
@@ -19,6 +20,7 @@ async function handleGetPublicCatalogProducts(_request, {
     !bypassCache &&
     !isEmulator &&
     publicCatalogCache.products &&
+    publicCatalogCache.expiresAt > Date.now() &&
     catalogVersion !== null &&
     publicCatalogCache.version === catalogVersion
   ) {
@@ -56,7 +58,11 @@ async function handleGetPublicCatalogProducts(_request, {
     }];
   });
   if (!isEmulator && catalogVersion !== null) {
-    publicCatalogCache = { version: catalogVersion, products };
+    publicCatalogCache = {
+      version: catalogVersion,
+      products,
+      expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
+    };
   }
   return { products };
 }
