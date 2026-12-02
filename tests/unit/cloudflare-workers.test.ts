@@ -660,6 +660,7 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(headersRaw).toContain('Permissions-Policy: geolocation=(), microphone=(), camera=()');
       expect(headersRaw).toContain('Cache-Control: no-cache, no-store, must-revalidate');
       expect(headersRaw).toContain('/assets/*');
+      expect(headersRaw).toContain('! Cache-Control');
       expect(headersRaw).toContain('Cache-Control: public, max-age=31536000, immutable');
     });
   });
