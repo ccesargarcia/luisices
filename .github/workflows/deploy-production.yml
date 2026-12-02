@@ -77,7 +77,7 @@ jobs:
           functions=false
           functions_scope="all"
 
-          if matches '(^\*?$|^(src/|public/|index\.html$|vite\.config\.|package(-lock)?\.json$|tsconfig[^/]*\.json$|\.github/workflows/deploy\.yml$))'; then frontend=true; fi
+          if matches '(^\*?$|^(src/|public/|index\.html$|vite\.config\.|package(-lock)?\.json$|tsconfig[^/]*\.json$|\.github/workflows/deploy\.yml$|cloudflare/frontend-worker/))'; then frontend=true; fi
           if matches '(^\*?$|^firestore\.indexes\.json$)'; then indexes=true; fi
           if matches '(^\*?$|^(firestore\.rules|storage\.rules|database\.rules\.json|firebase\.json)$)'; then rules=true; fi
           if matches '(^\*?$|^cloudflare/api-worker/|^scripts/(ensure-mcp-cache-bypass|ensure-order-tracking-rate-limit|purge-cloudflare-cache)\.mjs$)'; then cloudflare_api=true; fi
