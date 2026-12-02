@@ -28,6 +28,10 @@ Luisices uses Cloudflare for edge routing, caching, and rate limiting:
    * **Dev Route:** `cdn-dev.luisices.com.br/*` ➔ proxies to `luisices-dev.firebasestorage.app` (TTL: 300s)
    * **Prod Route:** `cdn.luisices.com.br/*` ➔ proxies to `papelaria-dashboard.firebasestorage.app` (TTL: 1 year / 31536000s)
 
+3. **Frontend Static Assets Worker (`cloudflare/frontend-worker/`)**:
+   * **Prod Routes (`-e production`):** `luisices.com.br/*` and `www.luisices.com.br/*` ➔ Worker `luisices-frontend-prod` serving `dist/` with `not_found_handling = "single-page-application"` and `public/_headers` (no dynamic JS `main`, zero extra egress/asset-request cost).
+   * **Preview (`deploy-cloudflare-frontend-preview.yml`):** `luisices-frontend-prod-preview` on `*.workers.dev` (`workers_dev = true`).
+
 ---
 
 ## 🔍 1. Audit and Diagnosis (Always Run First)

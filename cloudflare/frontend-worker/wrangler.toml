@@ -1,4 +1,4 @@
-name = "luisices-frontend-prod"
+name = "luisices-frontend-prod-preview"
 compatibility_date = "2024-09-01"
 workers_dev = true
 
@@ -12,4 +12,24 @@ enabled = true
 head_sampling_rate = 1
 
   [observability.logs]
+  invocation_logs = false
+
+[env.production]
+name = "luisices-frontend-prod"
+workers_dev = false
+routes = [
+  { pattern = "luisices.com.br/*", zone_name = "luisices.com.br" },
+  { pattern = "www.luisices.com.br/*", zone_name = "luisices.com.br" }
+]
+
+[env.production.assets]
+directory = "../../dist"
+not_found_handling = "single-page-application"
+html_handling = "auto-trailing-slash"
+
+[env.production.observability]
+enabled = true
+head_sampling_rate = 1
+
+  [env.production.observability.logs]
   invocation_logs = false

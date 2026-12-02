@@ -60,7 +60,7 @@ Como a conta Cloudflare já hospeda os Workers de API (`functions-prod`) e CDN (
 ## Erros e casos-limite
 
 - **Quota/limites de arquivos estáticos:** Workers Static Assets suporta até 20.000 arquivos no Free (e 100.000 no Paid) com até 25 MiB por arquivo; verificar tamanho do `dist/` (~3,3 MiB hoje no zip do Pages, dezenas de arquivos — amplamente dentro do limite).
-- **Conflito entre DNS A/AAAA do GitHub Pages e Custom Domain do Worker:** ao vincular `luisices.com.br` e `www.luisices.com.br` como Custom Domains do Worker na Cloudflare, remover/substituir os antigos registros `A`/`AAAA`/`CNAME` apontando para `github.io` na mesma operação controlada, **sem tocar** nos registros `MX`, `TXT` (SPF/DKIM/DMARC) nem `api`/`cdn`/`dev`/`beta`.
+- **Roteamento via Worker Routes (sem apagar DNS de fallback):** o corte usa Worker Routes (`luisices.com.br/*` e `www.luisices.com.br/*`) em `[env.production]` com os registros `A`/`CNAME` proxied do GitHub Pages preservados, **sem tocar** nos registros `MX`, `TXT` (SPF/DKIM/DMARC) nem `api`/`cdn`/`dev`/`beta`. Para reverter ao GitHub Pages, basta remover ou desabilitar as duas Worker Routes.
 - **Domínios autorizados Firebase Auth:** garantir que `luisices.com.br` e `www.luisices.com.br` continuam autorizados no Firebase Auth de `papelaria-dashboard` (já estão hoje).
 
 ## Dados e contratos afetados
@@ -80,7 +80,7 @@ Como a conta Cloudflare já hospeda os Workers de API (`functions-prod`) e CDN (
 
 - **Confirmado:** Workers Static Assets sem script dinâmico (`run_worker_first` desligado) não consome requisições pagas de Worker e tem banda ilimitada gratuita.
 - **Proposto:** criar `cloudflare/frontend-worker/` usando `wrangler.toml` com `[assets]` (`not_found_handling = "single-page-application"`) e fazer deploy em preview primeiro antes do corte DNS de `luisices.com.br`.
-- **Em aberto:** confirmar se `luisices.com.br` e `www.luisices.com.br` devem ser associados via `custom_domain = true` diretamente no `wrangler.toml` durante a janela de corte DNS.
+- **Confirmado (corte T3):** adotar Worker Routes (`luisices.com.br/*` e `www.luisices.com.br/*`) em `[env.production]` mantendo os registros `A`/`CNAME` do GitHub Pages preservados para rollback instantâneo sem alterar DNS/certificados.
 
 ## Validação
 
@@ -91,4 +91,4 @@ Como a conta Cloudflare já hospeda os Workers de API (`functions-prod`) e CDN (
 
 ## Evidências de conclusão
 
-- **T1 concluída localmente (2026-12-02):** criados `cloudflare/frontend-worker/wrangler.toml`, `public/_headers` e `.github/workflows/deploy-cloudflare-frontend-preview.yml`; `npm run typecheck`, `VITE_BASE_PATH=/ npm run build` (`dist/_headers` gerado) e `vitest run tests/unit/cloudflare-workers.test.ts` (26/26) aprovados. Aguardando validação em preview (`T2`) antes do corte DNS (`T3`).
+- **T2 concluída (2026-12-02):** run `#46982826254` (`success`) publicado em `https://luisices-frontend-prod.caiogarcia.workers.dev`. Validado via `curl`: `/login` e `/loja/` com `HTTP/2 200` e `cache-control: no-cache, no-store, must-revalidate` + headers de segurança (`X-Frame-Options: DENY`, `nosniff`, `HSTS`, `COOP: same-origin-allow-popups`); `/assets/main-BMeh_xyh.js` com `HTTP/2 200` e `cache-control: public, max-age=31536000, immutable`. Aguardando autorização para corte DNS e atualização de `deploy.yml` (`T3`).

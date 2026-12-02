@@ -645,6 +645,9 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
     it('configura Static Assets SPA sem código dinâmico e com cabeçalhos de segurança estritos', () => {
       const wranglerRaw = readFileSync(resolve(process.cwd(), 'cloudflare/frontend-worker/wrangler.toml'), 'utf8');
       expect(wranglerRaw).toContain('name = "luisices-frontend-prod"');
+      expect(wranglerRaw).toContain('[env.production]');
+      expect(wranglerRaw).toContain('pattern = "luisices.com.br/*"');
+      expect(wranglerRaw).toContain('pattern = "www.luisices.com.br/*"');
       expect(wranglerRaw).toContain('[assets]');
       expect(wranglerRaw).toContain('directory = "../../dist"');
       expect(wranglerRaw).toContain('not_found_handling = "single-page-application"');

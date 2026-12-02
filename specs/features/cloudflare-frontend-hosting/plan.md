@@ -42,5 +42,5 @@ Substituir o destino de publicação do frontend estático de Produção (`dist/
 
 ## Reversão
 
-1. Antes do corte DNS: basta não apontar `luisices.com.br`/`www` para o Worker (zero impacto em Produção).
-2. Após o corte DNS: remover o Custom Domain do Worker na Cloudflare e restaurar os registros `A`/`AAAA`/`CNAME` para os IPs/domínio do GitHub Pages (a publicação do Pages continua preservada até ser aposentada).
+1. Antes do corte de rotas: basta não publicar `[env.production]` com as rotas em `luisices.com.br/*` e `www.luisices.com.br/*` (zero impacto em Produção).
+2. Após o corte (baseado em Worker Routes): os 4 registros `A` de `luisices.com.br` e o `CNAME` de `www.luisices.com.br` apontando para o GitHub Pages permanecem preservados na Cloudflare. Para reverter imediatamente para o GitHub Pages, basta **remover ou desabilitar as duas Worker Routes** (`luisices.com.br/*` e `www.luisices.com.br/*`) vinculadas ao Worker `luisices-frontend-prod` no painel/API da Cloudflare, validar que `https://luisices.com.br` voltou a responder pela origem do GitHub Pages e, se necessário, reverter o commit de `deploy.yml` em `main`.
