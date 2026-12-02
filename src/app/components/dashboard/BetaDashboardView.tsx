@@ -17,7 +17,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from 
 import { Order } from '../../types';
 import { formatCurrency } from '../../utils/currency';
 import { formatDateMonthShort, parseLocalDate } from '../../utils/date';
-import { isProductionAppHost, isVercelBetaHost } from '../../utils/betaHost';
+import { isVercelBetaHost } from '../../utils/betaHost';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
@@ -208,7 +208,7 @@ export function BetaDashboardView({
       urgentItems: [...overdue, ...upcoming].slice(0, 4),
     };
   }, [orders, deliveryAlertDays]);
-  const useCompactMobileHero = !isProductionAppHost();
+  const useCompactMobileHero = true;
   const compactDateLabel = useMemo(() => getCompactTodayPtBr(), []);
   const lastSignInLabel = useMemo(() => formatLastSignInPtBr(lastSignInTime), [lastSignInTime]);
 

@@ -153,7 +153,7 @@ describe('BetaDashboardView', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('renders compact mobile hero in Dev/Beta and keeps Production layout untouched', () => {
+  it('renders compact mobile hero across Dev, Beta, and Production', () => {
     vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br', search: '' } });
     const betaHtml = renderToStaticMarkup(
       <BetaDashboardView
@@ -240,6 +240,7 @@ describe('BetaDashboardView', () => {
         onOrderClick={() => {}}
       />,
     );
-    expect(prodHtml).not.toContain('Último acesso: hoje às');
+    expect(prodHtml).toContain('Ateliê ativo');
+    expect(prodHtml).toContain('Último acesso: hoje às');
   });
 });
