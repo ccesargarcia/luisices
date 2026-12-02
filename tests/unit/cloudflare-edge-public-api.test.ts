@@ -424,7 +424,7 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
   it('atende /api/health e /api/public-catalog-products na borda em Produção (api.luisices.com.br) e retorna 503 sem Service Account', async () => {
     const healthRes = await apiWorker.fetch(new Request('https://api.luisices.com.br/api/health', {
       method: 'GET',
-      headers: { Origin: 'https://app.luisices.com.br' },
+      headers: { Origin: 'https://luisices.com.br' },
     }), { ENVIRONMENT: 'production' }, {});
 
     expect(healthRes.status).toBe(200);

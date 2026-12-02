@@ -210,7 +210,7 @@ export function GlobalSearchDialog({
               className="cursor-pointer"
             >
               <LayoutDashboard className="size-4 mr-2" />
-              <span>Dashboard & Esteira de Pedidos</span>
+              <span>Início & Pedidos em Produção</span>
             </CommandItem>
           )}
           {canViewOrders && (

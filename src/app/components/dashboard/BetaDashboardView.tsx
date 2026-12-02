@@ -271,7 +271,7 @@ export function BetaDashboardView({
               </h1>
               <div className="border-l-2 border-primary/40 pl-3">
                 <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                  Visão do Ateliê — acompanhe despachos prioritários, pulso financeiro e esteira artesanal em tempo real.
+                  Visão do Ateliê — acompanhe entregas prioritárias, seu financeiro e a produção em tempo real.
                 </p>
               </div>
             </div>
@@ -296,7 +296,7 @@ export function BetaDashboardView({
                 <div className="flex items-center justify-between gap-1">
                   <span className="size-2 shrink-0 rounded-full bg-amber-500" />
                   <span className="truncate text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                    Despacho
+                    Entregas
                   </span>
                 </div>
                 <p className="mt-2 text-lg font-extrabold leading-none text-foreground sm:text-xl">
@@ -311,7 +311,7 @@ export function BetaDashboardView({
                 <div className="flex items-center justify-between gap-1">
                   <span className="size-2 shrink-0 rounded-full bg-primary" />
                   <span className="truncate text-[9px] font-bold uppercase tracking-wider text-primary">
-                    Esteira
+                    Produção
                   </span>
                 </div>
                 <p className="mt-2 text-lg font-extrabold leading-none text-foreground sm:text-xl">
@@ -361,9 +361,9 @@ export function BetaDashboardView({
         </div>
       )}
 
-      {/* 1. Hero Operacional — Agenda de Despachos & Urgências */}
+      {/* 1. Agenda de Entregas & Urgências */}
       {showUrgencies && (
-        <SectionErrorBoundary title="Agenda Operacional">
+        <SectionErrorBoundary title="Agenda de Entregas">
           <section
             aria-labelledby="beta-urgencies-heading"
             className="rounded-3xl border border-glass-border bg-card/75 p-5 shadow-sm backdrop-blur-xl sm:p-6"
@@ -375,7 +375,7 @@ export function BetaDashboardView({
                 </div>
                 <div>
                   <h2 id="beta-urgencies-heading" className="text-base font-bold tracking-tight text-foreground sm:text-lg">
-                    Agenda Operacional de Despachos
+                    Agenda de Entregas
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     Priorize entregas atrasadas e pacotes programados para hoje.
@@ -484,7 +484,7 @@ export function BetaDashboardView({
               id="beta-financial-heading"
               className="px-1 text-xs font-bold uppercase tracking-wider text-muted-foreground"
             >
-              Pulso financeiro
+              Resumo financeiro
             </h2>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -655,7 +655,7 @@ export function BetaDashboardView({
         <section aria-labelledby="beta-pipeline-heading" className="space-y-3">
           <div className="flex items-center justify-between px-1">
             <h2 id="beta-pipeline-heading" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              Esteira de produção
+              Pedidos em produção
             </h2>
             <span className="text-xs font-medium text-muted-foreground">
               {stats.pending + stats.inProgress} ativos em bancada

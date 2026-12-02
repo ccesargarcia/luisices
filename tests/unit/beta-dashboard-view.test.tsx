@@ -98,10 +98,10 @@ describe('BetaDashboardView', () => {
       />,
     );
 
-    expect(html).toContain('Agenda Operacional de Despachos');
+    expect(html).toContain('Agenda de Entregas');
     expect(html).toContain('Pedido #2481 · Kit de boas-vindas artesanal');
-    expect(html).toContain('Pulso financeiro');
-    expect(html).toContain('Esteira de produção');
+    expect(html).toContain('Resumo financeiro');
+    expect(html).toContain('Pedidos em produção');
     expect(html).toContain('Mais vendidos');
     expect(html).toContain('Caderno artesanal');
   });
@@ -146,8 +146,8 @@ describe('BetaDashboardView', () => {
       />,
     );
 
-    expect(html).not.toContain('Agenda Operacional de Despachos');
+    expect(html).not.toContain('Agenda de Entregas');
     expect(html).not.toContain('Resumo financeiro');
-    expect(html).not.toContain('Esteira de produção');
+    expect(html).not.toContain('Pedidos em produção');
   });
 });

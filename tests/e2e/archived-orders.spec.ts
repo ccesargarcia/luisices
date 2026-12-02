@@ -19,7 +19,7 @@ test.describe('Pedidos Arquivados', () => {
     await expect(heading).toBeVisible({ timeout: 15000 });
 
     // 2. Links rápidos no cabeçalho
-    const backToDashboard = page.getByRole('link', { name: /Voltar ao Dashboard/i });
+    const backToDashboard = page.getByRole('link', { name: /Voltar ao Início/i });
     await expect(backToDashboard).toBeVisible({ timeout: 5000 });
 
     const configArchiving = page.getByRole('link', { name: /Configurar Arquivamento/i });
@@ -105,7 +105,7 @@ test.describe('Pedidos Arquivados', () => {
     await page.goto('/pedidos-arquivados');
     await page.waitForLoadState('domcontentloaded');
 
-    const backLink = page.getByRole('link', { name: /Voltar ao Dashboard/i });
+    const backLink = page.getByRole('link', { name: /Voltar ao Início/i });
     await expect(backLink).toBeVisible({ timeout: 5000 });
     await backLink.click();
 

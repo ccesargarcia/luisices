@@ -35,7 +35,7 @@ export function DashboardPrefsSection({
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <LayoutDashboard className="size-5" />
-          Preferências do Dashboard
+          Preferências do Início
         </CardTitle>
         <CardDescription>
           Escolha quais cards exibir e o período padrão dos relatórios

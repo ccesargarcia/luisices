@@ -227,7 +227,7 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
         <div className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2 text-foreground">
             <Globe className="size-5 text-primary" />
-            Roteamento de Backend (Vercel ↔ GCP)
+            Conexão dos Serviços (Avançado)
           </CardTitle>
           <div className="flex items-center gap-2">
             <Badge variant={onVercelHost ? 'default' : 'secondary'}>

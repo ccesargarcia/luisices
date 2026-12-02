@@ -2203,7 +2203,7 @@ IMPORTANTE:
               <div className="flex items-center gap-2">
                 <span className="text-base">⚡</span>
                 <h3 className="font-bold text-sm text-foreground">
-                  Feature Flags: Pedidos Online vs. Modo Vitrine
+                  Recursos da Lojinha: Pedidos Online vs. Modo Vitrine
                 </h3>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">

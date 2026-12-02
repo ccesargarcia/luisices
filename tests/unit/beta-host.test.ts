@@ -34,7 +34,7 @@ describe('betaHost API URL selection', () => {
     vi.stubGlobal('window', { location: { hostname: 'loja.dev.luisices.com.br', search: '' } });
     expect(isBetaDashboardRedesignEnabled()).toBe(true);
 
-    vi.stubGlobal('window', { location: { hostname: 'app.luisices.com.br', search: '' } });
+    vi.stubGlobal('window', { location: { hostname: 'www.luisices.com.br', search: '' } });
     expect(isBetaDashboardRedesignEnabled()).toBe(true);
 
     vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });
@@ -42,7 +42,7 @@ describe('betaHost API URL selection', () => {
   });
 
   it('selects api.luisices.com.br for Edge-Native public APIs in Production', () => {
-    vi.stubGlobal('window', { location: { hostname: 'app.luisices.com.br', search: '' } });
+    vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });
     expect(getEdgePublicApiUrl('/api/public-catalog-products'))
       .toBe('https://api.luisices.com.br/api/public-catalog-products');
 

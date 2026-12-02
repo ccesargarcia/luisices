@@ -45,7 +45,7 @@ export function ErrorBoundary() {
               fontSize: '1rem'
             }}
           >
-            Voltar para o Dashboard
+            Voltar para o Início
           </Link>
         </div>
       );
@@ -77,7 +77,7 @@ export function ErrorBoundary() {
             textDecoration: 'none'
           }}
         >
-          Voltar para o Dashboard
+          Voltar para o Início
         </Link>
       </div>
     );

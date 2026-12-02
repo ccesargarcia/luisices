@@ -138,7 +138,7 @@ export function StoreOperationsTab({
           <div className="flex items-center justify-between gap-2">
             <CardTitle className="text-base flex items-center gap-2">
               <Zap className="size-4 text-primary" />
-              Feature Flags
+              Recursos da Lojinha
             </CardTitle>
             <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary">
               Controle de Funcionalidades

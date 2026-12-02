@@ -530,7 +530,7 @@ export function Settings() {
               <SelectItem value="operacao" className="text-xs font-medium cursor-pointer">
                 <div className="flex items-center gap-2">
                   <SlidersHorizontal className="size-3.5 text-primary shrink-0" />
-                  <span>Operação & Prazos</span>
+                  <span>Rotina & Prazos</span>
                 </div>
               </SelectItem>
               <SelectItem value="aparencia" className="text-xs font-medium cursor-pointer">
@@ -564,7 +564,7 @@ export function Settings() {
             </TabsTrigger>
             <TabsTrigger value="operacao" className="gap-2 px-3.5 py-2 text-xs sm:text-sm">
               <SlidersHorizontal className="size-4 shrink-0" />
-              <span>Operação & Prazos</span>
+              <span>Rotina & Prazos</span>
             </TabsTrigger>
             <TabsTrigger value="aparencia" className="gap-2 px-3.5 py-2 text-xs sm:text-sm">
               <Palette className="size-4 shrink-0" />
