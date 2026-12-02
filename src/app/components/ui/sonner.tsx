@@ -39,12 +39,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
                 cancelButton:
                   "rounded-full border border-glass-border bg-background/60 text-muted-foreground font-medium px-3 py-1.5 text-xs hover:bg-background/80",
                 closeButton:
-                  "rounded-full border border-glass-border bg-background/60 text-muted-foreground hover:text-foreground transition-colors",
-                success: "border-l-4 border-l-emerald-500 dark:border-l-emerald-400",
-                warning: "border-l-4 border-l-amber-500 dark:border-l-amber-400",
-                error: "border-l-4 border-l-destructive",
-                info: "border-l-4 border-l-primary",
-                loading: "border-l-4 border-l-primary/70",
+                  "rounded-full text-muted-foreground hover:text-foreground transition-colors",
               },
             }
           : {
