@@ -99,7 +99,7 @@ export async function fetchPrivateGalleryImage(itemId: string | undefined, signa
         signal,
       });
       if (!response.ok) {
-        if (response.status >= 500) {
+        if (response.status >= 500 || response.status === 404) {
           throw new VercelInfraError(`Não foi possível carregar a imagem (${response.status}).`, response.status);
         }
         const err = new Error(`Não foi possível carregar a imagem (${response.status}).`);

@@ -204,11 +204,20 @@ export function resolveEffectiveProvider(
   return override === 'inherit' ? config.globalMode : override;
 }
 
-const EDGE_NATIVE_ROUTE_KEYS = new Set<BackendRouteKey>([
+export const EDGE_NATIVE_ROUTE_KEYS = new Set<BackendRouteKey>([
   'galleryMedia',
   'publicCatalogProducts',
   'publicOrderTracking',
 ]);
+
+export function resolveEffectiveProductionProvider(
+  routeKey: BackendRouteKey,
+  config: BackendRoutingConfig = getBackendRoutingConfig(),
+): 'edge' | 'gcp' {
+  if (!EDGE_NATIVE_ROUTE_KEYS.has(routeKey)) return 'gcp';
+  const override = config.routes[routeKey];
+  return (override === 'inherit' ? config.globalMode : override) === 'vercel' ? 'edge' : 'gcp';
+}
 
 export function shouldUseVercelForRoute(routeKey: BackendRouteKey): boolean {
   return resolveEffectiveProvider(routeKey) === 'vercel';
@@ -218,9 +227,7 @@ export function shouldUseEdgePublicApiForRoute(routeKey: BackendRouteKey): boole
   if (!EDGE_NATIVE_ROUTE_KEYS.has(routeKey)) return false;
   if (shouldUseVercelForRoute(routeKey)) return true;
   if (!isProductionAppHost()) return false;
-  const config = getBackendRoutingConfig();
-  const override = config.routes[routeKey];
-  return (override === 'inherit' ? config.globalMode : override) === 'vercel';
+  return resolveEffectiveProductionProvider(routeKey) === 'edge';
 }
 
 export function isAutoFallbackToGcpEnabled(): boolean {

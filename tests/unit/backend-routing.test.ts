@@ -3,6 +3,7 @@ import {
   DEFAULT_BACKEND_ROUTING,
   VercelInfraError,
   isFallbackEligibleError,
+  resolveEffectiveProductionProvider,
   resolveEffectiveProvider,
   shouldUseEdgePublicApiForRoute,
 } from '../../src/services/backendRoutingService';
@@ -56,5 +57,8 @@ describe('backendRoutingService', () => {
     expect(shouldUseEdgePublicApiForRoute('aiChat')).toBe(false);
     expect(shouldUseEdgePublicApiForRoute('publicCatalogOrder')).toBe(false);
     expect(shouldUseEdgePublicApiForRoute('orderTrackingAdmin')).toBe(false);
+    expect(isFallbackEligibleError(new VercelInfraError('Not found', 404))).toBe(true);
+    expect(resolveEffectiveProductionProvider('galleryMedia', DEFAULT_BACKEND_ROUTING)).toBe('edge');
+    expect(resolveEffectiveProductionProvider('aiChat', DEFAULT_BACKEND_ROUTING)).toBe('gcp');
   });
 });
