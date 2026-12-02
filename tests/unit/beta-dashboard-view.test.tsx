@@ -159,6 +159,7 @@ describe('BetaDashboardView', () => {
       <BetaDashboardView
         greeting="Boa noite"
         firstName="Ana"
+        lastSignInTime={new Date().toISOString()}
         isFilterActive={false}
         selectedFilterLabel=""
         totalOrdersCount={0}
@@ -194,7 +195,8 @@ describe('BetaDashboardView', () => {
         onOrderClick={() => {}}
       />,
     );
-    expect(betaHtml).toContain('Dezembro · Ateliê ativo');
+    expect(betaHtml).toContain('Ateliê ativo');
+    expect(betaHtml).toContain('Último acesso: hoje às');
     expect(betaHtml).toContain('Entregas hoje');
 
     vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });
@@ -202,6 +204,7 @@ describe('BetaDashboardView', () => {
       <BetaDashboardView
         greeting="Boa noite"
         firstName="Ana"
+        lastSignInTime={new Date().toISOString()}
         isFilterActive={false}
         selectedFilterLabel=""
         totalOrdersCount={0}
@@ -237,6 +240,6 @@ describe('BetaDashboardView', () => {
         onOrderClick={() => {}}
       />,
     );
-    expect(prodHtml).not.toContain('Dezembro · Ateliê ativo');
+    expect(prodHtml).not.toContain('Último acesso: hoje às');
   });
 });

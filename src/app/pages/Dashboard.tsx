@@ -864,6 +864,7 @@ export function Dashboard() {
         <BetaDashboardView
           greeting={getGreeting()}
           firstName={user?.displayName ? user.displayName.split(' ')[0] : undefined}
+          lastSignInTime={user?.metadata?.lastSignInTime}
           isFilterActive={isFilterActive}
           selectedFilterLabel={selectedFilterLabel}
           totalOrdersCount={orders.length}

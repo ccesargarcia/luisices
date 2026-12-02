@@ -41,6 +41,7 @@ const statusChartConfig = {
 export interface BetaDashboardViewProps {
   greeting: string;
   firstName?: string;
+  lastSignInTime?: string;
   isFilterActive: boolean;
   selectedFilterLabel: string;
   totalOrdersCount: number;
@@ -79,9 +80,40 @@ function getFormattedTodayPtBr(): string {
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
+function getCompactTodayPtBr(): string {
+  const now = new Date();
+  const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long' })
+    .format(now)
+    .replace(/-feira$/i, '');
+  const dayMonth = new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: 'long',
+  }).format(now);
+  const label = `${weekday}, ${dayMonth}`;
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function formatLastSignInPtBr(lastSignInTime?: string): string | null {
+  if (!lastSignInTime) return null;
+  const parsed = new Date(lastSignInTime);
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfLogin = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfLogin) / 86_400_000);
+  const timeStr = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(parsed);
+
+  if (diffDays === 0) return `hoje às ${timeStr}`;
+  if (diffDays === 1) return `ontem às ${timeStr}`;
+  const dateStr = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(parsed);
+  return `${dateStr} às ${timeStr}`;
+}
+
 export function BetaDashboardView({
   greeting,
   firstName,
+  lastSignInTime,
   isFilterActive,
   selectedFilterLabel,
   totalOrdersCount,
@@ -177,6 +209,8 @@ export function BetaDashboardView({
     };
   }, [orders, deliveryAlertDays]);
   const useCompactMobileHero = !isProductionAppHost();
+  const compactDateLabel = useMemo(() => getCompactTodayPtBr(), []);
+  const lastSignInLabel = useMemo(() => formatLastSignInPtBr(lastSignInTime), [lastSignInTime]);
 
   const pipelineGroups = useMemo(() => {
     const pending = orders.filter((o) => o.status === 'pending');
@@ -274,10 +308,16 @@ export function BetaDashboardView({
                 {useCompactMobileHero && (
                   <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 sm:hidden">
                     <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    {currentMonthName} · Ateliê ativo
+                    Ateliê ativo
                   </span>
                 )}
               </div>
+              {useCompactMobileHero && (
+                <p className="truncate text-xs font-medium text-muted-foreground sm:hidden">
+                  {compactDateLabel}
+                  {lastSignInLabel ? ` · Último acesso: ${lastSignInLabel}` : ''}
+                </p>
+              )}
               <div className={useCompactMobileHero ? 'hidden sm:block border-l-2 border-primary/40 pl-3' : 'border-l-2 border-primary/40 pl-3'}>
                 <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
                   Visão do Ateliê — acompanhe entregas prioritárias, seu financeiro e a produção em tempo real.
