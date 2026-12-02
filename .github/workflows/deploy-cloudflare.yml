@@ -23,6 +23,8 @@ on:
         required: false
       DEV_SENTRY_DSN:
         required: false
+      FIREBASE_SERVICE_ACCOUNT_DEV:
+        required: false
       DEV_VITE_SENTRY_DSN:
         required: false
       ORIGIN_SECRET:
@@ -132,10 +134,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FIREBASE_SERVICE_ACCOUNT_DEV: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
         run: |
           echo "🚀 Realizando deploy do API Gateway Worker em DEV (api.dev.luisices.com.br)..."
           if [ -n "${{ secrets.DEV_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}" ]; then
             echo "${{ secrets.DEV_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}" | npx wrangler secret put ORIGIN_SECRET -c cloudflare/api-worker/wrangler.toml -e dev || true
+          fi
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT_DEV" ]; then
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT_DEV" | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON -c cloudflare/api-worker/wrangler.toml -e dev || true
           fi
           DEV_SENTRY_DSN="${{ secrets.DEV_CLOUDFLARE_SENTRY_DSN || secrets.DEV_FUNCTIONS_SENTRY_DSN || secrets.DEV_SENTRY_DSN || secrets.DEV_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}"
           if [ -n "$DEV_SENTRY_DSN" ]; then
