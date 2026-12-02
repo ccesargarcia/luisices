@@ -75,6 +75,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
             }) as React.CSSProperties
       }
       {...props}
+      richColors={isBetaGlass ? false : props.richColors}
     />
   );
 };
