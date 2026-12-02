@@ -5,11 +5,14 @@ import {
   getDoc,
   limit,
   query,
+  startAfter,
   updateDoc,
   deleteDoc,
   serverTimestamp,
   where,
   writeBatch,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import { deleteObject, getBytes, ref } from 'firebase/storage';
 import { httpsCallable } from 'firebase/functions';
@@ -63,12 +66,34 @@ async function callBetaEmailApi<T>(action: string, payload: Record<string, unkno
 
 export class EmailService {
   async getAllTrashedEmailIds(): Promise<{ received: string[]; sent: string[] }> {
+    const readIdsByFlag = async (
+      collectionName: 'receivedEmails' | 'sentEmails',
+      flag: 'trashed' | 'deleted',
+    ): Promise<string[]> => {
+      const ids: string[] = [];
+      let cursor: QueryDocumentSnapshot | null = null;
+      const pageSize = 500;
+      while (true) {
+        const snapshot: QuerySnapshot = await getDocs(
+          cursor
+            ? query(collection(db, collectionName), where(flag, '==', true), startAfter(cursor), limit(pageSize))
+            : query(collection(db, collectionName), where(flag, '==', true), limit(pageSize)),
+        );
+        for (const email of snapshot.docs) {
+          ids.push(email.id);
+        }
+        if (snapshot.docs.length < pageSize) break;
+        cursor = snapshot.docs[snapshot.docs.length - 1];
+      }
+      return ids;
+    };
+
     const readTrashedIds = async (collectionName: 'receivedEmails' | 'sentEmails') => {
-      const snapshots = await Promise.all([
-        getDocs(query(collection(db, collectionName), where('trashed', '==', true), limit(500))),
-        getDocs(query(collection(db, collectionName), where('deleted', '==', true), limit(500))),
+      const [trashedIds, deletedIds] = await Promise.all([
+        readIdsByFlag(collectionName, 'trashed'),
+        readIdsByFlag(collectionName, 'deleted'),
       ]);
-      return [...new Set(snapshots.flatMap(snapshot => snapshot.docs.map(email => email.id)))];
+      return [...new Set([...trashedIds, ...deletedIds])];
     };
     const [received, sent] = await Promise.all([
       readTrashedIds('receivedEmails'),
