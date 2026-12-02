@@ -296,7 +296,8 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
 
     const mockFetch = vi.fn(async (input) => {
       const url = typeof input === 'string' ? input : input.url;
-      if (url.includes('securetoken@system.gserviceaccount.com')) {
+      const parsed = new URL(url);
+      if (parsed.hostname === 'www.googleapis.com' && parsed.pathname.endsWith('/securetoken@system.gserviceaccount.com')) {
         return new Response(JSON.stringify({ keys: [{ ...jwk, kid, use: 'sig', alg: 'RS256' }] }), {
           status: 200,
           headers: { 'Cache-Control': 'public, max-age=300' },
@@ -305,18 +306,18 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
       if (url === 'https://oauth2.googleapis.com/token') {
         return new Response(JSON.stringify({ access_token: 'tok-edge-gallery', expires_in: 3600 }), { status: 200 });
       }
-      if (url.includes('identitytoolkit.googleapis.com') && url.endsWith('/accounts:lookup')) {
+      if (parsed.hostname === 'identitytoolkit.googleapis.com' && parsed.pathname.endsWith('/accounts:lookup')) {
         return new Response(JSON.stringify({
           users: [{ localId: 'user-gallery-1', disabled: false, validSince: String(nowSec - 120) }],
         }), { status: 200 });
       }
-      if (url.endsWith('/documents/userProfiles/user-gallery-1')) {
+      if (parsed.pathname.endsWith('/documents/userProfiles/user-gallery-1')) {
         return new Response(JSON.stringify({
           name: 'projects/luisices-dev/databases/(default)/documents/userProfiles/user-gallery-1',
           fields: { active: { booleanValue: true }, role: { stringValue: 'admin' } },
         }), { status: 200 });
       }
-      if (url.endsWith('/documents/gallery/img-1')) {
+      if (parsed.pathname.endsWith('/documents/gallery/img-1')) {
         return new Response(JSON.stringify({
           name: 'projects/luisices-dev/databases/(default)/documents/gallery/img-1',
           fields: {
@@ -325,10 +326,10 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
           },
         }), { status: 200 });
       }
-      if (url.includes('storage.googleapis.com/storage/v1/b/') && !url.includes('alt=media')) {
+      if (parsed.hostname === 'storage.googleapis.com' && parsed.pathname.startsWith('/storage/v1/b/') && parsed.searchParams.get('alt') !== 'media') {
         return new Response(JSON.stringify({ contentType: 'image/webp', size: '11' }), { status: 200 });
       }
-      if (url.includes('storage.googleapis.com/storage/v1/b/') && url.includes('alt=media')) {
+      if (parsed.hostname === 'storage.googleapis.com' && parsed.pathname.startsWith('/storage/v1/b/') && parsed.searchParams.get('alt') === 'media') {
         return new Response('webp-binary', { status: 200, headers: { 'Content-Type': 'image/webp' } });
       }
       throw new Error(`Unexpected fetch URL: ${url}`);
@@ -376,24 +377,25 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
 
     const mockFetch = vi.fn(async (input) => {
       const url = typeof input === 'string' ? input : input.url;
-      if (url.includes('securetoken@system.gserviceaccount.com')) {
+      const parsed = new URL(url);
+      if (parsed.hostname === 'www.googleapis.com' && parsed.pathname.endsWith('/securetoken@system.gserviceaccount.com')) {
         return new Response(JSON.stringify({ keys: [{ ...jwk, kid, use: 'sig', alg: 'RS256' }] }), { status: 200 });
       }
       if (url === 'https://oauth2.googleapis.com/token') {
         return new Response(JSON.stringify({ access_token: 'tok-edge-revoked', expires_in: 3600 }), { status: 200 });
       }
-      if (url.includes('identitytoolkit.googleapis.com') && url.endsWith('/accounts:lookup')) {
+      if (parsed.hostname === 'identitytoolkit.googleapis.com' && parsed.pathname.endsWith('/accounts:lookup')) {
         return new Response(JSON.stringify({
           users: [{ localId: 'user-revoked-1', disabled: false, validSince: String(nowSec - 60) }],
         }), { status: 200 });
       }
-      if (url.endsWith('/documents/userProfiles/user-revoked-1')) {
+      if (parsed.pathname.endsWith('/documents/userProfiles/user-revoked-1')) {
         return new Response(JSON.stringify({
           name: 'projects/luisices-dev/databases/(default)/documents/userProfiles/user-revoked-1',
           fields: { active: { booleanValue: true }, role: { stringValue: 'admin' } },
         }), { status: 200 });
       }
-      if (url.endsWith('/documents/gallery/img-1')) {
+      if (parsed.pathname.endsWith('/documents/gallery/img-1')) {
         return new Response(JSON.stringify({
           name: 'projects/luisices-dev/databases/(default)/documents/gallery/img-1',
           fields: { userId: { stringValue: 'user-revoked-1' }, imagePath: { stringValue: 'users/user-revoked-1/gallery/foto.webp' } },
