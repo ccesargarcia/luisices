@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import cdnWorker from '../../cloudflare/cdn-worker/src/index.js';
 import apiWorker from '../../cloudflare/api-worker/src/index.js';
 
@@ -636,6 +638,30 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const body = await response.json();
       expect(body.error).toContain('Gateway Timeout / Falha ao comunicar com backend');
       expect(body.message).toBe('Backend connection refused');
+    });
+  });
+
+  describe('Frontend Static Assets Worker & Security Headers', () => {
+    it('configura Static Assets SPA sem código dinâmico e com cabeçalhos de segurança estritos', () => {
+      const wranglerRaw = readFileSync(resolve(process.cwd(), 'cloudflare/frontend-worker/wrangler.toml'), 'utf8');
+      expect(wranglerRaw).toContain('name = "luisices-frontend-prod"');
+      expect(wranglerRaw).toContain('[assets]');
+      expect(wranglerRaw).toContain('directory = "../../dist"');
+      expect(wranglerRaw).toContain('not_found_handling = "single-page-application"');
+      expect(wranglerRaw).not.toMatch(/^\s*main\s*=/m);
+      expect(wranglerRaw).not.toContain('run_worker_first');
+
+      const headersRaw = readFileSync(resolve(process.cwd(), 'public/_headers'), 'utf8');
+      expect(headersRaw).toContain('X-Content-Type-Options: nosniff');
+      expect(headersRaw).toContain('X-Frame-Options: DENY');
+      expect(headersRaw).toContain('Strict-Transport-Security: max-age=31536000; includeSubDomains; preload');
+      expect(headersRaw).toContain('Cross-Origin-Opener-Policy: same-origin-allow-popups');
+      expect(headersRaw).toContain('Referrer-Policy: strict-origin-when-cross-origin');
+      expect(headersRaw).toContain('Permissions-Policy: geolocation=(), microphone=(), camera=()');
+      expect(headersRaw).toContain('Cache-Control: no-cache, no-store, must-revalidate');
+      expect(headersRaw).toContain('/assets/*');
+      expect(headersRaw).toContain('! Cache-Control');
+      expect(headersRaw).toContain('Cache-Control: public, max-age=31536000, immutable');
     });
   });
 });

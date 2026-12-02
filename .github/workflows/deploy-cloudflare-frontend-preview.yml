@@ -1,0 +1,79 @@
+name: Deploy Frontend Preview (Cloudflare Workers Static Assets)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-frontend-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    name: Deploy Frontend Static Assets (Preview)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repositório
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Instalar Dependências
+        run: npm ci --legacy-peer-deps
+
+      - name: Validar Secrets da Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "❌ CLOUDFLARE_API_TOKEN ausente"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "❌ CLOUDFLARE_ACCOUNT_ID ausente"; exit 1; }
+
+      - name: Gerar .env.local (Somente variáveis públicas de produção)
+        env:
+          API_KEY: ${{ secrets.PROD_VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          AUTH_DOMAIN: ${{ secrets.PROD_VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          PROJECT_ID: ${{ secrets.PROD_VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          STORAGE_BUCKET: ${{ secrets.PROD_VITE_FIREBASE_STORAGE_BUCKET || secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          MESSAGING_SENDER_ID: ${{ secrets.PROD_VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          APP_ID: ${{ secrets.PROD_VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          MEASUREMENT_ID: ${{ secrets.PROD_VITE_FIREBASE_MEASUREMENT_ID || secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+          DATABASE_URL: ${{ secrets.PROD_VITE_FIREBASE_DATABASE_URL || secrets.VITE_FIREBASE_DATABASE_URL }}
+          STORAGE_CDN_URL: ${{ secrets.PROD_VITE_STORAGE_CDN_URL || secrets.VITE_STORAGE_CDN_URL || 'https://cdn.luisices.com.br' }}
+          FUNCTIONS_CUSTOM_DOMAIN: ${{ secrets.PROD_VITE_FUNCTIONS_CUSTOM_DOMAIN || secrets.VITE_FUNCTIONS_CUSTOM_DOMAIN || 'https://api.luisices.com.br' }}
+          SENTRY_DSN: ${{ secrets.PROD_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN }}
+        run: |
+          printf 'VITE_FIREBASE_API_KEY=%s\n' "$API_KEY" >> .env.local
+          printf 'VITE_FIREBASE_AUTH_DOMAIN=%s\n' "$AUTH_DOMAIN" >> .env.local
+          printf 'VITE_FIREBASE_PROJECT_ID=%s\n' "$PROJECT_ID" >> .env.local
+          printf 'VITE_FIREBASE_STORAGE_BUCKET=%s\n' "$STORAGE_BUCKET" >> .env.local
+          printf 'VITE_FIREBASE_MESSAGING_SENDER_ID=%s\n' "$MESSAGING_SENDER_ID" >> .env.local
+          printf 'VITE_FIREBASE_APP_ID=%s\n' "$APP_ID" >> .env.local
+          printf 'VITE_FIREBASE_MEASUREMENT_ID=%s\n' "$MEASUREMENT_ID" >> .env.local
+          if [ -n "$DATABASE_URL" ]; then
+            printf 'VITE_FIREBASE_DATABASE_URL=%s\n' "$DATABASE_URL" >> .env.local
+          fi
+          printf 'VITE_STORAGE_CDN_URL=%s\n' "$STORAGE_CDN_URL" >> .env.local
+          printf 'VITE_FUNCTIONS_CUSTOM_DOMAIN=%s\n' "$FUNCTIONS_CUSTOM_DOMAIN" >> .env.local
+          if [ -n "$SENTRY_DSN" ]; then
+            printf 'VITE_SENTRY_DSN=%s\n' "$SENTRY_DSN" >> .env.local
+          fi
+
+      - name: Build (production)
+        run: npm run build
+        env:
+          VITE_BASE_PATH: /
+
+      - name: Deploy Cloudflare Workers Static Assets (Preview)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy -c cloudflare/frontend-worker/wrangler.toml

@@ -39,7 +39,9 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [quote-to-order](quote-to-order/spec.md) | Conversão de orçamento | Pronta (baseline) | Conversão nativa, matemática financeira, vínculo transacional e divergências com MCP. A cobertura E2E de conflito está concluída na spec de integridade. |
 | [quote-conversion-integrity](quote-conversion-integrity/spec.md) | Integridade na conversão de orçamento | Concluída | Backend, Rules e E2E de conflito validados; quatro shards passaram em Ubuntu 26.04. |
 | [github-pages-origin-monitoring](github-pages-origin-monitoring/spec.md) | Certificado TLS de origem do GitHub Pages | Concluída | Monitor diário de origem publicado em `main` e sincronizado em `develop`; heartbeat Kuma e runbook ativos. |
+| [critical-cloud-monitoring](critical-cloud-monitoring/spec.md) | Monitoramento crítico e dashboards SRE | Em andamento | Sondas HTTPS, alertas críticos GCP, WhatsApp/Kuma e dashboards SRE Prod/Dev com Golden Signals; jornadas autenticadas e SLOs seguem pendentes. |
 | [copilot-mcp-quality](copilot-mcp-quality/spec.md) | Consistência e avaliação de IA | Em andamento | T1–T3, T5 e T6 concluídas; a avaliação Gemini live (T4) permanece sem resultado pontuado e o fechamento final depende dessa evidência. |
+| [cloudflare-frontend-hosting](cloudflare-frontend-hosting/spec.md) | Migração do Frontend de Produção para Cloudflare Workers Static Assets | Em andamento | T1 concluída (`cloudflare/frontend-worker/wrangler.toml`, `public/_headers`, preview workflow e 26/26 testes); pronto para deploy em preview (`T2`) sem alterar DNS de Produção. |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
 ## Baseline do sistema existente
