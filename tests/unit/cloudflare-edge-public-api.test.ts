@@ -305,6 +305,11 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
       if (url === 'https://oauth2.googleapis.com/token') {
         return new Response(JSON.stringify({ access_token: 'tok-edge-gallery', expires_in: 3600 }), { status: 200 });
       }
+      if (url.includes('identitytoolkit.googleapis.com') && url.endsWith('/accounts:lookup')) {
+        return new Response(JSON.stringify({
+          users: [{ localId: 'user-gallery-1', disabled: false, validSince: String(nowSec - 120) }],
+        }), { status: 200 });
+      }
       if (url.endsWith('/documents/userProfiles/user-gallery-1')) {
         return new Response(JSON.stringify({
           name: 'projects/luisices-dev/databases/(default)/documents/userProfiles/user-gallery-1',
@@ -348,5 +353,69 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(await res.text()).toBe('webp-binary');
+  });
+
+  it('rejeita /api/gallery-media com 401 quando sessão foi revogada (validSince > auth_time ou passwordChangedAt)', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const idTokenKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = idTokenKeys.publicKey.export({ format: 'jwk' });
+    const kid = 'edge-test-kid-revoked';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const encodeSeg = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+    const signingInput = `${encodeSeg({ alg: 'RS256', typ: 'JWT', kid })}.${encodeSeg({
+      aud: 'luisices-dev',
+      iss: 'https://securetoken.google.com/luisices-dev',
+      sub: 'user-revoked-1',
+      auth_time: nowSec - 600,
+      iat: nowSec - 600,
+      exp: nowSec + 3600,
+    })}`;
+    const signer = createSign('RSA-SHA256');
+    signer.update(signingInput);
+    const idToken = `${signingInput}.${signer.sign(idTokenKeys.privateKey).toString('base64url')}`;
+
+    const mockFetch = vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('securetoken@system.gserviceaccount.com')) {
+        return new Response(JSON.stringify({ keys: [{ ...jwk, kid, use: 'sig', alg: 'RS256' }] }), { status: 200 });
+      }
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-edge-revoked', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.includes('identitytoolkit.googleapis.com') && url.endsWith('/accounts:lookup')) {
+        return new Response(JSON.stringify({
+          users: [{ localId: 'user-revoked-1', disabled: false, validSince: String(nowSec - 60) }],
+        }), { status: 200 });
+      }
+      if (url.endsWith('/documents/userProfiles/user-revoked-1')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/userProfiles/user-revoked-1',
+          fields: { active: { booleanValue: true }, role: { stringValue: 'admin' } },
+        }), { status: 200 });
+      }
+      if (url.endsWith('/documents/gallery/img-1')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/gallery/img-1',
+          fields: { userId: { stringValue: 'user-revoked-1' }, imagePath: { stringValue: 'users/user-revoked-1/gallery/foto.webp' } },
+        }), { status: 200 });
+      }
+      throw new Error(`Storage should not be called for revoked session: ${url}`);
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/gallery-media?itemId=img-1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://beta.luisices.com.br',
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
   });
 });

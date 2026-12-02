@@ -13,6 +13,7 @@ const TOKEN_AUDIENCE = 'https://oauth2.googleapis.com/token';
 const DATASTORE_AND_STORAGE_SCOPES = [
   'https://www.googleapis.com/auth/datastore',
   'https://www.googleapis.com/auth/devstorage.read_only',
+  'https://www.googleapis.com/auth/identitytoolkit',
 ].join(' ');
 const FIREBASE_JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
@@ -635,6 +636,24 @@ function canReadGalleryItemEdge(uid, profile, item) {
   return Boolean(canViewGallery && (item.userId === uid || profile.role === 'funcionario'));
 }
 
+async function lookupFirebaseAuthUserEdge(projectId, accessToken, uid) {
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:lookup`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ localId: [uid] }),
+  });
+  if (!response.ok) {
+    throw new Error(`Firebase Auth lookup failed (${response.status})`);
+  }
+  const body = await response.json();
+  const user = Array.isArray(body?.users) ? body.users[0] : null;
+  return user || null;
+}
+
 async function getCachedProfileEdge(projectId, accessToken, uid) {
   const nowMs = Date.now();
   const hit = cachedProfiles.get(uid);
@@ -693,21 +712,39 @@ async function handleEdgeGalleryMedia(request, env, corsHeaders) {
   }
 
   const accessToken = await getGoogleAccessToken(serviceAccount);
-  const [profileSnap, itemSnap] = await Promise.all([
+  const [authUser, profileSnap, itemSnap] = await Promise.all([
+    lookupFirebaseAuthUserEdge(serviceAccount.projectId, accessToken, decoded.uid),
     getCachedProfileEdge(serviceAccount.projectId, accessToken, decoded.uid),
     itemId
       ? firestoreGetDoc(serviceAccount.projectId, accessToken, `gallery/${encodeURIComponent(itemId)}`)
       : Promise.resolve(null),
   ]);
 
+  if (!authUser || authUser.disabled === true) {
+    return textEdgeError(401, 'Invalid or revoked session', corsHeaders);
+  }
+  const validSinceSec = Number(authUser.validSince);
+  if (
+    Number.isFinite(validSinceSec)
+    && validSinceSec > 0
+    && (!Number.isFinite(decoded.auth_time) || decoded.auth_time < validSinceSec)
+  ) {
+    return textEdgeError(401, 'Invalid or revoked session', corsHeaders);
+  }
+
   if (!profileSnap.exists || (itemId && !itemSnap?.exists)) {
     return textEdgeError(404, 'Gallery image not found', corsHeaders);
   }
   const profile = profileSnap.data || {};
   const item = itemSnap?.data || { userId: decoded.uid, imagePath: requestedPath };
+  const passwordChangedMs = typeof profile.passwordChangedAt === 'string'
+    ? Date.parse(profile.passwordChangedAt)
+    : Number(profile.passwordChangedAt);
   if (
-    profile.tokensValidAfterTime
-    && (!Number.isFinite(decoded.auth_time) || decoded.auth_time <= profile.tokensValidAfterTime)
+    (profile.tokensValidAfterTime
+      && (!Number.isFinite(decoded.auth_time) || decoded.auth_time <= profile.tokensValidAfterTime))
+    || (Number.isFinite(passwordChangedMs)
+      && (!Number.isFinite(decoded.auth_time) || decoded.auth_time * 1000 < passwordChangedMs))
   ) {
     return textEdgeError(401, 'Session revoked', corsHeaders);
   }
