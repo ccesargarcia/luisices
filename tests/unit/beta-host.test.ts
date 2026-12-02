@@ -20,14 +20,20 @@ describe('betaHost API URL selection', () => {
       .toBe('/api/public-catalog-products');
   });
 
-  it('enables Beta dashboard redesign only on Beta hosts by default', () => {
+  it('enables Bento Liquid Glass redesign on Beta and Dev hosts, keeping Production off', () => {
     vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br', search: '' } });
+    expect(isBetaDashboardRedesignEnabled()).toBe(true);
+
+    vi.stubGlobal('window', { location: { hostname: 'dev.luisices.com.br', search: '' } });
+    expect(isBetaDashboardRedesignEnabled()).toBe(true);
+
+    vi.stubGlobal('window', { location: { hostname: 'loja.dev.luisices.com.br', search: '' } });
     expect(isBetaDashboardRedesignEnabled()).toBe(true);
 
     vi.stubGlobal('window', { location: { hostname: 'app.luisices.com.br', search: '' } });
     expect(isBetaDashboardRedesignEnabled()).toBe(false);
 
-    vi.stubGlobal('window', { location: { hostname: 'dev.luisices.com.br', search: '' } });
+    vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });
     expect(isBetaDashboardRedesignEnabled()).toBe(false);
   });
 });

@@ -3,6 +3,16 @@ const VERCEL_BETA_HOSTS = new Set([
   'loja.beta.luisices.com.br',
 ]);
 
+const REDESIGN_DEV_HOSTS = new Set([
+  'dev.luisices.com.br',
+  'loja.dev.luisices.com.br',
+  'catalogo.dev.luisices.com.br',
+  'lojinha.dev.luisices.com.br',
+  'luisices-dev.vercel.app',
+  'luisices-dev.web.app',
+  'luisices-dev.firebaseapp.com',
+]);
+
 const VERCEL_DEV_HOSTS = new Set(
   (import.meta.env.VITE_VERCEL_DEV_HOSTS || '')
     .split(',')
@@ -50,7 +60,7 @@ syncBetaRedesignPreviewFromUrl();
  * pré-visualização via `?betaRedesign=1` (ou `0` para desativar) sem vazar para builds Dev/Prod.
  */
 export function isBetaDashboardRedesignEnabled(): boolean {
-  if (isVercelBetaHost()) return true;
+  if (isVercelBetaHost() || isRedesignDevHost()) return true;
   if (!import.meta.env.DEV || typeof window === 'undefined') return false;
 
   const fromUrl = syncBetaRedesignPreviewFromUrl();
@@ -61,6 +71,11 @@ export function isBetaDashboardRedesignEnabled(): boolean {
   } catch {
     return false;
   }
+}
+
+export function isRedesignDevHost(): boolean {
+  const host = getBrowserHostname();
+  return host !== null && (REDESIGN_DEV_HOSTS.has(host) || VERCEL_DEV_HOSTS.has(host));
 }
 
 export function isVercelDevHost(): boolean {
