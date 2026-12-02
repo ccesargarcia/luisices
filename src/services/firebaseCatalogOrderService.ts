@@ -21,8 +21,8 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../lib/firebase';
 import { CatalogOrder, CatalogOrderStatus, Order } from '../app/types';
-import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
-import { getVercelApiUrl } from '../app/utils/betaHost';
+import { executeEdgeOrGcpFallback, executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
+import { getEdgePublicApiUrl, getVercelApiUrl } from '../app/utils/betaHost';
 import { firebaseOrderService } from './firebaseOrderService';
 
 const CATALOG_ORDERS_COLLECTION = 'catalogOrders';
@@ -53,15 +53,15 @@ export interface PublicCatalogProduct {
 
 class FirebaseCatalogOrderService {
   async getPublicCatalogProducts(): Promise<PublicCatalogProduct[]> {
-    return executeWithGcpFallback(
+    return executeEdgeOrGcpFallback(
       'publicCatalogProducts',
       async () => {
-        const response = await fetch(getVercelApiUrl('/api/public-catalog-products'), {
+        const response = await fetch(getEdgePublicApiUrl('/api/public-catalog-products'), {
           method: 'GET',
           cache: 'no-store',
         });
         if (!response.ok) {
-          if (response.status >= 500) {
+          if (response.status >= 500 || response.status === 404) {
             throw new VercelInfraError(`Falha ao carregar catálogo (${response.status}).`, response.status);
           }
           const err = new Error(`Falha ao carregar catálogo (${response.status}).`);

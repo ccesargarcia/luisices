@@ -1,7 +1,7 @@
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
-import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
-import { getVercelApiUrl } from '../app/utils/betaHost';
+import { executeEdgeOrGcpFallback, executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
+import { getEdgePublicApiUrl, getVercelApiUrl } from '../app/utils/betaHost';
 
 async function callBetaTrackingApi<T>(action: string, payload: Record<string, unknown>): Promise<T> {
   const user = auth.currentUser;
@@ -208,16 +208,16 @@ export const orderTrackingService = {
   },
 
   async getPublicStatus(token: string): Promise<PublicOrderTracking> {
-    return executeWithGcpFallback(
+    return executeEdgeOrGcpFallback(
       'publicOrderTracking',
       async () => {
         const response = await fetch(
-          `${getVercelApiUrl('/api/public-order-tracking')}?token=${encodeURIComponent(token)}`,
+          `${getEdgePublicApiUrl('/api/public-order-tracking')}?token=${encodeURIComponent(token)}`,
           { method: 'GET', cache: 'no-store' }
         );
         const payload = await response.json().catch(() => null);
         if (!response.ok) {
-          if (response.status >= 500 && !payload?.error?.code) {
+          if ((response.status >= 500 || response.status === 404) && !payload?.error?.code) {
             throw new VercelInfraError(`Erro ao consultar acompanhamento (${response.status}).`, response.status);
           }
           const err = new Error(payload?.error?.message || 'Link de acompanhamento inválido ou desativado.');

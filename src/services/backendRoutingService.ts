@@ -1,6 +1,6 @@
 import { doc, onSnapshot, runTransaction, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { isVercelFrontendHost } from '../app/utils/betaHost';
+import { isProductionAppHost, isVercelFrontendHost } from '../app/utils/betaHost';
 
 export type BackendProvider = 'vercel' | 'gcp';
 export type RouteOverride = 'inherit' | BackendProvider;
@@ -204,8 +204,30 @@ export function resolveEffectiveProvider(
   return override === 'inherit' ? config.globalMode : override;
 }
 
+export const EDGE_NATIVE_ROUTE_KEYS = new Set<BackendRouteKey>([
+  'galleryMedia',
+  'publicCatalogProducts',
+  'publicOrderTracking',
+]);
+
+export function resolveEffectiveProductionProvider(
+  routeKey: BackendRouteKey,
+  config: BackendRoutingConfig = getBackendRoutingConfig(),
+): 'edge' | 'gcp' {
+  if (!EDGE_NATIVE_ROUTE_KEYS.has(routeKey)) return 'gcp';
+  const override = config.routes[routeKey];
+  return (override === 'inherit' ? config.globalMode : override) === 'vercel' ? 'edge' : 'gcp';
+}
+
 export function shouldUseVercelForRoute(routeKey: BackendRouteKey): boolean {
   return resolveEffectiveProvider(routeKey) === 'vercel';
+}
+
+export function shouldUseEdgePublicApiForRoute(routeKey: BackendRouteKey): boolean {
+  if (!EDGE_NATIVE_ROUTE_KEYS.has(routeKey)) return false;
+  if (shouldUseVercelForRoute(routeKey)) return true;
+  if (!isProductionAppHost()) return false;
+  return resolveEffectiveProductionProvider(routeKey) === 'edge';
 }
 
 export function isAutoFallbackToGcpEnabled(): boolean {
@@ -387,19 +409,20 @@ function recordFallbackEvent(
   });
 }
 
-export async function executeWithGcpFallback<T>(
+async function runWithFallback<T>(
+  usePrimary: boolean,
   routeKey: BackendRouteKey,
-  vercelCall: () => Promise<T>,
+  primaryCall: () => Promise<T>,
   gcpFallbackCall: () => Promise<T>,
   operation?: string,
 ): Promise<T> {
-  if (!shouldUseVercelForRoute(routeKey)) {
+  if (!usePrimary) {
     return gcpFallbackCall();
   }
 
   const startedAt = Date.now();
   try {
-    return await vercelCall();
+    return await primaryCall();
   } catch (err) {
     if (isAutoFallbackToGcpEnabled() && isFallbackEligibleError(err)) {
       console.warn(`[BackendRouting] Falha em "${routeKey}/${operation || 'unknown'}" (${formatBackendErrorSummary(summarizeBackendError(err))}). Acionando fallback GCP.`);
@@ -414,4 +437,22 @@ export async function executeWithGcpFallback<T>(
     }
     throw err;
   }
+}
+
+export async function executeWithGcpFallback<T>(
+  routeKey: BackendRouteKey,
+  vercelCall: () => Promise<T>,
+  gcpFallbackCall: () => Promise<T>,
+  operation?: string,
+): Promise<T> {
+  return runWithFallback(shouldUseVercelForRoute(routeKey), routeKey, vercelCall, gcpFallbackCall, operation);
+}
+
+export async function executeEdgeOrGcpFallback<T>(
+  routeKey: BackendRouteKey,
+  edgeCall: () => Promise<T>,
+  gcpFallbackCall: () => Promise<T>,
+  operation?: string,
+): Promise<T> {
+  return runWithFallback(shouldUseEdgePublicApiForRoute(routeKey), routeKey, edgeCall, gcpFallbackCall, operation);
 }

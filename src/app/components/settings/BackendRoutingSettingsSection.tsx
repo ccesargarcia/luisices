@@ -9,8 +9,9 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Switch } from '../ui/switch';
 import { useAuth } from '../../../contexts/AuthContext';
-import { isVercelFrontendHost } from '../../utils/betaHost';
+import { isProductionAppHost, isVercelFrontendHost } from '../../utils/betaHost';
 import {
+  EDGE_NATIVE_ROUTE_KEYS,
   type BackendFallbackEvent,
   type BackendErrorSummary,
   type BackendProvider,
@@ -20,6 +21,7 @@ import {
   clearBackendFallbackTelemetry,
   getBackendFallbackTelemetry,
   getBackendRoutingConfig,
+  resolveEffectiveProductionProvider,
   resolveEffectiveProvider,
   saveBackendRoutingConfig,
   subscribeBackendFallbackTelemetry,
@@ -229,17 +231,22 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
           </CardTitle>
           <div className="flex items-center gap-2">
             <Badge variant={onVercelHost ? 'default' : 'secondary'}>
-              {onVercelHost ? 'Host Vercel (Dev/Beta)' : 'Host Firebase (sempre GCP)'}
+              {onVercelHost
+                ? 'Host Vercel (Dev/Beta)'
+                : isProductionAppHost()
+                  ? 'Produção (Edge + GCP)'
+                  : 'Host Firebase (GCP / Edge)'}
             </Badge>
             <Badge variant="outline">
-              Global: {config.globalMode === 'vercel' ? 'Vercel (gru1)' : 'GCP (Firebase)'}
+              Global: {config.globalMode === 'vercel' ? 'Vercel / Edge' : 'GCP (Firebase)'}
             </Badge>
           </div>
         </div>
         <CardDescription className="text-muted-foreground">
-          Controle em tempo real qual provedor executa cada API nos domínios{' '}
+          Controle em tempo real o roteamento nos domínios{' '}
           <code className="font-mono text-xs text-foreground">dev.luisices.com.br</code> e{' '}
-          <code className="font-mono text-xs text-foreground">beta.luisices.com.br</code>, sem necessidade de redeploy.
+          <code className="font-mono text-xs text-foreground">beta.luisices.com.br</code> e das 3 rotas{' '}
+          <strong className="text-foreground font-medium">Cloudflare Edge</strong> em Produção, sem necessidade de redeploy.
         </CardDescription>
       </CardHeader>
 
@@ -248,8 +255,10 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
           <div className="flex items-start gap-3 rounded-xl border border-glass-border bg-muted/40 p-3 text-xs text-muted-foreground">
             <ShieldAlert className="size-4 shrink-0 text-primary mt-0.5" />
             <span>
-              Você está acessando fora dos domínios Vercel. Por segurança, este host usa GCP;
-              as alterações abaixo têm efeito imediato nos hosts Dev e Beta publicados pela Vercel.
+              Em Produção, as 3 rotas Edge-Native (<strong>Catálogo Público</strong>,{' '}
+              <strong>Acompanhamento Público</strong> e <strong>Mídia Privada da Galeria</strong>) seguem a borda{' '}
+              <strong>Cloudflare Edge</strong> (e o fallback automático abaixo); todas as demais rotas permanecem{' '}
+              <strong>sempre GCP</strong>. Em Dev e Beta (Vercel), todas as rotas seguem as seleções abaixo.
             </span>
           </div>
         )}
@@ -321,6 +330,8 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
             {ROUTE_DEFINITIONS.map((route) => {
               const override = config.routes[route.key] || 'inherit';
               const effectiveOnVercel = resolveEffectiveProvider(route.key, config, true);
+              const isEdgeRoute = EDGE_NATIVE_ROUTE_KEYS.has(route.key);
+              const effectiveInProd = resolveEffectiveProductionProvider(route.key, config);
               return (
                 <div
                   key={route.key}
@@ -331,6 +342,11 @@ export function BackendRoutingSettingsSection({ isAdmin }: BackendRoutingSetting
                       <span className="text-sm font-medium text-foreground">{route.label}</span>
                       <Badge variant={effectiveOnVercel === 'vercel' ? 'default' : 'secondary'} className="text-[11px]">
                         Em Dev/Beta: {effectiveOnVercel === 'vercel' ? 'Vercel' : 'GCP'}
+                      </Badge>
+                      <Badge variant={effectiveInProd === 'edge' ? 'outline' : 'secondary'} className="text-[11px]">
+                        {isEdgeRoute
+                          ? `Em Prod: ${effectiveInProd === 'edge' ? 'Cloudflare Edge' : 'GCP'}`
+                          : 'Em Prod: sempre GCP'}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground">{route.description}</p>

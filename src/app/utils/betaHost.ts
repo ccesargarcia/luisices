@@ -13,6 +13,17 @@ const REDESIGN_DEV_HOSTS = new Set([
   'luisices-dev.firebaseapp.com',
 ]);
 
+const PRODUCTION_APP_HOSTS = new Set([
+  'luisices.com.br',
+  'www.luisices.com.br',
+  'app.luisices.com.br',
+  'loja.luisices.com.br',
+  'catalogo.luisices.com.br',
+  'lojinha.luisices.com.br',
+  'papelaria-dashboard.web.app',
+  'papelaria-dashboard.firebaseapp.com',
+]);
+
 const VERCEL_DEV_HOSTS = new Set(
   (import.meta.env.VITE_VERCEL_DEV_HOSTS || '')
     .split(',')
@@ -55,12 +66,12 @@ function syncBetaRedesignPreviewFromUrl(): boolean | null {
 syncBetaRedesignPreviewFromUrl();
 
 /**
- * Habilita o redesign do Dashboard exclusivamente em hosts Beta (`beta.luisices.com.br` /
- * `loja.beta.luisices.com.br`). Em desenvolvimento local (`import.meta.env.DEV`), permite
- * pré-visualização via `?betaRedesign=1` (ou `0` para desativar) sem vazar para builds Dev/Prod.
+ * Habilita o redesign Bento Liquid Glass em Beta, Dev e Produção.
+ * Em desenvolvimento local (`import.meta.env.DEV`), permite pré-visualização via
+ * `?betaRedesign=1` (ou `0` para desativar).
  */
 export function isBetaDashboardRedesignEnabled(): boolean {
-  if (isVercelBetaHost() || isRedesignDevHost()) return true;
+  if (isVercelBetaHost() || isRedesignDevHost() || isProductionAppHost()) return true;
   if (!import.meta.env.DEV || typeof window === 'undefined') return false;
 
   const fromUrl = syncBetaRedesignPreviewFromUrl();
@@ -71,6 +82,11 @@ export function isBetaDashboardRedesignEnabled(): boolean {
   } catch {
     return false;
   }
+}
+
+export function isProductionAppHost(): boolean {
+  const host = getBrowserHostname();
+  return host !== null && PRODUCTION_APP_HOSTS.has(host);
 }
 
 export function isRedesignDevHost(): boolean {
@@ -92,6 +108,14 @@ export function getVercelApiUrl(path: string): string {
   if (isVercelBetaHost()) return `https://api.beta.luisices.com.br${normalizedPath}`;
   if (isVercelDevHost()) return `https://api.dev.luisices.com.br${normalizedPath}`;
   return normalizedPath;
+}
+
+export function getEdgePublicApiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (isVercelBetaHost()) return `https://api.beta.luisices.com.br${normalizedPath}`;
+  if (isVercelDevHost()) return `https://api.dev.luisices.com.br${normalizedPath}`;
+  if (isProductionAppHost()) return `https://api.luisices.com.br${normalizedPath}`;
+  return getVercelApiUrl(normalizedPath);
 }
 
 /**

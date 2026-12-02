@@ -1,7 +1,7 @@
 import { auth } from '../lib/firebase';
 import { resolveOAuthApiOrigin } from '../app/utils/oauthEnvironment';
-import { getVercelApiUrl } from '../app/utils/betaHost';
-import { executeWithGcpFallback, shouldUseVercelForRoute, VercelInfraError } from './backendRoutingService';
+import { getEdgePublicApiUrl } from '../app/utils/betaHost';
+import { executeEdgeOrGcpFallback, shouldUseEdgePublicApiForRoute, VercelInfraError } from './backendRoutingService';
 
 const MAX_SESSION_IMAGE_CACHE = 80;
 let cachedOwnerUid: string | null = null;
@@ -62,11 +62,11 @@ export function galleryMediaGcpUrl(itemId?: string, storagePath?: string): strin
 export function galleryMediaApiUrl(itemId?: string, storagePath?: string): string {
   if (typeof window === 'undefined') throw new Error('Galeria disponível apenas no navegador.');
   if (!itemId && !storagePath) throw new Error('É necessário informar o item ou caminho da imagem.');
-  if (shouldUseVercelForRoute('galleryMedia')) {
+  if (shouldUseEdgePublicApiForRoute('galleryMedia')) {
     const params = new URLSearchParams();
     if (itemId) params.set('itemId', itemId);
     if (storagePath) params.set('path', extractGalleryStoragePath(storagePath));
-    return getVercelApiUrl(`/api/gallery-media?${params.toString()}`);
+    return getEdgePublicApiUrl(`/api/gallery-media?${params.toString()}`);
   }
   return galleryMediaGcpUrl(itemId, storagePath);
 }
@@ -99,7 +99,7 @@ export async function fetchPrivateGalleryImage(itemId: string | undefined, signa
         signal,
       });
       if (!response.ok) {
-        if (response.status >= 500) {
+        if (response.status >= 500 || response.status === 404) {
           throw new VercelInfraError(`Não foi possível carregar a imagem (${response.status}).`, response.status);
         }
         const err = new Error(`Não foi possível carregar a imagem (${response.status}).`);
@@ -112,7 +112,7 @@ export async function fetchPrivateGalleryImage(itemId: string | undefined, signa
       return response.blob();
     };
 
-    const blob = await executeWithGcpFallback(
+    const blob = await executeEdgeOrGcpFallback(
       'galleryMedia',
       () => fetchFromUrl(galleryMediaApiUrl(itemId, storagePath)),
       () => fetchFromUrl(galleryMediaGcpUrl(itemId, storagePath)),

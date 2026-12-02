@@ -1,4 +1,5 @@
 import { withSentry, captureException, getTraceData } from '@sentry/cloudflare';
+import { tryHandleEdgePublicApi } from './edgePublicApi.js';
 import {
   getVercelGatewayRoute,
   isVercelDevCanaryOrigin,
@@ -57,13 +58,16 @@ const handler = {
       });
     }
 
-    // Protege a consulta pública do pedido antes de encaminhar ao Firebase.
+    // Protege a consulta pública do pedido antes de encaminhar ao Firebase ou Edge handler.
     // Limite de 30 chamadas por minuto por IP, separado por ambiente.
-    if (url.pathname === '/getPublicOrderTracking' && request.method === 'POST' && env.PUBLIC_ORDER_TRACKING_LIMITER) {
+    const isTrackingRateLimitedRoute =
+      (url.pathname === '/getPublicOrderTracking' && request.method === 'POST') ||
+      (url.pathname === '/api/public-order-tracking' && (request.method === 'GET' || request.method === 'HEAD'));
+    if (isTrackingRateLimitedRoute && env.PUBLIC_ORDER_TRACKING_LIMITER) {
       const clientIp = request.headers.get('cf-connecting-ip') || 'unknown';
       const { success } = await env.PUBLIC_ORDER_TRACKING_LIMITER.limit({ key: clientIp });
       if (!success) {
-        console.warn('rate_limit_triggered', { route: 'getPublicOrderTracking', environment: env.ENVIRONMENT || 'unknown' });
+        console.warn('rate_limit_triggered', { route: url.pathname, environment: env.ENVIRONMENT || 'unknown' });
         return new Response(JSON.stringify({
           error: {
             status: 'RESOURCE_EXHAUSTED',
@@ -74,6 +78,24 @@ const handler = {
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
         });
       }
+    }
+
+    // Handlers Edge-Native (Produção & Dev): /api/health, /api/public-catalog-products,
+    // /api/public-order-tracking e /api/gallery-media com fallback transparente para GCP.
+    const edgePublicResponse = await tryHandleEdgePublicApi(request, env, ctx, CORS_HEADERS);
+    if (edgePublicResponse) {
+      return edgePublicResponse;
+    }
+    if (!isDev && url.pathname.startsWith('/api/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return new Response(JSON.stringify({
+        error: {
+          status: 'UNAVAILABLE',
+          message: 'Edge API fallback required.',
+        },
+      }), {
+        status: 503,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
     }
 
     // Healthcheck do Gateway (apenas para GET e HEAD)

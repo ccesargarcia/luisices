@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getVercelBetaApiUrl, isBetaDashboardRedesignEnabled } from '../../src/app/utils/betaHost';
+import {
+  getEdgePublicApiUrl,
+  getVercelBetaApiUrl,
+  isBetaDashboardRedesignEnabled,
+} from '../../src/app/utils/betaHost';
 
 describe('betaHost API URL selection', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -20,7 +24,7 @@ describe('betaHost API URL selection', () => {
       .toBe('/api/public-catalog-products');
   });
 
-  it('enables Bento Liquid Glass redesign on Beta and Dev hosts, keeping Production off', () => {
+  it('enables Bento Liquid Glass redesign on Beta, Dev, and Production hosts', () => {
     vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br', search: '' } });
     expect(isBetaDashboardRedesignEnabled()).toBe(true);
 
@@ -31,9 +35,19 @@ describe('betaHost API URL selection', () => {
     expect(isBetaDashboardRedesignEnabled()).toBe(true);
 
     vi.stubGlobal('window', { location: { hostname: 'app.luisices.com.br', search: '' } });
-    expect(isBetaDashboardRedesignEnabled()).toBe(false);
+    expect(isBetaDashboardRedesignEnabled()).toBe(true);
 
     vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });
-    expect(isBetaDashboardRedesignEnabled()).toBe(false);
+    expect(isBetaDashboardRedesignEnabled()).toBe(true);
+  });
+
+  it('selects api.luisices.com.br for Edge-Native public APIs in Production', () => {
+    vi.stubGlobal('window', { location: { hostname: 'app.luisices.com.br', search: '' } });
+    expect(getEdgePublicApiUrl('/api/public-catalog-products'))
+      .toBe('https://api.luisices.com.br/api/public-catalog-products');
+
+    vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br', search: '' } });
+    expect(getEdgePublicApiUrl('/api/public-order-tracking'))
+      .toBe('https://api.beta.luisices.com.br/api/public-order-tracking');
   });
 });
