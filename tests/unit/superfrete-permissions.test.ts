@@ -79,7 +79,9 @@ describe('functions/orders/superfrete.js RBAC with granular permission', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const { handleCalculateSuperfreteShipping } = require('../../functions/orders/superfrete');
+    const superfretePath = functionsRequire.resolve('./orders/superfrete');
+    delete functionsRequire.cache[superfretePath];
+    const { handleCalculateSuperfreteShipping } = functionsRequire('./orders/superfrete');
 
     assertSpy.mockResolvedValueOnce({
       uid: 'func-1',
@@ -105,5 +107,65 @@ describe('functions/orders/superfrete.js RBAC with granular permission', () => {
     const fetchBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(fetchBody.from.postal_code).toBe('04567000');
     expect(fetchBody.to.postal_code).toBe('01310100');
+  });
+
+  it('resolves omitted or default origin postal code before throwing validation', async () => {
+    const functionsRequire = createRequire(require.resolve('../../functions/package.json'));
+    const authModule = functionsRequire('./common/runtimeCompat');
+    const firestoreModule = functionsRequire('firebase-admin/firestore');
+
+    let businessZipCode: string | undefined = '04567-000';
+    vi.spyOn(authModule, 'assertActiveSession').mockResolvedValue({
+      uid: 'admin-1',
+      profile: { role: 'admin', active: true, permissions: { superfrete: true } },
+    });
+    const dbMock = {
+      doc: vi.fn((path: string) => ({
+        get: vi.fn(async () => {
+          if (path === 'users/admin-1/settings/profile') {
+            return {
+              exists: true,
+              data: () => ({
+                superfreteEnabled: true,
+                businessZipCode,
+              }),
+            };
+          }
+          return { exists: false, data: () => undefined };
+        }),
+      })),
+    };
+    vi.spyOn(firestoreModule, 'getFirestore').mockReturnValue(dbMock as never);
+
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify([{ id: 1, name: 'PAC', price: 25.5, delivery_time: 5 }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const superfretePath = functionsRequire.resolve('./orders/superfrete');
+    delete functionsRequire.cache[superfretePath];
+    const { handleCalculateSuperfreteShipping } = functionsRequire('./orders/superfrete');
+
+    await handleCalculateSuperfreteShipping({
+      auth: { uid: 'admin-1' },
+      data: { toPostalCode: '01310100' },
+    });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).from.postal_code).toBe('04567000');
+
+    businessZipCode = '';
+    await handleCalculateSuperfreteShipping({
+      auth: { uid: 'admin-1' },
+      data: { toPostalCode: '01310100' },
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string).from.postal_code).toBe('01153000');
+
+    await handleCalculateSuperfreteShipping({
+      auth: { uid: 'admin-1' },
+      data: { fromPostalCode: '01153000', toPostalCode: '01310100' },
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body as string).from.postal_code).toBe('01153000');
   });
 });

@@ -367,12 +367,17 @@ function getApiToken() {
  * Callable: Cotação de Frete (SuperFrete).
  * Endpoint interno para consulta de valores e prazos em orçamentos e pedidos.
  */
+function normalizePostalDigits(value) {
+  return typeof value === 'string' ? value.replace(/\D/g, '') : '';
+}
+
 function resolveSenderPostalCode(suppliedPostalCode, settingsBusinessZipCode) {
-  const cleanSupplied = sanitizePostalCode(suppliedPostalCode);
-  if (cleanSupplied && cleanSupplied !== '01153000') {
-    return cleanSupplied;
-  }
-  return sanitizePostalCode(settingsBusinessZipCode || '') || cleanSupplied || '01153000';
+  const suppliedDigits = normalizePostalDigits(suppliedPostalCode);
+  const settingsDigits = normalizePostalDigits(settingsBusinessZipCode);
+  const selected = (suppliedDigits && suppliedDigits !== '01153000')
+    ? suppliedPostalCode
+    : (settingsDigits ? settingsBusinessZipCode : (suppliedDigits ? suppliedPostalCode : '01153000'));
+  return sanitizePostalCode(selected);
 }
 
 async function handleCalculateSuperfreteShipping(request) {
