@@ -216,45 +216,118 @@ export function BetaDashboardView({
 
   return (
     <div className="space-y-6" data-testid="beta-dashboard-view">
-      {/* Floating Bento Hero Header */}
-      <header className="relative overflow-hidden rounded-3xl border border-glass-border bg-card/80 p-5 shadow-[var(--glass-shadow)] backdrop-blur-xl sm:p-7">
+      {/* Floating Bento Hero Header — Opção 4 (Cartão Afetivo em Camadas & Brilho Quente) */}
+      <header
+        aria-label="Boas-vindas e status da bancada"
+        className="relative overflow-hidden rounded-3xl border border-glass-border bg-card/80 p-5 shadow-[var(--glass-shadow)] backdrop-blur-xl sm:p-7"
+      >
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-20 -right-16 size-64 rounded-full bg-[var(--atmospheric-blush)] blur-3xl"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 left-12 size-56 rounded-full bg-[var(--atmospheric-lavender)] blur-3xl"
+          className="pointer-events-none absolute -bottom-24 left-8 size-56 rounded-full bg-[var(--atmospheric-lavender)] blur-3xl"
         />
 
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-glass-border bg-background/60 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Sparkles className="size-3 text-primary" />
-                {getFormattedTodayPtBr()}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-[11px] font-semibold text-primary">
-                <span className="size-1.5 rounded-full bg-primary animate-pulse" />
-                {stats.pending + stats.inProgress} em andamento
-              </span>
-              {import.meta.env.DEV && !isVercelBetaHost() && (
-                <Badge variant="secondary" className="rounded-full text-[10px] font-semibold">
-                  Prévia Beta (Local)
-                </Badge>
-              )}
-            </div>
+        <div className="relative z-10 space-y-5">
+          {/* Top Strip: Selo Artesanal do Ateliê + Bancada Ativa + Data */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div
+                aria-hidden="true"
+                className="flex size-11 shrink-0 items-center justify-center rounded-full border border-glass-border bg-gradient-to-br from-primary to-primary/80 text-primary-foreground shadow-md"
+              >
+                <div className="flex size-8 items-center justify-center rounded-full border border-primary-foreground/30">
+                  <Sparkles className="size-4" />
+                </div>
+              </div>
 
-            <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-4xl">
-              {greeting}
-              {firstName ? `, ${firstName}` : ''}!
-            </h1>
-            <p className="max-w-2xl text-sm text-muted-foreground">
-              Visão do Ateliê — acompanhe despachos prioritários, pulso financeiro e esteira artesanal em tempo real.
-            </p>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary">
+                    <span className="size-1.5 rounded-full bg-primary animate-pulse" />
+                    Bancada Ativa
+                  </span>
+                  {import.meta.env.DEV && !isVercelBetaHost() && (
+                    <Badge variant="secondary" className="rounded-full text-[10px] font-semibold">
+                      Prévia Beta (Local)
+                    </Badge>
+                  )}
+                </div>
+                <p className="mt-0.5 truncate text-xs font-medium text-muted-foreground">
+                  {getFormattedTodayPtBr()}
+                </p>
+              </div>
+            </div>
           </div>
 
-          <div className="flex w-full flex-wrap items-center gap-2.5 lg:w-auto lg:justify-end">
+          {/* Saudação Afetiva + Pulso Imediato (3 mini-cards táteis) */}
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-center">
+            <div className="min-w-0 space-y-2">
+              <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-4xl">
+                {greeting}
+                {firstName ? `, ${firstName}` : ''}!
+              </h1>
+              <div className="border-l-2 border-primary/40 pl-3">
+                <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                  Visão do Ateliê — acompanhe despachos prioritários, pulso financeiro e esteira artesanal em tempo real.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
+              <div className="min-w-0 rounded-2xl border border-destructive/25 bg-background/60 p-3 backdrop-blur-md">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="size-2 shrink-0 rounded-full bg-destructive animate-pulse" />
+                  <span className="truncate text-[9px] font-bold uppercase tracking-wider text-destructive">
+                    Atenção
+                  </span>
+                </div>
+                <p className="mt-2 text-lg font-extrabold leading-none text-foreground sm:text-xl">
+                  {overdueCount}
+                </p>
+                <p className="mt-1 truncate text-[10px] font-semibold text-muted-foreground sm:text-xs">
+                  Urgentes
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-2xl border border-amber-500/30 bg-background/60 p-3 backdrop-blur-md">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="size-2 shrink-0 rounded-full bg-amber-500" />
+                  <span className="truncate text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                    Despacho
+                  </span>
+                </div>
+                <p className="mt-2 text-lg font-extrabold leading-none text-foreground sm:text-xl">
+                  {todayCount}
+                </p>
+                <p className="mt-1 truncate text-[10px] font-semibold text-muted-foreground sm:text-xs">
+                  Para hoje
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-2xl border border-primary/25 bg-background/60 p-3 backdrop-blur-md">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="size-2 shrink-0 rounded-full bg-primary" />
+                  <span className="truncate text-[9px] font-bold uppercase tracking-wider text-primary">
+                    Esteira
+                  </span>
+                </div>
+                <p className="mt-2 text-lg font-extrabold leading-none text-foreground sm:text-xl">
+                  {stats.pending + stats.inProgress}
+                </p>
+                <p className="mt-1 truncate text-[10px] font-semibold text-muted-foreground sm:text-xs">
+                  No ateliê
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Barra de Ações */}
+          <div className="flex flex-wrap items-center gap-2.5 border-t border-glass-border pt-4">
+            {newOrderAction}
+            {importOrdersAction}
             <Button
               variant="outline"
               size="default"
@@ -263,10 +336,8 @@ export function BetaDashboardView({
               className="min-h-[44px] rounded-xl border-glass-border bg-background/60 gap-2 backdrop-blur-md sm:min-h-10"
             >
               <Download className="size-4" />
-              <span className="hidden sm:inline">Exportar Excel</span>
+              <span>Exportar Excel</span>
             </Button>
-            {importOrdersAction}
-            {newOrderAction}
           </div>
         </div>
       </header>
