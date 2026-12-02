@@ -366,7 +366,7 @@ export function ArchivedOrders() {
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
             >
               <ArrowLeft className="size-3.5" />
-              Voltar ao Dashboard
+              Voltar ao Início
             </Link>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
@@ -773,7 +773,7 @@ export function ArchivedOrders() {
           <h3 className="text-lg font-semibold">Nenhum pedido arquivado encontrado</h3>
           <p className="text-sm text-muted-foreground max-w-md mt-1">
             {rawArchivedOrders.length === 0
-              ? 'Ao marcar pedidos como concluídos no Dashboard, você pode arquivá-los para não poluir sua tela operacional.'
+              ? 'Ao marcar pedidos como concluídos no Início, você pode arquivá-los para não poluir sua lista de pedidos.'
               : 'Tente ajustar os filtros de busca ou o período de data selecionado.'}
           </p>
           {hasActiveFilters && (
@@ -900,7 +900,7 @@ export function ArchivedOrders() {
             <AlertDialogDescription>
               O pedido{' '}
               <strong>{orderToUnarchive?.orderNumber || orderToUnarchive?.customerName}</strong> será
-              desarquivado e voltará a ser visível na lista operacional do Dashboard.
+              desarquivado e voltará a ser visível na lista de pedidos do Início.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

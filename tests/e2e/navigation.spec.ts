@@ -121,6 +121,6 @@ test.describe('Navegação entre Páginas', () => {
     await page.waitForURL('**/dashboard', { timeout: 5000 });
 
     // Verificar que voltou ao dashboard
-    await expect(page.locator('main h1').first()).toContainText(/Dashboard|Bom dia|Boa tarde|Boa noite/i, { timeout: 10000 });
+    await expect(page.locator('main h1').first()).toContainText(/Início|Dashboard|Bom dia|Boa tarde|Boa noite/i, { timeout: 10000 });
   });
 });

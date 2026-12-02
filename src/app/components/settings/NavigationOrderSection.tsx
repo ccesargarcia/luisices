@@ -4,7 +4,7 @@ import { Button } from '../ui/button';
 import { LayoutDashboard, GripVertical, Loader2, Calendar, Users, BarChart3, FileText, ShoppingBag, Images, ArrowLeftRight, UserCog, ChevronUp, ChevronDown, Coins, Mail, Store, Archive } from 'lucide-react';
 
 export const NAV_ITEMS = [
-  { href: '/', label: 'Dashboard' },
+  { href: '/', label: 'Início' },
   { href: '/pedidos-arquivados', label: 'Pedidos Arquivados' },
   { href: '/agenda', label: 'Agenda Semanal' },
   { href: '/clientes', label: 'Clientes' },

@@ -107,7 +107,7 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
         await navigator.clipboard.writeText(url);
         toast.success('Link criado e copiado para compartilhar com o cliente.', { id: toastId });
       } catch {
-        toast.info('Link criado. Consulte “Links de acompanhamento” para copiá-lo.', { id: toastId });
+        toast.info('Link criado. Consulte “Links de Acompanhamento” para copiá-lo.', { id: toastId });
       }
     } catch (error) {
       console.error('Erro ao gerar link de acompanhamento pelo card:', error);

@@ -52,7 +52,7 @@ export function OperationsSection({
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Truck className="size-5" />
-          Operação Padrão
+          Rotina & Prazos do Ateliê
         </CardTitle>
         <CardDescription>
           Valores pré-preenchidos ao criar novos pedidos e alertas de prazo
@@ -152,7 +152,7 @@ export function OperationsSection({
                 Arquivamento automático de pedidos concluídos
               </Label>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Ao marcar um pedido como concluído, ele é enviado para a área de arquivamento para não poluir o painel operacional diário.
+                Ao marcar um pedido como concluído, ele é enviado para a área de arquivamento para não poluir sua lista principal de pedidos no Início.
               </p>
             </div>
             <Switch

@@ -89,3 +89,24 @@ For mobile-first touch interfaces:
 * Always respect iOS/Android safe area insets: `pb-[max(1.25rem,env(safe-area-inset-bottom))]`.
 * Minimum touch target for actionable buttons: `min-h-[44px]` on mobile.
 * Prevent horizontal layout overflow on narrow mobile viewports (360px).
+
+---
+
+## ✍️ 6. Tone of Voice & Platform Copy (Linguajar do Ateliê)
+
+All visible copy across pages, navigation, modals, help docs, and buttons must sound **warm, clear, and aligned with a boutique stationery studio (*Papelaria de Afeto*)**, preserving correct Brazilian Portuguese spelling and capitalization.
+
+### Core Vocabulary Guidelines:
+* **Prefer human, studio-friendly Portuguese** over cold logistics, corporate, or English IT jargon:
+  * **`Início`** instead of `Dashboard` (e.g., menu item, `Voltar ao Início`, `Preferências do Início`).
+  * **`Agenda de Entregas`** instead of `Agenda Operacional de Despachos` / `Despacho` (use `Entregas` or `Entregas de hoje`).
+  * **`Pedidos em Produção`** (or **`Produção`**) instead of `Esteira de produção` / `Esteira`.
+  * **`Resumo Financeiro`** instead of `Pulso financeiro`.
+  * **`Painel principal de pedidos`** / **`Lista de pedidos do Início`** instead of `painel operacional` / `tela operacional`.
+  * **`Rotina & Prazos do Ateliê`** instead of `Operação Padrão` / `Operação & Prazos` (when referring to studio routine settings).
+  * **`Pedidos & Produção`** instead of `Operacional & Produção` (in user permission groups).
+  * **`Recursos da Lojinha`** instead of `Feature Flags`.
+  * **`Resumo do Dia no Ateliê`** / **`Assistente do Ateliê`** instead of `Briefing Operacional do Dia (Daily Briefing)` / `Assistente Operacional` / `Raio-X do Dia`.
+  * **`Central de Ajuda & Guia do Ateliê`** instead of `Central de Ajuda & Manual Operacional`.
+  * **`Conexão dos Serviços (Avançado)`** instead of `Roteamento de Backend (Vercel ↔ GCP)` in admin headings (keep technical provider details in helper text).
+  * **Title Case consistency in navigation:** e.g., `Links de Acompanhamento` (not `Links de acompanhamento`).

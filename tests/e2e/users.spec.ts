@@ -83,7 +83,7 @@ test.describe('Gerenciamento de Usuários', () => {
 
     // 3. Validar seções de permissões
     await expect(dialog.getByText(/Permissões (de acesso|granulares)/i).first()).toBeVisible({ timeout: 15000 });
-    await expect(dialog.getByText('Dashboard').first()).toBeVisible({ timeout: 15000 });
+    await expect(dialog.getByText(/Início|Dashboard/).first()).toBeVisible({ timeout: 15000 });
     await expect(dialog.getByText('Pedidos').first()).toBeVisible({ timeout: 15000 });
     await expect(dialog.getByText('Clientes').first()).toBeVisible({ timeout: 15000 });
 

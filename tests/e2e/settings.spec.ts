@@ -23,7 +23,7 @@ test.describe('Configurações', () => {
     await expect(opTab).toBeVisible({ timeout: 5000 });
     await opTab.click();
     await expect(page).toHaveURL(/tab=operacao/, { timeout: 5000 });
-    await expect(page.getByText('Operação Padrão')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Rotina & Prazos do Ateliê')).toBeVisible({ timeout: 5000 });
 
     // 3. Navegar para a aba Aparência
     const apTab = page.getByRole('tab', { name: /Aparência/i });
@@ -79,7 +79,7 @@ test.describe('Configurações', () => {
 
   test('deve configurar operação padrão na aba de operação', async ({ page }) => {
     await page.goto('/configuracoes?tab=operacao');
-    await expect(page.getByText('Operação Padrão')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Rotina & Prazos do Ateliê')).toBeVisible({ timeout: 5000 });
     await expect(page.getByText(/Alerta de prazo/i)).toBeVisible({ timeout: 5000 });
     const saveOpBtn = page.getByRole('button', { name: /Salvar Operação/i });
     await expect(saveOpBtn).toBeVisible({ timeout: 5000 });

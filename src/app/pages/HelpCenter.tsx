@@ -113,7 +113,7 @@ const MODULE_GUIDES: GuideSection[] = [
       },
       {
         title: 'Atribuição a Membros da Equipe',
-        desc: 'Delegue o pedido para um colaborador responsável. O colaborador visualiza suas tarefas atribuídas no Dashboard e na Agenda Semanal.',
+        desc: 'Delegue o pedido para um colaborador responsável. O colaborador visualiza suas tarefas atribuídas no Início e na Agenda Semanal.',
       },
     ],
     tips: [
@@ -185,7 +185,7 @@ const MODULE_GUIDES: GuideSection[] = [
         desc: 'Na tela "Personalizar Loja" > aba "Operação", você pode pausar a loja com 1 clique. Os visitantes visualizam uma página de manutenção com sua logo, mensagem personalizada e botão para falar no WhatsApp.',
       },
       {
-        title: 'Feature Flags (Pedidos Online / Modo Vitrine)',
+        title: 'Recursos da Lojinha (Pedidos Online / Modo Vitrine)',
         desc: 'Se a capacidade de produção estiver lotada, desative a flag "Pedidos Online (Sacola)". A loja se transforma em vitrine de consulta com botão "Ver Detalhes" e "Consultar no WhatsApp", sem carrinho.',
       },
       {
@@ -231,7 +231,7 @@ const MODULE_GUIDES: GuideSection[] = [
       },
     ],
     tips: [
-      'Funcionários enxergam no Dashboard e na Agenda os pedidos atribuídos a eles ou criados por eles.',
+      'Funcionários enxergam no Início e na Agenda os pedidos atribuídos a eles ou criados por eles.',
       'Apenas Administradores podem excluir pedidos ou reatribuir pedidos entre funcionários.',
     ],
   },
@@ -491,7 +491,7 @@ const MODULE_GUIDES: GuideSection[] = [
   },
   {
     id: 'ai-copilot',
-    title: 'Copiloto IA (Assistente Operacional)',
+    title: 'Copiloto IA (Assistente do Ateliê)',
     badge: 'Inteligência Artificial',
     icon: Bot,
     description:
@@ -507,7 +507,7 @@ const MODULE_GUIDES: GuideSection[] = [
         desc: 'Cole mensagens informais de clientes do WhatsApp e o Copiloto identifica cliente, itens, quantidade, valor e data de entrega, gerando o rascunho.',
       },
       {
-        title: 'Briefing Operacional do Dia (Daily Briefing)',
+        title: 'Resumo do Dia no Ateliê',
         desc: 'Pergunte "Como está o dia hoje?" para receber a lista de pedidos atrasados, entregas previstas para hoje e tarefas em produção.',
       },
       {
@@ -623,7 +623,7 @@ const FAQ_LIST = [
   },
   {
     q: 'Como o Copiloto IA da Luisices pode me ajudar na operação do dia a dia?',
-    a: 'O Copiloto IA (disponível no menu superior ou lateral) atua como um assistente operacional inteligente. Ele consegue analisar o Raio-X do dia (pedidos em atraso e entregas de hoje), estimar custos e sugerir preços com margem protegida, buscar modelos e fotos no acervo da galeria por visão computacional, auditar métricas de desempenho de colaboradores (para administradores) e redigir mensagens gentis de cobrança e aviso para o WhatsApp do cliente.',
+    a: 'O Copiloto IA (disponível no menu superior ou lateral) atua como um assistente inteligente do ateliê. Ele consegue analisar o Resumo do Dia (pedidos em atraso e entregas de hoje), estimar custos e sugerir preços com margem protegida, buscar modelos e fotos no acervo da galeria por visão computacional, auditar métricas de desempenho de colaboradores (para administradores) e redigir mensagens gentis de cobrança e aviso para o WhatsApp do cliente.',
   },
   {
     q: 'Como conectar e parear minha Alexa (Echo Dot / Echo Show) com o sistema da Luisices?',
@@ -703,7 +703,7 @@ export function HelpCenter() {
               <span>Guia Completo da Plataforma</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-              Central de Ajuda & Manual Operacional
+              Central de Ajuda & Guia do Ateliê
             </h1>
             <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
               Explore o funcionamento detalhado de cada módulo, regras de negócio, gestão de encomendas e dicas para operar com alta produtividade no celular ou computador.

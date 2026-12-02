@@ -1055,7 +1055,7 @@ export function Dashboard() {
         onOpenBulkDelete={() => setIsBulkOrderDeleteOpen(true)}
       />
 
-      <SectionErrorBoundary title="Esteira de Pedidos">
+      <SectionErrorBoundary title="Pedidos em Produção">
         <div id="dashboard-orders-section" className="space-y-4">
         <Tabs
           value={activeTab}
@@ -1394,7 +1394,7 @@ export function Dashboard() {
 
           <DialogBody className="p-4 sm:p-6 space-y-4">
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Deseja enviá-lo para a <strong>Área de Pedidos Arquivados</strong>? Isso remove o pedido do painel operacional para não poluir sua tela, mantendo o histórico financeiro e relatórios 100% preservados.
+              Deseja enviá-lo para a <strong>Área de Pedidos Arquivados</strong>? Isso remove o pedido do painel principal para não poluir sua tela, mantendo o histórico financeiro e relatórios 100% preservados.
             </p>
 
             <div className="flex items-start gap-3 p-3 rounded-lg border border-border/70 bg-muted/20">

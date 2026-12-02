@@ -308,7 +308,7 @@ const PERMISSION_CATEGORIES: ModuleCategory[] = [
       },
       {
         key: 'dashboard',
-        label: 'Dashboard Principal',
+        label: 'Início (Painel Principal)',
         description: 'Acesso aos cartões de resumo e métricas da página inicial',
         type: 'boolean',
       },
@@ -1984,7 +1984,7 @@ export function Users() {
                     <User className="size-3 mr-1" /> Funcionário
                   </Badge>
                 </div>
-                <CardTitle className="text-lg pt-2">Operacional & Produção</CardTitle>
+                <CardTitle className="text-lg pt-2">Pedidos & Produção</CardTitle>
                 <CardDescription>
                   Focado na esteira diária de pedidos, atualização de status de produção, atendimento e catálogo.
                 </CardDescription>

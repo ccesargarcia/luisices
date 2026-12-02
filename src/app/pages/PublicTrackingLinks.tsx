@@ -155,7 +155,7 @@ export function PublicTrackingLinks() {
     <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Links de acompanhamento</h1>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Links de Acompanhamento</h1>
           <p className="mt-1 text-sm text-muted-foreground">Consulte, copie, revogue ou remova links compartilhados com seus clientes.</p>
         </div>
         <Button variant="outline" onClick={() => void loadLinks(null, false)} disabled={loading} className="gap-2">
@@ -225,7 +225,7 @@ export function PublicTrackingLinks() {
           <CardContent className="flex flex-col items-center gap-2 p-10 text-center">
             <Link2 className="size-8 text-muted-foreground" />
             <p className="font-medium">Nenhum link foi criado ainda</p>
-            <p className="max-w-md text-sm text-muted-foreground">Abra um pedido no Dashboard e use “Link do cliente” para criar o primeiro.</p>
+            <p className="max-w-md text-sm text-muted-foreground">Abra um pedido no Início e use “Link do cliente” para criar o primeiro.</p>
           </CardContent>
         </Card>
       ) : (
