@@ -91,4 +91,4 @@ Como a conta Cloudflare já hospeda os Workers de API (`functions-prod`) e CDN (
 
 ## Evidências de conclusão
 
-- **T1 concluída localmente (2026-12-02):** criados `cloudflare/frontend-worker/wrangler.toml`, `public/_headers` e `.github/workflows/deploy-cloudflare-frontend-preview.yml`; `npm run typecheck`, `VITE_BASE_PATH=/ npm run build` (`dist/_headers` gerado) e `vitest run tests/unit/cloudflare-workers.test.ts` (26/26) aprovados. Aguardando validação em preview (`T2`) antes do corte DNS (`T3`).
+- **T2 concluída (2026-12-02):** run `#46982826254` (`success`) publicado em `https://luisices-frontend-prod.caiogarcia.workers.dev`. Validado via `curl`: `/login` e `/loja/` com `HTTP/2 200` e `cache-control: no-cache, no-store, must-revalidate` + headers de segurança (`X-Frame-Options: DENY`, `nosniff`, `HSTS`, `COOP: same-origin-allow-popups`); `/assets/main-BMeh_xyh.js` com `HTTP/2 200` e `cache-control: public, max-age=31536000, immutable`. Aguardando autorização para corte DNS e atualização de `deploy.yml` (`T3`).
