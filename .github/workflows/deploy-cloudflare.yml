@@ -23,7 +23,13 @@ on:
         required: false
       DEV_SENTRY_DSN:
         required: false
+      FIREBASE_SERVICE_ACCOUNT:
+        required: false
       FIREBASE_SERVICE_ACCOUNT_DEV:
+        required: false
+      FIREBASE_SERVICE_ACCOUNT_PROD:
+        required: false
+      PROD_FIREBASE_SERVICE_ACCOUNT:
         required: false
       DEV_VITE_SENTRY_DSN:
         required: false
@@ -168,10 +174,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FIREBASE_SERVICE_ACCOUNT_PROD: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD || secrets.PROD_FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           echo "🚀 Realizando deploy do API Gateway Worker em PRODUÇÃO (api.luisices.com.br)..."
           if [ -n "${{ secrets.PROD_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}" ]; then
             echo "${{ secrets.PROD_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}" | npx wrangler secret put ORIGIN_SECRET -c cloudflare/api-worker/wrangler.toml -e production || true
+          fi
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT_PROD" ]; then
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT_PROD" | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON -c cloudflare/api-worker/wrangler.toml -e production || true
           fi
           PROD_SENTRY_DSN="${{ secrets.PROD_CLOUDFLARE_SENTRY_DSN || secrets.PROD_FUNCTIONS_SENTRY_DSN || secrets.PROD_SENTRY_DSN || secrets.PROD_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN }}"
           if [ -n "$PROD_SENTRY_DSN" ]; then

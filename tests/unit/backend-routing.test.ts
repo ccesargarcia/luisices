@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_BACKEND_ROUTING,
   VercelInfraError,
   isFallbackEligibleError,
   resolveEffectiveProvider,
+  shouldUseEdgePublicApiForRoute,
 } from '../../src/services/backendRoutingService';
 
 describe('backendRoutingService', () => {
@@ -43,5 +44,17 @@ describe('backendRoutingService', () => {
     expect(isFallbackEligibleError(new TypeError('Failed to fetch'))).toBe(true);
     const timeoutErr = Object.assign(new Error('timeout'), { name: 'TimeoutError' });
     expect(isFallbackEligibleError(timeoutErr)).toBe(true);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('habilita rotas Edge-Native em Produção mantendo rotas Vercel/admin apenas em Dev/Beta', () => {
+    vi.stubGlobal('window', { location: { hostname: 'app.luisices.com.br', search: '' } });
+    expect(shouldUseEdgePublicApiForRoute('publicCatalogProducts')).toBe(true);
+    expect(shouldUseEdgePublicApiForRoute('publicOrderTracking')).toBe(true);
+    expect(shouldUseEdgePublicApiForRoute('galleryMedia')).toBe(true);
+    expect(shouldUseEdgePublicApiForRoute('aiChat')).toBe(false);
+    expect(shouldUseEdgePublicApiForRoute('publicCatalogOrder')).toBe(false);
+    expect(shouldUseEdgePublicApiForRoute('orderTrackingAdmin')).toBe(false);
   });
 });

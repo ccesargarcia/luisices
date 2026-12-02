@@ -420,4 +420,63 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
     expect(res.status).toBe(401);
     expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
   });
+
+  it('atende /api/health e /api/public-catalog-products na borda em Produção (api.luisices.com.br) e retorna 503 sem Service Account', async () => {
+    const healthRes = await apiWorker.fetch(new Request('https://api.luisices.com.br/api/health', {
+      method: 'GET',
+      headers: { Origin: 'https://app.luisices.com.br' },
+    }), { ENVIRONMENT: 'production' }, {});
+
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(await healthRes.json()).toMatchObject({ ok: true, runtime: 'cloudflare-workers' });
+
+    const noSaRes = await apiWorker.fetch(new Request('https://api.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://loja.luisices.com.br' },
+    }), { ENVIRONMENT: 'production' }, {});
+    expect(noSaRes.status).toBe(503);
+
+    const prodSaJson = createEphemeralServiceAccountJson('papelaria-dashboard');
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-prod', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.includes('papelaria-dashboard/databases/(default)/documents/storeSettings/public')) {
+        return new Response(JSON.stringify({ fields: { storeActive: { booleanValue: true } } }), { status: 200 });
+      }
+      if (url.includes('papelaria-dashboard/databases/(default)/documents:runQuery')) {
+        return new Response(JSON.stringify([
+          {
+            document: {
+              name: 'projects/papelaria-dashboard/databases/(default)/documents/storeProducts/prod-1',
+              createTime: '2026-12-01T10:00:00Z',
+              fields: {
+                name: { stringValue: 'Caderno Prod' },
+                price: { doubleValue: 49.9 },
+                status: { stringValue: 'active' },
+                order: { integerValue: '1' },
+              },
+            },
+          },
+        ]), { status: 200 });
+      }
+      throw new Error(`Unexpected upstream call: ${url}`);
+    }));
+
+    const catalogRes = await apiWorker.fetch(new Request('https://api.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://loja.luisices.com.br' },
+    }), {
+      ENVIRONMENT: 'production',
+      FIREBASE_SERVICE_ACCOUNT_JSON: prodSaJson,
+    }, {});
+
+    expect(catalogRes.status).toBe(200);
+    expect(catalogRes.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    const body = await catalogRes.json();
+    expect(body.products).toHaveLength(1);
+    expect(body.products[0]).toMatchObject({ id: 'prod-1', name: 'Caderno Prod', price: 49.9 });
+  });
 });
