@@ -19,21 +19,27 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme={effectiveTheme}
-      className="toaster group z-toast"
+      className={
+        isBetaGlass
+          ? "toaster group z-toast toaster-beta-glass"
+          : "toaster group z-toast"
+      }
       toastOptions={
         isBetaGlass
           ? {
               classNames: {
                 toast:
-                  "group toast font-sans rounded-2xl border border-glass-border bg-popover/90 text-popover-foreground shadow-[var(--glass-shadow)] backdrop-blur-xl",
+                  "group toast font-sans rounded-2xl border border-glass-border shadow-[var(--glass-shadow)] backdrop-blur-xl",
+                icon:
+                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-glass-border bg-background/50 shadow-inner",
                 title: "text-sm font-semibold tracking-tight text-foreground",
-                description: "text-xs text-muted-foreground",
+                description: "text-xs text-muted-foreground leading-relaxed",
                 actionButton:
-                  "rounded-xl bg-primary text-primary-foreground font-semibold px-3 py-1.5 text-xs hover:opacity-90 transition-opacity",
+                  "rounded-full bg-primary text-primary-foreground font-semibold px-3 py-1.5 text-xs hover:opacity-90 transition-opacity",
                 cancelButton:
-                  "rounded-xl bg-muted text-muted-foreground font-medium px-3 py-1.5 text-xs hover:bg-muted/80",
+                  "rounded-full border border-glass-border bg-background/60 text-muted-foreground font-medium px-3 py-1.5 text-xs hover:bg-background/80",
                 closeButton:
-                  "rounded-lg border border-glass-border bg-background/60 text-muted-foreground hover:text-foreground",
+                  "rounded-full border border-glass-border bg-background/60 text-muted-foreground hover:text-foreground transition-colors",
                 success: "border-l-4 border-l-emerald-500 dark:border-l-emerald-400",
                 warning: "border-l-4 border-l-amber-500 dark:border-l-amber-400",
                 error: "border-l-4 border-l-destructive",
