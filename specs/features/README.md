@@ -41,7 +41,7 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [github-pages-origin-monitoring](github-pages-origin-monitoring/spec.md) | Certificado TLS de origem do GitHub Pages | Concluída | Monitor diário de origem publicado em `main` e sincronizado em `develop`; heartbeat Kuma e runbook ativos. |
 | [critical-cloud-monitoring](critical-cloud-monitoring/spec.md) | Monitoramento crítico e dashboards SRE | Em andamento | Sondas HTTPS, alertas críticos GCP, WhatsApp/Kuma e dashboards SRE Prod/Dev com Golden Signals; jornadas autenticadas e SLOs seguem pendentes. |
 | [copilot-mcp-quality](copilot-mcp-quality/spec.md) | Consistência e avaliação de IA | Em andamento | T1–T3, T5 e T6 concluídas; a avaliação Gemini live (T4) permanece sem resultado pontuado e o fechamento final depende dessa evidência. |
-| [cloudflare-frontend-hosting](cloudflare-frontend-hosting/spec.md) | Migração do Frontend de Produção para Cloudflare Workers Static Assets | Em andamento | T1 concluída (`cloudflare/frontend-worker/wrangler.toml`, `public/_headers`, preview workflow e 26/26 testes); pronto para deploy em preview (`T2`) sem alterar DNS de Produção. |
+| [cloudflare-frontend-hosting](cloudflare-frontend-hosting/spec.md) | Migração do Frontend de Produção para Cloudflare Workers Static Assets | Concluída | Produção (`luisices.com.br` e `www`) servida por `luisices-frontend-prod` (`#46985525122`), `workers.dev` fechado (`404`), `MX`/fallback Pages preservados e docs atualizados. |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
 ## Baseline do sistema existente

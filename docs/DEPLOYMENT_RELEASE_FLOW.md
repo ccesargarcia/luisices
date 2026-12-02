@@ -74,7 +74,7 @@ Os workflows reutilizáveis recebem secrets com `secrets: inherit`. Conferir a e
 - `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID` se Workers forem publicados.
 - Secrets de Functions e `PROD_ORIGIN_SECRET` se houver alteração de Functions.
 
-O workflow chamador de Pages concede `pages: write` e `id-token: write`, necessários ao deploy do artifact. Não armazenar credenciais ou dados de clientes no repositório.
+O frontend de Produção é publicado diretamente em **Cloudflare Workers Static Assets** (`cloudflare/frontend-worker/`, via `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`). Não armazenar credenciais ou dados de clientes no repositório.
 
 ## Rollback operacional
 
