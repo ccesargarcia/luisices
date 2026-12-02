@@ -79,5 +79,23 @@ export function getVercelApiUrl(path: string): string {
   return normalizedPath;
 }
 
+/**
+ * `api.beta.luisices.com.br` é o Worker Cloudflare exclusivo para rotas Vercel/MCP (`/api/*`, `/mcp`).
+ * Ele não faz proxy de callables Firebase (`/createOrder`, `/createOrderTrackingLink`, etc.).
+ * Quando o Beta opera em modo GCP (ou aciona fallback GCP), `getFunctions(app)` deve usar
+ * o endpoint nativo do Firebase/GCP (`undefined`), nunca `api.beta.luisices.com.br`.
+ */
+export function resolveFunctionsCustomDomain(
+  rawCustomDomain: string | undefined,
+  isBetaHost: boolean = isVercelBetaHost(),
+): string | undefined {
+  const trimmed = typeof rawCustomDomain === 'string' ? rawCustomDomain.trim() : '';
+  if (!trimmed) return undefined;
+  if (isBetaHost && trimmed.toLowerCase().includes('api.beta.luisices.com.br')) {
+    return undefined;
+  }
+  return trimmed;
+}
+
 /** @deprecated Use getVercelApiUrl for both Beta and Dev deployments. */
 export const getVercelBetaApiUrl = getVercelApiUrl;

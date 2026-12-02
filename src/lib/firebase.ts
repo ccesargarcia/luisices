@@ -18,6 +18,7 @@ import {
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import { getDatabase, connectDatabaseEmulator } from 'firebase/database';
 import { getFunctions, connectFunctionsEmulator } from 'firebase/functions';
+import { resolveFunctionsCustomDomain } from '../app/utils/betaHost';
 import { connectAuthEmulator } from 'firebase/auth';
 import { initializeAnalytics, isSupported, Analytics } from 'firebase/analytics';
 import { getPerformance, FirebasePerformance, trace as firebaseTrace } from 'firebase/performance';
@@ -110,7 +111,7 @@ export const authPersistenceReady = setPersistence(auth, browserLocalPersistence
 
 export const storage = getStorage(app);
 export const database = getDatabase(app);
-const functionsCustomDomain = import.meta.env.VITE_FUNCTIONS_CUSTOM_DOMAIN || undefined;
+const functionsCustomDomain = resolveFunctionsCustomDomain(import.meta.env.VITE_FUNCTIONS_CUSTOM_DOMAIN);
 export const functions = functionsCustomDomain
   ? getFunctions(app, functionsCustomDomain)
   : getFunctions(app);
