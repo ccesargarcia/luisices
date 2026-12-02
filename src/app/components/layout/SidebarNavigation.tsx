@@ -10,7 +10,7 @@ import {
 } from '../ui/dropdown-menu';
 import { Badge } from '../ui/badge';
 import { cn } from '../ui/utils';
-import { isBetaDashboardRedesignEnabled } from '../../utils/betaHost';
+import { isBetaDashboardRedesignEnabled, isRedesignDevHost, isVercelBetaHost } from '../../utils/betaHost';
 import {
   Package2,
   ChevronDown,
@@ -69,6 +69,11 @@ export function SidebarNavigation({
 }: SidebarNavigationProps) {
   const hasLogo = Boolean(logo);
   const isBetaShell = isBetaDashboardRedesignEnabled();
+  const environmentBadge = isVercelBetaHost()
+    ? 'Beta'
+    : isRedesignDevHost()
+      ? 'Dev'
+      : null;
 
   return (
     <aside
@@ -130,9 +135,11 @@ export function SidebarNavigation({
             <span className="size-2 rounded-full bg-emerald-500 dark:bg-emerald-400 animate-pulse" />
             <span className="text-xs font-medium text-foreground">Ateliê ativo</span>
           </div>
-          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-            Beta
-          </span>
+          {environmentBadge && (
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+              {environmentBadge}
+            </span>
+          )}
         </div>
       )}
 

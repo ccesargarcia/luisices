@@ -51,6 +51,7 @@ import { SessionSecuritySection } from '../components/settings/SessionSecuritySe
 import type { UserSettings } from '../../services/firebaseSettingsService';
 import { DEFAULT_SESSION_IDLE_TIMEOUT_MINUTES, normalizeSessionIdleTimeout } from '../../services/sessionInactivityService';
 import { isSuperfreteDevEnvironment } from '../../lib/firebase';
+import { isProductionAppHost } from '../utils/betaHost';
 
 export function Settings() {
   const navigate = useNavigate();
@@ -755,7 +756,7 @@ export function Settings() {
 
         {/* ─── ABA 5: AVANÇADO & SEGURANÇA ───────────────────────── */}
         <TabsContent value="avancado" className="space-y-6">
-          <BackendRoutingSettingsSection isAdmin={isAdmin} />
+          {!isProductionAppHost() && <BackendRoutingSettingsSection isAdmin={isAdmin} />}
           <SessionSecuritySection
             value={sessionIdleTimeoutMinutes}
             saving={savingSessionIdleTimeout}
