@@ -10,6 +10,8 @@ import { setUserAnalytics } from '../services/analyticsService';
 import { toast } from 'sonner';
 import { usePresence } from '../hooks/usePresence';
 import { repairClaimsIfNeeded } from '../services/claimsRepairService';
+import { retainOnlyUserEmailCache } from '../services/emailBodyCache';
+import { clearSessionActivity, startSessionInactivityGuard } from '../services/sessionInactivityService';
 
 interface AuthContextType {
   user: User | null;
@@ -53,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const uidToClear = uUid || user?.uid;
     if (uidToClear) {
       localStorage.removeItem(`luisices_device_reg_${uidToClear}`);
+      clearSessionActivity(uidToClear);
     }
     try {
       localStorage.removeItem('luisices_device_id');
@@ -72,8 +75,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let profileUnsub: (() => void) | null = null;
     let deviceUnsub: (() => void) | null = null;
+    let inactivityUnsub: (() => void) | null = null;
 
     const authUnsubscribe = firebaseAuthService.onAuthChange(async (u) => {
+      void retainOnlyUserEmailCache(u?.uid || null);
       // Se for o mesmo usuário e os listeners já estiverem ativos, apenas atualiza o objeto user (ex: token refresh).
       // Se os listeners não estiverem ativos (ex: novo login consecutivo), prossegue com a inicialização completa.
       if (currentUidRef.current === u?.uid && profileUnsub) {
@@ -93,11 +98,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         deviceUnsub();
         deviceUnsub = null;
       }
+      if (inactivityUnsub) {
+        inactivityUnsub();
+        inactivityUnsub = null;
+      }
 
       setLoading(true);
       setUser(u);
 
       if (u) {
+        const isInviteRegistrationFlow =
+          typeof window !== 'undefined' &&
+          window.location.pathname === '/registrar' &&
+          !u.emailVerified;
+        if (isInviteRegistrationFlow) {
+          setUserProfile(null);
+          setLoading(false);
+          return;
+        }
+
         let heartbeatTimer: any = null;
         let onlineHandler: (() => void) | null = null;
         let deviceSessionSyncInFlight: Promise<void> | null = null;
@@ -105,6 +124,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // Garante que o token de autenticação está válido antes de conectar os listeners do Firestore
           await u.getIdToken();
           if (!isCurrentTransition()) return;
+
+          inactivityUnsub = await startSessionInactivityGuard(
+            u.uid,
+            (timeoutMinutes) => {
+              toast.info(`Sessão encerrada após ${timeoutMinutes} minutos sem atividade.`);
+              return handleLogout(true, u.uid);
+            },
+            isCurrentTransition,
+          );
+          if (!isCurrentTransition()) {
+            inactivityUnsub();
+            inactivityUnsub = null;
+            return;
+          }
           
           let deviceId = localStorage.getItem('luisices_device_id');
 
@@ -302,6 +335,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     store: data.permissions?.store ?? DEFAULT_USER_PERMISSIONS.store,
                     whatsapp: data.permissions?.whatsapp ?? DEFAULT_USER_PERMISSIONS.whatsapp ?? false,
                     aiCopilot: data.permissions?.aiCopilot ?? DEFAULT_USER_PERMISSIONS.aiCopilot ?? false,
+                    superfrete: data.permissions?.superfrete ?? DEFAULT_USER_PERMISSIONS.superfrete ?? false,
                     mcpAccess: data.permissions?.mcpAccess !== false,
                     orders: {
                       ...DEFAULT_USER_PERMISSIONS.orders,
@@ -317,6 +351,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     pricing: data.permissions?.pricing ?? false,
                     whatsapp: data.permissions?.whatsapp ?? false,
                     aiCopilot: data.permissions?.aiCopilot ?? false,
+                    superfrete: data.permissions?.superfrete ?? false,
                   };
 
             const profile: UserProfile = {
@@ -355,6 +390,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       currentUidRef.current = null;
       if (profileUnsub) profileUnsub();
       if (deviceUnsub) deviceUnsub();
+      if (inactivityUnsub) inactivityUnsub();
       authUnsubscribe();
     };
   }, [listenerGeneration]);

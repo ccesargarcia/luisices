@@ -55,6 +55,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       frontend: ${{ steps.targets.outputs.frontend }}
       functions: ${{ steps.targets.outputs.functions }}
@@ -69,15 +70,16 @@ jobs:
       need_frontend_validation: ${{ steps.targets.outputs.need_frontend_validation }}
       has_changes: ${{ steps.targets.outputs.has_changes }}
       mcp_metadata: ${{ steps.targets.outputs.mcp_metadata }}
+      skip_dev_deploy: ${{ steps.targets.outputs.skip_dev_deploy }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Path Filter
         id: filter
-        uses: dorny/paths-filter@v4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         with:
           base: ${{ github.event.before }}
           filters: |
@@ -94,8 +96,10 @@ jobs:
             rules:
               - 'firestore.rules'
               - 'storage.rules'
+              - 'storage.cors.dev.json'
               - 'database.rules.json'
               - 'firebase.json'
+              - '.github/workflows/deploy-dev.yml'
             indexes:
               - 'firestore.indexes.json'
             cloudflare_api:
@@ -133,6 +137,34 @@ jobs:
               - 'scripts/audit-order-integrity.mjs'
               - 'scripts/order-integrity-audit-core.mjs'
 
+      - name: Detectar PR Beta sem deploy em ambientes Dev
+        id: beta-deploy-policy
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const { pathToFileURL } = await import('node:url');
+            const policyUrl = pathToFileURL(`${process.env.GITHUB_WORKSPACE}/scripts/dev-deploy-policy.mjs`);
+            const { shouldSkipDevDeploy } = await import(policyUrl.href);
+            let pullRequests = [];
+            if (context.eventName === 'push' && context.ref === 'refs/heads/develop') {
+              const result = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                commit_sha: context.sha,
+              });
+              pullRequests = result.data;
+            }
+
+            const skip = shouldSkipDevDeploy({
+              eventName: context.eventName,
+              ref: context.ref,
+              pullRequests,
+            });
+            core.setOutput('skip_dev_deploy', String(skip));
+            if (skip) {
+              core.notice('PR marcada beta-only-no-dev-deploy: validações seguem; publicações em Dev serão ignoradas.');
+            }
+
       - name: Resolver Alvos e Estratégia de Testes
         id: targets
         env:
@@ -152,6 +184,7 @@ jobs:
           FILTER_CI: ${{ steps.filter.outputs.ci }}
           FILTER_MAINTENANCE: ${{ steps.filter.outputs.maintenance }}
           FILTER_MCP_METADATA: ${{ steps.filter.outputs.mcp_metadata }}
+          SKIP_DEV_DEPLOY: ${{ steps.beta-deploy-policy.outputs.skip_dev_deploy }}
           FILTER_CLOUDFLARE_API: ${{ steps.filter.outputs.cloudflare_api }}
           FILTER_CLOUDFLARE_CDN: ${{ steps.filter.outputs.cloudflare_cdn }}
         run: |
@@ -250,10 +283,13 @@ jobs:
             fi
           fi
 
-          # Mudanças de pipeline validam o build sem publicar o Hosting.
+          # Mudanças de pipeline ou deploys suprimidos por política Beta-only validam o build sem publicar o Hosting.
           NEED_FRONTEND_VALIDATION=false
           if [ "$FILTER_CI" = "true" ] && [ "$FILTER_FRONTEND" != "true" ]; then
             NEED_FRONTEND_VALIDATION=true
+          elif [ "$SKIP_TESTS" != "true" ] && [ "${SKIP_DEV_DEPLOY:-false}" = "true" ] && [ "$DEPLOY_FRONTEND" = "true" ]; then
+            NEED_FRONTEND_VALIDATION=true
+            NEED_FUNCTIONS_VALIDATION=true
           fi
 
           # 5. Determinar se há algo para deployar
@@ -272,6 +308,7 @@ jobs:
           echo "need_frontend_validation=$NEED_FRONTEND_VALIDATION" >> "$GITHUB_OUTPUT"
           echo "has_changes=$HAS_CHANGES" >> "$GITHUB_OUTPUT"
           echo "mcp_metadata=$FILTER_MCP_METADATA" >> "$GITHUB_OUTPUT"
+          echo "skip_dev_deploy=${SKIP_DEV_DEPLOY:-false}" >> "$GITHUB_OUTPUT"
           CLOUDFLARE_TARGET=''
           if [ "$FILTER_CLOUDFLARE_API" = 'true' ] && [ "$FILTER_CLOUDFLARE_CDN" = 'true' ]; then
             CLOUDFLARE_TARGET='all'
@@ -302,10 +339,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -351,7 +388,7 @@ jobs:
 
       - name: Publicar métricas dos testes unitários
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: test-metrics-unit
           path: test-results/vitest-unit-1.json
@@ -371,17 +408,17 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Baixar métricas unitárias
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: test-metrics-unit
           path: test-results
           merge-multiple: true
 
       - name: Restaurar histórico recente
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: test-trends/history.json
           key: test-trends-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -400,7 +437,7 @@ jobs:
 
       - name: Publicar gráfico e histórico
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: test-trends
           path: test-trends/
@@ -408,7 +445,7 @@ jobs:
 
       - name: Salvar histórico da branch
         if: always() && steps.generate-trends.outputs.has_metrics == 'true' && github.event_name != 'pull_request'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: test-trends/history.json
           key: test-trends-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -422,7 +459,19 @@ jobs:
       contents: read
       pull-requests: read
     uses: ./.github/workflows/test-actions.yml
-    secrets: inherit
+    secrets:
+      DEV_VITE_FIREBASE_API_KEY: ${{ secrets.DEV_VITE_FIREBASE_API_KEY }}
+      DEV_VITE_FIREBASE_APP_ID: ${{ secrets.DEV_VITE_FIREBASE_APP_ID }}
+      DEV_VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.DEV_VITE_FIREBASE_AUTH_DOMAIN }}
+      DEV_VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.DEV_VITE_FIREBASE_MEASUREMENT_ID }}
+      DEV_VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.DEV_VITE_FIREBASE_MESSAGING_SENDER_ID }}
+      DEV_VITE_FIREBASE_PROJECT_ID: ${{ secrets.DEV_VITE_FIREBASE_PROJECT_ID }}
+      DEV_VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.DEV_VITE_FIREBASE_STORAGE_BUCKET }}
+      DEV_VITE_SENTRY_DSN: ${{ secrets.DEV_VITE_SENTRY_DSN }}
+      DEV_VITE_STORAGE_CDN_URL: ${{ secrets.DEV_VITE_STORAGE_CDN_URL }}
+      TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+      TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+      VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
 
   cloudflare-validation:
     name: 🧪 Validar Cloudflare Workers
@@ -432,9 +481,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
           cache: npm
@@ -452,22 +501,27 @@ jobs:
     if: |
       always() &&
       needs.detect-changes.result == 'success' &&
+      needs.detect-changes.outputs.skip_dev_deploy != 'true' &&
       needs.detect-changes.outputs.indexes == 'true' &&
       (needs.e2e-tests.result == 'success' || needs.e2e-tests.result == 'skipped') &&
       (needs.functions-validation.result == 'success' || needs.functions-validation.result == 'skipped')
     uses: ./.github/workflows/deploy-indexes.yml
     with:
       environment: dev
-    secrets: inherit
+    secrets:
+      FIREBASE_SERVICE_ACCOUNT_DEV: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
 
   deploy-frontend:
     name: 🎨 Build e Deploy Frontend (Dev)
     needs: [detect-changes, functions-validation]
+    # Só desativa Firebase Hosting após validar Vercel e concluir o corte DNS manualmente.
     if: |
       always() &&
       needs.detect-changes.result == 'success' &&
+      needs.detect-changes.outputs.skip_dev_deploy != 'true' &&
       (needs.functions-validation.result == 'success' || needs.functions-validation.result == 'skipped') &&
-      needs.detect-changes.outputs.frontend == 'true'
+      needs.detect-changes.outputs.frontend == 'true' &&
+      vars.DEV_FRONTEND_HOSTING_PROVIDER != 'vercel'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -475,10 +529,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -554,6 +608,7 @@ jobs:
     if: |
       always() &&
       needs.detect-changes.result == 'success' &&
+      needs.detect-changes.outputs.skip_dev_deploy != 'true' &&
       (needs.functions-validation.result == 'success' || needs.functions-validation.result == 'skipped') &&
       (needs.deploy-indexes.result == 'success' || needs.deploy-indexes.result == 'skipped') &&
       (needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.mcp_metadata == 'true')
@@ -564,10 +619,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -733,19 +788,34 @@ jobs:
           echo "🧹 Removendo versões de secrets sem funções vinculadas no Secret Manager (Dev)..."
           npx --yes firebase-tools@15.32.1 functions:secrets:prune --project luisices-dev --force --non-interactive
 
+          echo "🧹 Limpando imagens Docker antigas no Artifact Registry (Dev)..."
+          node scripts/cleanup-artifact-registry.mjs --project=luisices-dev --destroy --keep=2
+
   deploy-cloudflare:
     name: ☁️ Deploy Cloudflare Workers (Dev)
     needs: [detect-changes, cloudflare-validation]
     if: |
       always() &&
       needs.detect-changes.result == 'success' &&
+      needs.detect-changes.outputs.skip_dev_deploy != 'true' &&
       (needs.cloudflare-validation.result == 'success' || needs.cloudflare-validation.result == 'skipped') &&
       needs.detect-changes.outputs.cloudflare_target != ''
     uses: ./.github/workflows/deploy-cloudflare.yml
     with:
       target_environment: dev
       target_worker: ${{ needs.detect-changes.outputs.cloudflare_target }}
-    secrets: inherit
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      DEV_CLOUDFLARE_SENTRY_DSN: ${{ secrets.DEV_CLOUDFLARE_SENTRY_DSN }}
+      DEV_FUNCTIONS_SENTRY_DSN: ${{ secrets.DEV_FUNCTIONS_SENTRY_DSN }}
+      DEV_ORIGIN_SECRET: ${{ secrets.DEV_ORIGIN_SECRET }}
+      DEV_SENTRY_DSN: ${{ secrets.DEV_SENTRY_DSN }}
+      DEV_VITE_SENTRY_DSN: ${{ secrets.DEV_VITE_SENTRY_DSN }}
+      FIREBASE_SERVICE_ACCOUNT_DEV: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
+      ORIGIN_SECRET: ${{ secrets.ORIGIN_SECRET }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
 
   purge-mcp-cache:
     name: 🧹 Purge MCP Metadata Cache (Dev)
@@ -753,6 +823,7 @@ jobs:
     if: |
       always() &&
       needs.detect-changes.result == 'success' &&
+      needs.detect-changes.outputs.skip_dev_deploy != 'true' &&
       (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') &&
       (needs.deploy-cloudflare.result == 'success' || needs.deploy-cloudflare.result == 'skipped') &&
       needs.detect-changes.outputs.mcp_metadata == 'true' &&
@@ -761,7 +832,9 @@ jobs:
     with:
       target_environment: dev
       target_worker: cache
-    secrets: inherit
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
   deploy-rules:
     name: 🔐 Deploy Firestore e Storage Rules (Dev)
@@ -769,6 +842,7 @@ jobs:
     if: |
       always() &&
       needs.detect-changes.result == 'success' &&
+      needs.detect-changes.outputs.skip_dev_deploy != 'true' &&
       needs.detect-changes.outputs.rules == 'true' &&
       (needs.deploy-indexes.result == 'success' || needs.deploy-indexes.result == 'skipped') &&
       (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') &&
@@ -777,20 +851,27 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
 
       - name: Deploy Firestore & Storage Rules (Dev)
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
+          STORAGE_BUCKET: ${{ secrets.DEV_VITE_FIREBASE_STORAGE_BUCKET }}
         run: |
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$HOME/firebase-service-account.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$HOME/firebase-service-account.json"
+          gcloud auth activate-service-account --key-file="$HOME/firebase-service-account.json" --project=luisices-dev --quiet
           if ! npx --yes firebase-tools@15.32.1 deploy --only firestore:rules,database,storage --project luisices-dev --non-interactive; then
             echo "⚠️ Deploy com database falhou (possível ausência da instância RTDB em dev). Tentando deploy de Firestore e Storage..."
             npx --yes firebase-tools@15.32.1 deploy --only firestore:rules,storage --project luisices-dev --non-interactive
           fi
+          if [ -z "$STORAGE_BUCKET" ]; then
+            echo "❌ DEV_VITE_FIREBASE_STORAGE_BUCKET ausente; CORS de downloads diretos não pode ser aplicado."
+            exit 1
+          fi
+          gcloud storage buckets update "gs://${STORAGE_BUCKET}" --cors-file=storage.cors.dev.json

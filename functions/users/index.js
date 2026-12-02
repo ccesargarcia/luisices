@@ -4,7 +4,7 @@
 
 const { FieldValue, getFirestore } = require('firebase-admin/firestore');
 const getAuth = () => require('firebase-admin/auth').getAuth();
-const { HttpsError } = require('firebase-functions/v2/https');
+const { HttpsError } = require('../common/runtimeCompat');
 const { onCall } = require('../common/sentryFunctions');
 const { RESEND_API_KEY, EVOLUTION_API_KEY } = require('../common/secrets');
 const getPasswordResetLimiter = () => require('../common/rateLimiters').passwordResetLimiter;
@@ -12,6 +12,14 @@ const userSyncService = require('./userSyncService');
 const { validateProfileMcpScopes } = require('../mcp/profilePermissions');
 const consumeAdminUserAction = (uid) => require('./userAdminActions').consumeAdminUserAction(uid);
 const { writeUserAudit } = require('./userAudit');
+const {
+  acquirePasswordReset,
+  completePasswordReset,
+  createPasswordResetContext,
+  markPasswordResetProviderAttempt,
+  releasePasswordReset,
+  sendWithPasswordResetIdempotency,
+} = require('./passwordResetIdempotency');
 const helpers = require('../common/helpers');
 const {
   getResend,
@@ -27,7 +35,7 @@ const {
 
 const VALID_PERMISSION_MODULES = [
   'dashboard', 'orders', 'archivedOrders', 'customers', 'whatsapp',
-  'aiCopilot', 'products', 'storeProducts', 'store', 'quotes',
+  'aiCopilot', 'superfrete', 'products', 'storeProducts', 'store', 'quotes',
   'gallery', 'exchanges', 'reports', 'settings', 'users', 'emails', 'pricing', 'mcpAccess', 'mcpScopes'
 ];
 
@@ -121,9 +129,9 @@ const sendAdminPasswordReset = onCall(
 const sendPasswordResetEmail = onCall(
   { maxInstances: 5, secrets: [RESEND_API_KEY, EVOLUTION_API_KEY] },
   async (request) => {
-    const { email } = request.data || {};
+    const { email, idempotencyKey } = request.data || {};
 
-    if (!email) {
+    if (typeof email !== 'string' || !email.trim()) {
       throw new HttpsError('invalid-argument', 'Email é obrigatório');
     }
 
@@ -131,15 +139,34 @@ const sendPasswordResetEmail = onCall(
       await getPasswordResetLimiter().consume(email.toLowerCase());
     } catch (rateLimiterRes) {
       const retryAfter = Math.ceil(rateLimiterRes.msBeforeNext / 1000 / 60);
-      console.warn(`[sendPasswordResetEmail] Rate limit excedido para: ${email}`);
+      console.warn('[sendPasswordResetEmail] Rate limit excedido.');
       throw new HttpsError(
         'resource-exhausted',
         `Muitas tentativas. Tente novamente em ${retryAfter} minuto(s).`
       );
     }
 
+    let resetContext = null;
+    let resetOwner = null;
+    if (idempotencyKey != null) {
+      const db = getFirestore();
+      resetContext = createPasswordResetContext(db, email, idempotencyKey);
+      const decision = await acquirePasswordReset({ db, context: resetContext });
+      if (decision.completed) {
+        return {
+          success: true,
+          message: decision.completed.message || 'Se o e-mail estiver cadastrado, você receberá instruções de recuperação.',
+          ...(decision.completed.emailId ? { emailId: decision.completed.emailId } : {}),
+        };
+      }
+      resetOwner = decision.owner;
+    }
+
     const resend = getResend(RESEND_API_KEY.value());
     if (!resend) {
+      if (resetContext) {
+        await releasePasswordReset({ db: getFirestore(), context: resetContext, owner: resetOwner }).catch(() => {});
+      }
       throw new HttpsError('failed-precondition', 'Resend não configurado');
     }
 
@@ -156,7 +183,15 @@ const sendPasswordResetEmail = onCall(
         .where('email', '==', email.trim().toLowerCase()).limit(1).get();
       const phone = profileQuery.empty ? null : profileQuery.docs[0].data().whatsappPhone;
 
-      const { data: emailData, error } = await resend.emails.send({
+      if (resetContext) {
+        await markPasswordResetProviderAttempt({
+          db: getFirestore(),
+          context: resetContext,
+          owner: resetOwner,
+        });
+      }
+
+      const { data: emailData, error } = await sendWithPasswordResetIdempotency(resend, {
         from: getNoReplySender(),
         to: [email],
         subject: 'Recuperação de Senha - Luisices',
@@ -206,16 +241,26 @@ const sendPasswordResetEmail = onCall(
           </body>
           </html>
         `,
-      });
+      }, resetContext);
+
+      if (error) {
+        console.error('[sendPasswordResetEmail] Erro ao enviar email via Resend:', JSON.stringify(error));
+        throw new HttpsError('internal', `Erro Resend: ${error.message || JSON.stringify(error)}`);
+      }
 
       if (phone) {
         await sendWhatsAppMessage(phone, `Recuperação de senha Luisices\n\nAcesse o link:\n${resetLink}\n\nO link expira em 1 hora.`)
           .catch((err) => console.error('[sendPasswordResetEmail] Evolution API:', err));
       }
 
-      if (error) {
-        console.error('[sendPasswordResetEmail] Erro ao enviar email via Resend:', JSON.stringify(error));
-        throw new HttpsError('internal', `Erro Resend: ${error.message || JSON.stringify(error)}`);
+      if (resetContext) {
+        await completePasswordReset({
+          db: getFirestore(),
+          context: resetContext,
+          owner: resetOwner,
+          emailId: emailData?.id,
+          message: 'Email de recuperação enviado com sucesso!',
+        });
       }
 
       return {
@@ -225,10 +270,25 @@ const sendPasswordResetEmail = onCall(
       };
     } catch (error) {
       if (error.code === 'auth/user-not-found') {
+        if (resetContext) {
+          await completePasswordReset({
+            db: getFirestore(),
+            context: resetContext,
+            owner: resetOwner,
+            message: 'Se o email estiver cadastrado, você receberá instruções de recuperação.',
+          }).catch(() => {});
+        }
         return {
           success: true,
           message: 'Se o email estiver cadastrado, você receberá instruções de recuperação.',
         };
+      }
+      if (resetContext) {
+        await releasePasswordReset({
+          db: getFirestore(),
+          context: resetContext,
+          owner: resetOwner,
+        }).catch(() => {});
       }
       throw new HttpsError('internal', 'Erro ao enviar email de recuperação');
     }
@@ -314,7 +374,7 @@ const repairUserClaims = onCall(async (request) => {
       pendingSteps: result.pendingSteps,
     };
   } catch (err) {
-    console.error(`[repairUserClaims] Falha no reparo do usuário ${uid}:`, err);
+    console.error('[repairUserClaims] Falha no reparo do usuário:', uid, err);
     throw new HttpsError('internal', 'Não foi possível concluir o reparo das credenciais.');
   }
 });
@@ -434,7 +494,9 @@ const createUser = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'Permissões inválidas.');
   }
 
-  const cleanPermissions = permissions ? sanitizeAndValidatePermissions(permissions) : {};
+  const cleanPermissions = permissions
+    ? sanitizeAndValidatePermissions(permissions)
+    : (role === 'user' ? sanitizeAndValidatePermissions(INVITED_USER_PERMISSIONS) : {});
 
   try {
     validateProfileMcpScopes(cleanPermissions);
@@ -551,7 +613,7 @@ const updateUser = onCall(async (request) => {
     if (err.code === 'not-found') {
       throw new HttpsError('not-found', err.message);
     }
-    console.error(`[updateUser] Erro ao atualizar usuário ${uid}:`, err);
+    console.error('[updateUser] Erro ao atualizar usuário:', uid, err);
     throw new HttpsError(
       'internal',
       err.message || 'O perfil foi atualizado, mas houve falha na sincronização de credenciais/sessões. Reparo pendente.'
@@ -586,13 +648,14 @@ const revokeAllSessions = onCall(async (request) => {
     if (err.code === 'not-found') {
       throw new HttpsError('not-found', err.message);
     }
-    console.error(`[revokeAllSessions] Erro crítico ao revogar sessões do usuário ${uid}:`, err);
+    console.error('[revokeAllSessions] Erro crítico ao revogar sessões do usuário:', uid, err);
     throw new HttpsError('internal', 'Falha ao revogar credenciais de autenticação no servidor.');
   }
 });
 
 /** Solicita logout ao dispositivo; revogação efetiva de tokens usa revokeAllSessions. */
 const { requestDeviceLogout } = require('./deviceLogout');
+const { INVITED_USER_PERMISSIONS } = require('./invitedUserPermissions');
 const revokeDeviceSession = onCall(async (request) => requestDeviceLogout(request, {
   assertActiveSession,
   db: getFirestore(),

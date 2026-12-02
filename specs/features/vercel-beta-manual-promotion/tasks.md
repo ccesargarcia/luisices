@@ -10,5 +10,7 @@
   - Evidência: spec registra não impacto Copiloto e impacto MCP limitado à precondição read-only; nenhum contrato alterado.
 - [x] **T5 — Validação:** Executar parser YAML, `git diff --check` e `npm run typecheck`.
   - Evidência: parser YAML e `git diff --check` passaram na worktree da PR; `npm run typecheck` terminou com exit code 0 no workspace principal.
-- [x] **T6 — Fechamento:** Atualizar status e registrar limites operacionais pendentes.
-  - Evidência: implementação/documentação prontas nesta PR; revisão de variáveis Production e configuração do marcador Beta permanecem pré-requisitos da primeira execução. Nenhum deploy foi executado.
+- [x] **T6 — Fechamento:** Registrar limites operacionais e confirmar o compartilhamento intencional do backend Dev.
+  - Evidência: Vercel Production Beta configurada; deploy ainda não executado.
+- [ ] **T7 — Sincronização segura para `develop`:** Portar workflow, documentação e correção determinística do teste Alexa para a branch que será selecionada no dispatch.
+  - Evidência pendente: PR para `develop`, checks e revisão antes do dispatch.

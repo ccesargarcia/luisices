@@ -6,6 +6,8 @@ import { OrderDetailsDialog } from '../components/OrderDetailsDialog';
 import { NewOrderDialog } from '../components/NewOrderDialog';
 import { ImportOrdersDialog } from '../components/orders/ImportOrdersDialog';
 import { DashboardHeaderMetrics } from '../components/dashboard/DashboardHeaderMetrics';
+import { BetaDashboardView } from '../components/dashboard/BetaDashboardView';
+import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import { DashboardBulkBar } from '../components/dashboard/DashboardBulkBar';
 import { DashboardCardSkeleton, OrderCardSkeleton } from '../components/SkeletonLoaders';
 import { SectionErrorBoundary } from '../components/common/SectionErrorBoundary';
@@ -317,7 +319,12 @@ export function Dashboard() {
       }
     } catch (err) {
       console.error('Erro ao atualizar status:', err);
-      toast.error('Erro ao atualizar status do pedido');
+      const code = (err as { code?: string })?.code;
+      toast.error(
+        code === 'permission-denied'
+          ? 'Você não tem permissão para alterar o status deste pedido.'
+          : 'Erro ao atualizar status do pedido'
+      );
     }
   };
 
@@ -335,7 +342,12 @@ export function Dashboard() {
       toast.success('Pedido removido!');
     } catch (err) {
       console.error('Erro ao deletar pedido:', err);
-      toast.error('Não foi possível remover o pedido. Tente novamente.');
+      const code = (err as { code?: string })?.code;
+      toast.error(
+        code === 'permission-denied'
+          ? 'Você não tem permissão para excluir este pedido.'
+          : 'Não foi possível remover o pedido. Tente novamente.'
+      );
     }
   };
 
@@ -844,67 +856,101 @@ export function Dashboard() {
     );
   }
 
+  const isBetaRedesign = isBetaDashboardRedesignEnabled();
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-border/60 pb-6">
-        <div>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
-            {getGreeting()}{user?.displayName ? `, ${user.displayName.split(' ')[0]}` : ''}!
-          </h1>
-          <p className="mt-1 text-muted-foreground">Gerencie seus pedidos personalizados</p>
-        </div>
-        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-          <Button
-            variant="outline"
-            size="default"
-            onClick={() => exportOrdersToExcel(filteredOrders)}
-            disabled={filteredOrders.length === 0}
-            className="gap-2"
-          >
-            <Download className="size-4" />
-            <span className="hidden sm:inline">Exportar Excel</span>
-          </Button>
-          {(isAdmin || hasPermission((p) => p.orders?.create ?? false)) && (
-            <ImportOrdersDialog onImportSuccess={refreshOrders} />
-          )}
-          <NewOrderDialog />
-        </div>
-      </div>
-
-      {isFilterActive && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-primary shadow-xs">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Users className="size-4 shrink-0" />
-            <span className="truncate">
-              Visualizando dados de: <strong>{selectedFilterLabel}</strong> ({orders.length} pedidos encontrados)
-            </span>
+      {isBetaRedesign ? (
+        <BetaDashboardView
+          greeting={getGreeting()}
+          firstName={user?.displayName ? user.displayName.split(' ')[0] : undefined}
+          isFilterActive={isFilterActive}
+          selectedFilterLabel={selectedFilterLabel}
+          totalOrdersCount={orders.length}
+          onClearUserFilter={clearUserFilter}
+          onExportExcel={() => exportOrdersToExcel(filteredOrders)}
+          canExport={filteredOrders.length > 0}
+          importOrdersAction={
+            (isAdmin || hasPermission((p) => p.orders?.create ?? false)) ? (
+              <ImportOrdersDialog onImportSuccess={refreshOrders} />
+            ) : undefined
+          }
+          newOrderAction={<NewOrderDialog />}
+          stats={stats}
+          ledgerStats={ledgerStats}
+          currentMonthStats={currentMonthStats}
+          ledgerLoading={ledgerLoading}
+          visibleCards={visibleCards}
+          currentMonthName={currentMonthName}
+          statusChartData={statusChartData}
+          ordersPerWeek={ordersPerWeek}
+          deliveryAlertDays={settings?.deliveryAlertDays ?? 3}
+          orders={orders}
+          onOrderClick={handleOrderClick}
+        />
+      ) : (
+        <>
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-border/60 pb-6">
+            <div>
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
+                {getGreeting()}{user?.displayName ? `, ${user.displayName.split(' ')[0]}` : ''}!
+              </h1>
+              <p className="mt-1 text-muted-foreground">Gerencie seus pedidos personalizados</p>
+            </div>
+            <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+              <Button
+                variant="outline"
+                size="default"
+                onClick={() => exportOrdersToExcel(filteredOrders)}
+                disabled={filteredOrders.length === 0}
+                className="gap-2"
+              >
+                <Download className="size-4" />
+                <span className="hidden sm:inline">Exportar Excel</span>
+              </Button>
+              {(isAdmin || hasPermission((p) => p.orders?.create ?? false)) && (
+                <ImportOrdersDialog onImportSuccess={refreshOrders} />
+              )}
+              <NewOrderDialog />
+            </div>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={clearUserFilter}
-            className="h-7 text-xs text-primary hover:bg-primary/10 shrink-0 font-medium"
-          >
-            Visualizar tudo
-          </Button>
-        </div>
+
+          {isFilterActive && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-primary shadow-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Users className="size-4 shrink-0" />
+                <span className="truncate">
+                  Visualizando dados de: <strong>{selectedFilterLabel}</strong> ({orders.length} pedidos encontrados)
+                </span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearUserFilter}
+                className="h-7 text-xs text-primary hover:bg-primary/10 shrink-0 font-medium"
+              >
+                Visualizar tudo
+              </Button>
+            </div>
+          )}
+
+          <DashboardHeaderMetrics
+            stats={stats}
+            ledgerStats={ledgerStats}
+            currentMonthStats={currentMonthStats}
+            ledgerLoading={ledgerLoading}
+            visibleCards={visibleCards}
+            currentMonthName={currentMonthName}
+            statusChartData={statusChartData}
+            ordersPerWeek={ordersPerWeek}
+            deliveryAlertDays={settings?.deliveryAlertDays ?? 3}
+            orders={orders}
+            onOrderClick={handleOrderClick}
+          />
+        </>
       )}
 
-      <DashboardHeaderMetrics
-        stats={stats}
-        ledgerStats={ledgerStats}
-        currentMonthStats={currentMonthStats}
-        ledgerLoading={ledgerLoading}
-        visibleCards={visibleCards}
-        currentMonthName={currentMonthName}
-        statusChartData={statusChartData}
-        ordersPerWeek={ordersPerWeek}
-        deliveryAlertDays={settings?.deliveryAlertDays ?? 3}
-        orders={orders}
-        onOrderClick={handleOrderClick}
-      />
-
-      <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-center">
+      <div id="dashboard-orders-section" className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-center">
         <div className="relative flex-1 min-w-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
           <Input
@@ -996,7 +1042,7 @@ export function Dashboard() {
         canUnarchive={canUnarchive}
         bulkArchiving={bulkArchiving}
         bulkOrderDeleting={bulkOrderDeleting}
-        hasDeletePermission={hasPermission((p) => p.orders?.delete ?? false) || userProfile?.role === 'user'}
+        hasDeletePermission={hasPermission((p) => p.orders?.delete ?? false)}
         onToggleSelectAllVisibleOrders={toggleSelectAllVisibleOrders}
         onToggleSelectAllTabOrders={toggleSelectAllTabOrders}
         onClearSelection={() => setSelectedOrderIds([])}

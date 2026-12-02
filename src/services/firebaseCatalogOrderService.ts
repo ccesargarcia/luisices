@@ -21,6 +21,8 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../lib/firebase';
 import { CatalogOrder, CatalogOrderStatus, Order } from '../app/types';
+import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
+import { getVercelApiUrl } from '../app/utils/betaHost';
 import { firebaseOrderService } from './firebaseOrderService';
 
 const CATALOG_ORDERS_COLLECTION = 'catalogOrders';
@@ -51,9 +53,41 @@ export interface PublicCatalogProduct {
 
 class FirebaseCatalogOrderService {
   async getPublicCatalogProducts(): Promise<PublicCatalogProduct[]> {
-    const getProducts = httpsCallable<void, { products: PublicCatalogProduct[] }>(functions, 'getPublicCatalogProducts');
-    const response = await getProducts();
-    return Array.isArray(response.data?.products) ? response.data.products : [];
+    return executeWithGcpFallback(
+      'publicCatalogProducts',
+      async () => {
+        const response = await fetch(getVercelApiUrl('/api/public-catalog-products'), {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        if (!response.ok) {
+          if (response.status >= 500) {
+            throw new VercelInfraError(`Falha ao carregar catálogo (${response.status}).`, response.status);
+          }
+          const err = new Error(`Falha ao carregar catálogo (${response.status}).`);
+          Object.assign(err, { status: response.status });
+          throw err;
+        }
+        const data = await response.json();
+        return Array.isArray(data?.products) ? data.products : [];
+      },
+      async () => {
+        try {
+          const getProducts = httpsCallable<void, { products: PublicCatalogProduct[] }>(functions, 'getPublicCatalogProducts');
+          const response = await getProducts();
+          return Array.isArray(response.data?.products) ? response.data.products : [];
+        } catch (err) {
+          if (import.meta.env.DEV) {
+            const devRes = await fetch('/api/public-catalog-products', { method: 'GET', cache: 'no-store' });
+            if (devRes.ok) {
+              const devData = await devRes.json();
+              return Array.isArray(devData?.products) ? devData.products : [];
+            }
+          }
+          throw err;
+        }
+      },
+    );
   }
 
   private mapDoc(id: string, data: Record<string, any>): CatalogOrder {
@@ -85,8 +119,7 @@ class FirebaseCatalogOrderService {
   async createCatalogOrder(
     orderData: Omit<CatalogOrder, 'id' | 'createdAt'> & { idempotencyKey?: string }
   ): Promise<CatalogOrderReceipt> {
-    const submitOrderFn = httpsCallable<any, CatalogOrderReceipt>(functions, 'submitPublicCatalogOrder');
-    const response = await submitOrderFn({
+    const requestPayload = {
       items: (orderData.items || []).map((item) => ({
         productId: item.productId,
         quantity: item.quantity,
@@ -95,12 +128,43 @@ class FirebaseCatalogOrderService {
       customerNotes: orderData.customerNotes,
       submittedSubtotal: orderData.subtotal,
       idempotencyKey: orderData.idempotencyKey,
-    });
+    };
 
-    if (response.data && response.data.orderId) {
-      return response.data;
-    }
-    throw new Error('Falha ao obter confirmação do servidor para o pedido.');
+    return executeWithGcpFallback(
+      'publicCatalogOrder',
+      async () => {
+        const response = await fetch(getVercelApiUrl('/api/public-catalog-order'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify(requestPayload),
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+          if (response.status >= 500 && !payload?.error?.code) {
+            throw new VercelInfraError(`Erro ao enviar pedido (${response.status}).`, response.status);
+          }
+          const err = new Error(payload?.error?.message || `Erro ao enviar pedido (${response.status}).`);
+          if (payload?.error?.code) Object.assign(err, { code: payload.error.code });
+          if (payload?.error?.details !== undefined) Object.assign(err, { details: payload.error.details });
+          Object.assign(err, { status: response.status });
+          throw err;
+        }
+        if (payload && payload.orderId) {
+          return payload as CatalogOrderReceipt;
+        }
+        throw new Error('Falha ao obter confirmação do servidor para o pedido.');
+      },
+      async () => {
+        const submitOrderFn = httpsCallable<any, CatalogOrderReceipt>(functions, 'submitPublicCatalogOrder');
+        const response = await submitOrderFn(requestPayload);
+
+        if (response.data && response.data.orderId) {
+          return response.data;
+        }
+        throw new Error('Falha ao obter confirmação do servidor para o pedido.');
+      },
+    );
   }
 
   /**
@@ -180,17 +244,37 @@ class FirebaseCatalogOrderService {
     catalogOrder = this.mapDoc(snap.id, snap.data());
 
     // Se o pedido não foi verificado pelo servidor (ex: legado),
-    // revalida os preços contra storeProducts para garantir que nenhum subtotal adulterado seja aceito na conversão
-    let trustedSubtotal = catalogOrder.subtotal;
-    if (!catalogOrder.verifiedByServer) {
-      let officialRecalculated = 0;
+    // revalida os preços contra storeProducts para garantir que nenhum subtotal ou preço unitário adulterado seja aceito na conversão
+    let trustedSubtotal = Number((catalogOrder.subtotal || 0).toFixed(2));
+    let verifiedItems = (catalogOrder.items || []).map((i) => {
+      const qty = i.quantity || 1;
+      const unit = Number((i.price || 0).toFixed(2));
+      return {
+        name: i.productName || 'Produto da Lojinha',
+        quantity: qty,
+        unitPrice: unit,
+        price: Number((qty * unit).toFixed(2)),
+      };
+    });
 
-      for (const item of catalogOrder.items) {
+    if (!catalogOrder.verifiedByServer) {
+      const itemsToVerify = catalogOrder.items || [];
+      for (const item of itemsToVerify) {
         if (!item.productId) {
           throw new Error('Não é possível converter pedido: item sem identificador de produto.');
         }
-        const pSnap = await getDoc(doc(db, 'storeProducts', item.productId));
-        if (!pSnap.exists()) {
+      }
+
+      const uniqueProductIds = Array.from(new Set(itemsToVerify.map((item) => item.productId)));
+      const productSnaps = await Promise.all(
+        uniqueProductIds.map((productId) => getDoc(doc(db, 'storeProducts', productId)))
+      );
+      const productById = new Map(uniqueProductIds.map((id, idx) => [id, productSnaps[idx]]));
+
+      let officialRecalculated = 0;
+      verifiedItems = itemsToVerify.map((item) => {
+        const pSnap = productById.get(item.productId);
+        if (!pSnap || !pSnap.exists()) {
           throw new Error(`Não é possível converter pedido: o produto "${item.productName || item.productId}" não existe no catálogo oficial.`);
         }
         const pData = pSnap.data();
@@ -198,8 +282,17 @@ class FirebaseCatalogOrderService {
         if (!Number.isFinite(officialItemPrice) || officialItemPrice <= 0) {
           throw new Error(`Não é possível converter pedido: o produto "${pData.name || item.productId}" possui preço oficial inválido.`);
         }
-        officialRecalculated += officialItemPrice * (item.quantity || 1);
-      }
+        const qty = item.quantity || 1;
+        const unit = Number(officialItemPrice.toFixed(2));
+        const linePrice = Number((qty * unit).toFixed(2));
+        officialRecalculated = Number((officialRecalculated + linePrice).toFixed(2));
+        return {
+          name: item.productName || pData.name || 'Produto da Lojinha',
+          quantity: qty,
+          unitPrice: unit,
+          price: linePrice,
+        };
+      });
 
       if (Math.abs(catalogOrder.subtotal - officialRecalculated) > 0.05) {
         console.warn(
@@ -226,21 +319,16 @@ class FirebaseCatalogOrderService {
       notes += `\n\nObservações do cliente: ${catalogOrder.customerNotes}`;
     }
 
-    // Cria o pedido de produção oficial no Firebase com o valor validado
+    // Cria o pedido de produção oficial no Firebase com o valor e preços unitários validados
     const newOrder = await firebaseOrderService.createOrder({
       customerName: customerName.trim() || 'Cliente da Lojinha',
       customerPhone: customerPhone.trim() || '',
       productName: catalogOrder.items.length === 1 ? firstProductName : `${firstProductName} (+${catalogOrder.items.length - 1} itens)`,
       quantity: totalQuantity,
       price: trustedSubtotal,
-      items: (catalogOrder.items || []).map((i) => ({
-        name: i.productName || 'Produto da Lojinha',
-        quantity: i.quantity || 1,
-        unitPrice: i.price || 0,
-        price: Number(((i.quantity || 1) * (i.price || 0)).toFixed(2)),
-      })),
-      pricingMode: (catalogOrder.items || []).length === 1 ? 'unit' : 'items',
-      unitPrice: (catalogOrder.items || []).length === 1 ? ((catalogOrder.items || [])[0]?.price ?? null) : null,
+      items: verifiedItems,
+      pricingMode: verifiedItems.length === 1 ? 'unit' : 'items',
+      unitPrice: verifiedItems.length === 1 ? (verifiedItems[0]?.unitPrice ?? null) : null,
       deliveryDate,
       status: 'pending',
       notes,

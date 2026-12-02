@@ -290,7 +290,7 @@ describe('Área de Arquivamento e Ciclo de Vida de Pedidos Concluídos', () => {
   });
 
   describe('Permissões Granulares para Área e Ações de Arquivamento', () => {
-    it('ADMIN_PERMISSIONS e DEFAULT_USER_PERMISSIONS devem conceder todas as permissões de arquivamento', () => {
+    it('ADMIN_PERMISSIONS deve conceder todas as permissões e DEFAULT_USER_PERMISSIONS deve permitir até edição de arquivados sem exclusão', () => {
       expect(canAccessArchivedOrders(ADMIN_PERMISSIONS, 'view')).toBe(true);
       expect(canAccessArchivedOrders(ADMIN_PERMISSIONS, 'create')).toBe(true);
       expect(canAccessArchivedOrders(ADMIN_PERMISSIONS, 'edit')).toBe(true);
@@ -299,7 +299,7 @@ describe('Área de Arquivamento e Ciclo de Vida de Pedidos Concluídos', () => {
       expect(canAccessArchivedOrders(DEFAULT_USER_PERMISSIONS, 'view')).toBe(true);
       expect(canAccessArchivedOrders(DEFAULT_USER_PERMISSIONS, 'create')).toBe(true);
       expect(canAccessArchivedOrders(DEFAULT_USER_PERMISSIONS, 'edit')).toBe(true);
-      expect(canAccessArchivedOrders(DEFAULT_USER_PERMISSIONS, 'delete')).toBe(true);
+      expect(canAccessArchivedOrders(DEFAULT_USER_PERMISSIONS, 'delete')).toBe(false);
     });
 
     it('EMPLOYEE_PERMISSIONS deve permitir apenas visualização (view=true), sem arquivar, desarquivar ou deletar', () => {

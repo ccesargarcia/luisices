@@ -19,6 +19,8 @@ Ordem quando os componentes correspondentes mudarem:
 
 Os jobs não relacionados à mudança são ignorados. O deploy de regras não repete o deploy dos índices. A publicação de rules permanece depois da aplicação, evitando publicar uma regra incompatível antes do restante do release.
 
+PRs que alteram exclusivamente recursos Beta e não devem publicar nada nos ambientes Dev precisam receber, antes do merge, o label `beta-only-no-dev-deploy`. No push de merge em `develop`, o workflow consulta a PR associada: mantém testes e validações, mas ignora Functions, Hosting, Rules, índices, Workers e purge de cache Dev. O label só deve ser usado quando a mudança não precisa ser promovida para Dev. Pushes diretos e dispatches manuais continuam seguindo a política normal.
+
 Quando um push em `develop` corresponde exatamente ao merge de uma PR, o workflow só reutiliza a validação se a árvore de arquivos do merge for idêntica à árvore testada e os dois checks obrigatórios (`e2e-tests (1)` e `e2e-tests (2)`) tiverem sido aprovados na mesma execução completa da workflow `test-actions.yml`, cujo evento seja `pull_request` e cujo SHA seja exatamente o da cabeça testada da PR. Nesse caso, unitários/E2E não são repetidos após o merge. Se qualquer validação falhar, faltar, divergir ou não puder ser consultada, os testes normais permanecem antes do deploy. Pushes diretos continuam executando os testes necessários.
 
 Quando a própria workflow `test-actions.yml` é disparada pelo push de merge em `develop`, ela usa a mesma prova (PR mesclada, árvore idêntica, dois shards aprovados na mesma execução) para não repetir a suíte. Pushes diretos, divergências ou falhas de consulta continuam executando os testes.
@@ -53,25 +55,15 @@ Os dois checks executam a suíte antes do merge usando emuladores, incluindo uni
 
 ## Promoção manual do Beta na Vercel
 
-O workflow `.github/workflows/deploy-vercel-beta.yml` publica manualmente no projeto Vercel `luisices`, cujo ambiente Production atende os domínios Beta já associados ao projeto. Ele não é acionado por `push`, `pull_request` nem pelo merge deste PR. O ambiente `dev` e o Beta permanecem deploys distintos: Dev segue o fluxo de desenvolvimento; Beta só recebe um SHA escolhido explicitamente.
+O workflow `.github/workflows/deploy-vercel-beta.yml` publica no projeto Vercel `luisices` somente por acionamento manual, escolhendo `develop` e informando um SHA completo presente no histórico atual dessa branch. A execução exige a confirmação do operador e a variável Production `LUISICES_DEPLOYMENT_ENV=beta`; o CLI usa a secret `VERCEL_TOKEN` do GitHub Actions. O workflow consulta o gateway MCP Beta somente para verificar disponibilidade e então cria um deployment Production prebuilt. Merge em `main` e deploy automático de Dev não iniciam essa promoção.
 
-Procedimento:
+O Beta desta migração valida a hospedagem/frontend na Vercel e usa intencionalmente o backend Firebase Dev, incluindo a conta de serviço `FIREBASE_SERVICE_ACCOUNT_DEV`. Portanto, os deploys Vercel são independentes, mas dados e chamadas de backend continuam compartilhados com Dev. O workflow não altera DNS, domínios, branch de produção, variáveis Vercel, Firebase Auth, Workers ou Functions.
 
-1. Confirme que os checks e a validação do commit terminaram em `develop`.
-2. Copie o SHA completo de 40 caracteres desse commit. O workflow exige que ele pertença ao histórico atual de `develop` e faz checkout exatamente desse SHA.
-3. Em **Actions → Deploy to Vercel (Beta Manual Promotion) → Run workflow**, escolha `develop`, informe o SHA e confirme que o ambiente Production do projeto Vercel está configurado para Beta.
-4. O workflow baixa as variáveis Production do projeto fixo e exige `LUISICES_DEPLOYMENT_ENV=beta`. O marcador reduz o risco de selecionar um ambiente errado, mas não valida cada credencial: antes de habilitar a promoção, revise no painel Vercel os valores e integrações usados pelo Beta. O deploy é bloqueado até esse marcador existir.
-5. O job verifica, por requisições HTTP de leitura, a disponibilidade do gateway `https://api.beta.luisices.com.br/mcp`; depois compila e publica o SHA aprovado com `vercel deploy --prebuilt --prod`.
+Impacto em IA: Copiloto/Gemini não muda. MCP/ChatGPT não tem contrato, ferramenta, escopo ou OAuth alterado; o gateway é apenas consultado em modo read-only como pré-condição da publicação.
 
-### Efeitos e limites
+## Entradas de deploy manual
 
-A única escrita externa do fluxo é a criação/publicação de um deployment Production no projeto Vercel fixo, que atualiza os aliases Beta já configurados nesse projeto. O workflow não altera a branch Production da Vercel, associa domínios, modifica DNS Cloudflare, sincroniza variáveis/secrets remotos nem altera domínios autorizados do Firebase Auth. A associação dos domínios e a autorização Firebase precisam estar prontas antes da promoção. O projeto, o time e o ambiente-alvo são fixos no workflow para evitar descoberta ambígua de projetos.
-
-O workflow usa as variáveis Production já mantidas na Vercel; ele não as cria nem as corrige. Em uma inspeção anterior, havia variáveis com nomes de desenvolvimento nesse ambiente. Por isso, antes da primeira promoção, confirme no painel que as credenciais e URLs são as pretendidas para o Beta; não copie secrets `DEV_*` automaticamente para Production. O nome de uma variável, por si só, não prova qual projeto/conta seu valor acessa.
-
-A verificação MCP é somente uma precondição de disponibilidade. Ela não publica nem altera o Worker, rotas OAuth ou contratos MCP. A promoção atualiza o frontend Beta, portanto uma mudança no frontend ainda pode alterar a experiência de login e a origem que conversa com o MCP; valide esse fluxo após a publicação. Não há impacto nos contratos do Copiloto/Gemini nem nas ferramentas/esquemas MCP por este workflow isoladamente.
-
-Os dispatches manuais dos workflows de Functions, Cloudflare e índices continuam limitados a `dev`. O Pages de produção, as Rules de produção e os deploys de produção dos Workers/Functions são reutilizáveis e chamados pelo orquestrador. A promoção Beta na Vercel é uma exceção manual e separada, não é uma publicação em `main`.
+Os dispatches manuais de Functions, Cloudflare e índices continuam limitados a `dev`. A promoção Beta da Vercel é um fluxo independente descrito acima. O Pages de produção, as Rules de produção e os deploys de produção dos Workers/Functions são reutilizáveis e chamados pelo orquestrador. Isso reduz caminhos que poderiam publicar apenas parte de uma versão em produção.
 
 ## Secrets e permissões
 

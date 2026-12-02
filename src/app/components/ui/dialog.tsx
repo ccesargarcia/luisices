@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
 
 import { cn } from "./utils";
+import { isBetaDashboardRedesignEnabled } from "../../utils/betaHost";
 import { useModalHistory } from "../../utils/modalHistory";
 
 function Dialog({
@@ -109,6 +110,7 @@ function DialogContent({
   const hasCustomPadding = noPadding || (typeof className === 'string' && className.includes('p-0'));
   const hasExplicitWidth = typeof className === 'string' && (className.includes('max-w-') || className.includes('sm:max-w-'));
   const sizeClass = size ? DIALOG_SIZES[size] : (!hasExplicitWidth ? DIALOG_SIZES.lg : "");
+  const isBeta = isBetaDashboardRedesignEnabled();
 
   return (
     <DialogPortal data-slot="dialog-portal">
@@ -124,7 +126,10 @@ function DialogContent({
           }
         }}
         className={cn(
-          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-modal grid min-w-0 w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-x-hidden overflow-y-auto rounded-lg border duration-200 sm:w-full sm:max-h-[90dvh] shadow-xl",
+          isBeta
+            ? "bg-card/95 backdrop-blur-2xl border-glass-border rounded-3xl shadow-[var(--glass-shadow)]"
+            : "bg-background rounded-lg shadow-xl",
+          "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-modal grid min-w-0 w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-x-hidden overflow-y-auto border duration-200 sm:w-full sm:max-h-[90dvh]",
           sizeClass,
           hasCustomPadding ? "gap-0 p-0" : "p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6",
           className,

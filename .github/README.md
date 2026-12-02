@@ -10,7 +10,8 @@ Este diretório contém os workflows de CI/CD para deploy automático do projeto
 │   ├── deploy.yml                    # Site e regras/índices de produção
 │   ├── deploy-dev.yml                # Validação e deploy seletivo em DEV
 │   ├── deploy-functions-manual.yml   # Functions: produção automática, DEV manual
-│   ├── deploy-vercel-beta.yml        # Promoção manual de SHA aprovado para Beta
+│   ├── deploy-vercel-dev.yml         # Frontend estático de DEV na Vercel
+│   ├── deploy-vercel-beta.yml        # Promoção manual de Beta na Vercel
 │   ├── deploy-cloudflare.yml         # Workers da Cloudflare
 │   ├── playwright.yml                # Testes Playwright manuais
 │   └── test-actions.yml              # Testes reutilizáveis no CI
@@ -41,13 +42,14 @@ No push para `main` ou acionamento manual, o workflow instala as dependências, 
 
 Alterações somente em documentação, testes, Functions ou workflows são filtradas do deploy do site. O deploy de Functions em produção é tratado por [deploy-functions-manual.yml](workflows/deploy-functions-manual.yml), que roda automaticamente quando `functions/**` ou `firebase.json` mudam em `main`.
 
-### 3. **Promoção manual do Beta** (`deploy-vercel-beta.yml`)
+### 3. **Promoção manual do Beta na Vercel** (`deploy-vercel-beta.yml`)
 
-**Origem:** SHA completo validado no histórico atual de `develop`
+**Execução:** manual, selecionando a branch `develop`  
+**Destino:** projeto Vercel `luisices`, nos domínios Beta já associados
 
-**Destino:** ambiente Production do projeto Vercel Beta
+O operador informa um SHA completo aprovado que pertença ao histórico atual de `develop` e confirma que Production está configurado para Beta. O workflow valida `LUISICES_DEPLOYMENT_ENV=beta`, consulta o gateway MCP Beta em modo somente leitura e publica um build prebuilt no projeto fixo. A publicação não altera DNS, domínios, branch de produção Vercel, variáveis, Firebase Auth, Workers, Functions nem `main`.
 
-O workflow só roda por dispatch manual. Exige confirmação de que o ambiente está configurado para Beta e valida o marcador `LUISICES_DEPLOYMENT_ENV=beta`. Publica o SHA escolhido; não altera DNS, domínios, variáveis remotas, Firebase Auth, Workers ou `main`. Consulte o [fluxo de release](../docs/DEPLOYMENT_RELEASE_FLOW.md#promoção-manual-do-beta-na-vercel) e o [guia de secrets](./SETUP_SECRETS.md#promoção-manual-do-beta-na-vercel) antes de executar.
+O frontend Beta usa o backend Firebase Dev de propósito nesta etapa, para validar a migração do hosting Vercel sem duplicar o backend. Isso mantém dados e chamadas de backend compartilhados com Dev.
 
 ### 4. **Testes E2E** (`test-actions.yml` e `playwright.yml`)
 
@@ -194,4 +196,4 @@ npm run test:critical
 
 ---
 
-**Última atualização:** 20 de outubro de 2026
+**Última atualização:** 1 de dezembro de 2026

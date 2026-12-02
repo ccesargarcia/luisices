@@ -18,6 +18,9 @@ on:
           - dev
           - prod
 
+permissions:
+  contents: read
+
 concurrency:
   group: "alexa-skill-deploy-${{ github.ref }}"
   cancel-in-progress: false
@@ -27,10 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '20'
 
@@ -39,10 +42,14 @@ jobs:
 
       - name: Determine Target Environment
         id: env
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          GITHUB_REF_VALUE: ${{ github.ref }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TARGET="${{ inputs.environment }}"
-          elif [ "${{ github.ref }}" = "refs/heads/main" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET="$INPUT_ENVIRONMENT"
+          elif [ "$GITHUB_REF_VALUE" = "refs/heads/main" ]; then
             TARGET="prod"
           else
             TARGET="dev"

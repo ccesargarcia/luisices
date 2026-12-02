@@ -3,11 +3,23 @@
  * Configurado com minInstances: 0 para custo zero quando inativo.
  */
 
-const { onRequest } = require('../common/sentryFunctions');
+let onRequest;
+try {
+  ({ onRequest } = require('../common/sentryFunctions'));
+} catch {
+  onRequest = (_opts, handler) => handler;
+}
 const { getFirestore } = require('firebase-admin/firestore');
 const getAuth = () => require('firebase-admin/auth').getAuth();
 const { validateMcpRequest: validateMcpRequestWithoutTrace, touchKeyUsage } = require('./auth');
-const { traceMcpRequest, traceMcpStep } = require('./tracing');
+const noopSpan = { setAttribute() {}, setStatus() {} };
+let traceMcpRequest = (_req, _res, work) => work(noopSpan);
+let traceMcpStep = (_phase, work) => work(noopSpan);
+try {
+  ({ traceMcpRequest, traceMcpStep } = require('./tracing'));
+} catch {
+  // Ambiente sem @sentry/node (ex.: Vercel Functions) executa sem spans do Sentry.
+}
 const {
   getOauthProtectedResourceMetadata,
   getOauthAuthorizationServerMetadata,
@@ -21,9 +33,60 @@ const { TOOL_SCOPE_MAP, MCP_SCOPES } = require('./constants');
 const { buildOpenApiSchema, TOOLS_METADATA } = require('./openapi');
 const { validateToolArguments } = require('./validation');
 const { createMcpAiServices } = require('./aiServices');
-const { ORIGIN_SECRET } = require('../common/secrets');
+let ORIGIN_SECRET = null;
+try {
+  ({ ORIGIN_SECRET } = require('../common/secrets'));
+} catch {
+  ORIGIN_SECRET = null;
+}
 const { validateOriginSecret } = require('../originProtection');
-const { captureApiError } = require('../common/sentry');
+let captureApiError = () => {};
+try {
+  ({ captureApiError } = require('../common/sentry'));
+} catch {
+  captureApiError = () => {};
+}
+
+function isAllowedVercelMcpOrigin(originHeader) {
+  if (typeof originHeader !== 'string' || !originHeader) return false;
+  const configuredOrigins = [
+    process.env.VERCEL_MCP_APP_ORIGIN,
+    ...(process.env.VERCEL_MCP_ALLOWED_APP_ORIGINS || '').split(','),
+  ]
+    .map((origin) => typeof origin === 'string' ? origin.trim() : '')
+    .filter(Boolean);
+  return configuredOrigins.includes(originHeader);
+}
+
+function resolveTrustedMcpOAuthOrigin(req) {
+  const suppliedOrigin = req?.headers?.['x-luisices-mcp-origin'];
+  if (suppliedOrigin === undefined) return { allowed: true, origin: null };
+  if (suppliedOrigin !== 'https://api.beta.luisices.com.br') {
+    return { allowed: false, statusCode: 403, error: 'Invalid MCP OAuth origin.' };
+  }
+  const originCheck = validateOriginSecret(req);
+  if (!originCheck.allowed) return originCheck;
+  return { allowed: true, origin: suppliedOrigin };
+}
+
+function resolveMcpOAuthApiOrigin(req, apiDomain) {
+  return req?.mcpOAuthOrigin || process.env.VERCEL_MCP_ORIGIN || `https://${apiDomain}`;
+}
+
+function resolveMcpPublicBaseUrl(req, apiDomain) {
+  if (process.env.VERCEL_MCP_ORIGIN) return process.env.VERCEL_MCP_ORIGIN;
+  if (req?.mcpOAuthOrigin) return req.mcpOAuthOrigin;
+  return `https://${apiDomain}/chatGptToolsEndpoint`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 const { formatToolResultText, publicErrorMessage } = require('./presentation');
 
 const MCP_ASSISTANT_INSTRUCTIONS = [
@@ -188,6 +251,12 @@ function buildBearerChallenge(hasBearerCredentials, apiOrigin) {
   return `Bearer ${error}resource_metadata=${JSON.stringify(metadataUrl)}`;
 }
 
+function getOrderSourceFromCredential(keyData) {
+  if (keyData?.authType === 'api-key') return 'mcp-api-key';
+  if (keyData?.orderSource === 'chatgpt-mcp') return 'chatgpt-mcp';
+  return 'mcp-external';
+}
+
 /**
  * Registra log de auditoria assíncrono para observabilidade do MCP e ChatGPT
  */
@@ -247,11 +316,16 @@ const chatGptToolsEndpoint = onRequest(
     secrets: [ORIGIN_SECRET],
   },
   (req, res) => traceMcpRequest(req, res, async () => {
+    const isVercelMcpRuntime = Boolean(process.env.VERCEL_MCP_ORIGIN && process.env.VERCEL === '1');
     // Tratamento de preflight CORS
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-origin-secret, x-cf-origin-token, openai-ephemeral-user-id, sentry-trace, baggage');
-    res.setHeader('Access-Control-Expose-Headers', 'X-MCP-Trace-Id');
+    res.setHeader('Access-Control-Allow-Headers', isVercelMcpRuntime
+      ? 'Content-Type, Authorization, Accept, MCP-Protocol-Version, Last-Event-ID, x-origin-secret, x-cf-origin-token, openai-ephemeral-user-id, sentry-trace, baggage'
+      : 'Content-Type, Authorization, x-origin-secret, x-cf-origin-token, openai-ephemeral-user-id, sentry-trace, baggage');
+    res.setHeader('Access-Control-Expose-Headers', isVercelMcpRuntime
+      ? 'X-MCP-Trace-Id, WWW-Authenticate, Location, Retry-After'
+      : 'X-MCP-Trace-Id');
 
     if (req.method === 'OPTIONS') {
       return res.status(204).send('');
@@ -262,8 +336,6 @@ const chatGptToolsEndpoint = onRequest(
       try { bodyBytes = Buffer.byteLength(JSON.stringify(req.body), 'utf8'); } catch (_err) { bodyBytes = Infinity; }
       if (bodyBytes > 64 * 1024) return res.status(413).json({ error: 'PAYLOAD_TOO_LARGE', message: 'O corpo da requisição excede o limite permitido.' });
     }
-
-    const db = getFirestore();
 
     // Normalização rigorosa do caminho (suporta chamadas diretas com ou sem prefixo chatGptToolsEndpoint)
     const rawPath = (req.path || req.url || '')
@@ -277,11 +349,26 @@ const chatGptToolsEndpoint = onRequest(
     const matchTool = rawPath.match(/^tools\/([a-zA-Z0-9_]+)$/);
 
     const isProd = process.env.GCLOUD_PROJECT === 'papelaria-dashboard' || process.env.GCP_PROJECT === 'papelaria-dashboard';
-    // Domínio público fixo por ambiente; não derive issuer/challenges de Host fornecido pelo cliente.
-    const apiDomain = isProd ? 'api.luisices.com.br' : 'api.dev.luisices.com.br';
+    // Domínio público fixo por ambiente ou identidade Beta autenticada pelo Worker; nunca derive de Host do cliente.
+    const apiDomain = process.env.VERCEL_MCP_DOMAIN || (isProd ? 'api.luisices.com.br' : 'api.dev.luisices.com.br');
 
-    const protocol = 'https';
-    const baseUrl = `https://${apiDomain}/chatGptToolsEndpoint`;
+    const trustedOAuthOrigin = resolveTrustedMcpOAuthOrigin(req);
+    if (!trustedOAuthOrigin.allowed) {
+      return res.status(trustedOAuthOrigin.statusCode || 403).json({ error: trustedOAuthOrigin.error });
+    }
+    if (trustedOAuthOrigin.origin) req.mcpOAuthOrigin = trustedOAuthOrigin.origin;
+
+    const oauthApiOrigin = resolveMcpOAuthApiOrigin(req, apiDomain);
+    const baseUrl = resolveMcpPublicBaseUrl(req, apiDomain);
+    const originHeader = req.headers.origin || req.headers.Origin;
+    const hasOrigin = originHeader !== undefined && originHeader !== null && originHeader !== '';
+
+    if (isVercelMcpRuntime && rawPath === 'mcp' && hasOrigin
+        && !isAllowedVercelMcpOrigin(originHeader)) {
+      return res.status(403).json({ error: 'origin_not_allowed' });
+    }
+
+    const db = getFirestore();
 
     try {
 
@@ -300,8 +387,13 @@ const chatGptToolsEndpoint = onRequest(
         rawPath === '.well-known/plugin.json' ||
         rawPath === 'plugin.json' ||
         rawPath === '.well-known/oauth-protected-resource' ||
+        rawPath === '.well-known/oauth-protected-resource/mcp' ||
+        rawPath === 'oauth-protected-resource' ||
+        rawPath === 'oauth-protected-resource/mcp' ||
         rawPath === '.well-known/oauth-authorization-server' ||
+        rawPath === '.well-known/oauth-authorization-server/mcp' ||
         rawPath === '.well-known/openid-configuration' ||
+        rawPath === '.well-known/openid-configuration/mcp' ||
         rawPath === 'oauth/authorize' ||
         rawPath === 'authorize' ||
         rawPath === 'favicon.ico' ||
@@ -309,6 +401,7 @@ const chatGptToolsEndpoint = onRequest(
         rawPath === 'docs' ||
         rawPath === 'swagger' ||
         rawPath === 'api-docs' ||
+        rawPath === 'mcp' ||
         rawPath === ''
       )) ||
       (req.method === 'POST' && (
@@ -322,10 +415,11 @@ const chatGptToolsEndpoint = onRequest(
         rawPath === 'revoke' ||
         req.body?.method === 'initialize' ||
         req.body?.method === 'notifications/initialized' ||
+        (typeof req.body?.method === 'string' && req.body.method.startsWith('notifications/')) ||
         req.body?.method === 'ping'
       ));
 
-    if (!isPublicDiscovery) {
+    if (!isPublicDiscovery && !isVercelMcpRuntime) {
       const originCheck = validateOriginSecret(req);
       if (!originCheck.allowed) {
         // Se a requisição contiver cabeçalho Authorization Bearer com chave lui_ válida,
@@ -346,8 +440,14 @@ const chatGptToolsEndpoint = onRequest(
     }
 
     // ─── ROTA 0.1: Descoberta de Recurso Protegido OAuth 2.1 (RFC 9728) ────────
-    if (req.method === 'GET' && (rawPath === '.well-known/oauth-protected-resource' || rawPath === 'oauth-protected-resource')) {
-      const metadata = getOauthProtectedResourceMetadata(baseUrl);
+    if (
+      req.method === 'GET' &&
+      (rawPath === '.well-known/oauth-protected-resource' ||
+        rawPath === '.well-known/oauth-protected-resource/mcp' ||
+        rawPath === 'oauth-protected-resource' ||
+        rawPath === 'oauth-protected-resource/mcp')
+    ) {
+      const metadata = getOauthProtectedResourceMetadata(baseUrl, { includeMcpPath: rawPath.endsWith('/mcp') });
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=300');
       return res.status(200).json(metadata);
@@ -356,7 +456,10 @@ const chatGptToolsEndpoint = onRequest(
     // ─── ROTA 0.2: Descoberta do Servidor de Autorização OAuth 2.1 / OIDC (RFC 8414) ──
     if (
       req.method === 'GET' &&
-      (rawPath === '.well-known/oauth-authorization-server' || rawPath === '.well-known/openid-configuration')
+      (rawPath === '.well-known/oauth-authorization-server' ||
+        rawPath === '.well-known/oauth-authorization-server/mcp' ||
+        rawPath === '.well-known/openid-configuration' ||
+        rawPath === '.well-known/openid-configuration/mcp')
     ) {
       const metadata = getOauthAuthorizationServerMetadata(baseUrl);
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -533,9 +636,9 @@ const chatGptToolsEndpoint = onRequest(
         description_for_model: 'Ferramentas do sistema Luisices para consultar pedidos por status/data, detalhes de clientes, resumo operacional e calcular precificação (modo Margem de Lucro % por padrão).',
         auth: {
           type: 'oauth',
-          client_url: `${protocol}://${apiDomain}/oauth/authorize`,
+          client_url: `${oauthApiOrigin}/oauth/authorize`,
           scope: 'orders:read orders:draft orders:create orders:update customers:read customers:create customers:update payments:read payments:write financial:read team:read pricing:estimate whatsapp:compose gallery:read',
-          authorization_url: `${protocol}://${apiDomain}/oauth/token`,
+          authorization_url: `${oauthApiOrigin}/oauth/token`,
           authorization_content_type: 'application/x-www-form-urlencoded',
           verification_tokens: {},
         },
@@ -553,8 +656,19 @@ const chatGptToolsEndpoint = onRequest(
       return res.status(200).json(pluginManifest);
     }
 
-    // ─── ROTA 2: Health Check (/ ou /health) ─────────────────────────────────
-    if (req.method === 'GET' && (rawPath === '' || rawPath === 'health')) {
+    // ─── ROTA 2: Health Check (/ ou /health) e GET /mcp ──────────────────────
+    if (req.method === 'GET' && rawPath === 'mcp') {
+      const acceptHeader = String(req.headers.accept || '').toLowerCase();
+      if (acceptHeader.includes('text/event-stream')) {
+        res.setHeader('Allow', 'POST, OPTIONS');
+        return res.status(405).json({
+          error: 'METHOD_NOT_ALLOWED',
+          message: 'SSE GET stream não habilitado; utilize POST /mcp.',
+        });
+      }
+    }
+
+    if (req.method === 'GET' && (rawPath === '' || rawPath === 'health' || rawPath === 'mcp')) {
       return res.status(200).json({
         status: 'online',
         service: 'Luisices MCP & ChatGPT Tools Endpoint',
@@ -576,6 +690,26 @@ const chatGptToolsEndpoint = onRequest(
       const rpcId = req.body?.id ?? null;
       const method = req.body?.method;
       const params = req.body?.params || {};
+      const respondMcpAuthFailure = (authResult) => {
+        if (authResult.status === 429) {
+          res.setHeader('Retry-After', String(3600 - (Math.floor(Date.now() / 1000) % 3600)));
+        }
+        if ((authResult.status || 401) === 401) {
+          const authorization = req.headers.authorization || req.headers.Authorization || '';
+          res.setHeader('WWW-Authenticate', buildBearerChallenge(/^Bearer\s+\S+/i.test(authorization), oauthApiOrigin));
+        }
+        return res.status(authResult.status || 401).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: {
+            code: -32001,
+            message: authResult.message || 'Falha de autenticação. Realize o login via OAuth 2.1.',
+            data: {
+              authorization_uri: `${oauthApiOrigin}/oauth/authorize`,
+            },
+          },
+        });
+      };
       if ((rpcId !== null && typeof rpcId !== 'string' && typeof rpcId !== 'number') || !params || typeof params !== 'object' || Array.isArray(params)) {
         return res.status(400).json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Requisição JSON-RPC inválida.' } });
       }
@@ -602,9 +736,9 @@ const chatGptToolsEndpoint = onRequest(
         });
       }
 
-      // 3.2 Notificação initialized
-      if (method === 'notifications/initialized') {
-        return res.status(200).json({ jsonrpc: '2.0', result: {} });
+      // 3.2 Notificações MCP (ex.: notifications/initialized, notifications/cancelled)
+      if (method === 'notifications/initialized' || (typeof method === 'string' && method.startsWith('notifications/'))) {
+        return res.status(202).send('');
       }
 
       // 3.3 Ping
@@ -615,7 +749,7 @@ const chatGptToolsEndpoint = onRequest(
       // 3.4 Listagem de Ferramentas: tools/list
       if (method === 'tools/list') {
         const authResult = await validateMcpRequest(req, db);
-        if (!authResult.success) return res.status(authResult.status || 401).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32001, message: authResult.message || 'Autenticação necessária.' } });
+        if (!authResult.success) return respondMcpAuthFailure(authResult);
         const allowedScopes = authResult.keyData.scopes || [];
 
         const filteredTools = TOOLS_METADATA.filter((tool) => {
@@ -645,7 +779,7 @@ const chatGptToolsEndpoint = onRequest(
       // MCP Apps: widget de formulário do pedido, disponível apenas com orders:update.
       if (method === 'resources/list') {
         const authResult = await validateMcpRequest(req, db);
-        if (!authResult.success) return res.status(authResult.status || 401).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32001, message: authResult.message || 'Autenticação necessária.' } });
+        if (!authResult.success) return respondMcpAuthFailure(authResult);
         const scopes = authResult.keyData.scopes || [];
         const resources = scopes.includes('*') || scopes.includes('orders:update') ? [{
           uri: 'ui://luisices/order-edit/v2.html',
@@ -658,7 +792,7 @@ const chatGptToolsEndpoint = onRequest(
 
       if (method === 'resources/read') {
         const authResult = await validateMcpRequest(req, db);
-        if (!authResult.success) return res.status(authResult.status || 401).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32001, message: authResult.message || 'Autenticação necessária.' } });
+        if (!authResult.success) return respondMcpAuthFailure(authResult);
         const scopes = authResult.keyData.scopes || [];
         if (!scopes.includes('*') && !scopes.includes('orders:update')) {
           return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de edição.' } });
@@ -682,22 +816,7 @@ const chatGptToolsEndpoint = onRequest(
 
         const authResult = await validateMcpRequest(req, db);
         if (!authResult.success) {
-          if (authResult.status === 429) res.setHeader('Retry-After', String(3600 - (Math.floor(Date.now() / 1000) % 3600)));
-          if (authResult.status === 401) {
-            const authorization = req.headers.authorization || req.headers.Authorization || '';
-            res.setHeader('WWW-Authenticate', buildBearerChallenge(/^Bearer\s+\S+/i.test(authorization), `${protocol}://${apiDomain}`));
-          }
-          return res.status(authResult.status || 401).json({
-            jsonrpc: '2.0',
-            id: rpcId,
-            error: {
-              code: -32001,
-              message: authResult.message || 'Falha de autenticação. Realize o login via OAuth 2.1.',
-              data: {
-                authorization_uri: `${protocol}://${apiDomain}/oauth/authorize`,
-              },
-            },
-          });
+          return respondMcpAuthFailure(authResult);
         }
 
         const { keyData, scope, keyHash } = authResult;
@@ -742,7 +861,8 @@ const chatGptToolsEndpoint = onRequest(
         try {
           const aiServices = traceMcpStep('services', () => getSharedMcpServices(db));
           const { toolsExecutor } = aiServices;
-          const result = await executeScopedToolByName(toolsExecutor, toolName, toolArgs, scope, keyScopes);
+          const executionScope = { ...scope, orderSource: getOrderSourceFromCredential(keyData) };
+          const result = await executeScopedToolByName(toolsExecutor, toolName, toolArgs, executionScope, keyScopes);
           const executionTimeMs = Date.now() - startTime;
           touchKeyUsage(db, keyHash);
           recordMcpAuditLog(db, {
@@ -825,12 +945,12 @@ const chatGptToolsEndpoint = onRequest(
         if (authResult.status === 429) res.setHeader('Retry-After', String(3600 - (Math.floor(Date.now() / 1000) % 3600)));
         if (authResult.status === 401) {
           const authorization = req.headers.authorization || req.headers.Authorization || '';
-          res.setHeader('WWW-Authenticate', buildBearerChallenge(/^Bearer\s+\S+/i.test(authorization), `${protocol}://${apiDomain}`));
+          res.setHeader('WWW-Authenticate', buildBearerChallenge(/^Bearer\s+\S+/i.test(authorization), oauthApiOrigin));
         }
         return res.status(authResult.status).json({
           error: authResult.code,
           message: authResult.message,
-          authorization_uri: `${protocol}://${apiDomain}/oauth/authorize`,
+          authorization_uri: `${oauthApiOrigin}/oauth/authorize`,
         });
       }
 
@@ -884,7 +1004,8 @@ const chatGptToolsEndpoint = onRequest(
 
       const startTime = Date.now();
       try {
-        const result = await executeScopedToolByName(toolsExecutor, toolName, args, scope, keyScopes);
+        const executionScope = { ...scope, orderSource: getOrderSourceFromCredential(keyData) };
+        const result = await executeScopedToolByName(toolsExecutor, toolName, args, executionScope, keyScopes);
         const executionTimeMs = Date.now() - startTime;
 
         // 6. Atualização assíncrona das métricas da chave (lastUsedAt, totalCalls)
@@ -949,6 +1070,10 @@ const chatGptToolsEndpoint = onRequest(
 
 module.exports = {
   chatGptToolsEndpoint,
+  isAllowedVercelMcpOrigin,
+  resolveTrustedMcpOAuthOrigin,
+  resolveMcpOAuthApiOrigin,
+  resolveMcpPublicBaseUrl,
   executeScopedToolByName,
   publicToolError,
   buildBearerChallenge,

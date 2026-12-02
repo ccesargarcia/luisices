@@ -41,11 +41,15 @@ namespace_id = "6634920187"
 [env.dev]
 name = "functions-dev"
 routes = [
-  { pattern = "api.dev.luisices.com.br/*", zone_name = "luisices.com.br" }
+  { pattern = "api.dev.luisices.com.br", custom_domain = true }
 ]
 [env.dev.vars]
 ENVIRONMENT = "dev"
 BACKEND_ORIGIN = "https://us-central1-luisices-dev.cloudfunctions.net"
+VERCEL_API_ORIGIN = "https://luisices-dev.vercel.app"
+# Allow Vercel Dev alias and Dev custom domains; Firebase Hosting builds do not set VITE_VERCEL_DEV_HOSTS so they keep calling GCP directly until DNS cutover.
+VERCEL_API_ROUTING_ENABLED = "true"
+VERCEL_API_ROUTING_ORIGINS = "https://luisices-dev.vercel.app,https://dev.luisices.com.br,https://loja.dev.luisices.com.br,https://catalogo.dev.luisices.com.br,https://lojinha.dev.luisices.com.br"
 
   [env.dev.observability]
   enabled = true
@@ -60,4 +64,28 @@ namespace_id = "6634920188"
 
   [env.dev.ratelimits.simple]
   limit = 30
+  period = 60
+
+[[env.dev.ratelimits]]
+name = "VERCEL_API_LIMITER"
+namespace_id = "6634920188"
+
+  [env.dev.ratelimits.simple]
+  limit = 30
+  period = 60
+
+[[env.dev.ratelimits]]
+name = "VERCEL_GALLERY_LIMITER"
+namespace_id = "995162384091772"
+
+  [env.dev.ratelimits.simple]
+  limit = 240
+  period = 60
+
+[[env.dev.ratelimits]]
+name = "VERCEL_MCP_LIMITER"
+namespace_id = "6634920189"
+
+  [env.dev.ratelimits.simple]
+  limit = 120
   period = 60

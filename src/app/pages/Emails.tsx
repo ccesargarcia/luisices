@@ -5,7 +5,7 @@ import {
   extractEmailDomain,
   normalizeSenderIdentifier,
 } from '../utils/emailSpamFilter';
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import DOMPurify from 'isomorphic-dompurify';
 import { useAuth } from '../../contexts/AuthContext';
 import { useEmails } from '../../hooks/useEmails';
@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { Checkbox } from '../components/ui/checkbox';
+import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 import { PaginationControls } from '../components/common/PaginationControls';
 import {
   ContextMenu,
@@ -299,13 +300,10 @@ export function Emails() {
   }, []);
 
   const defaultSender = useMemo(() => {
-    if (businessEmail) {
-      return `${businessName} <${businessEmail}>`;
-    }
     return isDev
       ? 'Luisices Dev <contato@dev.luisices.com.br>'
       : 'Luisices <contato@luisices.com.br>';
-  }, [businessName, businessEmail, isDev]);
+  }, [isDev]);
 
   // Cota de envio
   const sentTodayCount = useMemo(() => {
@@ -350,6 +348,18 @@ export function Emails() {
   // Seleção de mensagem ativa no painel de leitura
   const [selectedEmailType, setSelectedEmailType] = useState<'received' | 'sent' | null>('received');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
+  const [loadedReceivedBody, setLoadedReceivedBody] = useState<{
+    emailId: string;
+    html: string;
+    text: string;
+    htmlLoading: boolean;
+    htmlUnavailable: boolean;
+    textUnavailable: boolean;
+    htmlErrorCode: string | null;
+    textErrorCode: string | null;
+  } | null>(null);
+  const [loadingReceivedBodyId, setLoadingReceivedBodyId] = useState<string | null>(null);
+  const [receivedBodyLoadFailedId, setReceivedBodyLoadFailedId] = useState<string | null>(null);
 
   // Modal de composição (Nova Mensagem / Resposta)
   const [isComposeOpen, setIsComposeOpen] = useState(false);
@@ -448,7 +458,7 @@ export function Emails() {
         if (filterMode === 'unread' && email._type === 'received' && email.read) return false;
         if (q) {
           const matchSub = email.subject?.toLowerCase().includes(q);
-          const matchTxt = (email.text || (email as any).html)?.toLowerCase().includes(q);
+          const matchTxt = (email.text || ('bodyPreview' in email ? email.bodyPreview : '') || (email as any).html)?.toLowerCase().includes(q);
           const matchFrom = email._type === 'received' ? email.from?.toLowerCase().includes(q) : false;
           const matchTo = email._type === 'sent' ? email.to?.some((t) => t.toLowerCase().includes(q)) : false;
           return matchSub || matchTxt || matchFrom || matchTo;
@@ -495,7 +505,7 @@ export function Emails() {
         if (q) {
           const matchSub = email.subject?.toLowerCase().includes(q);
           const matchFrom = email.from?.toLowerCase().includes(q);
-          const matchTxt = email.text?.toLowerCase().includes(q);
+          const matchTxt = (email.text || email.bodyPreview)?.toLowerCase().includes(q);
           return matchSub || matchFrom || matchTxt;
         }
         return true;
@@ -544,6 +554,73 @@ export function Emails() {
     if (selectedEmailType !== 'received' || !selectedEmailId) return null;
     return receivedEmails.find((e) => e.id === selectedEmailId) ?? null;
   }, [receivedEmails, selectedEmailType, selectedEmailId]);
+
+  const receivedHtmlPath = currentReceivedEmail?.bodyStoragePaths?.html;
+  const receivedTextPath = currentReceivedEmail?.bodyStoragePaths?.text;
+  useEffect(() => {
+    const emailId = currentReceivedEmail?.id;
+    if (!emailId || (!receivedHtmlPath && !receivedTextPath)) {
+      setLoadedReceivedBody(null);
+      setLoadingReceivedBodyId(null);
+      setReceivedBodyLoadFailedId(null);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadedReceivedBody(null);
+    setReceivedBodyLoadFailedId(null);
+    setLoadingReceivedBodyId(emailId);
+    emailService.loadReceivedEmailBody(
+      { html: receivedHtmlPath, text: receivedTextPath },
+      {
+        fallbackText: currentReceivedEmail?.bodyPreview || '',
+        cacheIdentity: { uid: user?.uid || '', emailId },
+        onProgress: body => {
+          if (!cancelled) setLoadedReceivedBody({ emailId, ...body });
+        },
+      },
+    )
+      .then(body => { if (!cancelled) setLoadedReceivedBody({ emailId, ...body }); })
+      .catch(error => {
+        console.warn('[Emails] Não foi possível carregar o corpo completo recebido:', error);
+        if (!cancelled) setReceivedBodyLoadFailedId(emailId);
+      })
+      .finally(() => { if (!cancelled) setLoadingReceivedBodyId(null); });
+
+    return () => { cancelled = true; };
+  }, [currentReceivedEmail?.id, currentReceivedEmail?.bodyPreview, receivedHtmlPath, receivedTextPath, user?.uid]);
+
+  const handlePrefetchEmail = useCallback((email: (typeof receivedEmails)[number] | { _type?: string; id: string; bodyStoragePaths?: { html?: string; text?: string }; bodyPreview?: string }) => {
+    if (!user?.uid || !email.bodyStoragePaths || ('_type' in email && email._type === 'sent')) return;
+    emailService.prefetchReceivedEmailBody(email.bodyStoragePaths, {
+      uid: user.uid,
+      emailId: email.id,
+      fallbackText: email.bodyPreview || '',
+    });
+  }, [user?.uid]);
+
+  // Pré-carrega em segundo plano os 5 primeiros e-mails pesados da lista (respeitando cache criptografado por UID)
+  useEffect(() => {
+    if (!user?.uid || receivedEmails.length === 0) return;
+    const candidates = receivedEmails
+      .filter((e) => !e.trashed && e.bodyStoragePaths)
+      .slice(0, 5);
+    if (candidates.length === 0) return;
+
+    const timers = candidates.map((email, index) =>
+      window.setTimeout(() => {
+        emailService.prefetchReceivedEmailBody(email.bodyStoragePaths!, {
+          uid: user.uid,
+          emailId: email.id,
+          fallbackText: email.bodyPreview || '',
+        });
+      }, 150 * (index + 1)),
+    );
+
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [receivedEmails, user?.uid]);
 
   const currentSentEmail = useMemo(() => {
     if (selectedEmailType !== 'sent' || !selectedEmailId) return null;
@@ -1268,8 +1345,19 @@ export function Emails() {
   };
 
   // Ação de Responder preservando mídia, links e HTML da mensagem original
-  const handleStartReply = (email: ReceivedEmail) => {
+  const handleStartReply = async (email: ReceivedEmail) => {
     if (!canCreate) return;
+    let fullBody = { html: email.html || '', text: email.text || '' };
+    if (email.bodyStoragePaths) {
+      try {
+        fullBody = await emailService.loadReceivedEmailBody(email.bodyStoragePaths, {
+          cacheIdentity: { uid: user?.uid || '', emailId: email.id },
+        });
+      } catch {
+        toast.error('Não foi possível carregar o conteúdo completo para a resposta.');
+        return;
+      }
+    }
     const cleanEmail = email.from.match(/<([^>]+)>/)?.[1] || email.from.trim();
     setRecipient(cleanEmail);
     const cleanSubject = email.subject.replace(/^Re:\s*/i, '');
@@ -1279,8 +1367,8 @@ export function Emails() {
       from: email.from,
       date: new Date(email.receivedAt).toLocaleString('pt-BR'),
       subject: email.subject,
-      html: email.html,
-      text: email.text,
+      html: fullBody.html,
+      text: fullBody.text,
       attachments: email.attachments || [],
     });
     setAttachments([]);
@@ -1290,9 +1378,21 @@ export function Emails() {
   };
 
   // Copiar conteúdo da mensagem atual
-  const handleCopyMessageText = () => {
+  const handleCopyMessageText = async () => {
+    let receivedText = currentReceivedEmail?.text || '';
+    if (currentReceivedEmail?.bodyStoragePaths) {
+      try {
+        const body = await emailService.loadReceivedEmailBody(currentReceivedEmail.bodyStoragePaths, {
+          cacheIdentity: { uid: user?.uid || '', emailId: currentReceivedEmail.id },
+        });
+        receivedText = body.text || body.html.replace(/<[^>]+>/g, ' ');
+      } catch {
+        toast.error('Não foi possível carregar o conteúdo da mensagem.');
+        return;
+      }
+    }
     const textToCopy = currentReceivedEmail
-      ? currentReceivedEmail.text || currentReceivedEmail.subject
+      ? receivedText || currentReceivedEmail.bodyPreview || currentReceivedEmail.subject
       : currentSentEmail
       ? currentSentEmail.text || currentSentEmail.subject
       : '';
@@ -1543,9 +1643,7 @@ export function Emails() {
 
         {/* ── Coluna 2: Lista de Mensagens / Master (md: 4 ou 5 colunas) ── */}
         <div
-          className={`col-span-1 md:col-span-4 lg:col-span-4 border-r border-border/60 flex flex-col bg-background min-w-0 min-h-0 h-full overflow-hidden ${
-            selectedEmailId ? 'hidden md:flex' : 'flex'
-          }`}
+          className="col-span-1 md:col-span-9 lg:col-span-9 flex flex-col bg-background min-w-0 min-h-0 h-full overflow-hidden"
         >
           {/* Barra de Busca & Filtros Rápidos */}
           <div className="p-3 border-b border-border/60 space-y-2">
@@ -1790,14 +1888,24 @@ export function Emails() {
                 const isUnread = email._type === 'received' && !email.read;
                 const isStarred = email._type === 'received' && email.starred;
                 const rawSender = email._type === 'received' ? email.from : '';
-                const senderAddress = rawSender.match(/<([^>]+)>/)?.[1] || rawSender.trim();
-                const senderDisplayName = rawSender.replace(/<.*?>/, '').trim() || rawSender;
+                const angleStart = rawSender.indexOf('<');
+                const angleEnd = angleStart >= 0 ? rawSender.indexOf('>', angleStart + 1) : -1;
+                const senderAddress =
+                  angleStart >= 0 && angleEnd > angleStart + 1
+                    ? rawSender.slice(angleStart + 1, angleEnd).trim()
+                    : rawSender.trim();
+                const senderDisplayName =
+                  (angleStart >= 0 ? rawSender.slice(0, angleStart) : rawSender)
+                    .trim()
+                    .replace(/^["']|["']$/g, '')
+                    .trim() || rawSender;
 
                 return (
                   <ContextMenu key={email.id}>
                     <ContextMenuTrigger asChild>
                       <div
                         onClick={() => handleSelectEmail(email.id, email._type)}
+                        onMouseEnter={() => handlePrefetchEmail(email)}
                         className={`group p-3 sm:p-3.5 cursor-pointer transition-all relative border-b border-border/80 dark:border-zinc-800/90 select-none ${
                           isSelected
                             ? 'bg-primary/10 dark:bg-primary/20 border-l-4 border-l-primary shadow-xs'
@@ -1811,11 +1919,17 @@ export function Emails() {
                         <div className="flex items-start gap-2.5">
                           {/* Checkbox para seleção individual */}
                           <div
-                            onClick={(e) => handleToggleSelectEmail(email.id, e)}
-                            className="pt-0.5 shrink-0"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (e.target === e.currentTarget) {
+                                handleToggleSelectEmail(email.id);
+                              }
+                            }}
+                            className="-m-1.5 p-2 shrink-0 flex items-center justify-center rounded-md hover:bg-muted/60"
                           >
                             <Checkbox
                               checked={isChecked}
+                              onClick={(e) => e.stopPropagation()}
                               onCheckedChange={() => handleToggleSelectEmail(email.id)}
                               className="size-4 rounded"
                               aria-label={`Selecionar ${email.subject || 'mensagem'}`}
@@ -2417,16 +2531,17 @@ export function Emails() {
           )}
         </div>
 
-        {/* ── Coluna 3: Leitura da Mensagem / Detail (md: 5 ou 6 colunas) ── */}
-        <div
-          className={`col-span-1 md:col-span-5 lg:col-span-6 flex flex-col bg-background min-w-0 h-full overflow-hidden ${
-            !selectedEmailId ? 'hidden md:flex' : 'flex'
-          }`}
-        >
+        <Dialog open={Boolean(selectedEmailId)} onOpenChange={(open) => { if (!open) setSelectedEmailId(null); }}>
+          <DialogContent
+            size="4xl"
+            noPadding
+            className="flex flex-col h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] overflow-hidden rounded-2xl border-glass-border bg-card/95 shadow-xl backdrop-blur-xl sm:h-auto sm:max-h-[85dvh]"
+          >
+            <DialogTitle className="sr-only">Leitura da mensagem de e-mail</DialogTitle>
           {currentReceivedEmail || currentSentEmail ? (
-            <div className="flex flex-col h-full min-w-0 overflow-hidden">
+            <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
               {/* Barra de Ações Superior */}
-              <div className="p-3 border-b border-border/60 flex flex-wrap items-center justify-between gap-2 bg-muted/10 shrink-0 min-w-0">
+              <div className="p-3 pr-12 border-b border-border/60 flex flex-wrap items-center justify-between gap-2 bg-muted/10 shrink-0 min-w-0">
                 <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
                   {/* Botão voltar no mobile */}
                   <Button
@@ -2717,10 +2832,46 @@ export function Emails() {
               {/* Corpo da Mensagem com Rolagem Fluida */}
               <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 select-text custom-scrollbar">
                 {currentReceivedEmail ? (
-                  <EmailHtmlViewer
-                    html={currentReceivedEmail.html}
-                    text={currentReceivedEmail.text}
-                  />
+                  currentReceivedEmail.bodyStoragePaths ? (
+                    loadedReceivedBody?.emailId === currentReceivedEmail.id ? (
+                      <>
+                          {(loadedReceivedBody.htmlLoading || loadedReceivedBody.htmlUnavailable || loadedReceivedBody.textUnavailable) && (
+                          <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                            {loadedReceivedBody.htmlUnavailable
+                              ? `A versão formatada não carregou. Exibindo o texto disponível. Código: ${loadedReceivedBody.htmlErrorCode || 'storage/unknown'}`
+                              : loadedReceivedBody.textUnavailable
+                                ? `Não foi possível carregar o texto completo. Exibindo a prévia enquanto tentamos abrir a mensagem. Código: ${loadedReceivedBody.textErrorCode || 'storage/unknown'}`
+                                : 'Exibindo o texto simples enquanto carregamos a versão formatada…'}
+                          </div>
+                        )}
+                        <EmailHtmlViewer html={loadedReceivedBody.html} text={loadedReceivedBody.text} />
+                      </>
+                    ) : loadingReceivedBodyId === currentReceivedEmail.id ? (
+                      currentReceivedEmail.bodyPreview ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                            <Loader2 className="size-3.5 animate-spin shrink-0" />
+                            <span>Exibindo prévia enquanto carregamos o conteúdo completo…</span>
+                          </div>
+                          <EmailHtmlViewer html="" text={currentReceivedEmail.bodyPreview} />
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+                          <Loader2 className="size-4 animate-spin" /> Carregando conteúdo completo…
+                        </div>
+                      )
+                    ) : receivedBodyLoadFailedId === currentReceivedEmail.id ? (
+                      <div className="rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
+                        Não foi possível carregar o conteúdo completo deste e-mail. Verifique sua permissão de leitura do módulo de E-mails.
+                      </div>
+                    ) : null
+                  ) : currentReceivedEmail.bodyUnavailableReason ? (
+                    <div className="rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
+                      O corpo desta mensagem excede o limite de armazenamento do módulo. Os dados do remetente, assunto e anexos continuam disponíveis.
+                    </div>
+                  ) : (
+                    <EmailHtmlViewer html={currentReceivedEmail.html} text={currentReceivedEmail.text} />
+                  )
                 ) : (
                   <EmailHtmlViewer
                     html={currentSentEmail?.html}
@@ -2728,34 +2879,37 @@ export function Emails() {
                   />
                 )}
 
-                {/* Anexos */}
+                {/* Anexos (compactos em chips) */}
                 {currentReceivedEmail?.attachments && currentReceivedEmail.attachments.length > 0 && (
-                  <div className="pt-4 border-t space-y-2">
-                    <div className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                      <Paperclip className="size-3.5" />
+                  <div className="pt-3 border-t border-border/60 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
+                      <Paperclip className="size-3" />
                       <span>Anexos ({currentReceivedEmail.attachments.length})</span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto custom-scrollbar pr-1">
                       {currentReceivedEmail.attachments.map((att, idx) => (
-                        <div
-                          key={att.id || idx}
-                          className="flex items-center justify-between p-2.5 rounded-lg border bg-card text-xs shadow-2xs"
-                        >
-                          <div className="flex items-center gap-2 truncate">
-                            <Paperclip className="size-3.5 text-muted-foreground shrink-0" />
-                            <span className="font-medium truncate">{att.filename}</span>
-                          </div>
-                          {att.downloadUrl && (
-                            <a
-                              href={att.downloadUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-primary hover:underline font-semibold ml-2 shrink-0"
-                            >
-                              Baixar
-                            </a>
-                          )}
-                        </div>
+                        att.downloadUrl ? (
+                          <a
+                            key={att.id || idx}
+                            href={att.downloadUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`Baixar ${att.filename}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/40 text-xs transition-colors max-w-full"
+                          >
+                            <Paperclip className="size-3 text-muted-foreground shrink-0" />
+                            <span className="font-medium truncate max-w-[180px] sm:max-w-[220px]">{att.filename}</span>
+                            <span className="text-[10px] text-primary font-semibold shrink-0">Baixar</span>
+                          </a>
+                        ) : (
+                          <span
+                            key={att.id || idx}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-border bg-muted/30 text-xs text-muted-foreground max-w-full"
+                          >
+                            <Paperclip className="size-3 shrink-0" />
+                            <span className="truncate max-w-[180px] sm:max-w-[220px]">{att.filename}</span>
+                          </span>
+                        )
                       ))}
                     </div>
                   </div>
@@ -2770,7 +2924,7 @@ export function Emails() {
               </div>
               <h3 className="font-semibold text-sm text-foreground">Nenhuma mensagem selecionada</h3>
               <p className="text-xs text-muted-foreground max-w-xs mt-1">
-                Escolha um e-mail na lista ao lado para ler o conteúdo ou redija uma nova mensagem para seus clientes.
+                Escolha um e-mail na lista para abrir a leitura em um modal ou redija uma nova mensagem para seus clientes.
               </p>
               {canCreate && (
                 <Button
@@ -2786,7 +2940,8 @@ export function Emails() {
               )}
             </div>
           )}
-        </div>
+          </DialogContent>
+        </Dialog>
       </div>
 
       {/* ─── Modal de Composição / Nova Mensagem ───────────────────── */}

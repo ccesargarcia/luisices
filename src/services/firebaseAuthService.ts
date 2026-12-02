@@ -14,13 +14,17 @@ import {
   reload,
 } from 'firebase/auth';
 import { httpsCallable } from 'firebase/functions';
-import { auth, functions } from '../lib/firebase';
+import { auth, authPersistenceReady, functions } from '../lib/firebase';
+import { executeWithGcpFallback } from './backendRoutingService';
+import { callBetaUsersApi } from './firebaseUserService';
+import { clearCustomerPhotoBlobCache } from '../hooks/useCustomerPhotoUrl';
 
 export class FirebaseAuthService {
   /**
    * Registrar novo usuário
   */
   async register(email: string, password: string, displayName?: string, inviteToken?: string): Promise<User> {
+    await authPersistenceReady;
     if (!inviteToken) {
       throw new Error('Este cadastro só pode ser concluído por meio de um convite válido.');
     }
@@ -36,8 +40,17 @@ export class FirebaseAuthService {
       await updateProfile(userCredential.user, { displayName });
     }
 
-    const sendVerification = httpsCallable(functions, 'sendVerificationEmail');
-    await sendVerification({ inviteToken });
+    await executeWithGcpFallback<void>(
+      'usersAdmin',
+      async () => {
+        await callBetaUsersApi('sendVerificationEmail', { inviteToken });
+      },
+      async () => {
+        const sendVerification = httpsCallable(functions, 'sendVerificationEmail');
+        await sendVerification({ inviteToken });
+      },
+      'sendVerificationEmail',
+    );
 
     return userCredential.user;
   }
@@ -52,6 +65,7 @@ export class FirebaseAuthService {
    * Login
    */
   async login(email: string, password: string): Promise<User> {
+    await authPersistenceReady;
     const userCredential = await signInWithEmailAndPassword(
       auth,
       email,
@@ -64,7 +78,11 @@ export class FirebaseAuthService {
    * Logout
    */
   async logout(): Promise<void> {
-    await signOut(auth);
+    try {
+      await signOut(auth);
+    } finally {
+      clearCustomerPhotoBlobCache();
+    }
   }
 
   /**
@@ -72,10 +90,18 @@ export class FirebaseAuthService {
    */
   async resetPassword(email: string): Promise<void> {
     try {
-      // Chamar Cloud Function que envia email via SendGrid
-      const sendResetEmail = httpsCallable(functions, 'sendPasswordResetEmail');
-
-      await sendResetEmail({ email });
+      const idempotencyKey = globalThis.crypto.randomUUID();
+      await executeWithGcpFallback<void>(
+        'usersAdmin',
+        async () => {
+          await callBetaUsersApi('sendPasswordResetEmail', { email, idempotencyKey }, { optionalAuth: true });
+        },
+        async () => {
+          const sendResetEmail = httpsCallable(functions, 'sendPasswordResetEmail');
+          await sendResetEmail({ email, idempotencyKey });
+        },
+        'sendPasswordResetEmail',
+      );
 
     } catch (error) {
       console.error('Erro ao enviar email de recuperação:', error);
@@ -88,7 +114,15 @@ export class FirebaseAuthService {
    * Retorna função para cancelar a observação
    */
   onAuthChange(callback: (user: User | null) => void): () => void {
-    return onAuthStateChanged(auth, callback);
+    let lastUid: string | null = auth.currentUser?.uid ?? null;
+    return onAuthStateChanged(auth, (user) => {
+      const nextUid = user?.uid ?? null;
+      if (nextUid !== lastUid || !nextUid) {
+        clearCustomerPhotoBlobCache();
+      }
+      lastUid = nextUid;
+      callback(user);
+    });
   }
 
   /**

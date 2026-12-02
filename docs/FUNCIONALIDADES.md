@@ -57,6 +57,14 @@ O autoarquivamento atual é acionado pela interface do dashboard conforme dados 
 
 Fontes: [Dashboard](../src/app/pages/Dashboard.tsx), [serviço de pedidos](../src/services/firebaseOrderService.ts), [agenda](../src/app/pages/WeeklyCalendar.tsx).
 
+## Frete e etiquetas SuperFrete
+
+No ambiente de desenvolvimento, administradores e usuários com permissão explícita podem cotar fretes e emitir etiquetas para pedidos permitidos. O recurso usa credencial Sandbox e permanece restrito a `luisices-dev`/emulador. A emissão só é habilitada depois que uma opção de frete com preço positivo for cotada e selecionada para o CEP e as dimensões atuais do pacote; alterar esses dados invalida a cotação anterior até o novo cálculo. A etiqueta só é apresentada como liberada quando a SuperFrete confirma um status de pagamento concluído ou fornece link para impressão. Respostas que indicam falta de saldo ficam em `pending_payment`; respostas sem confirmação clara ficam em `payment_unconfirmed`. Em ambos os casos, a interface bloqueia nova emissão para evitar cobrança duplicada e orienta a conferência no app/painel SuperFrete. Pagamentos externos ainda precisam ser reconciliados no Luisices, pois essa sincronização não é automática. A SuperFrete diferencia “Aguardando pagamento” de “Processando” (pagamento confirmado), conforme [sua central de ajuda](https://ajuda.superfrete.com/artigo/o-que-significam-os-status-das-etiquetas-geradas-via-integracao-na-superfrete/). CPF e CNPJ são validados no formulário e no servidor; CNPJs numéricos antigos e alfanuméricos novos são aceitos com verificação dos dígitos verificadores. O CNPJ alfanumérico tem 14 posições, com dois dígitos verificadores numéricos. Copiloto (Gemini) e MCP/ChatGPT não usam essa interface nem têm alteração de contrato por esta validação.
+
+Em Configurações > Informações do Negócio, o endereço de origem inclui bairro. Ao informar um CEP brasileiro, a consulta ViaCEP preenche rua, bairro, cidade e UF quando esses dados são retornados; todos os campos continuam editáveis. A emissão SuperFrete usa o bairro salvo como endereço de origem.
+
+Fontes: [informações do negócio](../src/app/components/settings/BusinessInfoSection.tsx), [configurações SuperFrete](../src/app/components/settings/SuperfreteSettingsSection.tsx), [emissão de etiqueta](../src/app/components/shipping/SuperfreteGenerateLabelDialog.tsx), [validação compartilhada do frontend](../src/app/utils/documentFormat.ts), [validação backend](../functions/orders/superfrete.js).
+
 ## Clientes e histórico
 
 Cadastro com contatos, classificação, endereço e aniversário. A interface oferece consulta de endereço por CEP e preenchimento manual.
@@ -75,7 +83,7 @@ Fontes: [Quotes](../src/app/pages/Quotes.tsx), [Pricing](../src/app/pages/Pricin
 
 ## Loja pública
 
-Vitrine com produtos, imagens, opções comerciais, personalização e envio de encomendas. O catálogo público recebe campos liberados pelo backend; produtos ocultos e metadados internos não são expostos. O envio passa por `submitPublicCatalogOrder`, que revalida disponibilidade, preço e pedido mínimo; a tela de gestão trata a conversão em pedido interno.
+Vitrine com produtos, imagens, opções comerciais, personalização e envio de encomendas. O catálogo público recebe campos liberados pelo backend; produtos ocultos e metadados internos não são expostos. O envio passa por `submitPublicCatalogOrder`, que revalida disponibilidade, preço e pedido mínimo; a tela de gestão (`/pedidos-lojinha`) e a personalização (`/personalizar-lojinha`) exigem a permissão `store` (alinhada às `firestore.rules` de `catalogOrders`), enquanto `/produtos-lojinha` aceita `storeProducts.view` ou `store`.
 
 O enriquecimento visual por IA sugere textos e campos do produto. Prazo, preço, disponibilidade e selos comerciais precisam de conferência humana; uma fotografia não comprova estoque, prazo de fabricação ou popularidade.
 
@@ -83,7 +91,9 @@ Fontes: [PublicCatalog](../src/app/pages/PublicCatalog.tsx), [StoreProducts](../
 
 ## Atendimento
 
-**E-mail:** envio e recebimento via Resend, anexos e acompanhamento de consumo. O backend aceita administradores ou contas com a permissão de envio correspondente. O formulário mantém chave de idempotência em repetições da mesma tentativa.
+**E-mail:** envio e recebimento via Resend, anexos e acompanhamento de consumo. O backend aceita administradores ou contas com a permissão de envio correspondente. O formulário mantém chave de idempotência em repetições da mesma tentativa. Clicar em uma mensagem abre um modal de leitura dentro da Central, mantendo a caixa de entrada no contexto. Corpos recebidos grandes são mantidos em objetos privados do Firebase Storage e carregados ao abrir a mensagem; a busca usa uma prévia limitada. Após a leitura completa, o corpo pode ser reutilizado em cache local criptografado no IndexedDB do navegador, limitado a 8 mensagens, 25 MiB e 7 dias, vinculado à conta autenticada. O cache não sincroniza entre dispositivos e é limpo ao sair ou trocar de conta; falha de cache mantém a leitura pelo Storage. Na leitura, texto/prévia aparece antes do HTML e falhas do Storage têm timeout e código diagnóstico para evitar espera indefinida. Mensagens cujo corpo ultrapasse 15 MiB mantêm metadados e anexos, com aviso de que o conteúdo não foi armazenado. O encaminhamento entre projetos autentica a assinatura interna e só confirma ao Resend depois da aceitação pelo ambiente de destino.
+
+**Armazenamento local e sessão:** todo dado da aplicação salvo em IndexedDB precisa ser criptografado antes da gravação. Firestore mantém cache apenas em memória; o Auth usa `browserLocalPersistence` em localStorage, que compartilha login entre abas e persiste após fechar o navegador. Em **Configurações > Avançado**, cada conta escolhe encerramento após 15, 30 (padrão) ou 60 minutos sem atividade, ou **Desativado — sem limite**. A atividade em qualquer aba renova o prazo compartilhado; ao reabrir o app, a inatividade anterior também é verificada. O modo sem limite desativa somente o logout automático por inatividade; logout manual, revogação e controles de conta continuam valendo. A preferência é por conta, não uma política administrativa para toda a organização. A persistência do Auth em localStorage não é cifrada pela aplicação e não usa IndexedDB; o cache de corpos de e-mail é cifrado com AES-GCM. O conteúdo Firestore deixa de ficar disponível offline após reload. A limpeza do cache Firestore legado pode não concluir se uma aba antiga mantiver o banco aberto.
 
 **WhatsApp:** rascunho e envio são operações distintas. A central consulta mensagens e permite ações conforme autorização. O Copiloto prepara um rascunho; o usuário revisa e confirma o envio. A interface mostra sucesso somente após retorno `success === true` do backend; um resultado incerto não gera repetição automática e orienta conferir o Atendimento. Abrir WhatsApp Web apenas carrega o texto. Homônimos/pedidos não localizados exigem identificação; cobrança e status usam somente fatos comprovados, sem presumir embalagem por pedido concluído.
 
@@ -105,19 +115,21 @@ Relatórios permitem exportações; o Copiloto não tem ferramenta para gerar/an
 
 ## Administração, sessões e presença
 
-Há papéis `admin`, `funcionario` e `user`, permissões por módulo e verificações no backend/regras. Convites, recuperação de acesso e mudanças administrativas têm fluxos próprios.
+Há papéis `admin`, `funcionario` e `user`, permissões por módulo e verificações no backend/regras. Convites, recuperação de acesso e mudanças administrativas têm fluxos próprios. Novos perfis não administradores (criados manualmente ou via convite) nascem sem acesso à **Lojinha Online** (`store`, `storeProducts`), ao **Atendimento** (`whatsapp`, `emails`) e ao **Copiloto de IA** (`aiCopilot`) por padrão, até liberação explícita por um administrador (mantendo `mcpAccess: true` conforme os escopos do perfil).
 
 A atualização visual de permissões depende de listeners e conectividade. Desconexão individual é cooperativa; revogação global é outra operação. A sincronização entre Auth, Firestore e RTDB pode ter etapas pendentes e não constitui uma transação única entre serviços.
 
 ## IA e Alexa
 
-O Copiloto tem nove ferramentas de consulta/preparação; enriquecimento de imagens usa callables separados. Leia [capacidades, contratos e prompt aplicado](COPILOTO_IA.md).
+O Copiloto tem nove ferramentas de consulta/preparação; enriquecimento de imagens usa callables separados. No Beta, o chat pode passar por `api.beta.luisices.com.br`; corpos acima de 4 MiB podem usar fallback GCP sujeito à configuração e aos limites da callable. Leia [capacidades, contratos e prompt aplicado](COPILOTO_IA.md) e o [roteamento Beta](VERCEL_BETA_ROUTING.md).
 
-O acesso do ChatGPT e de outros clientes MCP é uma integração separada, com catálogo próprio de 31 ferramentas, OAuth/chaves, escopos e permissões atuais do perfil. Consultar pedidos ou equipe não libera por si só os valores financeiros: as respostas são redigidas conforme `payments:read` e `financial:read`. Leia o [manual ChatGPT/MCP](INTEGRACAO_CHATGPT_MCP.md); a presença do código não confirma publicação remota.
+O acesso do ChatGPT e de outros clientes MCP é uma integração separada, com catálogo próprio de 31 ferramentas, OAuth/chaves, escopos e permissões atuais do perfil. Consultar pedidos ou equipe não libera por si só os valores financeiros: as respostas são redigidas conforme `payments:read` e `financial:read`. Pedidos criados por essa integração registram a classe da credencial autenticada (`chatgpt-mcp`, `mcp-api-key` ou `mcp-external`), e o aviso em tempo real identifica essa classe. O rótulo descreve a credencial, não o programa que executou a chamada: um `curl` com o mesmo OAuth do ChatGPT não pode ser distinguido do conector. Leia o [manual ChatGPT/MCP](INTEGRACAO_CHATGPT_MCP.md); a presença do código não confirma publicação remota.
 
 Alexa é uma integração independente, com pareamento, autorização e modos de confirmação por voz ou aprovação no app. A configuração atual estabelece 15 minutos para rascunhos iniciais e 5 minutos para códigos de pareamento. No modo `app_approval`, o diálogo renova a validade para 24 horas ao encaminhar para o aplicativo; o encaminhamento de segurança após falhas de voz mantém a validade inicial. O prompt diferencia essas condições a partir de constantes compartilhadas. Consulte a interface e a configuração do ambiente; não aplicar a janela de convites de usuários a rascunhos Alexa.
 
 Links públicos de acompanhamento de pedidos podem ser criados, listados, copiados, revogados e excluídos conforme o estado do pedido e a autorização do usuário. A configuração do template e da identidade visual pertence às configurações da loja; o acesso público é servido por endpoint próprio. A disponibilidade depende da publicação das Functions e do secret `ORDER_TRACKING_ENCRYPTION_KEY` no ambiente.
+
+No Beta Vercel, submissão da loja pública e consultas/gestão de links de acompanhamento usam `api.beta.luisices.com.br`, com limite Cloudflare e segredo de origem Worker→Vercel. A cobertura remota depende da configuração de DNS, Worker e secrets pelos workflows; consulte o [guia de roteamento Beta](VERCEL_BETA_ROUTING.md).
 
 Fontes: [constantes compartilhadas](../functions/alexa/constants.js), [configuração Alexa](../functions/alexa/config.js), [diálogo](../functions/alexa/dialog.js), [Functions de acompanhamento](../functions/orders/index.js).
 

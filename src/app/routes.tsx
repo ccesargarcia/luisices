@@ -1,18 +1,16 @@
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router';
-import { Layout } from './pages/Layout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { PermissionRoute } from './components/PermissionRoute';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Loader2 } from 'lucide-react';
-import { Register } from './pages/Register';
-import { Login } from './pages/Login';
-import { ResetPassword } from './pages/ResetPassword';
-import { AuthAction } from './pages/AuthAction';
-import { OAuthConsent } from './pages/OAuthConsent';
-import { OrdersProvider } from '../contexts/OrdersContext';
-import { UserSettingsProvider } from '../contexts/UserSettingsContext';
 import { canAccessPricing, canAccessArchivedOrders, canAccessEmails } from './types';
+import {
+  canAccessStoreCustomization,
+  canAccessStoreOrders,
+  canAccessStoreProducts,
+  canAccessWhatsApp,
+} from './utils/userPermissions';
 
 /**
  * Carregador lazy resiliente a falhas de rede e descompasso de chunks pós-deploy.
@@ -142,6 +140,15 @@ const ArchivedOrders     = lazyWithRetry(() => import('./pages/ArchivedOrders'),
 const ArtisanPricingPage = lazyWithRetry(() => import('./pages/ArtisanPricingPage'), 'ArtisanPricingPage');
 const ApiDocs            = lazyWithRetry(() => import('./pages/ApiDocs'), 'ApiDocs');
 const PublicOrderTracking = lazyWithRetry(() => import('./pages/PublicOrderTracking'), 'PublicOrderTracking');
+const Layout              = lazyWithRetry(() => import('./pages/Layout'), 'Layout');
+const Login               = lazyWithRetry(() => import('./pages/Login'), 'Login');
+const Register            = lazyWithRetry(() => import('./pages/Register'), 'Register');
+const ResetPassword       = lazyWithRetry(() => import('./pages/ResetPassword'), 'ResetPassword');
+const AuthAction          = lazyWithRetry(() => import('./pages/AuthAction'), 'AuthAction');
+const OAuthConsent        = lazyWithRetry(() => import('./pages/OAuthConsent'), 'OAuthConsent');
+const OrdersProvider      = lazyWithRetry(() => import('../contexts/OrdersContext'), 'OrdersProvider');
+const CustomersProvider   = lazyWithRetry(() => import('../contexts/CustomersContext'), 'CustomersProvider');
+const UserSettingsProvider = lazyWithRetry(() => import('../contexts/UserSettingsContext'), 'UserSettingsProvider');
 
 function PageLoader() {
   return (
@@ -218,27 +225,27 @@ export const router = isCatalogSubdomain
       },
       {
         path: '/login',
-        element: <Login />,
+        element: <Lazy><Login /></Lazy>,
         errorElement: <ErrorBoundary />,
       },
       {
         path: '/registrar',
-        element: <Register />,
+        element: <Lazy><Register /></Lazy>,
         errorElement: <ErrorBoundary />,
       },
       {
         path: '/recuperar-senha',
-        element: <ResetPassword />,
+        element: <Lazy><ResetPassword /></Lazy>,
         errorElement: <ErrorBoundary />,
       },
       {
         path: '/action',
-        element: <AuthAction />,
+        element: <Lazy><AuthAction /></Lazy>,
         errorElement: <ErrorBoundary />,
       },
       {
         path: '/oauth-consent',
-        element: <OAuthConsent />,
+        element: <Lazy><OAuthConsent /></Lazy>,
         errorElement: <ErrorBoundary />,
       },
       {
@@ -263,11 +270,15 @@ export const router = isCatalogSubdomain
         path: '/',
         element: (
           <ProtectedRoute>
-            <UserSettingsProvider>
-              <OrdersProvider>
-                <Layout />
-              </OrdersProvider>
-            </UserSettingsProvider>
+            <Lazy>
+              <UserSettingsProvider>
+                <OrdersProvider>
+                  <CustomersProvider>
+                    <Layout />
+                  </CustomersProvider>
+                </OrdersProvider>
+              </UserSettingsProvider>
+            </Lazy>
           </ProtectedRoute>
         ),
         errorElement: <ErrorBoundary />,
@@ -298,7 +309,7 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'whatsapp',
-        element: <Lazy><PermissionRoute check={p => p.whatsapp ?? false}><WhatsAppChat /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={p => canAccessWhatsApp(p)}><WhatsAppChat /></PermissionRoute></Lazy>,
       },
       {
         path: 'chat-whatsapp',
@@ -346,15 +357,15 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'personalizar-lojinha',
-        element: <Lazy><PermissionRoute check={p => Boolean(p?.store || p?.settings)}><StoreCustomization /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={p => canAccessStoreCustomization(p)}><StoreCustomization /></PermissionRoute></Lazy>,
       },
       {
         path: 'produtos-lojinha',
-        element: <Lazy><PermissionRoute check={p => p.storeProducts?.view ?? p.store ?? false}><StoreProducts /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={p => canAccessStoreProducts(p)}><StoreProducts /></PermissionRoute></Lazy>,
       },
       {
         path: 'pedidos-lojinha',
-        element: <Lazy><PermissionRoute check={p => Boolean(p.store || p.storeProducts?.view || p.orders?.view)}><StoreOrders /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={p => canAccessStoreOrders(p)}><StoreOrders /></PermissionRoute></Lazy>,
       },
       {
         path: 'lojinha/pedidos',

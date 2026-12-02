@@ -1,8 +1,23 @@
 /** Firebase v2 trigger wrappers that report unexpected handler failures. */
 const { Sentry } = require('./sentry');
-const firebaseHttps = require('firebase-functions/v2/https');
-const firebaseScheduler = require('firebase-functions/v2/scheduler');
-const { HttpsError } = firebaseHttps;
+const { HttpsError } = require('./runtimeCompat');
+let firebaseHttps;
+let firebaseScheduler;
+try {
+  firebaseHttps = require('firebase-functions/v2/https');
+} catch {
+  firebaseHttps = {
+    onRequest: (_opts, handler) => (typeof _opts === 'function' ? _opts : handler),
+    onCall: (_opts, handler) => (typeof _opts === 'function' ? _opts : handler),
+  };
+}
+try {
+  firebaseScheduler = require('firebase-functions/v2/scheduler');
+} catch {
+  firebaseScheduler = {
+    onSchedule: (_opts, handler) => (typeof _opts === 'function' ? _opts : handler),
+  };
+}
 const { ORIGIN_SECRET } = require('./secrets');
 const { validateOriginSecret } = require('../originProtection');
 
@@ -60,6 +75,9 @@ function onCall(...args) {
   const hasOptions = args.length > 1;
   const options = hasOptions ? args[0] : {};
   const handler = hasOptions ? args[1] : args[0];
+  if (process.env.VERCEL === '1') {
+    return wrapHandler(handler, 'onCall');
+  }
   const secrets = [...new Set([...(options.secrets || []), ORIGIN_SECRET])];
   const protectedHandler = wrapHandler(async (request) => {
     const origin = validateOriginSecret(request?.rawRequest);

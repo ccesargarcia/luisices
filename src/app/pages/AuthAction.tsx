@@ -4,6 +4,8 @@ import { applyActionCode, confirmPasswordReset, signInWithEmailAndPassword, sign
 import { auth } from '../../lib/firebase';
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '../../lib/firebase';
+import { executeWithGcpFallback } from '../../services/backendRoutingService';
+import { callBetaUsersApi } from '../../services/firebaseUserService';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -44,8 +46,17 @@ export function AuthAction() {
           await auth.currentUser?.reload();
           await auth.currentUser?.getIdToken(true);
           if (inviteToken) {
-            const completeInvitation = httpsCallable(functions, 'completeUserInvitation');
-            await completeInvitation({ token: inviteToken });
+            await executeWithGcpFallback<void>(
+              'usersAdmin',
+              async () => {
+                await callBetaUsersApi('completeUserInvitation', { token: inviteToken }, { optionalAuth: true });
+              },
+              async () => {
+                const completeInvitation = httpsCallable(functions, 'completeUserInvitation');
+                await completeInvitation({ token: inviteToken });
+              },
+              'completeUserInvitation',
+            );
           }
           setSuccess(true);
           setVerifying(false);
@@ -100,8 +111,17 @@ export function AuthAction() {
       await confirmPasswordReset(auth, oobCode!, newPassword);
       try {
         await signInWithEmailAndPassword(auth, email, newPassword);
-        const recordPasswordChange = httpsCallable(functions, 'recordUserPasswordChange');
-        await recordPasswordChange({});
+        await executeWithGcpFallback<void>(
+          'usersAdmin',
+          async () => {
+            await callBetaUsersApi('recordUserPasswordChange', {});
+          },
+          async () => {
+            const recordPasswordChange = httpsCallable(functions, 'recordUserPasswordChange');
+            await recordPasswordChange({});
+          },
+          'recordUserPasswordChange',
+        );
         await signOut(auth);
       } catch (metadataError) {
         console.warn('[AuthAction] Não foi possível registrar a data da troca de senha:', metadataError);

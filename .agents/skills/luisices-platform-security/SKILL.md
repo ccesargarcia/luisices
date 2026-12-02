@@ -7,6 +7,15 @@ description: Arquitetura de segurança da plataforma Luisices (RBAC multi-tenant
 
 Esta skill consolida os invariantes de segurança, controles de acesso, proteção de dados financeiros, integridade transacional e testes adversariais (Red Team) da plataforma Luisices.
 
+## 0. Armazenamento local no navegador e IndexedDB
+
+- **Regra obrigatória:** qualquer dado da aplicação persistido em IndexedDB deve ser cifrado antes de ser gravado. Texto, HTML, tokens, PII, anexos, metadados sensíveis e chaves de conteúdo não podem ser persistidos em claro.
+- Prefira Web Crypto AES-GCM com IV aleatório por gravação, validação autenticada na leitura, chaves não exportáveis e separação por UID/tenant quando houver dados de conta. Defina expiração, limites de tamanho/quantidade, limpeza em logout/troca de conta e fallback seguro quando IndexedDB/Web Crypto falhar.
+- Uma chave não exportável armazenada no mesmo perfil/origem reduz exposição em leitura direta do banco exportado, mas **não** é uma fronteira contra XSS, script comprometido na origem, malware ou usuário com sessão ativa. Registre essa limitação; cache local nunca substitui autorização do servidor.
+- Firestore `persistentLocalCache()` usa IndexedDB interno sem cifra configurável; mantenha `memoryLocalCache()` salvo se houver cifra suportada. No Firebase Auth Web SDK, `browserLocalPersistence` usa `localStorage` e sincroniza abas (não usa IndexedDB); `browserSessionPersistence` usa `sessionStorage` isolado por aba. `localStorage` de Auth não é cifrado pela aplicação e persiste após fechar o navegador, portanto avalie explicitamente esse risco e, se adotado, aplique expiração por inatividade, incluindo verificação ao reabrir. A persistência `indexedDBLocalPersistence` é uma opção distinta e deve permanecer desativada sem cifra configurável. Quando migrar de persistência local sem criptografia, remova o banco legado quando for seguro e documente limitações de abas antigas/dispositivos offline.
+- E2E e ferramentas de desenvolvimento não devem extrair/restaurar bancos IndexedDB internos com tokens em claro. Use sessão de teste de curta duração fora do IndexedDB e mantenha os arquivos de estado ignorados pelo Git.
+- Toda spec que introduzir ou tocar em IndexedDB deve declarar o mecanismo criptográfico, localização/escopo da chave, limites/expiração, limpeza, fallback e ameaça residual. Se o SDK controla o IndexedDB sem opção de cifra, desative essa persistência e registre a consequência funcional (por exemplo, ausência de leitura offline).
+
 ---
 
 ## 1. Modelo de Autorização Multi-Tenant e RBAC
@@ -118,3 +127,44 @@ npm run test:unit
 2. **Atestar a falha antes do patch (Red)**: Executar o teste contra o código sem correção para provar que o vetor é explorável.
 3. **Aplicar a correção mínima e defensiva (Green)**: Corrigir a validação na camada correspondente mantendo compatibilidade com os fluxos legítimos.
 4. **Verificar ausência de regressões**: Rodar toda a suíte unitária e de regras.
+
+---
+
+## 6. Guardrails de Código Seguro, CI/CD e SAST (CodeQL & Semgrep)
+
+Para impedir a reintrodução de vulnerabilidades já mitigadas em auditorias SAST (CodeQL e Semgrep), toda alteração de código, script ou workflow deve seguir estes padrões obrigatórios:
+
+### 6.1 Validação de URL e Hostname (nunca usar `.includes()` em URLs)
+- **Proibido:** validar domínios com `url.includes('firebasestorage.googleapis.com')`, `url.includes('cloudfunctions.net')` ou `url.includes('run.app')` (vulnerável a `https://evil.com/firebasestorage.googleapis.com` ou `https://cloudfunctions.net.evil.com`).
+- **Obrigatório:** parsear com `new URL(rawUrl)` e validar `parsed.hostname` (igualdade exata ou sufixo com ponto `.endsWith('.cloudfunctions.net')`) e `parsed.protocol` (`https:` / `http:`).
+
+### 6.2 Prevenção de XSS no DOM (`href`, `<img src>` e sanitização)
+- **Links externos (`href`) e previews de imagem (`<img src>`):** usar obrigatoriamente `sanitizeExternalHttpUrl` e `sanitizeImagePreviewUrl` de `src/app/utils/safeMediaUrl.ts`, aceitando apenas `https:`, `http:`, `blob:` ou `data:image/(png|jpeg|jpg|webp|gif|avif);base64,...` e bloqueando `javascript:`, `data:text/html` e `data:image/svg+xml`.
+- **Sanitização parcial proibida:** nunca usar `.replace(/<.*?>/, '')` para limpar strings com `<...>` (alerta `js/incomplete-multi-character-sanitization`). Para extrair nome/endereço de cabeçalhos de e-mail (`Nome <email>`), usar parsing explícito por índice (`indexOf('<')`).
+
+### 6.3 Criptografia (AES-GCM) e Aleatoriedade Segura
+- **AES-GCM no backend (Node.js):** especificar sempre `{ authTagLength: 16 }` em `crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 })` e validar o tamanho do IV e da auth tag antes de decifrar.
+- **Aleatoriedade:** nunca usar `Math.random()` para IDs, tokens ou chaves de idempotência. Usar `secureRandomId` / `secureRandomNumber` de `src/app/utils/random.ts` (fail-closed sobre Web Crypto API, sem fallback para `Math.random()`).
+- **Hashes não-senha:** SHA-256 é permitido apenas para tokens criptográficos de alta entropia (ex.: lookup de OAuth access token) ou chaves de idempotência — nunca para senhas de usuário.
+
+### 6.4 Segredos e PII no Navegador (`sessionStorage` / `localStorage`)
+- **Chaves de API one-time (MCP):** nunca gravar `rawKey` nem `keyId` recém-criado em `sessionStorage` ou `localStorage` em texto claro; manter exclusivamente em memória volátil da aba (`Map` em escopo de módulo, conforme `src/app/utils/mcpRawKeySessionStorage.ts`).
+- **Buffers temporários de retry:** antes de gravar payloads de formulário no `sessionStorage` (`src/services/pendingOrderOperations.ts`), remover explicitamente campos PII sensíveis (`birthDate`, `birthday`, `birthdayCustomer`, `cpf`, `cnpj`, `document`, `password`, `token`).
+
+### 6.5 Logs sem Vazamento de Credenciais (`clear-text-logging` & `unsafe-formatstring`)
+- Nunca despejar objetos de erro brutos de requisições autenticadas (`console.error(err)`) nem referenciar variáveis de segredo (`API_TOKEN`, `FIREBASE_SERVICE_ACCOUNT`, etc.) em expressões passadas a `console.log`/`console.error`.
+- Usar sempre string literal constante como primeiro argumento de `console.log`/`console.warn`/`console.error` (ex.: `console.warn('[Serviço] Falha ao processar:', id, error)` em vez de template literal interpolado no primeiro argumento), e sanitizar caracteres de controle (`[\r\n\u0000-\u001F\u007F]`) ao logar dados de webhooks HTTP.
+- Em scripts CLI e migrações (`scripts/*.mjs`), registrar apenas códigos HTTP numéricos (`err.statusCode`) e nomes de recursos/buckets validados por regex estrita (ex.: `sanitizeBucketName`).
+
+### 6.6 CORS em Endpoints HTTP
+- Nunca refletir `req.headers.origin` diretamente em `Access-Control-Allow-Origin`. Sempre resolver a origem canônica (`new URL(origin).origin`) via função de allowlist estrita de protocolo + hostname (ex.: `resolveAllowedCorsOrigin` em `functions/media/galleryCore.js`) e definir `Vary: Origin`.
+
+### 6.7 Hardening de Workflows GitHub Actions (`.github/workflows/*.yml`)
+- **Zero `run-shell-injection`:** nunca interpolar `${{ github.* }}` ou `${{ inputs.* }}` dentro de blocos `run:`. Passar sempre via `env:` do step e referenciar entre aspas duplas (`"$VAR"`).
+- **Zero `secrets: inherit`:** nunca usar `secrets: inherit` ao invocar workflows reutilizáveis. Declarar explicitamente `on.workflow_call.secrets` (com `required: false` para opcionais/fallbacks, sem duplicatas case-insensitive) no workflow chamado e repassar apenas os secrets mínimos necessários no chamador.
+- **Pinagem por Commit SHA (40 caracteres):** toda action externa (`uses: owner/repo@...`) deve ser fixada pelo commit SHA completo de 40 caracteres com comentário da tag (ex.: `uses: actions/checkout@<sha> # v5`), nunca por tag mutável isolada.
+- **Menor privilégio de `GITHUB_TOKEN`:** todo workflow deve declarar bloco `permissions:` explícito (mínimo `contents: read`).
+- **Cooldown no Dependabot:** cada ecossistema em `.github/dependabot.yml` deve declarar `cooldown: { default-days: 7 }`.
+
+### 6.8 Higiene de Supply Chain e Lockfiles
+- Manter apenas os lockfiles oficiais do gerenciador usado no repositório (`package-lock.json` na raiz e em `functions/`). Não commitar lockfiles órfãos de outros gerenciadores (ex.: `bun.lock`) para evitar alertas falsos de Supply Chain.

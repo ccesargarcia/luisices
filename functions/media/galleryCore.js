@@ -26,16 +26,30 @@ function canReadGalleryItem(uid, profile, item) {
   return canViewGallery && (item.userId === uid || profile.role === 'funcionario');
 }
 
+function resolveAllowedCorsOrigin(origin) {
+  if (typeof origin !== 'string' || !origin) return null;
+  try {
+    const url = new URL(origin);
+    const isAllowedHttps =
+      url.protocol === 'https:' && (
+        url.hostname === 'luisices.com.br'
+        || url.hostname.endsWith('.luisices.com.br')
+        || /^luisices(-[a-z0-9-]+)?\.vercel\.app$/i.test(url.hostname)
+      );
+    const isAllowedLocal =
+      url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+    return (isAllowedHttps || isAllowedLocal) ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 function setCorsHeaders(req, res) {
-  const origin = req.headers.origin;
-  const allowed = typeof origin === 'string' && (() => {
-    try {
-      const url = new URL(origin);
-      return (url.protocol === 'https:' && (url.hostname === 'luisices.com.br' || url.hostname.endsWith('.luisices.com.br')))
-        || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname));
-    } catch { return false; }
-  })();
-  if (allowed) res.setHeader('Access-Control-Allow-Origin', origin);
+  const allowedOrigin = resolveAllowedCorsOrigin(req.headers.origin);
+  if (allowedOrigin) {
+    // nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration -- origem validada por allowlist estrita em resolveAllowedCorsOrigin
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+  }
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-origin-secret, x-cf-origin-token');
@@ -43,7 +57,24 @@ function setCorsHeaders(req, res) {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 }
 
-function createGalleryMediaHandler({ auth, firestore, storage, originValidator = () => ({ allowed: true }) }) {
+function createGalleryMediaHandler({ auth, firestore, storage, originValidator = () => ({ allowed: true }), profileCacheTtlMs = 15_000 }) {
+  const profileCache = new Map();
+
+  async function getCachedProfileSnap(uid) {
+    if (profileCacheTtlMs > 0) {
+      const hit = profileCache.get(uid);
+      if (hit && hit.expiresAt > Date.now()) {
+        return hit.snap;
+      }
+    }
+    const snap = await firestore.collection('userProfiles').doc(uid).get();
+    if (profileCacheTtlMs > 0 && snap.exists && snap.data()?.active !== false) {
+      if (profileCache.size >= 100) profileCache.clear();
+      profileCache.set(uid, { snap, expiresAt: Date.now() + profileCacheTtlMs });
+    }
+    return snap;
+  }
+
   return async function handleGalleryMedia(req, res) {
     setCorsHeaders(req, res);
     if (req.method === 'OPTIONS') return res.status(204).send('');
@@ -60,7 +91,7 @@ function createGalleryMediaHandler({ auth, firestore, storage, originValidator =
     try { decoded = await auth.verifyIdToken(match[1].trim(), true); }
     catch { return res.status(401).send('Invalid or revoked session'); }
     const [profileSnap, itemSnap] = await Promise.all([
-      firestore.collection('userProfiles').doc(decoded.uid).get(),
+      getCachedProfileSnap(decoded.uid),
       itemId ? firestore.collection('gallery').doc(itemId).get() : Promise.resolve(null),
     ]);
     if (!profileSnap.exists || (itemId && !itemSnap.exists)) return res.status(404).send('Gallery image not found');

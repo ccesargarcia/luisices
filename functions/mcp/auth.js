@@ -7,7 +7,17 @@ const { COLLECTIONS, CACHE_TTL_MS, DEFAULT_RATE_LIMIT_PER_HOUR, MCP_SCOPES } = r
 const { getCallerScope } = require('../ai/authorization');
 
 const { validateOAuthAccessToken, getEffectiveUserScopes, consumeSharedRateLimits } = require('./oauth');
-const { traceMcpStep } = require('./tracing');
+const NOOP_MCP_SPAN = {
+  setAttribute: () => {},
+  setAttributes: () => {},
+  setStatus: () => {},
+};
+let traceMcpStep = (_phase, work) => work(NOOP_MCP_SPAN);
+try {
+  ({ traceMcpStep } = require('./tracing'));
+} catch {
+  // Ambiente sem @sentry/node (ex.: Vercel Functions) executa sem span do Sentry.
+}
 
 // Cache em memória para validação ultrarrápida de chaves (evita 1 leitura de Firestore por request)
 const KEY_CACHE = new Map();
@@ -113,7 +123,7 @@ async function validateMcpRequest(req, db) {
 
   // 2. Validação se for Token OAuth 2.1
   if (rawKey.startsWith('lui_oauth_at_')) {
-    return await validateOAuthAccessToken(rawKey, db);
+    return await validateOAuthAccessToken(rawKey, db, req.mcpOAuthOrigin || null);
   }
 
   const keyHash = hashApiKey(rawKey);
@@ -135,6 +145,8 @@ async function validateMcpRequest(req, db) {
   if (!keyData || typeof keyData.userId !== 'string' || !keyData.userId.trim() || typeof keyData.keyId !== 'string' || !keyData.keyId.trim()) {
     return { success: false, status: 401, code: 'INVALID_API_KEY', message: 'Chave de acesso inválida ou incompleta.' };
   }
+  // Origem interna derivada do tipo de credencial validada; nunca aceite esse valor no payload.
+  keyData.authType = 'api-key';
 
   // Consulta do perfil do usuário vinculado (sempre atualizado do Firestore para invalidação em tempo real)
   const userSnap = await traceMcpStep('firestore.mcp_user', () =>
@@ -287,7 +299,7 @@ function touchKeyUsage(db, keyHash) {
       totalCalls: FieldValue.increment(1),
     })
     .catch((err) => {
-      console.warn(`[MCP] Falha não-bloqueante ao atualizar métricas da chave ${keyHash}:`, err.message);
+      console.warn('[MCP] Falha não-bloqueante ao atualizar métricas da chave:', err.message);
     });
 }
 

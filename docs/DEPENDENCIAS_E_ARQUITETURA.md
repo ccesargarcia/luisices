@@ -16,6 +16,11 @@ flowchart TD
   SDK --> DATA["Auth, Firestore, RTDB e Storage"]
   SDK --> PROXY["Cloudflare API Worker"]
   PROXY --> FN["Cloud Functions por domínio"]
+  VERCEL_BETA["Vercel Beta — projeto luisices"] --> SDK
+  VERCEL_DEV["Vercel Dev — projeto luisices-dev (frontend + Functions)"] --> SDK
+  VERCEL_BETA --> PROXY
+  VERCEL_DEV --> PROXY
+  PROXY --> VERCELEDGE["Vercel Functions (rotas selecionadas)"]
   FN --> DATA
   FN --> AI["Gemini"]
   FN --> MAIL["Resend"]
@@ -32,9 +37,9 @@ O navegador também utiliza serviços de observabilidade, consulta de CEP e URLs
 | Aplicação | React, React DOM, TypeScript, Vite, React Router | Componentes, tipagem, build e navegação |
 | Interface | Tailwind, Radix, Lucide, Sonner, Motion | Estilos, componentes e feedback |
 | Formulários | React Hook Form, Zod, resolvers | Entrada e validação |
-| Dados | Firebase SDK | Auth, Firestore, RTDB, Storage, Analytics e Performance |
+| Dados | Firebase SDK | Auth, Firestore, RTDB, Storage, Analytics e Performance; Firestore usa cache em memória; Auth usa `browserLocalPersistence` (localStorage) com sincronização entre abas e expiração configurável por inatividade |
 | Backend | firebase-admin, firebase-functions | Operações administrativas, callables e eventos |
-| E-mail | Resend | Envio e webhook de recebimento |
+| E-mail | Resend, Firebase Storage, IndexedDB/Web Crypto no navegador | Envio/webhook Resend; corpos recebidos grandes em objetos privados carregados sob demanda e, após leitura, cache local criptografado por usuário com TTL/limites; leitura web direta exige CORS restrito aos domínios DEV/Beta em `storage.cors.dev.json` |
 | WhatsApp | Evolution API via HTTP | Envio, histórico e webhook |
 | IA | Gemini via HTTP | Chat com ferramentas e análise de imagens |
 | Voz | ASK SDK e verificação de requisições | Integração Alexa |
@@ -100,7 +105,7 @@ O cache é em memória e não é compartilhado por todas as instâncias. O orça
 
 ## Publicação e configuração
 
-A [configuração Firebase](../firebase.json) aponta para regras e índices versionados. O workflow [DEV](../.github/workflows/deploy-dev.yml) pode publicar Hosting, Functions, Firestore/RTDB/Storage e índices. O frontend de DEV depende do sucesso do deploy de Functions quando ambos mudam. O [workflow de produção](../.github/workflows/deploy.yml) publica o frontend por artefato no GitHub Pages e regras; o [workflow de Functions](../.github/workflows/deploy-functions-manual.yml) publica automaticamente o backend quando `functions/**` ou `firebase.json` mudam na `main`, além da execução manual.
+A [configuração Firebase](../firebase.json) aponta para regras e índices versionados. O workflow [DEV](../.github/workflows/deploy-dev.yml) pode publicar Hosting, Functions, Firestore/RTDB/Storage e índices. O frontend Dev permanece no Firebase Hosting por padrão; após validação e corte DNS manual, a variável `DEV_FRONTEND_HOSTING_PROVIDER=vercel` pula somente o deploy de Hosting, sem suspender deploys do backend ou regras. Em paralelo, [deploy-vercel-dev.yml](../.github/workflows/deploy-vercel-dev.yml) publica frontend e Functions selecionadas no projeto Vercel separado `luisices-dev`, sem alterar DNS nem Cloudflare por si só. O projeto Beta `luisices` é publicado separadamente por SHA e somente por execução manual de [deploy-vercel-beta.yml](../.github/workflows/deploy-vercel-beta.yml). Os dois projetos Vercel compartilham o Firebase Dev configurado; a seleção global `backendRouting.globalMode=gcp` e os switches dos Workers permitem retornar chamadas de aplicação, MCP/OAuth e APIs ao GCP. O [workflow de produção](../.github/workflows/deploy.yml) publica o frontend por artefato no GitHub Pages e regras; o [workflow de Functions](../.github/workflows/deploy-functions-manual.yml) publica automaticamente o backend quando `functions/**` ou `firebase.json` mudam na `main`, além da execução manual.
 
 Parâmetros secretos devem ser fornecidos pelos mecanismos de secrets do ambiente. Templates públicos devem conter somente nomes e placeholders. Rotação, permissões de contas de serviço e estado de deploy precisam ser verificados na infraestrutura; não são comprovados por este documento.
 

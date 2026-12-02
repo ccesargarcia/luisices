@@ -10,6 +10,39 @@ on:
         required: false
         default: all
         type: string
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      DEV_CLOUDFLARE_SENTRY_DSN:
+        required: false
+      DEV_FUNCTIONS_SENTRY_DSN:
+        required: false
+      DEV_ORIGIN_SECRET:
+        required: false
+      DEV_SENTRY_DSN:
+        required: false
+      FIREBASE_SERVICE_ACCOUNT_DEV:
+        required: false
+      DEV_VITE_SENTRY_DSN:
+        required: false
+      ORIGIN_SECRET:
+        required: false
+      PROD_CLOUDFLARE_SENTRY_DSN:
+        required: false
+      PROD_FUNCTIONS_SENTRY_DSN:
+        required: false
+      PROD_ORIGIN_SECRET:
+        required: false
+      PROD_SENTRY_DSN:
+        required: false
+      PROD_VITE_SENTRY_DSN:
+        required: false
+      SENTRY_DSN:
+        required: false
+      VITE_SENTRY_DSN:
+        required: false
   workflow_dispatch:
     inputs:
       target_environment:
@@ -44,10 +77,10 @@ jobs:
 
     steps:
       - name: Checkout Repositório
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -101,10 +134,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FIREBASE_SERVICE_ACCOUNT_DEV: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
         run: |
           echo "🚀 Realizando deploy do API Gateway Worker em DEV (api.dev.luisices.com.br)..."
           if [ -n "${{ secrets.DEV_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}" ]; then
             echo "${{ secrets.DEV_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}" | npx wrangler secret put ORIGIN_SECRET -c cloudflare/api-worker/wrangler.toml -e dev || true
+          fi
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT_DEV" ]; then
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT_DEV" | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON -c cloudflare/api-worker/wrangler.toml -e dev || true
           fi
           DEV_SENTRY_DSN="${{ secrets.DEV_CLOUDFLARE_SENTRY_DSN || secrets.DEV_FUNCTIONS_SENTRY_DSN || secrets.DEV_SENTRY_DSN || secrets.DEV_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}"
           if [ -n "$DEV_SENTRY_DSN" ]; then

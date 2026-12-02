@@ -437,6 +437,10 @@ const MODULE_GUIDES: GuideSection[] = [
         desc: 'Navegue entre Caixa de Entrada, Enviados, Favoritos (estrelas), Arquivados, Lixeira e Spam com atualização em tempo real.',
       },
       {
+        title: 'Leitura em modal',
+        desc: 'Clique em uma mensagem para abrir a leitura em um modal sobre a Central de E-mails. O conteúdo completo e os anexos disponíveis são carregados sem sair da caixa de entrada.',
+      },
+      {
         title: 'Composição com Modelos Prontos (Templates)',
         desc: 'Crie mensagens do zero ou use modelos instantâneos de "Aprovação de Orçamento", "Confirmação de Pagamento" e "Aviso de Encomenda Pronta" com saudação personalizada.',
       },

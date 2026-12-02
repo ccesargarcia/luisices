@@ -9,6 +9,7 @@ import {
 } from '../ui/dropdown-menu';
 import { Badge } from '../ui/badge';
 import { cn } from '../ui/utils';
+import { isBetaDashboardRedesignEnabled } from '../../utils/betaHost';
 import { MoreHorizontal, HelpCircle, Settings as SettingsIcon } from 'lucide-react';
 import { triggerHaptic } from '../../utils/haptics';
 
@@ -33,8 +34,17 @@ export function MobileNavigation({
   currentPath,
   canAccessSettings,
 }: MobileNavigationProps) {
+  const isBetaShell = isBetaDashboardRedesignEnabled();
+
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-bottom-nav flex border-t border-white/40 bg-card/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-2xl md:hidden touch-manipulation select-none">
+    <nav
+      className={cn(
+        'fixed z-bottom-nav flex backdrop-blur-2xl md:hidden touch-manipulation select-none',
+        isBetaShell
+          ? 'inset-x-3 bottom-0 mb-[max(0.5rem,env(safe-area-inset-bottom))] rounded-2xl border border-glass-border bg-card/85 shadow-[var(--glass-shadow)]'
+          : 'inset-x-0 bottom-0 border-t border-white/40 bg-card/90 pb-[env(safe-area-inset-bottom)]',
+      )}
+    >
       {primaryNav.map((item) => {
         const isActive = currentPath === item.href;
         const badgeCount = item.badge ?? 0;

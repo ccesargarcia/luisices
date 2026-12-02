@@ -1,0 +1,423 @@
+import { generateKeyPairSync, createHash, createSign } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import apiWorker from '../../cloudflare/api-worker/src/index.js';
+import apiBetaWorker from '../../cloudflare/api-beta-worker/src/index.js';
+import { resetEdgeTokenCacheForTests } from '../../cloudflare/api-worker/src/edgePublicApi.js';
+import { resetEdgeTokenCacheForTests as resetBetaEdgeTokenCacheForTests } from '../../cloudflare/api-beta-worker/src/edgePublicApi.js';
+
+function createEphemeralServiceAccountJson(projectId = 'luisices-dev') {
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  return JSON.stringify({
+    project_id: projectId,
+    client_email: `edge-test@${projectId}.iam.gserviceaccount.com`,
+    private_key: privateKey,
+  });
+}
+
+describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetEdgeTokenCacheForTests();
+    resetBetaEdgeTokenCacheForTests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('responde GET e HEAD /api/health direto no Dev Worker sem chamar upstream', async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+
+    const env = {
+      ENVIRONMENT: 'dev',
+      VERCEL_API_ROUTING_ENABLED: 'true',
+      VERCEL_API_ROUTING_ORIGINS: 'https://dev.luisices.com.br',
+    };
+    const req = new Request('https://api.dev.luisices.com.br/api/health', {
+      method: 'GET',
+      headers: { Origin: 'https://dev.luisices.com.br' },
+    });
+
+    const res = await apiWorker.fetch(req, env, {});
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(body.runtime).toBe('cloudflare-workers');
+    expect(body.environment).toBe('dev');
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    const headReq = new Request('https://api.dev.luisices.com.br/api/health', {
+      method: 'HEAD',
+      headers: { Origin: 'https://dev.luisices.com.br' },
+    });
+    const headRes = await apiWorker.fetch(headReq, env, {});
+    expect(headRes.status).toBe(200);
+    expect(await headRes.text()).toBe('');
+  });
+
+  it('responde GET /api/health direto no Beta Worker mesmo sem BETA_VERCEL_ORIGIN_SECRET', async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/health', {
+      method: 'GET',
+      headers: { Origin: 'https://beta.luisices.com.br' },
+    });
+    const res = await apiBetaWorker.fetch(req, { ENVIRONMENT: 'dev' }, {});
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(body.runtime).toBe('cloudflare-workers');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('serve /api/public-catalog-products via Firestore REST no Beta Worker quando Service Account está configurada', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const mockFetch = vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-edge-123', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/documents/storeSettings/public')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/storeSettings/public',
+          fields: { storePublished: { booleanValue: true } },
+        }), { status: 200 });
+      }
+      if (url.endsWith('/documents:runQuery')) {
+        return new Response(JSON.stringify([
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/prod-1',
+              fields: {
+                name: { stringValue: 'Caderno Artesanal' },
+                price: { doubleValue: 89.9 },
+                category: { stringValue: 'Cadernos' },
+                status: { stringValue: 'active' },
+                leadTimeDays: { integerValue: '7' },
+              },
+            },
+          },
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/prod-hidden',
+              fields: {
+                name: { stringValue: 'Oculto' },
+                price: { doubleValue: 10 },
+                active: { booleanValue: false },
+              },
+            },
+          },
+        ]), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://loja.beta.luisices.com.br' },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    expect(res.headers.get('X-Edge-Cache')).toBe('MISS');
+    expect(res.headers.get('Cache-Control')).toContain('max-age=60');
+    const body = await res.json();
+    expect(body.products).toHaveLength(1);
+    expect(body.products[0]).toMatchObject({
+      id: 'prod-1',
+      name: 'Caderno Artesanal',
+      price: 89.9,
+      category: 'Cadernos',
+      leadTimeDays: 7,
+      status: 'active',
+    });
+  });
+
+  it('faz fallback transparente ao upstream Vercel para /api/public-catalog-products sem Service Account', async () => {
+    const mockFetch = vi.fn(async () => new Response(JSON.stringify({ products: [{ id: 'from-vercel' }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://loja.beta.luisices.com.br' },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      BETA_VERCEL_ORIGIN_SECRET: 'beta-secret',
+    }, {});
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Edge-Handler')).toBeNull();
+    const calledUrl = mockFetch.mock.calls[0][0];
+    expect(String(calledUrl)).toBe('https://beta.luisices.com.br/api/public-catalog-products');
+  });
+
+  it('rejeita token inválido em /api/public-order-tracking direto na Edge sem consultar Firestore', async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/public-order-tracking?token=curto', {
+      method: 'GET',
+      headers: { Origin: 'https://beta.luisices.com.br' },
+    });
+    const res = await apiBetaWorker.fetch(req, { ENVIRONMENT: 'dev' }, {});
+    expect(res.status).toBe(404);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('consulta /api/public-order-tracking via Firestore REST na Edge sem expor dados financeiros', async () => {
+    const token = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2';
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+
+    const mockFetch = vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-edge-track', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.endsWith('/documents:runQuery')) {
+        return new Response(JSON.stringify([
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/orders/ord-1',
+              fields: {
+                publicTrackingHash: { stringValue: tokenHash },
+                publicTrackingExpiresAt: { stringValue: '2099-01-01T00:00:00.000Z' },
+                isArchived: { booleanValue: false },
+                orderNumber: { stringValue: '2501' },
+                status: { stringValue: 'in-progress' },
+                productName: { stringValue: 'Planner Personalizado' },
+                quantity: { integerValue: '2' },
+                price: { doubleValue: 199.9 },
+                customerPhone: { stringValue: '11999999999' },
+                userId: { stringValue: 'owner-1' },
+              },
+            },
+          },
+        ]), { status: 200 });
+      }
+      if (url.endsWith('/documents/users/owner-1/settings/profile')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/users/owner-1/settings/profile',
+          fields: {
+            businessName: { stringValue: 'Luisices Ateliê' },
+            catalogWhatsappPhone: { stringValue: '11988887777' },
+          },
+        }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request(`https://api.beta.luisices.com.br/api/public-order-tracking?token=${token}`, {
+      method: 'GET',
+      headers: { Origin: 'https://beta.luisices.com.br' },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    const body = await res.json();
+    expect(body).toMatchObject({
+      orderNumber: '2501',
+      status: 'in-progress',
+      productName: 'Planner Personalizado',
+      quantity: 2,
+      trackingTemplate: {
+        brandName: 'Luisices Ateliê',
+        whatsapp: '11988887777',
+      },
+    });
+    expect(body.price).toBeUndefined();
+    expect(body.customerPhone).toBeUndefined();
+  });
+
+  it('rejeita /api/gallery-media sem Authorization direto na Edge (401)', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/gallery-media?itemId=img-1', {
+      method: 'GET',
+      headers: { Origin: 'https://beta.luisices.com.br' },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('autentica Firebase ID Token via JWKS e faz stream de /api/gallery-media direto do Storage na Edge', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const idTokenKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = idTokenKeys.publicKey.export({ format: 'jwk' });
+    const kid = 'edge-test-kid-1';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const encodeSeg = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+    const signingInput = `${encodeSeg({ alg: 'RS256', typ: 'JWT', kid })}.${encodeSeg({
+      aud: 'luisices-dev',
+      iss: 'https://securetoken.google.com/luisices-dev',
+      sub: 'user-gallery-1',
+      auth_time: nowSec - 60,
+      iat: nowSec - 60,
+      exp: nowSec + 3600,
+    })}`;
+    const signer = createSign('RSA-SHA256');
+    signer.update(signingInput);
+    const idToken = `${signingInput}.${signer.sign(idTokenKeys.privateKey).toString('base64url')}`;
+
+    const mockFetch = vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      const parsed = new URL(url);
+      if (parsed.hostname === 'www.googleapis.com' && parsed.pathname.endsWith('/securetoken@system.gserviceaccount.com')) {
+        return new Response(JSON.stringify({ keys: [{ ...jwk, kid, use: 'sig', alg: 'RS256' }] }), {
+          status: 200,
+          headers: { 'Cache-Control': 'public, max-age=300' },
+        });
+      }
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-edge-gallery', expires_in: 3600 }), { status: 200 });
+      }
+      if (parsed.hostname === 'identitytoolkit.googleapis.com' && parsed.pathname.endsWith('/accounts:lookup')) {
+        return new Response(JSON.stringify({
+          users: [{ localId: 'user-gallery-1', disabled: false, validSince: String(nowSec - 120) }],
+        }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/documents/userProfiles/user-gallery-1')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/userProfiles/user-gallery-1',
+          fields: { active: { booleanValue: true }, role: { stringValue: 'admin' } },
+        }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/documents/gallery/img-1')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/gallery/img-1',
+          fields: {
+            userId: { stringValue: 'user-gallery-1' },
+            imagePath: { stringValue: 'users/user-gallery-1/gallery/foto.webp' },
+          },
+        }), { status: 200 });
+      }
+      if (parsed.hostname === 'storage.googleapis.com' && parsed.pathname.startsWith('/storage/v1/b/') && parsed.searchParams.get('alt') !== 'media') {
+        return new Response(JSON.stringify({ contentType: 'image/webp', size: '11' }), { status: 200 });
+      }
+      if (parsed.hostname === 'storage.googleapis.com' && parsed.pathname.startsWith('/storage/v1/b/') && parsed.searchParams.get('alt') === 'media') {
+        return new Response('webp-binary', { status: 200, headers: { 'Content-Type': 'image/webp' } });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/gallery-media?itemId=img-1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://beta.luisices.com.br',
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+    expect(res.headers.get('Content-Type')).toBe('image/webp');
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(await res.text()).toBe('webp-binary');
+  });
+
+  it('rejeita /api/gallery-media com 401 quando sessão foi revogada (validSince > auth_time ou passwordChangedAt)', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const idTokenKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = idTokenKeys.publicKey.export({ format: 'jwk' });
+    const kid = 'edge-test-kid-revoked';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const encodeSeg = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+    const signingInput = `${encodeSeg({ alg: 'RS256', typ: 'JWT', kid })}.${encodeSeg({
+      aud: 'luisices-dev',
+      iss: 'https://securetoken.google.com/luisices-dev',
+      sub: 'user-revoked-1',
+      auth_time: nowSec - 600,
+      iat: nowSec - 600,
+      exp: nowSec + 3600,
+    })}`;
+    const signer = createSign('RSA-SHA256');
+    signer.update(signingInput);
+    const idToken = `${signingInput}.${signer.sign(idTokenKeys.privateKey).toString('base64url')}`;
+
+    const mockFetch = vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      const parsed = new URL(url);
+      if (parsed.hostname === 'www.googleapis.com' && parsed.pathname.endsWith('/securetoken@system.gserviceaccount.com')) {
+        return new Response(JSON.stringify({ keys: [{ ...jwk, kid, use: 'sig', alg: 'RS256' }] }), { status: 200 });
+      }
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-edge-revoked', expires_in: 3600 }), { status: 200 });
+      }
+      if (parsed.hostname === 'identitytoolkit.googleapis.com' && parsed.pathname.endsWith('/accounts:lookup')) {
+        return new Response(JSON.stringify({
+          users: [{ localId: 'user-revoked-1', disabled: false, validSince: String(nowSec - 60) }],
+        }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/documents/userProfiles/user-revoked-1')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/userProfiles/user-revoked-1',
+          fields: { active: { booleanValue: true }, role: { stringValue: 'admin' } },
+        }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/documents/gallery/img-1')) {
+        return new Response(JSON.stringify({
+          name: 'projects/luisices-dev/databases/(default)/documents/gallery/img-1',
+          fields: { userId: { stringValue: 'user-revoked-1' }, imagePath: { stringValue: 'users/user-revoked-1/gallery/foto.webp' } },
+        }), { status: 200 });
+      }
+      throw new Error(`Storage should not be called for revoked session: ${url}`);
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const req = new Request('https://api.beta.luisices.com.br/api/gallery-media?itemId=img-1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://beta.luisices.com.br',
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    const res = await apiBetaWorker.fetch(req, {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+  });
+});

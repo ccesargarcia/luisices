@@ -7,12 +7,31 @@ const crypto = require('crypto');
 const { COLLECTIONS, MCP_SCOPES } = require('./constants');
 const { getCallerScope } = require('../ai/authorization');
 const { moduleAllowsMcpScope } = require('./profilePermissions');
-const { traceMcpStep } = require('./tracing');
+const { getTrustedClientIp } = require('../originProtection');
+const NOOP_MCP_SPAN = {
+  setAttribute: () => {},
+  setAttributes: () => {},
+  setStatus: () => {},
+};
+let traceMcpStep = (_phase, work) => work(NOOP_MCP_SPAN);
+try {
+  ({ traceMcpStep } = require('./tracing'));
+} catch {
+  // Ambiente sem @sentry/node (ex.: Vercel Functions) executa sem span do Sentry.
+}
 
-const APP_ORIGIN = () => process.env.GCLOUD_PROJECT === 'papelaria-dashboard' || process.env.GCP_PROJECT === 'papelaria-dashboard'
-  ? 'https://luisices.com.br' : 'https://dev.luisices.com.br';
-const OAUTH_ORIGIN = () => process.env.GCLOUD_PROJECT === 'papelaria-dashboard' || process.env.GCP_PROJECT === 'papelaria-dashboard'
-  ? 'https://api.luisices.com.br' : 'https://api.dev.luisices.com.br';
+const APP_ORIGIN = (req) => req?.mcpOAuthOrigin === 'https://api.beta.luisices.com.br'
+  ? 'https://beta.luisices.com.br'
+  : process.env.VERCEL_MCP_APP_ORIGIN
+  ? process.env.VERCEL_MCP_APP_ORIGIN
+  : process.env.VERCEL_MCP_ORIGIN
+    ? process.env.VERCEL_MCP_ORIGIN
+  : (process.env.GCLOUD_PROJECT === 'papelaria-dashboard' || process.env.GCP_PROJECT === 'papelaria-dashboard'
+    ? 'https://luisices.com.br' : 'https://dev.luisices.com.br');
+const OAUTH_ORIGIN = (req) => req?.mcpOAuthOrigin || (process.env.VERCEL_MCP_ORIGIN
+  ? process.env.VERCEL_MCP_ORIGIN
+  : (process.env.GCLOUD_PROJECT === 'papelaria-dashboard' || process.env.GCP_PROJECT === 'papelaria-dashboard'
+    ? 'https://api.luisices.com.br' : 'https://api.dev.luisices.com.br'));
 const ALLOWED_SCOPES = new Set(Object.values(MCP_SCOPES).map((scope) => scope.id));
 const INTERNAL_OAUTH_CLIENT = Object.freeze({
   clientId: 'chatgpt-mcp',
@@ -32,10 +51,15 @@ function tokenDocumentId(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
-function normalizeOAuthResource(value) {
-  const expectedResource = OAUTH_ORIGIN();
+function normalizeOAuthResource(value, req) {
+  const expectedResource = OAUTH_ORIGIN(req);
   if (value === undefined || value === null || value === '') return expectedResource;
-  return typeof value === 'string' && value.length <= 2048 && value === expectedResource ? value : null;
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  if (value === expectedResource) return expectedResource;
+  if (value === `${expectedResource}/mcp` || value === `${expectedResource}/chatGptToolsEndpoint`) {
+    return expectedResource;
+  }
+  return null;
 }
 
 async function getOAuthClient(db, clientId, transaction) {
@@ -147,7 +171,7 @@ async function consumeSharedRateLimit(db, key, limit, windowSeconds = 3600) {
 }
 
 async function applyEndpointRateLimit(req, res, db, bucket, limit) {
-  const address = req.ip || req.socket?.remoteAddress || 'unknown';
+  const address = getTrustedClientIp(req);
   if (await consumeSharedRateLimit(db, `${bucket}:${address}`, limit)) return true;
   const secondsIntoWindow = Math.floor(Date.now() / 1000) % 3600;
   res.setHeader('Retry-After', String(3600 - secondsIntoWindow));
@@ -155,18 +179,28 @@ async function applyEndpointRateLimit(req, res, db, bucket, limit) {
   return false;
 }
 
+function isInternalGoogleHost(hostname) {
+  const normalized = String(hostname || '').toLowerCase();
+  return (
+    normalized === 'cloudfunctions.net' ||
+    normalized.endsWith('.cloudfunctions.net') ||
+    normalized === 'run.app' ||
+    normalized.endsWith('.run.app')
+  );
+}
+
 /**
  * Metadata do Recurso Protegido (RFC 9728)
  */
-function getOauthProtectedResourceMetadata(baseUrl) {
+function getOauthProtectedResourceMetadata(baseUrl, options = {}) {
   const isProd = process.env.GCLOUD_PROJECT === 'papelaria-dashboard' || process.env.GCP_PROJECT === 'papelaria-dashboard';
   const defaultDomain = isProd ? 'https://api.luisices.com.br' : 'https://api.dev.luisices.com.br';
   let origin = defaultDomain;
   try {
     if (baseUrl && (baseUrl.startsWith('http://') || baseUrl.startsWith('https://'))) {
-      const parsedOrigin = new URL(baseUrl).origin;
-      if (!parsedOrigin.includes('cloudfunctions.net') && !parsedOrigin.includes('run.app')) {
-        origin = parsedOrigin;
+      const parsed = new URL(baseUrl);
+      if (!isInternalGoogleHost(parsed.hostname)) {
+        origin = parsed.origin;
       }
     }
   } catch (_e) {
@@ -174,13 +208,15 @@ function getOauthProtectedResourceMetadata(baseUrl) {
   }
 
   const allScopes = Object.values(MCP_SCOPES).map((s) => s.id);
+  const resource = options.includeMcpPath && !process.env.VERCEL_MCP_ORIGIN ? `${origin}/mcp` : origin;
 
   return {
-    resource: origin,
+    resource,
     authorization_servers: [origin],
     scopes_supported: allScopes,
     bearer_methods_supported: ['header'],
-    resource_documentation: `${origin}/chatGptToolsEndpoint/openapi.json`,
+    resource_documentation: process.env.VERCEL_MCP_DOCUMENTATION_URL
+      || `${origin}/chatGptToolsEndpoint/openapi.json`,
   };
 }
 
@@ -193,9 +229,9 @@ function getOauthAuthorizationServerMetadata(baseUrl) {
   let origin = defaultDomain;
   try {
     if (baseUrl && (baseUrl.startsWith('http://') || baseUrl.startsWith('https://'))) {
-      const parsedOrigin = new URL(baseUrl).origin;
-      if (!parsedOrigin.includes('cloudfunctions.net') && !parsedOrigin.includes('run.app')) {
-        origin = parsedOrigin;
+      const parsed = new URL(baseUrl);
+      if (!isInternalGoogleHost(parsed.hostname)) {
+        origin = parsed.origin;
       }
     }
   } catch (_e) {
@@ -321,7 +357,7 @@ async function handleOAuthAuthorize(req, res, db, getAuth) {
   const scopes = parseScopes(params.scope || 'orders:read');
   const state = String(params.state || '');
   const challenge = params.code_challenge;
-  const resource = normalizeOAuthResource(params.resource);
+  const resource = normalizeOAuthResource(params.resource, req);
   if (!db || !isOAuthClientId(clientId) || params.response_type !== 'code' || !validRedirectUri(redirectUri)
       || !scopes || !resource || state.length > 1024 || !/^[A-Za-z0-9_-]{43,128}$/.test(String(challenge || ''))
       || params.code_challenge_method !== 'S256') {
@@ -341,7 +377,7 @@ async function handleOAuthAuthorize(req, res, db, getAuth) {
       requestId, clientId, redirectUri, resource, scope: scopes.join(' '), state, codeChallenge: challenge,
       codeChallengeMethod: 'S256', used: false, expiresAt: Date.now() + 10 * 60 * 1000,
     });
-    const consentUrl = new URL('/oauth-consent', APP_ORIGIN());
+    const consentUrl = new URL('/oauth-consent', APP_ORIGIN(req));
     consentUrl.searchParams.set('request_id', requestId);
     return res.redirect(303, consentUrl.toString());
   }
@@ -390,10 +426,10 @@ async function handleOAuthAuthorize(req, res, db, getAuth) {
       }
       tx.update(requestRef, { used: true, usedAt: Date.now(), userId: decoded.uid });
       tx.set(db.collection('oauthAuthCodes').doc(code), {
-        code, clientId: stored.clientId, redirectUri: stored.redirectUri, resource: normalizeOAuthResource(stored.resource), userId: decoded.uid, authTime: decoded.auth_time,
+        code, clientId: stored.clientId, redirectUri: stored.redirectUri, resource: normalizeOAuthResource(stored.resource, req), userId: decoded.uid, authTime: decoded.auth_time,
         userEmail: currentProfile.email || decoded.email || '', scope: effectiveScopes.join(' '), codeChallenge: stored.codeChallenge,
         codeChallengeMethod: 'S256', used: false, expiresAt: Date.now() + 5 * 60 * 1000,
-        createdAt: new Date().toISOString(), issuer: OAUTH_ORIGIN(),
+        createdAt: new Date().toISOString(), issuer: OAUTH_ORIGIN(req),
       });
     });
   } catch (err) {
@@ -462,8 +498,8 @@ async function handleOAuthToken(req, res, db) {
   if (req.method !== 'POST') return res.setHeader('Allow', 'POST').status(405).json({ error: 'method_not_allowed' });
   if (!body || typeof body !== 'object' || Array.isArray(body)) return authError(res, 400, 'invalid_request', 'Parâmetros OAuth inválidos.');
   const grantType = body.grant_type;
-  const issuer = OAUTH_ORIGIN();
-  const resource = normalizeOAuthResource(body.resource);
+  const issuer = OAUTH_ORIGIN(req);
+  const resource = normalizeOAuthResource(body.resource, req);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Pragma', 'no-cache');
   if (!db || !await applyEndpointRateLimit(req, res, db, 'token', 120)) return undefined;
@@ -498,7 +534,7 @@ async function handleOAuthToken(req, res, db) {
         const userSnap = await tx.get(userRef);
         if (!currentClient || !userSnap.exists) throw new Error('invalid_grant');
         const profile = userSnap.data();
-        if (data.used || !Number.isFinite(data.expiresAt) || data.expiresAt <= now || data.issuer !== issuer || data.clientId !== clientId || data.redirectUri !== redirectUri || normalizeOAuthResource(data.resource) !== resource
+        if (data.used || !Number.isFinite(data.expiresAt) || data.expiresAt <= now || data.issuer !== issuer || data.clientId !== clientId || data.redirectUri !== redirectUri || normalizeOAuthResource(data.resource, req) !== resource
             || currentClient.enabled === false || (currentClient.tokenEndpointAuthMethod || 'none') !== 'none'
             || currentClient.grantTypes && !currentClient.grantTypes.includes('authorization_code')
             || !currentClient.redirectUris?.includes(redirectUri) || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)
@@ -555,7 +591,7 @@ async function handleOAuthToken(req, res, db) {
         if (!sessionSnap.exists || !userSnap.exists || !client) throw new Error('invalid_grant');
         const session = sessionSnap.data();
         const profile = userSnap.data();
-        if (refresh.revoked || !Number.isFinite(refresh.expiresAt) || refresh.expiresAt <= now || refresh.clientId !== clientId || refresh.iss !== issuer || refresh.aud !== issuer || normalizeOAuthResource(refresh.resource) !== resource
+        if (refresh.revoked || !Number.isFinite(refresh.expiresAt) || refresh.expiresAt <= now || refresh.clientId !== clientId || refresh.iss !== issuer || refresh.aud !== issuer || normalizeOAuthResource(refresh.resource, req) !== resource
             || session.revoked || session.active === false || !Number.isFinite(session.expiresAt) || session.expiresAt <= now || session.userId !== refresh.userId
             || (session.refreshTokenHash ? session.refreshTokenHash !== tokenDocumentId(oldRefreshToken) : session.refreshToken !== oldRefreshToken)
             || session.clientId !== clientId || session.iss !== issuer || session.aud !== issuer
@@ -603,7 +639,7 @@ async function handleOAuthRevoke(req, res, db) {
   const { token, client_id: clientId, token_type_hint: tokenTypeHint } = body;
   if (typeof token !== 'string' || token.length > 256 || !isOAuthClientId(clientId)
       || (tokenTypeHint !== undefined && !['access_token', 'refresh_token'].includes(tokenTypeHint))
-      || (body.resource !== undefined && normalizeOAuthResource(body.resource) !== body.resource)) {
+      || (body.resource !== undefined && normalizeOAuthResource(body.resource, req) !== body.resource)) {
     return authError(res, 400, 'invalid_request', 'token, client_id e token_type_hint válidos são obrigatórios.');
   }
 
@@ -677,7 +713,7 @@ async function handleOAuthRevoke(req, res, db) {
 /**
  * Validação de Token de Acesso OAuth 2.1
  */
-async function validateOAuthAccessToken(accessToken, db) {
+async function validateOAuthAccessToken(accessToken, db, mcpOAuthOrigin = null) {
   if (typeof accessToken !== 'string' || !/^lui_oauth_at_[a-f0-9]{64}$/.test(accessToken) || !db) {
     return {
       success: false,
@@ -721,7 +757,7 @@ async function validateOAuthAccessToken(accessToken, db) {
     return { success: false, status: 401, code: 'TOKEN_EXPIRED', message: 'Token de acesso OAuth 2.1 expirado. Utilize o refresh token para renovar.' };
   }
 
-  const expectedIssuer = OAUTH_ORIGIN();
+  const expectedIssuer = OAUTH_ORIGIN({ mcpOAuthOrigin });
   if (tokenData.iss !== expectedIssuer) {
     return { success: false, status: 401, code: 'INVALID_ISSUER', message: 'Emissor (issuer) do token OAuth não confere com o ambiente.' };
   }
@@ -819,6 +855,12 @@ async function validateOAuthAccessToken(accessToken, db) {
       scopes: currentEffectiveScopes,
       keyId: `oauth_${tokenData.userId}`,
       rateLimitPerHour: 120,
+      authType: 'oauth',
+      clientId: tokenData.clientId,
+      orderSource: tokenData.clientId === INTERNAL_OAUTH_CLIENT.clientId
+        || (Array.isArray(client.redirectUris) && client.redirectUris.includes(INTERNAL_OAUTH_CLIENT.redirectUris[0]))
+        ? 'chatgpt-mcp'
+        : 'mcp-external',
     },
     userProfile,
     scope,

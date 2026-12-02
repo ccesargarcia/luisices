@@ -13,7 +13,36 @@ let ResendClient;
 const getResend = (apiKey) => {
   if (!apiKey) return null;
   if (!ResendClient) {
-    ({ Resend: ResendClient } = require('resend'));
+    try {
+      ({ Resend: ResendClient } = require('resend'));
+    } catch {
+      ResendClient = class ResendFetchCompat {
+        constructor(key) {
+          this.apiKey = key;
+          this.emails = {
+            send: async (payload, options = {}) => {
+              const headers = {
+                Authorization: `Bearer ${this.apiKey}`,
+                'Content-Type': 'application/json',
+              };
+              if (options?.idempotencyKey) {
+                headers['Idempotency-Key'] = String(options.idempotencyKey);
+              }
+              const res = await fetch('https://api.resend.com/emails', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(payload),
+              });
+              const json = await res.json().catch(() => null);
+              if (!res.ok) {
+                return { data: null, error: json || { message: `HTTP ${res.status}`, statusCode: res.status } };
+              }
+              return { data: json, error: null };
+            },
+          };
+        }
+      };
+    }
   }
   return new ResendClient(apiKey);
 };
@@ -67,14 +96,15 @@ const getContactEmail = () => {
 
 const toCdnUrl = (url) => {
   if (!url || typeof url !== 'string') return '';
-  if (url.includes('cdn.luisices.com.br') || url.includes('cdn-dev.luisices.com.br')) {
-    return url.split('?')[0];
-  }
-  if (!url.includes('firebasestorage.googleapis.com')) {
-    return url;
-  }
   try {
-    const match = url.match(/\/o\/(.+?)(\?.*)?$/);
+    const parsed = new URL(url);
+    if (parsed.hostname === 'cdn.luisices.com.br' || parsed.hostname === 'cdn-dev.luisices.com.br') {
+      return `${parsed.origin}${parsed.pathname}`;
+    }
+    if (parsed.hostname !== 'firebasestorage.googleapis.com') {
+      return url;
+    }
+    const match = parsed.pathname.match(/\/o\/(.+)$/);
     if (!match || !match[1]) return url;
     const rawPath = decodeURIComponent(match[1]);
     const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT;
@@ -99,7 +129,19 @@ const formatActionLink = (rawFirebaseLink, fallbackMode = 'resetPassword') => {
   return rawFirebaseLink;
 };
 
-const { HttpsError } = require('firebase-functions/v2/https');
+let HttpsError;
+try {
+  ({ HttpsError } = require('firebase-functions/v2/https'));
+} catch {
+  HttpsError = class CompatHttpsError extends Error {
+    constructor(code, message, details) {
+      super(message);
+      this.name = 'HttpsError';
+      this.code = code;
+      if (details !== undefined) this.details = details;
+    }
+  };
+}
 
 /**
  * Valida a autenticidade da sessão com barreira temporal estrita contra revogação de tokens

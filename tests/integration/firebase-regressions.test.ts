@@ -357,6 +357,10 @@ describe('Pedidos e ledger atômicos', () => {
   });
 
   it('soft delete operacional do pedido preserva venda histórica e marca o ledger', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
+    });
     await seed('orders/delete-with-ledger', { ...order, deletedAt: null });
     await seed('salesLedger/delete-with-ledger', {
       userId: 'owner', orderId: 'delete-with-ledger', customerId: 'customer-1',
@@ -408,6 +412,14 @@ describe('Pedidos e ledger atômicos', () => {
   });
 
   it('conversões concorrentes e repetidas retornam um único pedido e uma única venda', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: {
+        ...DEFAULT_USER_PERMISSIONS,
+        store: true,
+        storeProducts: { view: true, create: true, edit: true, delete: false },
+      },
+    });
     const catalog = {
       id: 'catalog', orderCode: 'LJ-1000', status: 'received' as const, subtotal: 100, totalItems: 1,
       items: [{ productId: 'p', productName: 'Convite', price: 100, quantity: 1, leadTimeDays: 2 }],
@@ -474,6 +486,10 @@ describe('Histórico completo dos relatórios', () => {
 
 describe('Pausar e retomar vendas', () => {
   it('atualiza as duas configurações e preserva os demais dados', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, settings: true },
+    });
     await seed('users/owner/settings/profile', { businessName: 'Ateliê' });
     await seed('storeSettings/public', { catalogStoreName: 'Loja' });
     for (const enabled of [false, true]) {

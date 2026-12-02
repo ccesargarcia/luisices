@@ -2537,7 +2537,13 @@ class AiToolsExecutor {
     }
 
     // Tags
-    const tags = [{ name: 'ChatGPT', color: '#10a37f' }];
+    const orderSource = ['chatgpt-mcp', 'mcp-api-key', 'mcp-external'].includes(scope.orderSource)
+      ? scope.orderSource
+      : 'chatgpt-mcp';
+    const sourceLabel = orderSource === 'chatgpt-mcp'
+      ? 'ChatGPT'
+      : orderSource === 'mcp-api-key' ? 'API externa' : 'MCP externo';
+    const tags = [{ name: sourceLabel, color: '#10a37f' }];
     if (dateValidation.isUrgent) {
       tags.push({ name: 'Prazo Urgente', color: '#ef4444' });
     }
@@ -2651,7 +2657,7 @@ class AiToolsExecutor {
 
         const newOrderDoc = {
           userId: uid,
-          createdByName: scope.displayName || scope.email || 'ChatGPT Assistant',
+          createdByName: scope.displayName || scope.email || sourceLabel,
           createdByUid: uid,
           orderNumber,
           customerName: cleanCustomer,
@@ -2686,10 +2692,10 @@ class AiToolsExecutor {
               amount: cleanPaidAmount,
               date: nowIso,
               method: effectivePaymentMethod,
-              notes: 'Sinal registrado via ChatGPT'
+              notes: `Sinal registrado via ${sourceLabel}`
             }] : null,
           },
-          source: 'chatgpt-mcp',
+          source: orderSource,
           idempotencyKey: String(args.idempotencyKey).trim(),
           requiresFinancialApproval: Boolean(requiresFinancialApproval),
           financialWarning: financialWarning || null,
@@ -2739,7 +2745,7 @@ class AiToolsExecutor {
           isDeletedFromOrders: false,
           notes: cleanNotes || null,
           tags,
-          source: 'chatgpt-mcp',
+          source: orderSource,
           createdAt: serverTimestamp,
           updatedAt: serverTimestamp,
         });

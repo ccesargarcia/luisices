@@ -20,15 +20,19 @@ Este diretório consolida a documentação técnica oficial, arquitetura viva e 
 | **[Funcionalidades](FUNCIONALIDADES.md)** | Catálogo completo de módulos funcionais (pedidos, clientes, vitrine pública, e-mails corporativos, WhatsApp, financeiro e estoque). |
 | **[Dependências & Arquitetura](DEPENDENCIAS_E_ARQUITETURA.md)** | Visão estrutural de serviços, entrypoints frontend/backend, modelo de dados multi-tenant e pipelines de deploy. |
 | **[Operação e recuperação](OPERACAO_E_RECUPERACAO.md)** | Auditoria de pedidos, validação E2E, diagnóstico de falhas e recuperação de deploy ou dados. |
+| **[Recuperação HTTPS do GitHub Pages](GITHUB_PAGES_CERT_RECOVERY.md)** | Runbook para renovação do certificado de `luisices.com.br` e `www` atrás da Cloudflare. |
 | **[Monitoramento TLS do GitHub Pages](GITHUB_PAGES_ORIGIN_TLS_MONITORING.md)** | Verificação diária do certificado de origem do GitHub Pages e integração com monitor Push do Uptime Kuma. |
 | **[Segurança de pedidos e limite CEL](SEGURANCA_LIMITE_CEL_PEDIDOS.md)** | Limite de avaliações do Firestore, separação entre gravação direta e Function, autorização e testes de regressão para pedidos com 1–10 itens. |
 | **[Modelagem de ameaças](MODELAGEM_AMEACAS_SEGURANCA.md)** | Ativos, atores, limites de confiança, controles observados, ameaças STRIDE, riscos residuais e prioridades de mitigação. |
 | **[Idempotência e recuperação de pedidos](IDEMPOTENCIA_PEDIDOS.md)** | Chaves de operação, recibos transacionais, retomada após timeout e limites da recuperação no navegador. |
 | **[Copiloto de IA](COPILOTO_IA.md)** | Especificação do subsistema de inteligência artificial (Google Gemini), ferramentas (Function Calling), orçamentos de token e system prompt. |
-| **[Integração ChatGPT & MCP](INTEGRACAO_CHATGPT_MCP.md)** | Manual da API do Plugin ChatGPT e servidor MCP (OpenAPI 3.0.3, OAuth 2.1, 31 ferramentas, escopos e idempotência); contratos distintos das nove ferramentas do Copiloto Gemini. |
+| **[Integração ChatGPT & MCP](INTEGRACAO_CHATGPT_MCP.md)** | Manual da API do Plugin ChatGPT e servidor MCP (OpenAPI 3.0.3, OAuth 2.1, 31 ferramentas, escopos e idempotência); inclui o estado da migração Beta pelo gateway e mantém os contratos distintos das nove ferramentas do Copiloto Gemini. |
 | **[Especificação Alexa](ESPECIFICACAO_ALEXA_ANTIGRAVITY.md)** | Especificação técnica e arquitetura de integração da Skill da Alexa. |
 | **[Backend Cloud Functions](../functions/README.md)** | Organização de micro-serviços, triggers, webhooks e tarefas agendadas no Firebase Gen2 / Cloud Run. |
+| **[Fluxo coordenado de deploy](DEPLOYMENT_RELEASE_FLOW.md)** | Integração em `develop`, release em `main`, execução seletiva e proteção para PRs Beta-only. |
 | **[Desempenho das Functions](DESEMPENHO_FUNCTIONS.md)** | Carregamento por domínio, preferência REST, escala para zero, medição e validação de cold start. |
+| **[Vercel Beta e Dev](VERCEL_BETA_ROUTING.md)** | Projetos e deploys Vercel isolados, promoção manual do Beta, Functions em Dev/Beta, roteamento e runbook de rollback para Firebase/GCP. |
+| **[Pendências de migração Vercel](MIGRACAO_VERCEL_PENDENCIAS.md)** | Inventário do que já está na Vercel, pendências recomendadas para Dev/Beta e Produção, e serviços que permanecem no GCP. |
 
 ---
 

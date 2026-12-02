@@ -4,11 +4,20 @@
  */
 
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
-const { HttpsError } = require('firebase-functions/v2/https');
+const { HttpsError, assertActiveSession } = require('../common/runtimeCompat');
 const crypto = require('crypto');
-const { onCall } = require('../common/sentryFunctions');
-const { SUPERFRETE_SANDBOX_TOKEN } = require('../common/secrets');
-const { assertActiveSession } = require('../common/helpers');
+let onCall;
+try {
+  ({ onCall } = require('../common/sentryFunctions'));
+} catch {
+  onCall = (_opts, handler) => handler;
+}
+let SUPERFRETE_SANDBOX_TOKEN;
+try {
+  ({ SUPERFRETE_SANDBOX_TOKEN } = require('../common/secrets'));
+} catch {
+  SUPERFRETE_SANDBOX_TOKEN = { value: () => process.env.SUPERFRETE_SANDBOX_TOKEN || '' };
+}
 
 const SANDBOX_BASE_URL = 'https://sandbox.superfrete.com';
 const USER_AGENT = 'Luisices/1.0.4 (contato@luisices.com.br)';
@@ -28,7 +37,150 @@ function sanitizePostalCode(cep) {
  * Sanitiza documento (CPF ou CNPJ).
  */
 function sanitizeDocument(doc) {
-  return String(doc || '').replace(/\D/g, '');
+  return String(doc || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function isValidCpfCnpj(doc) {
+  const normalized = sanitizeDocument(doc);
+  if (/[A-Z]/.test(normalized)) return isValidCnpj(normalized);
+  const digits = normalized;
+  if (digits.length === 11) {
+    if (/^(\d)\1{10}$/.test(digits)) return false;
+    let sum = 0;
+    for (let i = 0; i < 9; i++) sum += Number(digits[i]) * (10 - i);
+    let c1 = (sum * 10) % 11;
+    if (c1 === 10) c1 = 0;
+    if (c1 !== Number(digits[9])) return false;
+    sum = 0;
+    for (let i = 0; i < 10; i++) sum += Number(digits[i]) * (11 - i);
+    let c2 = (sum * 10) % 11;
+    if (c2 === 10) c2 = 0;
+    return c2 === Number(digits[10]);
+  }
+  if (digits.length === 14) return isValidCnpj(digits);
+  return false;
+}
+
+function isValidCnpj(value) {
+  const normalized = sanitizeDocument(value);
+  if (!/^[A-Z0-9]{12}\d{2}$/.test(normalized) || /^(.)\1{13}$/.test(normalized)) return false;
+  const calc = (base, weights) => {
+    const rem = base.split('').reduce((acc, ch, i) => acc + (ch.charCodeAt(0) - 48) * weights[i], 0) % 11;
+    return rem < 2 ? 0 : 11 - rem;
+  };
+  const d1 = calc(normalized.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  if (d1 !== Number(normalized[12])) return false;
+  const d2 = calc(normalized.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return d2 === Number(normalized[13]);
+}
+
+function sanitizeSuperfreteMessage(value) {
+  return String(value || 'Erro na integração SuperFrete.')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .slice(0, 300);
+}
+
+function formatSuperfreteApiError(json, fallbackMessage) {
+  if (!json || typeof json !== 'object') return sanitizeSuperfreteMessage(fallbackMessage);
+  const base = json.message || json.error || fallbackMessage;
+  const rawErrors = json.errors;
+  if (!rawErrors) return sanitizeSuperfreteMessage(base);
+
+  const details = [];
+  if (Array.isArray(rawErrors)) {
+    for (const item of rawErrors) {
+      if (typeof item === 'string' && item.trim()) details.push(item.trim());
+      else if (item && typeof item === 'object') {
+        details.push(item.message || JSON.stringify(item));
+      }
+    }
+  } else if (typeof rawErrors === 'object') {
+    for (const [field, msgs] of Object.entries(rawErrors)) {
+      if (Array.isArray(msgs) && msgs.length > 0) {
+        details.push(`${field}: ${msgs.join(', ')}`);
+      } else if (typeof msgs === 'string' && msgs.trim()) {
+        details.push(`${field}: ${msgs.trim()}`);
+      }
+    }
+  }
+  const message = details.length > 0 ? `${base} (${details.join(' | ')})` : base;
+  return sanitizeSuperfreteMessage(message);
+}
+
+function isSuperfretePaymentPending(json) {
+  if (!json || typeof json !== 'object') return false;
+
+  const messages = [json.message, json.error]
+    .filter((value) => typeof value === 'string')
+    .join(' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (/sem saldo|saldo insuficiente|aguardando confirmacao do pagamento|aguardando pagamento|pagamento pendente/.test(messages)) {
+    return true;
+  }
+
+  const purchase = json.purchase && typeof json.purchase === 'object' ? json.purchase : {};
+  const orders = Array.isArray(purchase.orders)
+    ? purchase.orders
+    : Array.isArray(json.orders) ? json.orders : [];
+  const statuses = [
+    json.status,
+    json.payment_status,
+    json.paymentStatus,
+    purchase.status,
+    purchase.payment_status,
+    purchase.paymentStatus,
+    ...orders.flatMap((order) => [order?.status, order?.payment_status, order?.paymentStatus]),
+  ]
+    .filter((value) => typeof value === 'string')
+    .map((value) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\s-]+/g, '_'));
+
+  return statuses.some((status) => [
+    'pending', 'pending_payment', 'waiting_payment', 'awaiting_payment',
+    'aguardando_pagamento', 'payment_pending', 'unpaid', 'payment_required',
+  ].includes(status));
+}
+
+function isSuperfretePaymentConfirmed(json) {
+  if (!json || typeof json !== 'object') return false;
+  const purchase = json.purchase && typeof json.purchase === 'object' ? json.purchase : {};
+  const orders = Array.isArray(purchase.orders)
+    ? purchase.orders
+    : Array.isArray(json.orders) ? json.orders : [];
+  const statuses = [
+    json.status,
+    json.payment_status,
+    json.paymentStatus,
+    purchase.status,
+    purchase.payment_status,
+    purchase.paymentStatus,
+    ...orders.flatMap((order) => [order?.status, order?.payment_status, order?.paymentStatus]),
+  ]
+    .filter((value) => typeof value === 'string')
+    .map((value) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\s-]+/g, '_'));
+
+  return statuses.some((status) => [
+    'processing', 'processando', 'complete', 'completo', 'completed', 'paid', 'pago', 'released', 'posted',
+  ].includes(status));
+}
+
+function getSuperfreteHttpsErrorCode(status) {
+  if (status === 402 || status === 401 || status === 403) return 'failed-precondition';
+  if (status === 408 || status === 504) return 'deadline-exceeded';
+  if (status === 409) return 'aborted';
+  if (status === 429) return 'resource-exhausted';
+  if (status === 400 || status === 422) return 'invalid-argument';
+  if (status >= 500) return 'unavailable';
+  return 'failed-precondition';
+}
+
+function createSuperfreteHttpError(status, message) {
+  return new HttpsError(getSuperfreteHttpsErrorCode(status), message, {
+    provider: 'superfrete',
+    providerStatus: status,
+  });
 }
 
 function assertDevelopmentProject() {
@@ -38,21 +190,47 @@ function assertDevelopmentProject() {
   }
 }
 
+async function resolveSuperfreteSettings(db, session) {
+  if (session.profile.role === 'admin') {
+    const ownSnap = await db.doc(`users/${session.uid}/settings/profile`).get();
+    if (ownSnap.exists && ownSnap.data()?.superfreteEnabled === true) {
+      return ownSnap.data();
+    }
+  }
+
+  const adminsSnap = await db
+    .collection('userProfiles')
+    .where('role', '==', 'admin')
+    .where('active', '==', true)
+    .limit(10)
+    .get();
+
+  if (!adminsSnap.empty) {
+    const settingsSnaps = await Promise.all(
+      adminsSnap.docs.map((adminDoc) => db.doc(`users/${adminDoc.id}/settings/profile`).get())
+    );
+    const enabledSnap = settingsSnaps.find(
+      (snap) => snap.exists && snap.data()?.superfreteEnabled === true
+    );
+    if (enabledSnap) {
+      return enabledSnap.data();
+    }
+  }
+
+  throw new HttpsError('failed-precondition', 'A integração SuperFrete está desativada nas configurações do administrador.');
+}
+
 async function authorizeSuperfrete(request) {
   assertDevelopmentProject();
   const session = await assertActiveSession(request);
-  if (session.profile.role !== 'admin') {
-    throw new HttpsError('permission-denied', 'A integração SuperFrete está disponível somente para administradores.');
+  const isAdmin = session.profile.role === 'admin';
+  const hasSuperfretePermission = session.profile.permissions?.superfrete === true;
+  if (!isAdmin && !hasSuperfretePermission) {
+    throw new HttpsError('permission-denied', 'Você não tem permissão para acessar a integração SuperFrete.');
   }
 
-  const settingsSnap = await getFirestore()
-    .doc(`users/${session.uid}/settings/profile`)
-    .get();
-  if (!settingsSnap.exists || settingsSnap.data()?.superfreteEnabled !== true) {
-    throw new HttpsError('failed-precondition', 'A integração SuperFrete está desativada nas configurações do administrador.');
-  }
-
-  return session;
+  const superfreteSettings = await resolveSuperfreteSettings(getFirestore(), session);
+  return { ...session, superfreteSettings };
 }
 
 // Keep the exports in sync with the selective Functions target in deploy-dev.yml.
@@ -63,11 +241,12 @@ function nextOrderVersion(order) {
   return currentVersion + 1;
 }
 
-async function reserveOrderForLabel(orderId, uid) {
+async function reserveOrderForLabel(orderId, session) {
   if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,150}$/.test(orderId)) {
     throw new HttpsError('invalid-argument', 'Um identificador de pedido válido é obrigatório para emitir a etiqueta.');
   }
 
+  const { uid, profile } = session;
   const db = getFirestore();
   const orderRef = db.collection('orders').doc(orderId);
   const attemptId = crypto.randomUUID();
@@ -76,7 +255,10 @@ async function reserveOrderForLabel(orderId, uid) {
     if (!orderSnap.exists) throw new HttpsError('not-found', 'Pedido não encontrado.');
 
     const order = orderSnap.data();
-    if (order.userId !== uid) {
+    const isAdmin = profile.role === 'admin';
+    const isOwner = order.userId === uid;
+    const isAssignedEmployee = profile.role === 'funcionario' && order.assignedTo === uid;
+    if (!isAdmin && !isOwner && !isAssignedEmployee) {
       throw new HttpsError('permission-denied', 'Você não tem permissão para emitir etiqueta para este pedido.');
     }
 
@@ -84,6 +266,7 @@ async function reserveOrderForLabel(orderId, uid) {
       order.shippingTagId ||
       order.shippingTrackingNumber ||
       order.shippingLabelUrl ||
+      ['pending_payment', 'payment_unconfirmed'].includes(order.shippingStatus) ||
       ['released', 'posted', 'delivered'].includes(order.shippingStatus)
     ) {
       return {
@@ -133,11 +316,44 @@ async function markLabelAttemptFailed(orderRef, attemptId, reason) {
   });
 }
 
+async function markLabelPaymentPending(orderRef, attemptId, { tagId, service, price, uid, message, status = 'pending_payment' }) {
+  await getFirestore().runTransaction(async (transaction) => {
+    const snap = await transaction.get(orderRef);
+    if (!snap.exists) throw new HttpsError('not-found', 'Pedido não encontrado.');
+    const order = snap.data();
+    if (order.shippingAttemptId !== attemptId || order.shippingStatus !== 'processing') {
+      throw new HttpsError('failed-precondition', 'A tentativa de emissão mudou; consulte o pedido antes de tentar novamente.');
+    }
+    transaction.update(orderRef, {
+      shippingTagId: tagId,
+      shippingStatus: status,
+      shippingTrackingNumber: null,
+      shippingLabelUrl: null,
+      shippingServiceId: service,
+      shippingCost: Number(price) || null,
+      shippingUpdatedAt: Timestamp.now(),
+      shippingGeneratedBy: uid,
+      shippingAttemptId: null,
+      shippingError: sanitizeSuperfreteMessage(message || 'A etiqueta aguarda confirmação do pagamento na SuperFrete.'),
+      version: nextOrderVersion(order),
+      updatedAt: new Date().toISOString(),
+    });
+  });
+}
+
 /**
  * Retorna o token da API SuperFrete.
  */
 function getApiToken() {
-  const token = SUPERFRETE_SANDBOX_TOKEN.value();
+  let token = '';
+  try {
+    token = typeof SUPERFRETE_SANDBOX_TOKEN?.value === 'function' ? SUPERFRETE_SANDBOX_TOKEN.value() : '';
+  } catch {
+    token = '';
+  }
+  if (!token && process.env.SUPERFRETE_SANDBOX_TOKEN) {
+    token = process.env.SUPERFRETE_SANDBOX_TOKEN;
+  }
   if (!token) {
     throw new HttpsError(
       'failed-precondition',
@@ -151,11 +367,22 @@ function getApiToken() {
  * Callable: Cotação de Frete (SuperFrete).
  * Endpoint interno para consulta de valores e prazos em orçamentos e pedidos.
  */
-const calculateSuperfreteShipping = onCall(
-  { maxInstances: 5, secrets: [SUPERFRETE_SANDBOX_TOKEN] },
-  async (request) => {
-    // 1. RBAC: Garante sessão ativa e válida
-    await authorizeSuperfrete(request);
+function normalizePostalDigits(value) {
+  return typeof value === 'string' ? value.replace(/\D/g, '') : '';
+}
+
+function resolveSenderPostalCode(suppliedPostalCode, settingsBusinessZipCode) {
+  const suppliedDigits = normalizePostalDigits(suppliedPostalCode);
+  const settingsDigits = normalizePostalDigits(settingsBusinessZipCode);
+  const selected = (suppliedDigits && suppliedDigits !== '01153000')
+    ? suppliedPostalCode
+    : (settingsDigits ? settingsBusinessZipCode : (suppliedDigits ? suppliedPostalCode : '01153000'));
+  return sanitizePostalCode(selected);
+}
+
+async function handleCalculateSuperfreteShipping(request) {
+    // 1. RBAC: Garante sessão ativa e permissão granular SuperFrete (ou admin)
+    const { superfreteSettings } = await authorizeSuperfrete(request);
 
     const data = request.data || {};
     const { fromPostalCode, toPostalCode, packageDimensions, products, services, options } = data;
@@ -165,7 +392,7 @@ const calculateSuperfreteShipping = onCall(
     }
 
     const cleanTo = sanitizePostalCode(toPostalCode);
-    const cleanFrom = sanitizePostalCode(fromPostalCode || '01153000'); // Fallback seguro para testes se não informado
+    const cleanFrom = resolveSenderPostalCode(fromPostalCode, superfreteSettings?.businessZipCode);
 
     // Dimensões padrão caso não venha informado nem pacote nem lista de produtos
     const defaultPackage = {
@@ -236,8 +463,11 @@ const calculateSuperfreteShipping = onCall(
       }
 
       if (!response.ok) {
-        const errorMsg = result?.message || result?.error || `Erro HTTP ${response.status} ao cotar frete na SuperFrete.`;
-        throw new HttpsError('invalid-argument', errorMsg);
+        const errorMsg = formatSuperfreteApiError(
+          result,
+          `Erro HTTP ${response.status} ao cotar frete na SuperFrete.`,
+        );
+        throw createSuperfreteHttpError(response.status, errorMsg);
       }
 
       // Normalização amigável das transportadoras para o frontend
@@ -263,22 +493,25 @@ const calculateSuperfreteShipping = onCall(
         throw new HttpsError('deadline-exceeded', 'Tempo limite excedido ao consultar a SuperFrete.');
       }
       if (err instanceof HttpsError) throw err;
-      throw new HttpsError('internal', `Falha na comunicação com a SuperFrete: ${err.message}`);
+      throw new HttpsError('unavailable', `Falha na comunicação com a SuperFrete: ${err.message}`);
     } finally {
       clearTimeout(timeout);
     }
-  }
+}
+
+const calculateSuperfreteShipping = onCall(
+  { maxInstances: 5, secrets: [SUPERFRETE_SANDBOX_TOKEN] },
+  handleCalculateSuperfreteShipping
 );
 
 /**
  * Callable: Emissão de Etiqueta (SuperFrete).
  * Executa o fluxo completo: adiciona ao carrinho -> checkout com saldo -> obtém PDF da etiqueta.
  */
-const createSuperfreteLabel = onCall(
-  { maxInstances: 5, secrets: [SUPERFRETE_SANDBOX_TOKEN] },
-  async (request) => {
-    // 1. RBAC: Garante sessão ativa
-    const { uid } = await authorizeSuperfrete(request);
+async function handleCreateSuperfreteLabel(request) {
+    // 1. RBAC: Garante sessão ativa e permissão granular SuperFrete (ou admin)
+    const session = await authorizeSuperfrete(request);
+    const { uid, profile, superfreteSettings } = session;
 
     const data = request.data || {};
     const { orderId, from, to, service, volume, products, nonCommercial = true } = data;
@@ -291,15 +524,36 @@ const createSuperfreteLabel = onCall(
       throw new HttpsError('invalid-argument', 'Dados obrigatórios do remetente incompletos (nome, endereço e CEP).');
     }
 
+    const isAdmin = profile.role === 'admin';
+    const effectiveFrom = isAdmin
+      ? from
+      : {
+          name: superfreteSettings?.businessName || from.name,
+          address: superfreteSettings?.businessAddress || from.address,
+          number: superfreteSettings?.businessNumber || from.number,
+          complement: superfreteSettings?.businessComplement ?? from.complement,
+          district: superfreteSettings?.businessDistrict || from.district || 'Centro',
+          city: superfreteSettings?.businessCity || from.city,
+          state_abbr: superfreteSettings?.businessState || from.state_abbr,
+          postal_code: resolveSenderPostalCode(from.postal_code, superfreteSettings?.businessZipCode),
+          document: superfreteSettings?.superfreteSenderDocument || from.document,
+        };
+
     const cleanToDoc = sanitizeDocument(to.document);
     if (!cleanToDoc || (cleanToDoc.length !== 11 && cleanToDoc.length !== 14)) {
-      throw new HttpsError('invalid-argument', 'O CPF ou CNPJ do destinatário é obrigatório para emissão da etiqueta (11 ou 14 dígitos).');
+      throw new HttpsError('invalid-argument', 'O CPF ou CNPJ do destinatário é obrigatório para emissão da etiqueta (11 ou 14 posições).');
+    }
+    if (!isValidCpfCnpj(cleanToDoc)) {
+      throw new HttpsError('invalid-argument', 'O CPF ou CNPJ do destinatário é inválido.');
     }
 
-    const cleanFromDoc = sanitizeDocument(from.document);
+    const cleanFromDoc = sanitizeDocument(effectiveFrom.document);
+    if (cleanFromDoc && !isValidCpfCnpj(cleanFromDoc)) {
+      throw new HttpsError('invalid-argument', 'O CPF ou CNPJ do remetente nas configurações do ateliê é inválido.');
+    }
 
     // Garante nome com pelo menos 2 palavras para o remetente (exigência da SuperFrete)
-    let senderName = String(from.name || '').trim();
+    let senderName = String(effectiveFrom.name || '').trim();
     if (!senderName.includes(' ')) {
       senderName = `Ateliê ${senderName}`;
     }
@@ -308,13 +562,13 @@ const createSuperfreteLabel = onCall(
     const cartPayload = {
       from: {
         name: senderName.slice(0, 50),
-        address: String(from.address).slice(0, 50),
-        complement: String(from.complement || '').slice(0, 20),
-        number: String(from.number || ''),
-        district: String(from.district || 'Centro').slice(0, 60),
-        city: String(from.city).slice(0, 50),
-        state_abbr: String(from.state_abbr || 'SP').toUpperCase().slice(0, 2),
-        postal_code: sanitizePostalCode(from.postal_code),
+        address: String(effectiveFrom.address).slice(0, 50),
+        complement: String(effectiveFrom.complement || '').slice(0, 20),
+        number: String(effectiveFrom.number || ''),
+        district: String(effectiveFrom.district || 'Centro').slice(0, 60),
+        city: String(effectiveFrom.city).slice(0, 50),
+        state_abbr: String(effectiveFrom.state_abbr || 'SP').toUpperCase().slice(0, 2),
+        postal_code: sanitizePostalCode(effectiveFrom.postal_code),
         ...(cleanFromDoc ? { document: cleanFromDoc } : {}),
       },
       to: {
@@ -327,15 +581,24 @@ const createSuperfreteLabel = onCall(
         state_abbr: String(to.state_abbr).toUpperCase().slice(0, 2),
         postal_code: sanitizePostalCode(to.postal_code),
         document: cleanToDoc,
-        email: to.email || null,
+        ...(typeof to.email === 'string' && to.email.trim() ? { email: to.email.trim() } : {}),
         phone: to.phone ? String(to.phone).replace(/\D/g, '').slice(0, 11) : undefined,
       },
       service: Number(service) || 1, // Padrão PAC se não especificado
-      volume: {
-        height: Number(volume?.height) || 6,
-        width: Number(volume?.width) || 16,
-        length: Number(volume?.length) || 20,
-        weight: Number(volume?.weight) || 0.3,
+      volumes: [
+        {
+          height: Number(volume?.height) || 6,
+          width: Number(volume?.width) || 16,
+          length: Number(volume?.length) || 20,
+          weight: Number(volume?.weight) || 0.3,
+        },
+      ],
+      options: {
+        insurance_value: 0,
+        receipt: false,
+        own_hand: false,
+        non_commercial: Boolean(nonCommercial),
+        platform: 'Luisices',
       },
       non_comercial: nonCommercial,
     };
@@ -367,7 +630,7 @@ const createSuperfreteLabel = onCall(
     };
 
     // ── Etapa 1: Adicionar frete ao carrinho SuperFrete ──────────────────────
-    const reservation = await reserveOrderForLabel(orderId, uid);
+    const reservation = await reserveOrderForLabel(orderId, session);
     if (reservation.existing) return reservation.existing;
     const { orderRef, attemptId } = reservation;
 
@@ -383,11 +646,20 @@ const createSuperfreteLabel = onCall(
       throw new HttpsError('unavailable', `Falha antes do checkout da etiqueta: ${err.message}`);
     }
 
-    const cartJson = await cartRes.json().catch(() => null);
+    const cartText = await cartRes.text().catch(() => '');
+    let cartJson = null;
+    try {
+      cartJson = cartText ? JSON.parse(cartText) : null;
+    } catch {
+      cartJson = null;
+    }
     if (!cartRes.ok || !cartJson?.id) {
-      const errorMsg = cartJson?.message || cartJson?.error || `Erro ao gerar pedido no carrinho SuperFrete (Status ${cartRes.status})`;
+      const fallbackMsg = cartText
+        ? `Erro ao gerar pedido no carrinho SuperFrete (Status ${cartRes.status}): ${cartText.slice(0, 180)}`
+        : `Erro ao gerar pedido no carrinho SuperFrete (Status ${cartRes.status})`;
+      const errorMsg = formatSuperfreteApiError(cartJson, fallbackMsg);
       await markLabelAttemptFailed(orderRef, attemptId, errorMsg);
-      throw new HttpsError('invalid-argument', errorMsg);
+      throw createSuperfreteHttpError(cartRes.status, errorMsg);
     }
 
     const tagId = cartJson.id;
@@ -398,7 +670,7 @@ const createSuperfreteLabel = onCall(
       checkoutRes = await fetch(`${baseUrl}/api/v0/checkout`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ id: tagId }),
+        body: JSON.stringify({ orders: [tagId] }),
       });
     } catch (err) {
       // A resposta pode ter se perdido depois do débito. Mantém a reserva para
@@ -406,19 +678,54 @@ const createSuperfreteLabel = onCall(
       throw new HttpsError('unavailable', 'Não foi possível confirmar o checkout. A emissão ficou bloqueada para evitar cobrança duplicada; confira a SuperFrete antes de liberar uma nova tentativa.');
     }
 
-    const checkoutJson = await checkoutRes.json().catch(() => null);
-    if (!checkoutRes.ok) {
-      const errorMsg =
-        checkoutJson?.message ||
-        checkoutJson?.error ||
-        `Saldo insuficiente ou falha ao debitar etiqueta da SuperFrete (Status ${checkoutRes.status}).`;
-      await markLabelAttemptFailed(orderRef, attemptId, errorMsg);
-      throw new HttpsError('payment-required', errorMsg);
+    const checkoutText = await checkoutRes.text().catch(() => '');
+    let checkoutJson = null;
+    try {
+      checkoutJson = checkoutText ? JSON.parse(checkoutText) : null;
+    } catch {
+      checkoutJson = null;
+    }
+    const paymentPending = isSuperfretePaymentPending(checkoutJson) ||
+      /sem saldo|saldo insuficiente|aguardando pagamento|pagamento pendente/i.test(checkoutText);
+    if (!checkoutRes.ok || paymentPending) {
+      const fallbackMsg = checkoutText
+        ? `Saldo insuficiente ou falha ao debitar etiqueta da SuperFrete (Status ${checkoutRes.status}): ${checkoutText.slice(0, 180)}`
+        : `Saldo insuficiente ou falha ao debitar etiqueta da SuperFrete (Status ${checkoutRes.status}).`;
+      const errorMsg = formatSuperfreteApiError(checkoutJson, fallbackMsg);
+      const pendingStatus = paymentPending ? 'pending_payment' : 'payment_unconfirmed';
+      const pendingMessage = paymentPending
+        ? errorMsg
+        : `A SuperFrete não confirmou o checkout (HTTP ${checkoutRes.status}). Verifique o painel antes de qualquer nova tentativa. ${errorMsg}`;
+      await markLabelPaymentPending(orderRef, attemptId, {
+        tagId,
+        service,
+        price: cartJson?.price,
+        uid: session.uid,
+        message: pendingMessage,
+        status: pendingStatus,
+      });
+      return {
+        success: true,
+        tagId,
+        status: pendingStatus,
+        trackingCode: null,
+        labelPdfUrl: null,
+        price: cartJson?.price,
+        message: pendingMessage,
+      };
     }
 
     // ── Etapa 3: Obter link do PDF da etiqueta ──────────────────────────────
-    let labelPdfUrl = null;
-    let trackingCode = cartJson?.tracking || null;
+    let labelPdfUrl =
+      checkoutJson?.purchase?.orders?.[0]?.print?.url ||
+      checkoutJson?.orders?.[0]?.print?.url ||
+      null;
+    let trackingCode =
+      checkoutJson?.purchase?.orders?.[0]?.tracking ||
+      checkoutJson?.orders?.[0]?.tracking ||
+      checkoutJson?.tracking ||
+      cartJson?.tracking ||
+      null;
 
     try {
       const linkRes = await fetch(`${baseUrl}/api/v0/tag/link`, {
@@ -428,10 +735,31 @@ const createSuperfreteLabel = onCall(
       });
       if (linkRes.ok) {
         const linkJson = await linkRes.json().catch(() => null);
-        labelPdfUrl = linkJson?.url || linkJson?.link || null;
+        labelPdfUrl = linkJson?.url || linkJson?.link || labelPdfUrl;
       }
     } catch (linkErr) {
-      console.warn('[SuperFrete] Aviso: falha ao buscar URL direta da etiqueta, etiqueta gerada com sucesso:', linkErr);
+      console.warn('[SuperFrete] Aviso: não foi possível obter a URL direta da etiqueta:', linkErr);
+    }
+
+    if (!isSuperfretePaymentConfirmed(checkoutJson) && !labelPdfUrl) {
+      const message = 'A SuperFrete aceitou a solicitação, mas não retornou confirmação de pagamento nem link de impressão. Confira o status no painel antes de qualquer nova tentativa.';
+      await markLabelPaymentPending(orderRef, attemptId, {
+        tagId,
+        service,
+        price: cartJson?.price,
+        uid: session.uid,
+        message,
+        status: 'payment_unconfirmed',
+      });
+      return {
+        success: true,
+        tagId,
+        status: 'payment_unconfirmed',
+        trackingCode: null,
+        labelPdfUrl: null,
+        price: cartJson?.price,
+        message,
+      };
     }
 
     // ── Etapa 4: Persistir o resultado no pedido reservado ──────────────────
@@ -470,10 +798,20 @@ const createSuperfreteLabel = onCall(
       labelPdfUrl,
       price: cartJson?.price,
     };
-  }
+}
+
+const createSuperfreteLabel = onCall(
+  { maxInstances: 5, secrets: [SUPERFRETE_SANDBOX_TOKEN] },
+  handleCreateSuperfreteLabel
 );
 
 module.exports = {
   calculateSuperfreteShipping,
   createSuperfreteLabel,
+  handleCalculateSuperfreteShipping,
+  handleCreateSuperfreteLabel,
+  isValidCpfCnpj,
+  getSuperfreteHttpsErrorCode,
+  isSuperfretePaymentPending,
+  isSuperfretePaymentConfirmed,
 };

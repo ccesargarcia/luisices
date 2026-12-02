@@ -6,6 +6,8 @@
 **Padrões Suportados:** OpenAPI 3.0.3, MCP JSON-RPC 2.0, OAuth 2.1 (RFC 9728 / RFC 8414)
 **Ambiente de Produção:** `https://api.luisices.com.br/chatGptToolsEndpoint`  
 **Ambiente de Desenvolvimento:** `https://api.dev.luisices.com.br/chatGptToolsEndpoint`  
+
+**Beta Vercel:** a URL MCP é `https://api.beta.luisices.com.br/mcp`. Clientes conectados antes da migração precisam autorizar novamente devido à mudança do issuer/resource OAuth. Em Dev, `https://api.dev.luisices.com.br/mcp` pode ser encaminhado ao handler MCP Vercel pelo Worker `functions-dev`; com `VERCEL_API_ROUTING_ENABLED=false`, o mesmo gateway mantém o endpoint GCP `chatGptToolsEndpoint`. A identidade Dev permanece separada da Beta.
 **Revisão documental:** 13/11/2026; contratos conferidos contra os registros e executores locais. Isso não comprova publicação remota.
 
 ---
@@ -713,7 +715,7 @@ Content-Type: application/json
 ### <a id="9-create_order"></a>9. `create_order` — Criar e Registrar Pedido Oficial (com Idempotência & Alertas)
 
 * **Escopo Requerido:** `orders:create`
-* **Descrição:** Grava oficialmente um pedido, calcula o saldo, atribui a tag `ChatGPT` e aplica idempotência. Pedidos sem entrada a partir de R$ 500,00 recebem aviso; somente valores a partir de R$ 1.500,00 sem entrada e criados por não administrador recebem `requiresFinancialApproval: true`.
+* **Descrição:** Grava oficialmente um pedido, calcula o saldo, registra a origem autenticada (`ChatGPT`, `API externa` ou `MCP externo`) e aplica idempotência. Pedidos sem entrada a partir de R$ 500,00 recebem aviso; somente valores a partir de R$ 1.500,00 sem entrada e criados por não administrador recebem `requiresFinancialApproval: true`.
 
 #### Parâmetros de Entrada:
 | Campo | Tipo | Obrigatório | Padrão | Descrição |
@@ -731,7 +733,7 @@ Content-Type: application/json
 | `idempotencyKey` | `string` | **Sim** | - | Campo interno de 8 a 128 caracteres. O conector deve gerar e reutilizar silenciosamente nas tentativas da mesma operação. |
 | `confirmed` | `boolean` | Não | Compatibilidade | `false` prepara somente a prévia; `true` grava após autorização explícita. Conectores antigos sem esse campo mantêm a criação direta, após autorização do usuário no host. |
 
-`create_order` é uma ação de gravação. O conector deve obter autorização explícita do usuário antes de invocá-la para criar. Para apenas preparar dados, utilize `extract_order_draft` ou `confirmed=false`. A ausência de `confirmed` preserva o contrato dos conectores antigos e não deve ser usada para solicitar uma prévia. Não é necessário pedir novamente uma autorização já dada para os mesmos dados. Uma atualização do conector de chamada sem `confirmed` para `confirmed=true` reutiliza a mesma operação idempotente e retorna o mesmo pedido.
+`create_order` é uma ação de gravação. O conector deve obter autorização explícita do usuário antes de invocá-la para criar. Para apenas preparar dados, utilize `extract_order_draft` ou `confirmed=false`. A ausência de `confirmed` preserva o contrato dos conectores antigos e não deve ser usada para solicitar uma prévia. Não é necessário pedir novamente uma autorização já dada para os mesmos dados. Uma atualização do conector de chamada sem `confirmed` para `confirmed=true` reutiliza a mesma operação idempotente e retorna o mesmo pedido. A origem persistida é derivada da credencial validada pelo servidor: o cliente OAuth oficial ChatGPT recebe `chatgpt-mcp`, chaves estáticas recebem `mcp-api-key` e outros clientes OAuth recebem `mcp-external`. O servidor não usa `User-Agent`, tags ou campos do corpo para essa classificação; portanto, uma chamada `curl` que reutilize a credencial OAuth ChatGPT continua identificada como o conector ChatGPT.
 
 #### Exemplo de Requisição HTTP:
 ```http

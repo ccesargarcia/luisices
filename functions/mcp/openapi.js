@@ -317,6 +317,15 @@ const TOOLS_METADATA = [
     scope: 'orders:create',
     summary: 'Criar e Registrar Novo Pedido no Sistema',
     description: 'Mostre uma prévia e peça confirmação explícita antes de registrar. Só informe sucesso quando o pedido tiver sido salvo. Se repetir a chamada após uma falha, preserve os dados enviados. Não mencione os mecanismos internos usados para evitar duplicidade. Não envie paidAmount nem paymentMethod salvo se o usuário disser explicitamente que já recebeu um sinal. Gera número sequencial (#AAAA-0001), calcula o saldo e define o status como pendente.',
+    requestBodyExample: {
+      customerName: 'Maria Silva',
+      productName: '30 Caixas Milk Personalizadas',
+      quantity: 30,
+      totalPrice: 240,
+      deliveryDate: '2026-12-20',
+      idempotencyKey: 'swagger-create-order-001',
+      confirmed: false,
+    },
     requestBody: {
       type: 'object',
       required: ['customerName', 'productName', 'quantity', 'totalPrice', 'deliveryDate', 'idempotencyKey'],
@@ -370,7 +379,7 @@ const TOOLS_METADATA = [
           type: 'array',
           maxItems: 20,
           items: { type: 'string', maxLength: 50 },
-          description: 'Tags adicionais para organizar o pedido (a tag "ChatGPT" é adicionada automaticamente).',
+          description: 'Tags adicionais para organizar o pedido. O servidor adiciona uma tag de origem conforme a credencial MCP validada (ChatGPT, API externa ou MCP externo).',
         },
         idempotencyKey: {
           type: 'string',
@@ -843,11 +852,9 @@ function buildOpenApiSchema(baseUrl, allowedScopes = null) {
         requestBody: {
           required: Boolean(tool.requestBody && Array.isArray(tool.requestBody.required) && tool.requestBody.required.length > 0),
           content: {
-            'application/x-www-form-urlencoded': {
-              schema: toOpenApi30Schema({ ...tool.requestBody, additionalProperties: false }),
-            },
             'application/json': {
               schema: toOpenApi30Schema({ ...tool.requestBody, additionalProperties: false }),
+              ...(tool.requestBodyExample ? { example: tool.requestBodyExample } : {}),
             },
           },
         },

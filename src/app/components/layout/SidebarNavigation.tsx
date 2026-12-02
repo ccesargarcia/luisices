@@ -10,6 +10,7 @@ import {
 } from '../ui/dropdown-menu';
 import { Badge } from '../ui/badge';
 import { cn } from '../ui/utils';
+import { isBetaDashboardRedesignEnabled } from '../../utils/betaHost';
 import {
   Package2,
   ChevronDown,
@@ -67,29 +68,35 @@ export function SidebarNavigation({
   onToggleStoreSubmenu,
 }: SidebarNavigationProps) {
   const hasLogo = Boolean(logo);
+  const isBetaShell = isBetaDashboardRedesignEnabled();
 
   return (
     <aside
       className={cn(
-        'hidden md:flex fixed inset-y-0 left-0 z-40 flex-col border-r border-white/40 bg-sidebar/70 py-4 shadow-[0_8px_32px_rgb(123_84_85_/_8%)] backdrop-blur-2xl transition-[width] duration-300',
+        'hidden md:flex fixed inset-y-0 left-0 z-40 flex-col py-4 backdrop-blur-2xl transition-[width] duration-300',
+        isBetaShell
+          ? 'border-r border-glass-border bg-sidebar/80 shadow-[var(--glass-shadow)]'
+          : 'border-r border-white/40 bg-sidebar/70 shadow-[0_8px_32px_rgb(123_84_85_/_8%)]',
         sidebarCollapsed ? 'w-20' : 'w-72',
       )}
     >
       {/* Cabeçalho / Identidade */}
-      <div className={cn('mb-4 flex items-center px-5', sidebarCollapsed ? 'justify-center' : 'gap-3')}>
+      <div className={cn('mb-4 flex items-center', sidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-4')}>
         {hasLogo ? (
           <img
             src={logo}
             alt={businessName}
             className={cn(
-              'h-10 w-10 shrink-0 rounded-full border border-white/40 object-contain shadow-sm',
+              'h-10 w-10 shrink-0 rounded-full object-contain shadow-sm',
+              isBetaShell ? 'border border-glass-border' : 'border border-white/40',
               sidebarCollapsed && 'h-9 w-9'
             )}
           />
         ) : (
           <div
             className={cn(
-              'flex size-10 shrink-0 items-center justify-center rounded-full border border-white/40 bg-primary text-primary-foreground shadow-sm',
+              'flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm',
+              isBetaShell ? 'border border-glass-border' : 'border border-white/40',
               sidebarCollapsed && 'size-9'
             )}
           >
@@ -105,9 +112,29 @@ export function SidebarNavigation({
           {businessName ? (
             <h2 className="truncate text-base font-bold tracking-tight text-primary leading-tight">{businessName}</h2>
           ) : null}
-          <p className="truncate text-xs text-muted-foreground">{businessTagline || 'Sistema de Gestão'}</p>
+          <p
+            className={cn(
+              'truncate text-muted-foreground',
+              isBetaShell ? 'text-[10px] font-semibold uppercase tracking-widest' : 'text-xs'
+            )}
+          >
+            {businessTagline || 'Sistema de Gestão'}
+          </p>
         </div>
       </div>
+
+      {/* Indicador de Turno Ativo (Stitch Bento Desktop) */}
+      {isBetaShell && !sidebarCollapsed && (
+        <div className="mx-3 mb-3 flex items-center justify-between rounded-xl border border-glass-border bg-background/60 px-3 py-2 backdrop-blur-md">
+          <div className="flex items-center gap-2">
+            <span className="size-2 rounded-full bg-emerald-500 dark:bg-emerald-400 animate-pulse" />
+            <span className="text-xs font-medium text-foreground">Ateliê ativo</span>
+          </div>
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+            Beta
+          </span>
+        </div>
+      )}
 
       {/* Navegação Principal */}
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pr-1.5 custom-scrollbar">
@@ -133,10 +160,20 @@ export function SidebarNavigation({
                           type="button"
                           title={item.name}
                           className={cn(
-                            'flex items-center justify-center border-l-4 py-2.5 text-sm font-medium transition-colors w-full cursor-pointer',
-                            isChildActive
-                              ? 'border-primary bg-primary/10 text-primary'
-                              : 'border-transparent text-muted-foreground hover:border-primary/30 hover:bg-primary/5 hover:text-foreground'
+                            'flex items-center justify-center text-sm font-medium transition-all cursor-pointer',
+                            isBetaShell
+                              ? cn(
+                                  'mx-auto size-11 rounded-xl',
+                                  isChildActive
+                                    ? 'bg-primary text-primary-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:bg-primary/10 hover:text-foreground'
+                                )
+                              : cn(
+                                  'border-l-4 py-2.5 w-full',
+                                  isChildActive
+                                    ? 'border-primary bg-primary/10 text-primary'
+                                    : 'border-transparent text-muted-foreground hover:border-primary/30 hover:bg-primary/5 hover:text-foreground'
+                                )
                           )}
                         >
                           <item.icon className="size-5 shrink-0" />
@@ -175,10 +212,20 @@ export function SidebarNavigation({
                       type="button"
                       onClick={onToggleStoreSubmenu}
                       className={cn(
-                        'flex items-center justify-between border-l-4 px-5 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer w-full text-left',
-                        isChildActive
-                          ? 'border-primary/60 text-primary font-semibold'
-                          : 'border-transparent text-muted-foreground hover:border-primary/30 hover:bg-primary/5 hover:text-foreground'
+                        'flex items-center justify-between text-xs sm:text-sm font-medium transition-all cursor-pointer text-left',
+                        isBetaShell
+                          ? cn(
+                              'mx-3 rounded-xl px-3.5 py-2.5',
+                              isChildActive
+                                ? 'bg-primary/10 text-primary font-semibold'
+                                : 'text-muted-foreground hover:bg-primary/10 hover:text-foreground'
+                            )
+                          : cn(
+                              'border-l-4 px-5 py-2 w-full',
+                              isChildActive
+                                ? 'border-primary/60 text-primary font-semibold'
+                                : 'border-transparent text-muted-foreground hover:border-primary/30 hover:bg-primary/5 hover:text-foreground'
+                            )
                       )}
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
@@ -230,11 +277,28 @@ export function SidebarNavigation({
                   to={item.href || '/'}
                   title={sidebarCollapsed ? item.name : undefined}
                   className={cn(
-                    'flex items-center border-l-4 py-2 text-xs sm:text-sm font-medium transition-colors',
-                    sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-5',
-                    isActive
-                      ? 'border-primary bg-primary/10 text-primary font-semibold'
-                      : 'border-transparent text-muted-foreground hover:border-primary/30 hover:bg-primary/5 hover:text-foreground'
+                    'flex items-center text-xs sm:text-sm font-medium transition-all',
+                    isBetaShell
+                      ? sidebarCollapsed
+                        ? cn(
+                            'mx-auto size-11 justify-center rounded-xl',
+                            isActive
+                              ? 'bg-primary text-primary-foreground shadow-sm font-semibold'
+                              : 'text-muted-foreground hover:bg-primary/10 hover:text-foreground'
+                          )
+                        : cn(
+                            'mx-3 justify-between rounded-xl px-3.5 py-2.5',
+                            isActive
+                              ? 'bg-primary text-primary-foreground shadow-sm font-semibold'
+                              : 'text-muted-foreground hover:bg-primary/10 hover:text-foreground'
+                          )
+                      : cn(
+                          'border-l-4 py-2',
+                          sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-5',
+                          isActive
+                            ? 'border-primary bg-primary/10 text-primary font-semibold'
+                            : 'border-transparent text-muted-foreground hover:border-primary/30 hover:bg-primary/5 hover:text-foreground'
+                        )
                   )}
                 >
                   <div className={cn('flex items-center', sidebarCollapsed ? 'justify-center' : 'gap-3.5')}>

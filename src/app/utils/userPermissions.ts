@@ -1,10 +1,68 @@
-import { DEFAULT_USER_PERMISSIONS, type Permission } from '../types';
+import { DEFAULT_USER_PERMISSIONS, type Permission, type UserRole } from '../types';
+
+/** Retorna true quando o usuário pode editar o pedido (status/dados/anexos), espelhando `canUpdateOrder` em `firestore.rules`. */
+export function canEditOrderRecord(
+  role?: UserRole,
+  permissions?: Permission | null,
+  order?: { userId?: string | null; assignedTo?: string | null } | null,
+  currentUid?: string | null,
+): boolean {
+  if (role === 'admin') return true;
+  if (!permissions?.orders?.edit || !order || !currentUid) return false;
+  if (order.userId === currentUid) return true;
+  return role === 'funcionario' && order.assignedTo === currentUid;
+}
+
+/** Retorna true quando o usuário pode excluir (soft delete) o pedido, espelhando `hasOrderDeletePermission` e `canUpdateOrder` em `firestore.rules`. */
+export function canDeleteOrderRecord(
+  role?: UserRole,
+  permissions?: Permission | null,
+  order?: { userId?: string | null; assignedTo?: string | null; isArchived?: boolean | null } | null,
+  currentUid?: string | null,
+): boolean {
+  if (role === 'admin') return true;
+  if (!order || !currentUid) return false;
+  const targetPerm = order.isArchived
+    ? (permissions?.archivedOrders ?? permissions?.orders)
+    : permissions?.orders;
+  const hasDelete = typeof targetPerm === 'boolean'
+    ? targetPerm
+    : Boolean(targetPerm?.delete);
+  if (!hasDelete) return false;
+  if (order.userId === currentUid) return true;
+  return role === 'funcionario' && order.assignedTo === currentUid;
+}
+
+/** Retorna true quando o perfil pode acessar e gerenciar pedidos recebidos da lojinha (alinhado a `catalogOrders` em `firestore.rules`). */
+export function canAccessStoreOrders(p?: Permission | null): boolean {
+  return Boolean(p?.store);
+}
+
+/** Retorna true quando o perfil pode visualizar produtos da vitrine/lojinha (alinhado a `storeProducts` em `firestore.rules`). */
+export function canAccessStoreProducts(p?: Permission | null): boolean {
+  return Boolean(p?.storeProducts?.view || p?.store);
+}
+
+/** Retorna true quando o perfil pode personalizar aparência e configurações comerciais da lojinha. */
+export function canAccessStoreCustomization(p?: Permission | null): boolean {
+  return Boolean(p?.store);
+}
+
+/** Retorna true quando o perfil possui qualquer acesso ao grupo Lojinha Online. */
+export function canAccessStoreModule(p?: Permission | null): boolean {
+  return canAccessStoreOrders(p) || canAccessStoreProducts(p) || canAccessStoreCustomization(p);
+}
+
+/** Retorna true quando o perfil possui acesso ao módulo de Atendimento WhatsApp. */
+export function canAccessWhatsApp(p?: Permission | null): boolean {
+  return Boolean(p?.whatsapp);
+}
 
 export function deepClonePermission(p?: Permission | null): Permission {
   const source = p && typeof p === 'object' ? p as unknown as Record<string, any> : {};
   const clone = JSON.parse(JSON.stringify(DEFAULT_USER_PERMISSIONS)) as Record<string, any>;
   const crudKeys = ['orders', 'archivedOrders', 'customers', 'products', 'quotes', 'users', 'emails', 'pricing', 'storeProducts'];
-  const booleanKeys = ['dashboard', 'reports', 'exchanges', 'settings', 'store', 'whatsapp', 'aiCopilot', 'mcpAccess'];
+  const booleanKeys = ['dashboard', 'reports', 'exchanges', 'settings', 'store', 'whatsapp', 'aiCopilot', 'superfrete', 'mcpAccess'];
 
   for (const key of crudKeys) {
     const value = source[key];

@@ -33,6 +33,13 @@ import { AiCopilotSheet } from '../components/AiCopilotSheet';
 import { NewOrderDialog } from '../components/NewOrderDialog';
 import { CustomerFormDialog } from '../components/customers/CustomerFormDialog';
 import { AiOrderDraft, canAccessPricing, canAccessArchivedOrders, canAccessEmails } from '../types';
+import {
+  canAccessStoreCustomization,
+  canAccessStoreModule,
+  canAccessStoreOrders,
+  canAccessStoreProducts,
+  canAccessWhatsApp,
+} from '../utils/userPermissions';
 import { firebaseWhatsAppService } from '../../services/firebaseWhatsAppService';
 
 import { SidebarNavigation, NavGroup } from '../components/layout/SidebarNavigation';
@@ -40,6 +47,7 @@ import { TopHeader } from '../components/layout/TopHeader';
 import { Footer } from '../components/layout/Footer';
 import { MobileNavigation, MobileNavItem } from '../components/layout/MobileNavigation';
 import { GlobalSearchDialog } from '../components/layout/GlobalSearchDialog';
+import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 
 /** Converte Date para string "YYYY-MM-DD" local (evita shift UTC à noite no Brasil) */
 function toLocalDateStr(d: Date): string {
@@ -95,15 +103,21 @@ export function Layout() {
   const canQuickCreate = canCreateOrder || canCreateQuote || canCreateCustomer;
   const canAccessSettings = isAdmin || hasPermission((p) => Boolean(p?.settings));
   const canAccessAiCopilot = isAdmin || hasPermission((p) => Boolean(p?.aiCopilot));
+  const canAccessWhatsAppModule = isAdmin || hasPermission(canAccessWhatsApp);
+  const canAccessStoreCustomizationMenu = isAdmin || hasPermission(canAccessStoreCustomization);
 
-  // Escuta contagem de mensagens não lidas do WhatsApp em tempo real
+  // Escuta contagem de mensagens não lidas do WhatsApp em tempo real apenas quando permitido
   useEffect(() => {
+    if (!canAccessWhatsAppModule) {
+      setUnreadWhatsAppCount(0);
+      return;
+    }
     const unsubscribe = firebaseWhatsAppService.subscribeConversations((chats) => {
       const totalUnread = chats.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
       setUnreadWhatsAppCount(totalUnread);
     }, undefined, isAdmin);
     return () => unsubscribe();
-  }, [isAdmin]);
+  }, [canAccessWhatsAppModule, isAdmin]);
 
   const handleApplyAiOrderDraft = (draft: AiOrderDraft) => {
     setAiOrderDraft(draft);
@@ -179,7 +193,7 @@ export function Layout() {
           badge: unreadWhatsAppCount,
           badgeVariant: 'emerald',
           badgeTitle: 'não lidas',
-          check: (p) => Boolean(p?.whatsapp),
+          check: canAccessWhatsApp,
         },
       ],
     },
@@ -193,25 +207,25 @@ export function Layout() {
         {
           name: 'Lojinha Online',
           icon: Store,
-          check: (p) => Boolean(p?.store || p?.storeProducts?.view),
+          check: canAccessStoreModule,
           children: [
             {
               name: 'Pedidos Recebidos',
               href: '/pedidos-lojinha',
               icon: ClipboardList,
-              check: (p) => Boolean(p?.store || p?.storeProducts?.view || p?.orders?.view),
+              check: canAccessStoreOrders,
             },
             {
               name: 'Produtos da Lojinha',
               href: '/produtos-lojinha',
               icon: ShoppingBag,
-              check: (p) => Boolean(p?.storeProducts?.view ?? p?.store ?? false),
+              check: canAccessStoreProducts,
             },
             {
               name: 'Aparência & Vitrine',
               href: '/personalizar-lojinha',
               icon: Palette,
-              check: (p) => Boolean(p?.store),
+              check: canAccessStoreCustomization,
             },
           ],
         },
@@ -322,6 +336,8 @@ export function Layout() {
                   ? 'md:border-b md:border-border md:bg-card'
                   : settings?.headerStyle === 'bordered'
                   ? 'md:border-b md:border-border/80 md:bg-background/95'
+                  : isBetaDashboardRedesignEnabled()
+                  ? 'md:border-b md:border-glass-border md:bg-card/80 md:backdrop-blur-xl'
                   : 'md:border-b md:border-white/40 md:bg-card/85 md:backdrop-blur-2xl'
               )
             : cn(
@@ -349,6 +365,7 @@ export function Layout() {
           canCreateCustomer={canCreateCustomer}
           canAccessAiCopilot={canAccessAiCopilot}
           canAccessSettings={canAccessSettings}
+          canAccessStoreCustomization={canAccessStoreCustomizationMenu}
           onOpenNewOrder={() => setIsNewOrderOpen(true)}
           onOpenNewCustomer={() => setIsNewCustomerOpen(true)}
           onOpenAiCopilot={() => setAiCopilotOpen(true)}

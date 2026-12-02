@@ -109,7 +109,7 @@ export interface Order {
   cardColor?: string | null;      // Cor de destaque do card
   realCost?: number;       // Custo real da produção
   version?: number;        // Versão para controle de concorrência
-  source?: 'web' | 'alexa' | 'store' | 'chatgpt-mcp' | 'chatgpt' | string; // Origem do pedido (web, alexa, lojinha, chatgpt)
+  source?: 'web' | 'alexa' | 'store' | 'chatgpt-mcp' | 'chatgpt' | 'mcp-api-key' | 'mcp-external' | string; // Origem confiável do pedido
   createdByUid?: string;   // UID do criador
   voiceDraftId?: string;   // Rascunho de voz de origem
   voiceConfirmationMode?: 'voice_confirm' | 'app_approval';
@@ -121,7 +121,7 @@ export interface Order {
   financialWarning?: string | null;
   // Integração Logística / SuperFrete (opcional)
   shippingTagId?: string | null;
-  shippingStatus?: 'pending' | 'released' | 'posted' | 'delivered' | 'canceled' | string | null;
+  shippingStatus?: 'pending' | 'pending_payment' | 'payment_unconfirmed' | 'released' | 'posted' | 'delivered' | 'canceled' | string | null;
   shippingTrackingNumber?: string | null;
   shippingLabelUrl?: string | null;
   shippingServiceId?: number | string | null;
@@ -325,6 +325,7 @@ export interface Permission {
   storeProducts?: ModulePermission;
   whatsapp?: boolean;
   aiCopilot?: boolean;
+  superfrete?: boolean;
   mcpAccess?: boolean;
   mcpScopes?: string[];
 }
@@ -641,29 +642,31 @@ export const ADMIN_PERMISSIONS: Permission = {
   storeProducts: { view: true, create: true, edit: true, delete: true },
   whatsapp:  true,
   aiCopilot: true,
+  superfrete: true,
   mcpAccess: true,
 };
 
 export const DEFAULT_USER_PERMISSIONS: Permission = {
   dashboard: true,
-  orders:    { view: true, create: true, edit: true, delete: true },
-  archivedOrders: { view: true, create: true, edit: true, delete: true },
+  orders:    { view: true, create: true, edit: true, delete: false },
+  archivedOrders: { view: true, create: true, edit: true, delete: false },
   customers: { view: true, create: true, edit: true, delete: true },
-  products:  { view: true, create: true, edit: true, delete: true },
+  products:  { view: true, create: false, edit: false, delete: false },
   quotes:    { view: true, create: true, edit: true, delete: true },
   gallery:   { view: true, create: true, edit: true, delete: true },
-  reports:   true,
+  reports:   false,
   exchanges: true,
-  settings:  true,
+  settings:  false,
   users:     { view: false, create: false, edit: false, delete: false },
   emails:    { view: false, create: false, edit: false, delete: false },
   pricing:   { view: true, create: true, edit: true, delete: true },
-  store:     true,
-  storeProducts: { view: true, create: true, edit: true, delete: false },
-  whatsapp:  true,
-  aiCopilot: true,
+  store:     false,
+  storeProducts: { view: false, create: false, edit: false, delete: false },
+  whatsapp:  false,
+  aiCopilot: false,
+  superfrete: false,
   mcpAccess: true,
-  mcpScopes: ['orders:read', 'orders:draft', 'orders:create', 'customers:read', 'pricing:estimate', 'whatsapp:compose', 'gallery:read'],
+  mcpScopes: ['orders:read', 'orders:draft', 'orders:create', 'customers:read', 'pricing:estimate', 'gallery:read'],
 };
 
 export const EMPLOYEE_PERMISSIONS: Permission = {
@@ -684,6 +687,7 @@ export const EMPLOYEE_PERMISSIONS: Permission = {
   storeProducts: { view: false, create: false, edit: false, delete: false },
   whatsapp:  false,
   aiCopilot: false,
+  superfrete: false,
   mcpAccess: true,
   mcpScopes: ['orders:read', 'orders:draft', 'customers:read', 'gallery:read'],
 };
@@ -727,6 +731,10 @@ export interface ReceivedEmail {
   subject: string;
   html?: string;
   text?: string;
+  bodyPreview?: string;
+  bodySizeBytes?: number;
+  bodyStoragePaths?: { html?: string; text?: string };
+  bodyUnavailableReason?: 'size_limit' | string;
   attachments?: EmailAttachment[];
   raw?: {
     download_url?: string;

@@ -35,6 +35,7 @@ import {
   Code2,
 } from 'lucide-react';
 import { cn } from '../ui/utils';
+import { isBetaDashboardRedesignEnabled } from '../../utils/betaHost';
 
 export interface TopHeaderProps {
   businessName: string;
@@ -51,6 +52,7 @@ export interface TopHeaderProps {
   canCreateCustomer: boolean;
   canAccessAiCopilot: boolean;
   canAccessSettings: boolean;
+  canAccessStoreCustomization: boolean;
   onOpenNewOrder: () => void;
   onOpenNewCustomer: () => void;
   onOpenAiCopilot: () => void;
@@ -85,6 +87,7 @@ export function TopHeader({
   canCreateCustomer,
   canAccessAiCopilot,
   canAccessSettings,
+  canAccessStoreCustomization,
   onOpenNewOrder,
   onOpenNewCustomer,
   onOpenAiCopilot,
@@ -105,6 +108,7 @@ export function TopHeader({
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const hasLogo = Boolean(logo) && headerLogoStyle !== 'hidden';
   const showIconOnly = headerLogoStyle === 'icon';
+  const isBetaShell = isBetaDashboardRedesignEnabled();
 
   return (
     <div
@@ -112,7 +116,9 @@ export function TopHeader({
         'w-full transition-all',
         headerVariant === 'floating'
           ? cn(
-              'max-md:rounded-2xl max-md:border max-md:border-white/50 max-md:dark:border-white/10 max-md:bg-card/90 max-md:backdrop-blur-xl max-md:shadow-xs max-md:px-3 max-md:py-1.5',
+              isBetaShell
+                ? 'max-md:rounded-2xl max-md:border max-md:border-glass-border max-md:bg-card/85 max-md:backdrop-blur-xl max-md:shadow-[var(--glass-shadow)] max-md:px-3 max-md:py-1.5'
+                : 'max-md:rounded-2xl max-md:border max-md:border-white/50 max-md:dark:border-white/10 max-md:bg-card/90 max-md:backdrop-blur-xl max-md:shadow-xs max-md:px-3 max-md:py-1.5',
               'md:px-4 md:py-2.5',
               headerStyle === 'solid' && 'md:bg-card md:text-card-foreground',
               headerStyle === 'bordered' && 'md:bg-background/95 md:border-b md:border-border/80'
@@ -386,7 +392,7 @@ export function TopHeader({
                   <ExternalLink className="size-3 ml-auto opacity-50" />
                 </a>
               </DropdownMenuItem>
-              {canAccessSettings && (
+              {canAccessStoreCustomization && (
                 <DropdownMenuItem onClick={() => navigate('/personalizar-lojinha')} className="cursor-pointer">
                   <Store className="size-4 mr-2" />
                   Personalizar Lojinha

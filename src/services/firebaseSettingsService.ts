@@ -80,6 +80,8 @@ export const DEFAULT_ORDER_TRACKING_TEMPLATE: OrderTrackingTemplate = {
 
 export interface UserSettings {
   userId: string;
+  /** Inactivity logout in minutes; 0 disables the automatic timeout. */
+  sessionIdleTimeoutMinutes?: 0 | 15 | 30 | 60;
   orderTrackingTemplate?: Partial<OrderTrackingTemplate>;
 
   // Personalização visual
@@ -92,6 +94,7 @@ export interface UserSettings {
   businessPhone?: string;
   businessEmail?: string;
   businessAddress?: string;
+  businessDistrict?: string;
   businessNumber?: string;
   businessComplement?: string;
   businessZipCode?: string;
@@ -580,6 +583,11 @@ export class FirebaseSettingsService {
       if (settings.storePublished !== undefined) publicData.storePublished = settings.storePublished;
       if (settings.storeUnpublishMessage !== undefined) publicData.storeUnpublishMessage = settings.storeUnpublishMessage;
       if (settings.featureFlags !== undefined) publicData.featureFlags = settings.featureFlags;
+
+      // Status e dimensões padrão da SuperFrete (sem dados sensíveis como CPF/CNPJ)
+      // para visibilidade de usuários não-admin com permissão granular.
+      if (settings.superfreteEnabled !== undefined) publicData.superfreteEnabled = settings.superfreteEnabled;
+      if (settings.superfreteDefaultPackage !== undefined) publicData.superfreteDefaultPackage = settings.superfreteDefaultPackage;
 
       if (Object.keys(publicData).length > 1) {
         batch.set(doc(db, 'storeSettings', 'public'), publicData, { merge: true });

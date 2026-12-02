@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createHash } from 'node:crypto';
 import cdnWorker from '../../cloudflare/cdn-worker/src/index.js';
 import apiWorker from '../../cloudflare/api-worker/src/index.js';
 
@@ -260,8 +261,310 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const headers = options.headers as Headers;
       expect(headers.get('x-origin-secret')).toBe('super-secret-token-12345');
       expect(headers.get('x-cf-origin-token')).toBe('super-secret-token-12345');
+      expect(headers.get('x-luisices-mcp-origin')).toBeNull();
       expect(headers.get('x-forwarded-for')).toBe('200.100.50.25');
       expect(headers.get('x-forwarded-proto')).toBe('https');
+    });
+
+    it('remove a identidade OAuth interna enviada pelo cliente antes de encaminhar para GCP Dev no rollback', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'online' }), { status: 200 }));
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/.well-known/oauth-authorization-server', {
+        headers: {
+          Origin: 'https://dev.luisices.com.br',
+          'x-luisices-mcp-origin': 'https://api.beta.luisices.com.br',
+        },
+      });
+
+      await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'false',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'trusted-dev-worker-secret',
+      }, {});
+
+      const [, options] = mockFetch.mock.calls[0];
+      expect((options.headers as Headers).get('x-luisices-mcp-origin')).toBeNull();
+      expect((options.headers as Headers).get('x-origin-secret')).toBe('trusted-dev-worker-secret');
+      expect(mockFetch.mock.calls[0][0]).toBe('https://us-central1-luisices-dev.cloudfunctions.net/chatGptToolsEndpoint/.well-known/oauth-authorization-server');
+    });
+
+    it('encaminha descoberta MCP sem Origin à Vercel Dev, remove hint forjado e aplica limite por IP anônimo', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ issuer: 'https://api.dev.luisices.com.br' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      const limit = vi.fn().mockResolvedValue({ success: true });
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/.well-known/oauth-authorization-server', {
+        headers: {
+          'cf-connecting-ip': '203.0.113.40',
+          'x-luisices-mcp-origin': 'https://api.beta.luisices.com.br',
+        },
+      });
+
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app,https://dev.luisices.com.br',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        VERCEL_MCP_LIMITER: { limit },
+        ORIGIN_SECRET: 'trusted-dev-worker-secret',
+      }, {});
+
+      expect(response.status).toBe(200);
+      expect(limit).toHaveBeenCalledWith({ key: 'mcp:dev:ip:203.0.113.40' });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/.well-known/oauth-authorization-server');
+      const forwardedHeaders = mockFetch.mock.calls[0][1].headers as Headers;
+      expect(forwardedHeaders.get('x-vercel-edge-secret')).toBe('trusted-dev-worker-secret');
+      expect(forwardedHeaders.get('x-luisices-mcp-origin')).toBeNull();
+    });
+
+    it('usa hash SHA-256 do Authorization no rate limiter de POST /mcp sem Origin na Vercel Dev', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      const limit = vi.fn().mockResolvedValue({ success: true });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const authHeader = 'Bearer secret-mcp-token';
+      const expectedFingerprint = createHash('sha256').update(authHeader).digest('hex');
+
+      const response = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          'cf-connecting-ip': '203.0.113.99',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 1 }),
+      }), {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app,https://dev.luisices.com.br',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        VERCEL_MCP_LIMITER: { limit },
+        ORIGIN_SECRET: 'trusted-dev-worker-secret',
+      }, {});
+
+      expect(response.status).toBe(200);
+      expect(limit).toHaveBeenCalledWith({ key: `mcp:dev:credential:${expectedFingerprint}` });
+      expect(limit.mock.calls[0][0].key).not.toContain('secret-mcp-token');
+      expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/mcp');
+    });
+
+    it('rejeita origem externa no gateway MCP Dev com 403 e falha fechado (503) sem VERCEL_MCP_LIMITER', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+
+      const forbiddenRes = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/.well-known/oauth-protected-resource', {
+        headers: { Origin: 'https://evil.example' },
+      }), {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        VERCEL_MCP_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+        ORIGIN_SECRET: 'trusted-dev-worker-secret',
+      }, {});
+      expect(forbiddenRes.status).toBe(403);
+      expect(await forbiddenRes.json()).toMatchObject({ error: { code: 'origin-not-allowed' } });
+
+      const noLimiterRes = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/openapi.json'), {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'trusted-dev-worker-secret',
+      }, {});
+      expect(noLimiterRes.status).toBe(503);
+      expect(await noLimiterRes.json()).toMatchObject({ error: { code: 'unavailable' } });
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('mantém /api/* na Vercel enquanto VERCEL_MCP_ROUTING_ENABLED=false devolve MCP ao GCP Dev', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      vi.stubGlobal('fetch', mockFetch);
+      const env = {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_MCP_ROUTING_ENABLED: 'false',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app,https://dev.luisices.com.br',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        VERCEL_MCP_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+        ORIGIN_SECRET: 'trusted-dev-worker-secret',
+      };
+
+      await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/.well-known/oauth-authorization-server'), env, {});
+      expect(mockFetch.mock.calls[0][0]).toBe('https://us-central1-luisices-dev.cloudfunctions.net/chatGptToolsEndpoint/.well-known/oauth-authorization-server');
+
+      await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+        headers: { Origin: 'https://dev.luisices.com.br' },
+      }), env, {});
+      expect(mockFetch.mock.calls[1][0].toString()).toBe('https://luisices-dev.vercel.app/api/public-catalog-products');
+    });
+
+    it('encaminha APIs Vercel somente quando a origem é o host isolado luisices-dev.vercel.app', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://luisices-dev.vercel.app',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer firebase-id-token',
+        },
+        body: JSON.stringify({}),
+      });
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      }, {});
+
+      expect(response.status).toBe(200);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/api/users-admin');
+      expect((mockFetch.mock.calls[0][1].headers as Headers).get('x-vercel-edge-secret')).toBe('origin-secret');
+      expect((mockFetch.mock.calls[0][1].headers as Headers).get('Authorization')).toBe('Bearer firebase-id-token');
+    });
+
+    it('mantém dev.luisices.com.br no caminho de fallback GCP durante o canário Vercel', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://dev.luisices.com.br',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      });
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      }, {});
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: { code: 'vercel-disabled' } });
+      expect(response.headers.get('Access-Control-Allow-Origin')).toBe('https://dev.luisices.com.br');
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('não encaminha para Vercel chamadas sem Origin, preservando o fallback GCP', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      }, {});
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: { code: 'vercel-disabled' } });
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('rejeita origem parecida, mas não idêntica, ao alias Vercel permitido', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://luisices-dev.vercel.app.attacker.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      });
+      const response = await apiWorker.fetch(request, {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      }, {});
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: 'origin-not-allowed' } });
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('encaminha APIs Vercel para dev.luisices.com.br quando configurado em VERCEL_API_ROUTING_ORIGINS e bloqueia origem externa', async () => {
+      const mockFetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      vi.stubGlobal('fetch', mockFetch);
+      const env = {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app,https://dev.luisices.com.br,https://loja.dev.luisices.com.br,https://catalogo.dev.luisices.com.br,https://lojinha.dev.luisices.com.br',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      };
+
+      const devResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://dev.luisices.com.br',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer firebase-id-token',
+        },
+        body: JSON.stringify({}),
+      }), env, {});
+
+      expect(devResponse.status).toBe(200);
+      expect(devResponse.headers.get('Access-Control-Allow-Origin')).toBe('https://dev.luisices.com.br');
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/api/users-admin');
+      expect((mockFetch.mock.calls[0][1].headers as Headers).get('x-vercel-edge-secret')).toBe('origin-secret');
+
+      for (const [index, storeOrigin] of ['https://catalogo.dev.luisices.com.br', 'https://lojinha.dev.luisices.com.br'].entries()) {
+        const storeResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+          method: 'GET',
+          headers: {
+            Origin: storeOrigin,
+          },
+        }), env, {});
+
+        expect(storeResponse.status).toBe(200);
+        expect(storeResponse.headers.get('Access-Control-Allow-Origin')).toBe(storeOrigin);
+        expect(mockFetch.mock.calls[index + 1][0].toString()).toBe('https://luisices-dev.vercel.app/api/public-catalog-products');
+        expect((mockFetch.mock.calls[index + 1][1].headers as Headers).get('x-vercel-edge-secret')).toBe('origin-secret');
+      }
+
+      const rejectedResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/users-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      }), env, {});
+
+      expect(rejectedResponse.status).toBe(403);
+      expect(await rejectedResponse.json()).toMatchObject({ error: { code: 'origin-not-allowed' } });
+      expect(mockFetch).toHaveBeenCalledTimes(3);
     });
 
     it('encaminha mídia privada da galeria ao endpoint correto mantendo bearer e sem cache público', async () => {
@@ -279,6 +582,36 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(targetUrl).toBe('https://functions.example/galleryMedia?itemId=item_1');
       expect((options.headers as Headers).get('Authorization')).toBe('Bearer firebase-id-token');
       expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    });
+
+    it('preserva o código de fallback GCP quando a mensagem IA excede 4 MiB', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      const oversizedBody = JSON.stringify({ message: 'a'.repeat(4 * 1024 * 1024 + 1) });
+      const origin = 'https://luisices-dev.vercel.app';
+      const env = {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      };
+
+      for (const includeLength of [true, false]) {
+        const headers = new Headers({ Origin: origin, 'Content-Type': 'application/json' });
+        if (includeLength) headers.set('Content-Length', String(new TextEncoder().encode(oversizedBody).byteLength));
+        const request = new Request('https://api.dev.luisices.com.br/api/ai-chat', {
+          method: 'POST',
+          headers,
+          body: oversizedBody,
+        });
+        const response = await apiWorker.fetch(request, env, {});
+
+        expect(response.status).toBe(413);
+        expect(await response.json()).toMatchObject({ error: { code: 'vercel-payload-too-large' } });
+      }
+
+      expect(mockFetch).not.toHaveBeenCalled();
     });
 
     it('deve retornar status 502 e capturar exceção quando comunicação com backend falhar', async () => {

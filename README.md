@@ -73,7 +73,7 @@ Sem `--dry-run`, remove apenas os diretórios gerados previstos no script, dentr
 
 | Branch | Ambiente | Workflow principal |
 |---|---|---|
-| `develop` | Desenvolvimento/QA | [deploy-dev.yml](.github/workflows/deploy-dev.yml): seleciona frontend, Functions e regras/índices conforme alterações ou parâmetros |
+| `develop` | Desenvolvimento/QA | [deploy-dev.yml](.github/workflows/deploy-dev.yml): seleciona componentes por alteração; PRs exclusivamente Beta podem usar `beta-only-no-dev-deploy` para validar sem publicar em Dev |
 | `main` | Produção | [deploy.yml](.github/workflows/deploy.yml): frontend no GitHub Pages e regras; Functions publicadas automaticamente pelo [workflow de backend](.github/workflows/deploy-functions-manual.yml) quando seus arquivos mudam |
 
 O workflow de DEV decide as validações conforme alterações e parâmetros; não executa obrigatoriamente todos os E2E em cada push. `[skip tests]` pula testes, mas permite deploy. `[skip ci]` evita os workflows de push/pull request; verificações gerenciadas pelo GitHub, como CodeQL, podem continuar.
@@ -86,6 +86,7 @@ Os índices são definidos em [firestore.indexes.json](firestore.indexes.json), 
 - O histórico financeiro de clientes usa o ledger; as consultas financeiras do Copiloto ainda usam pedidos. As bases podem divergir após exclusões ou mudanças históricas.
 - O modelo atual de chat WhatsApp associa um telefone a um proprietário. Contatos compartilhados entre parceiros exigem evolução desse modelo.
 - Manifest e ícones estão presentes; o entrypoint desregistra service workers. Não há promessa de funcionamento offline completo.
+- Dados de produto em IndexedDB devem ser criptografados antes da gravação. Firestore usa cache em memória; Firebase Auth compartilha a sessão entre abas via localStorage, com encerramento por inatividade configurável; consulte [segurança e armazenamento local](specs/features/browser-local-data-encryption/spec.md) e [sessão compartilhada e inatividade](specs/features/cross-tab-session-idle-timeout/spec.md).
 - Criação de pedidos e edição financeira exigem as Functions publicadas; a regra bloqueia criação direta. Uma tentativa pendente deve ser confirmada com a mesma chave e dados antes de iniciar outra. A recuperação local cobre reload/reabertura na mesma sessão, sem promessa entre dispositivos.
 
 Detalhes e fontes estão nos guias vinculados acima.

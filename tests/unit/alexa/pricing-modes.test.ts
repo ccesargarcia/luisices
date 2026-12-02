@@ -10,8 +10,7 @@ const { commitOrderFromDraft } = require('../../../functions/alexa/orderService'
 const { clearDynamicEntitiesCache, fetchCatalogProductsForDynamicEntities } = require('../../../functions/alexa/dynamicEntities');
 
 describe('Alexa: Precificação Unitária, Total e Resolução de Ambiguidades', () => {
-  // As fixtures de entrega usam 20/11/2026; fixa o relógio antes dessa data
-  // para que a suíte não passe a rejeitá-las conforme o calendário avança.
+  // Fixtures usam 20/11/2026; fixa o relógio antes dessa data para estabilizar a validação.
   beforeEach(() => {
     vi.useFakeTimers({ now: new Date('2026-10-24T15:00:00.000Z'), toFake: ['Date'] });
     clearDynamicEntitiesCache();

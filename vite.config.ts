@@ -22,6 +22,12 @@ export default defineConfig(() => {
     server: {
       port: 3000,
       host: '0.0.0.0',
+      proxy: {
+        '/api': {
+          target: 'https://api.beta.luisices.com.br',
+          changeOrigin: true,
+        },
+      },
     },
 
     // File types to support raw imports. Never add .css, .tsx, or .ts files to this.
@@ -37,7 +43,7 @@ export default defineConfig(() => {
       cssCodeSplit: true,
       minify: 'esbuild',
       // Limite consciente para chunks especializados (ex: Firebase SDK e PDF renderer sob demanda)
-      chunkSizeWarningLimit: 1000,
+      chunkSizeWarningLimit: 1200,
       rollupOptions: {
         input: {
           main: path.resolve(__dirname, 'index.html'),

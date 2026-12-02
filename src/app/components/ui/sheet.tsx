@@ -5,6 +5,7 @@ import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
 
 import { cn } from "./utils";
+import { isBetaDashboardRedesignEnabled } from "../../utils/betaHost";
 import { useModalHistory } from "../../utils/modalHistory";
 
 function Sheet({
@@ -92,7 +93,10 @@ const SheetContent = React.forwardRef<
         }
       }}
       className={cn(
-        "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-drawer flex flex-col shadow-2xl transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500",
+        isBetaDashboardRedesignEnabled()
+          ? "bg-card/90 border-glass-border shadow-[var(--glass-shadow)] backdrop-blur-2xl"
+          : "bg-background shadow-2xl",
+        "data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-drawer flex flex-col transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500",
         side === "right" &&
           "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right inset-y-0 right-0 h-full w-full border-l sm:max-w-md",
         side === "left" &&

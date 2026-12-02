@@ -7,6 +7,7 @@ import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
 import { Truck, ShieldCheck, AlertCircle, Package, Lock, CheckCircle2, Loader2 } from 'lucide-react';
 import { UserSettings } from '../../../services/firebaseSettingsService';
+import { formatCpfCnpjInput, isValidCpfCnpj, normalizeCpfCnpj } from '../../utils/documentFormat';
 
 interface SuperfreteSettingsSectionProps {
   isAdmin: boolean;
@@ -29,11 +30,12 @@ export function SuperfreteSettingsSection({
     width: 16,
     length: 20,
   });
+  const [docError, setDocError] = useState<string | null>(null);
 
   useEffect(() => {
     if (settings) {
       setEnabled(settings.superfreteEnabled ?? false);
-      setSenderDocument(settings.superfreteSenderDocument ?? '');
+      setSenderDocument(formatCpfCnpjInput(settings.superfreteSenderDocument ?? ''));
       if (settings.superfreteDefaultPackage) {
         setDefaultPackage({
           weight: settings.superfreteDefaultPackage.weight ?? 0.3,
@@ -72,6 +74,18 @@ export function SuperfreteSettingsSection({
   };
 
   const handleSaveSettings = async () => {
+    const cleanDoc = normalizeCpfCnpj(senderDocument);
+    if (cleanDoc.length > 0 && !isValidCpfCnpj(cleanDoc)) {
+      setDocError(
+        cleanDoc.length === 11
+          ? 'CPF do remetente inválido.'
+          : cleanDoc.length === 14
+            ? 'CNPJ do remetente inválido.'
+            : 'Informe um CPF (11 dígitos) ou CNPJ (14 posições) válido.',
+      );
+      return;
+    }
+    setDocError(null);
     await onSave({
       superfreteEnabled: enabled,
       superfreteSenderDocument: senderDocument.trim(),
@@ -145,10 +159,17 @@ export function SuperfreteSettingsSection({
                 </Label>
                 <Input
                   id="sender-doc"
-                  placeholder="Ex: 00.000.000/0001-00 ou CPF"
+                  placeholder="Ex: 00.000.000/0001-00 ou 000.000.000-00"
+                  maxLength={18}
                   value={senderDocument}
-                  onChange={(e) => setSenderDocument(e.target.value)}
+                  onChange={(e) => {
+                    setDocError(null);
+                    setSenderDocument(formatCpfCnpjInput(e.target.value));
+                  }}
                 />
+                {docError && (
+                  <p className="text-[11px] text-destructive">{docError}</p>
+                )}
                 <p className="text-[11px] text-muted-foreground">
                   Obrigatório para a emissão da Declaração de Conteúdo na SuperFrete.
                 </p>
@@ -166,7 +187,7 @@ export function SuperfreteSettingsSection({
               </p>
               <p className="font-mono text-muted-foreground pt-1">
                 {settings?.businessName || 'Ateliê'} — {settings?.businessAddress || 'Endereço'}, {settings?.businessNumber || 'S/N'}{' '}
-                — {settings?.businessCity || 'Cidade'}/{settings?.businessState || 'UF'} (CEP: {settings?.businessZipCode || 'Não informado'})
+                — {settings?.businessDistrict ? `${settings.businessDistrict}, ` : ''}{settings?.businessCity || 'Cidade'}/{settings?.businessState || 'UF'} (CEP: {settings?.businessZipCode || 'Não informado'})
               </p>
             </div>
 

@@ -224,6 +224,16 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         idempotencyKey: data.idempotencyKey,
         requiresFinancialApproval: Boolean(data.requiresFinancialApproval),
         financialWarning: data.financialWarning || null,
+        shippingTagId: data.shippingTagId ?? null,
+        shippingStatus: data.shippingStatus ?? null,
+        shippingTrackingNumber: data.shippingTrackingNumber ?? null,
+        shippingLabelUrl: data.shippingLabelUrl ?? null,
+        shippingServiceId: data.shippingServiceId ?? null,
+        shippingServiceName: data.shippingServiceName ?? null,
+        shippingCost: typeof data.shippingCost === 'number' ? data.shippingCost : null,
+        shippingUpdatedAt: data.shippingUpdatedAt?.toDate
+          ? data.shippingUpdatedAt.toDate().toISOString()
+          : data.shippingUpdatedAt ?? null,
         isArchived: Boolean(data.isArchived),
         archivedAt: data.archivedAt?.toDate
           ? data.archivedAt.toDate().toISOString()
@@ -267,7 +277,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
 
     const handleQueryError = (queryName: string, err: any) => {
       if (err?.code !== 'permission-denied' && !String(err?.message).includes('insufficient permissions')) {
-        console.warn(`OrdersContext: aviso ao escutar ${queryName} no Firestore:`, err?.message || err);
+        console.warn('OrdersContext: aviso ao escutar query no Firestore:', queryName, err?.message || err);
       }
       // Se houver erro de índice (ex: failed-precondition) em ambiente novo, ativa fallback unificado
       if (err?.code === 'failed-precondition' && !isFallbackActive) {
@@ -301,18 +311,24 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     unsubscribers.push(onSnapshot(
       operationalQuery,
       (snapshot) => {
-        // Notificação em tempo real quando um novo pedido do ChatGPT / MCP for adicionado após a carga inicial
+        // Notifica a origem autenticada quando um pedido de integração MCP/API entra após a carga inicial.
         if (operationalLoaded) {
           snapshot.docChanges().forEach((change) => {
             if (change.type === 'added') {
               const data = change.doc.data();
-              const isMcp =
-                data.source === 'chatgpt-mcp' ||
-                data.source === 'chatgpt' ||
-                (Array.isArray(data.tags) && data.tags.some((t: any) => String(t?.name || '').toLowerCase() === 'chatgpt'));
+              const sourceLabels: Record<string, { label: string; icon: string }> = {
+                'chatgpt-mcp': { label: 'conector ChatGPT', icon: '🤖' },
+                chatgpt: { label: 'ChatGPT', icon: '🤖' },
+                'mcp-api-key': { label: 'chave de API', icon: '🔌' },
+                'mcp-external': { label: 'cliente MCP externo', icon: '🔌' },
+              };
+              const legacyChatGptTag = !data.source
+                && Array.isArray(data.tags)
+                && data.tags.some((tag: any) => String(tag?.name || '').toLowerCase() === 'chatgpt');
+              const source = sourceLabels[data.source || (legacyChatGptTag ? 'chatgpt' : '')];
 
-              if (isMcp) {
-                toast.success(`🤖 Novo pedido ${data.orderNumber || ''} criado via ChatGPT!`, {
+              if (source) {
+                toast.success(`${source.icon} Novo pedido ${data.orderNumber || ''} recebido via ${source.label}.`, {
                   description: `${data.customerName || 'Cliente'} • ${data.productName || 'Personalizado'} • Entrega: ${data.deliveryDate || 'A definir'}`,
                   duration: 8000,
                 });
@@ -346,22 +362,55 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     ));
 
     if (userProfile?.role === 'funcionario') {
-      const assignedQuery = query(
+      let assignedOperationalOrders: Order[] = [];
+      let assignedHistoricalOrders: Order[] = [];
+      let assignedOpLoaded = false;
+      let assignedHistLoaded = false;
+      const publishAssigned = () => {
+        assignedOrders = [...assignedOperationalOrders, ...assignedHistoricalOrders];
+        assignedLoaded = assignedOpLoaded && assignedHistLoaded;
+        publish();
+      };
+
+      const assignedOperationalQuery = query(
         collection(db, 'orders'),
         where('assignedTo', '==', user.uid),
         where('deletedAt', '==', null),
-        orderBy('createdAt', 'desc')
+        where('status', 'in', ['pending', 'in-progress']),
+        limit(1000)
       );
+      const assignedHistoricalQuery = query(
+        collection(db, 'orders'),
+        where('assignedTo', '==', user.uid),
+        where('deletedAt', '==', null),
+        orderBy('createdAt', 'desc'),
+        limit(200)
+      );
+
       unsubscribers.push(onSnapshot(
-        assignedQuery,
+        assignedOperationalQuery,
         (snapshot) => {
-          assignedOrders = mapSnapshot(snapshot);
-          assignedLoaded = true;
-          publish();
+          assignedOperationalOrders = mapSnapshot(snapshot);
+          assignedOpLoaded = true;
+          publishAssigned();
         },
         (err) => {
-          assignedLoaded = true;
-          handleQueryError('pedidos atribuídos', err);
+          assignedOpLoaded = true;
+          assignedLoaded = assignedOpLoaded && assignedHistLoaded;
+          handleQueryError('pedidos atribuídos em andamento', err);
+        }
+      ));
+      unsubscribers.push(onSnapshot(
+        assignedHistoricalQuery,
+        (snapshot) => {
+          assignedHistoricalOrders = mapSnapshot(snapshot);
+          assignedHistLoaded = true;
+          publishAssigned();
+        },
+        (err) => {
+          assignedHistLoaded = true;
+          assignedLoaded = assignedOpLoaded && assignedHistLoaded;
+          handleQueryError('histórico de pedidos atribuídos', err);
         }
       ));
     }

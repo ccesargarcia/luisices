@@ -16,15 +16,9 @@ A conta de serviço contém credenciais privadas. Armazene o JSON completo somen
 
 ## Promoção manual do Beta na Vercel
 
-O workflow [deploy-vercel-beta.yml](workflows/deploy-vercel-beta.yml) precisa da GitHub Actions Secret `VERCEL_TOKEN`, com acesso ao projeto Beta `luisices`. O ID de projeto e o time são definidos no workflow; não são descobertos dinamicamente. As variáveis de runtime/build são mantidas no ambiente **Production** desse projeto Vercel e são apenas lidas durante o deploy.
+O workflow [`deploy-vercel-beta.yml`](workflows/deploy-vercel-beta.yml) exige a secret `VERCEL_TOKEN` em GitHub Actions, com acesso ao projeto fixo `luisices`. As variáveis de runtime são mantidas diretamente na Vercel, no alvo Production desse projeto; entre elas, a trava operacional `LUISICES_DEPLOYMENT_ENV=beta`. Não copie valores da Vercel para o GitHub.
 
-Antes de executar a promoção:
-
-1. Revise no painel Vercel todas as variáveis Production e confirme que URLs, contas de serviço e credenciais são intencionais para o Beta. O workflow não sincroniza valores `DEV_*` do GitHub nem altera as variáveis remotas.
-2. Configure `LUISICES_DEPLOYMENT_ENV=beta` no ambiente Production. O workflow valida esse marcador sem imprimir o conteúdo das demais variáveis. O marcador é uma trava operacional, não substitui a revisão das credenciais.
-3. Confirme que os domínios Beta já estão associados ao projeto Vercel e autorizados no Firebase Auth, e que `https://api.beta.luisices.com.br/mcp` está acessível. O workflow só consulta o gateway MCP; não altera DNS, domínios, Firebase Auth ou Workers.
-
-Não use `FIREBASE_SERVICE_ACCOUNT_DEV` ou outras credenciais de desenvolvimento em Production sem confirmar explicitamente a arquitetura pretendida para o Beta. Variáveis já existentes no Vercel não são apagadas ou substituídas pelo workflow. A credencial `VERCEL_TOKEN` fica somente nos GitHub Actions Secrets; nunca a passe como argumento de comando nem a registre em logs.
+Nesta etapa de validação da migração do hosting, o frontend Beta usa intencionalmente o backend Firebase Dev por meio de `FIREBASE_SERVICE_ACCOUNT_DEV`. Essa escolha compartilha dados e serviços de backend com Dev; o workflow Beta não altera credenciais nem recursos Firebase.
 
 ## Testes Playwright
 

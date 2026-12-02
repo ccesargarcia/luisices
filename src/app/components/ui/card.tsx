@@ -1,13 +1,17 @@
 import * as React from "react";
 
 import { cn } from "./utils";
+import { isBetaDashboardRedesignEnabled } from "../../utils/betaHost";
 
 function Card({ className, ...props }: React.ComponentProps<"div">) {
+  const isBeta = isBetaDashboardRedesignEnabled();
   return (
     <div
       data-slot="card"
       className={cn(
-        "bg-card text-card-foreground flex min-w-0 flex-col gap-6 overflow-hidden rounded-lg border border-white/40 bg-clip-padding shadow-[var(--glass-shadow)] backdrop-blur-[var(--glass-blur)] dark:border-[color:var(--glass-border)]",
+        isBeta
+          ? "bg-card/80 text-card-foreground flex min-w-0 flex-col gap-6 overflow-hidden rounded-3xl border border-glass-border bg-clip-padding shadow-[var(--glass-shadow)] backdrop-blur-xl"
+          : "bg-card text-card-foreground flex min-w-0 flex-col gap-6 overflow-hidden rounded-lg border border-white/40 bg-clip-padding shadow-[var(--glass-shadow)] backdrop-blur-[var(--glass-blur)] dark:border-[color:var(--glass-border)]",
         className,
       )}
       {...props}

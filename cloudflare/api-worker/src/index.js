@@ -1,4 +1,10 @@
 import { withSentry, captureException, getTraceData } from '@sentry/cloudflare';
+import {
+  getVercelGatewayRoute,
+  isVercelDevCanaryOrigin,
+  proxyVercelDevRequest,
+  vercelDisabledResponse,
+} from './vercelGateway.js';
 
 /**
  * Cloudflare Worker: Reverse Proxy & API Gateway com Proteção de Origem
@@ -17,7 +23,7 @@ const DEFAULT_ORIGINS = {
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, X-Client-Version, X-Requested-With, x-origin-secret, sentry-trace, baggage',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, X-Client-Version, X-Requested-With, sentry-trace, baggage',
   'Access-Control-Expose-Headers': 'X-MCP-Trace-Id, X-Edge-Origin-Ms, X-Edge-Elapsed-Ms, Server-Timing',
   'Access-Control-Max-Age': '86400',
 };
@@ -25,6 +31,24 @@ const CORS_HEADERS = {
 const handler = {
   async fetch(request, env, ctx) {
     const workerStartedAt = performance.now();
+    const url = new URL(request.url);
+    const isDev = url.hostname === 'api.dev.luisices.com.br' || env.ENVIRONMENT === 'dev';
+    const vercelRoute = isDev ? getVercelGatewayRoute(url.pathname) : null;
+    const shouldProxyVercelDev = Boolean(
+      vercelRoute
+      && env.VERCEL_API_ROUTING_ENABLED === 'true'
+      && (
+        (vercelRoute.kind === 'mcp' && env.VERCEL_MCP_ROUTING_ENABLED !== 'false')
+        || isVercelDevCanaryOrigin(request, env.VERCEL_API_ROUTING_ORIGINS)
+      ),
+    );
+    if (shouldProxyVercelDev) {
+      return proxyVercelDevRequest(request, env, vercelRoute, ctx);
+    }
+    if (vercelRoute && vercelRoute.kind === 'api') {
+      return vercelDisabledResponse(request, vercelRoute);
+    }
+
     // 1. Tratamento imediato de CORS Preflight
     if (request.method === 'OPTIONS') {
       return new Response(null, {
@@ -32,8 +56,6 @@ const handler = {
         headers: CORS_HEADERS,
       });
     }
-
-    const url = new URL(request.url);
 
     // Protege a consulta pública do pedido antes de encaminhar ao Firebase.
     // Limite de 30 chamadas por minuto por IP, separado por ambiente.
@@ -138,11 +160,24 @@ const handler = {
     }
 
     // 2. Determinar backend de destino (Dev vs Prod)
-    const isDev = url.hostname.includes('dev') || env.ENVIRONMENT === 'dev';
     const backendBase = env.BACKEND_ORIGIN || (isDev ? DEFAULT_ORIGINS.dev : DEFAULT_ORIGINS.prod);
 
-    // 3. Montar URL de encaminhamento preservando path e query params
+    // 3. Montar URL de encaminhamento preservando path e query params com proteção contra SSRF
     let targetPath = url.pathname;
+    if (
+      targetPath.startsWith('//') ||
+      targetPath.includes('\\') ||
+      /(?:^|\/)\.\.(?:\/|$)/.test(targetPath)
+    ) {
+      return new Response(JSON.stringify({
+        error: 'INVALID_PATH',
+        message: 'Caminho de requisição inválido.',
+      }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+
     const galleryMediaMatch = targetPath.match(/^\/media\/gallery\/([A-Za-z0-9_-]{1,150})$/);
     if (galleryMediaMatch || targetPath === '/media/gallery') {
       targetPath = '/galleryMedia';
@@ -175,10 +210,25 @@ const handler = {
         targetPath = `/chatGptToolsEndpoint${targetPath}`;
       }
     }
-    const targetUrl = new URL(targetPath + url.search, backendBase);
+    const backendOriginUrl = new URL(backendBase);
+    const targetUrl = new URL(targetPath + url.search, backendOriginUrl);
+    if (targetUrl.origin !== backendOriginUrl.origin) {
+      return new Response(JSON.stringify({
+        error: 'INVALID_ORIGIN',
+        message: 'Destino de encaminhamento não permitido.',
+      }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
 
     // 4. Clonar e enriquecer cabeçalhos para a origem
     const forwardHeaders = new Headers(request.headers);
+
+    // Nunca confiar em headers internos de proteção de origem enviados pelo cliente
+    forwardHeaders.delete('x-origin-secret');
+    forwardHeaders.delete('x-cf-origin-token');
+    forwardHeaders.delete('x-luisices-mcp-origin');
 
     // Assegurar User-Agent válido caso o cliente MCP envie sem User-Agent
     if (!forwardHeaders.has('User-Agent') || !forwardHeaders.get('User-Agent')) {
@@ -258,9 +308,11 @@ const handler = {
       });
       const originDurationMs = performance.now() - originStartedAt;
 
-      // 6. Retornar resposta ao cliente garantindo cabeçalhos CORS
+      // 6. Retornar resposta ao cliente garantindo cabeçalhos CORS sem sobrescrever restrições da origem
       const responseHeaders = new Headers(originResponse.headers);
-      responseHeaders.set('Access-Control-Allow-Origin', '*');
+      if (!responseHeaders.has('Access-Control-Allow-Origin')) {
+        responseHeaders.set('Access-Control-Allow-Origin', '*');
+      }
       responseHeaders.set('Access-Control-Expose-Headers', 'X-MCP-Trace-Id, X-Edge-Origin-Ms, X-Edge-Elapsed-Ms, Server-Timing');
       responseHeaders.set('X-Proxy-Gateway', 'Luisices-Cloudflare-Worker');
       const elapsedMs = performance.now() - workerStartedAt;
@@ -272,10 +324,20 @@ const handler = {
       // reescreve domínios internos para o domínio público da API caso necessário,
       // preservando destinos externos (ex: callback do ChatGPT).
       if (responseHeaders.has('location')) {
-        let loc = responseHeaders.get('location');
-        if (loc.includes('cloudfunctions.net') || loc.includes('run.app')) {
-          loc = loc.replace(/^https?:\/\/[^\/]+(\/chatGptToolsEndpoint)?/, `https://${url.hostname}`);
-          responseHeaders.set('location', loc);
+        const loc = responseHeaders.get('location');
+        try {
+          const locUrl = new URL(loc);
+          const isInternalOrigin =
+            locUrl.hostname === 'cloudfunctions.net' ||
+            locUrl.hostname.endsWith('.cloudfunctions.net') ||
+            locUrl.hostname === 'run.app' ||
+            locUrl.hostname.endsWith('.run.app');
+          if (isInternalOrigin) {
+            const rewrittenPath = locUrl.pathname.replace(/^\/chatGptToolsEndpoint(?=\/|$)/, '') || '/';
+            responseHeaders.set('location', `https://${url.hostname}${rewrittenPath}${locUrl.search}${locUrl.hash}`);
+          }
+        } catch {
+          // Location relativo ou inválido: preserva como recebido
         }
       }
 

@@ -1,14 +1,14 @@
 # Promoção manual do Beta na Vercel
 
 - **ID:** `vercel-beta-manual-promotion`
-- **Status:** Pronta
+- **Status:** Em andamento (sincronização da implementação para `develop`)
 - **Responsável:** Não definido
 - **Atualizado em:** 2026-11-30
 - **Referências:** PR #195; `.github/workflows/deploy-vercel-beta.yml`; `docs/DEPLOYMENT_RELEASE_FLOW.md`; `.github/SETUP_SECRETS.md`
 
 ## Problema e contexto
 
-O Beta precisa de deploy separado do fluxo automático de Dev. A primeira versão do workflow combinava o deploy com alterações de DNS/domínios, sincronização de secrets e edição de domínios autorizados do Firebase Auth, ampliando o efeito de uma promoção manual.
+O Beta precisa de deploy separado do fluxo automático de Dev para validar a migração da hospedagem; a separação não inclui o backend Firebase nesta etapa. A primeira versão do workflow combinava o deploy com alterações de DNS/domínios, sincronização de secrets e edição de domínios autorizados do Firebase Auth, ampliando o efeito de uma promoção manual.
 
 ## Objetivos
 
@@ -19,7 +19,7 @@ O Beta precisa de deploy separado do fluxo automático de Dev. A primeira versã
 ## Fora de escopo
 
 - Alterar DNS, associação de domínios, configuração de branch Vercel, secrets/variáveis remotas, Firebase Auth, Workers, Functions ou `main`.
-- Definir ou migrar credenciais/runtime do Beta; sua configuração precisa ser revisada diretamente na Vercel.
+- Segregar totalmente o backend nesta etapa: o Beta compartilha intencionalmente Firebase Dev para validar a migração do hosting.
 
 ## Atores e permissões
 
@@ -74,7 +74,8 @@ Nenhuma coleção, schema, API pública ou contrato de dados é alterado. O dest
 
 - **Confirmado:** Dev e Beta seguem deploys separados; Beta é promoção manual de um SHA de `develop`.
 - **Confirmado:** o fluxo não deve alterar `main` nem realizar mutações auxiliares de DNS, Firebase Auth ou variáveis remotas.
-- **Em aberto:** revisão operacional dos valores Production e configuração do marcador `LUISICES_DEPLOYMENT_ENV=beta` na Vercel antes da primeira execução.
+- **Confirmado em 01/12/2026:** `LUISICES_DEPLOYMENT_ENV=beta` está configurada em Production e as credenciais marcadas como legíveis foram reclassificadas como Secret. O deploy ainda não foi executado.
+- **Confirmado:** o compartilhamento do backend Firebase Dev é intencional para esta validação da migração Vercel.
 
 ## Validação
 

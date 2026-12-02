@@ -146,6 +146,20 @@ background-attachment: fixed;
 - **Implementação:** Reutilizar [`Checkbox`](src/app/components/ui/checkbox.tsx). Por ser renderizado via Radix UI como um `<button role="checkbox">`, o componente base possui travas geométricas intrínsecas (`size-4 min-h-4 min-w-4 max-h-4 max-w-4 aspect-square shrink-0 rounded-[4px]`) que impedem sua distorção ou expansão involuntária caso seletores de container aumentem o alvo de toque de botões (ex.: `[&_button]:min-h-11`).
 - **Containers de Ações com Toque:** Ao aplicar regras de área de toque de 44px em containers com Tailwind, utilizar `[&_button:not([data-slot=checkbox])]:min-h-11` para assegurar que apenas os botões de ação recebam expansão e o checkbox mantenha seu tamanho padronizado de 16px (`size-4`), estendendo o clique através do `<label>` associado.
 
+### 6. Card de Boas-Vindas — Cartão Afetivo em Camadas (Beta · Opção 4)
+- **Referência Stitch:** `assets/89bf83475a5c4ad8b077c207fd8a532d` (*Ateliê & Afeto*) / Tela `55be7c2d6fbf4a6097ce0e283747088d` (*Cartão Afetivo em Camadas & Brilho Quente*).
+- **Escopo:** Exclusivo do ambiente Beta via `isBetaDashboardRedesignEnabled()` em [`BetaDashboardView`](src/app/components/dashboard/BetaDashboardView.tsx).
+- **Superfície & Atmosfera:** Contêiner `rounded-3xl border-glass-border bg-card/80 backdrop-blur-xl shadow-[var(--glass-shadow)]` com orbes atmosféricos suaves usando `var(--atmospheric-blush)` e `var(--atmospheric-lavender)` (proibido hex bruto em `.tsx`).
+- **Cabeçalho Afetivo:** Medalhão circular do ateliê (`rounded-full`) ao lado do selo `Bancada Ativa` (indicador pulsante com token semântico `bg-primary`) e da data formatada em português.
+- **Saudação & Nota de Bancada:** Saudação personalizada (`Bom dia, {nome}!`) seguida de micro-nota afetiva com borda esquerda sutil (`border-l-2 border-primary/40`).
+- **Pulso Imediato (3 mini-cards internos):** Grade `grid-cols-3` responsiva com cartões translúcidos `rounded-2xl` para **Urgentes** (atrasados), **Para hoje** (entregas do dia) e **No ateliê** (em andamento), mantendo contraste legível nos temas Claro, Escuro, Deep Ocean, Forest Glow e Sunset Amber.
+- **Barra de Ações:** CTA principal `+ Novo Pedido` acompanhado das ações secundárias (`Exportar Excel`, `Importar`), todos com altura mínima de toque de `44px` no mobile.
+
+### 7. Toasts & Notificações Contextuais (Beta)
+- **Implementação:** [`Toaster`](src/app/components/ui/sonner.tsx) com classe `.toaster-beta-glass` condicionada a `isBetaDashboardRedesignEnabled()`, e regras não-layerizadas em [`theme.css`](src/styles/theme.css) para superar a especificidade padrão do `sonner` sem afetar Dev ou Produção (`[data-sonner-toaster]:not(.toaster-beta-glass)`).
+- **Superfície Glass Limpa:** Vidro fosco neutro e uniforme (`backdrop-filter: blur(24px) saturate(1.4)`), borda fina de `1px` (`--glass-border`), sem borda lateral grossa de `4px` e sem manchas de gradiente no fundo.
+- **Semântica & Temporalidade:** Cor semântica aplicada apenas no badge `squircle` do ícone (`[data-icon]`) e na barra fina de progresso (`2px`) na base; botão de fechar (`×`) alinhado internamente à direita do cartão.
+
 ---
 
 ## 📱 6. Regras de Responsividade & Mobile-First

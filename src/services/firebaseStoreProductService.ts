@@ -11,6 +11,7 @@ import {
   addDoc,
   getDoc,
   deleteDoc,
+  setDoc,
   getDocs,
   updateDoc,
   onSnapshot,
@@ -24,6 +25,8 @@ import { auth, db, functions } from '../lib/firebase';
 import { StoreProduct, Product } from '../app/types';
 import { firebaseStorageService } from './firebaseStorageService';
 import { toPublicCdnUrl } from '../app/utils/cdnUtils';
+import { getVercelApiUrl } from '../app/utils/betaHost';
+import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 
 const STORE_PRODUCTS_COLLECTION = 'storeProducts';
 
@@ -129,6 +132,14 @@ class FirebaseStoreProductService {
     }
   }
 
+  private async bumpCatalogVersion(): Promise<void> {
+    await setDoc(
+      doc(db, 'storeSettings', 'public'),
+      { catalogVersion: Date.now() },
+      { merge: true }
+    ).catch(() => {});
+  }
+
   async createStoreProduct(data: Partial<StoreProduct>): Promise<StoreProduct> {
     this.validateStoreProductPayload(data, true);
     const now = Timestamp.now();
@@ -153,6 +164,7 @@ class FirebaseStoreProductService {
     });
 
     const snap = await getDoc(ref);
+    await this.bumpCatalogVersion();
     return this.mapDoc(ref.id, snap.data()!);
   }
 
@@ -173,6 +185,7 @@ class FirebaseStoreProductService {
     }
     sanitized.updatedAt = Timestamp.now();
     await updateDoc(doc(db, STORE_PRODUCTS_COLLECTION, id), sanitized);
+    await this.bumpCatalogVersion();
   }
 
   async toggleStoreProductActive(id: string, active: boolean): Promise<void> {
@@ -180,6 +193,7 @@ class FirebaseStoreProductService {
       active,
       updatedAt: Timestamp.now(),
     });
+    await this.bumpCatalogVersion();
   }
 
   
@@ -201,6 +215,7 @@ class FirebaseStoreProductService {
       await b.commit();
     });
     await Promise.all(promises);
+    await this.bumpCatalogVersion();
   }
 
   async bulkToggleActive(ids: string[], active: boolean): Promise<void> {
@@ -221,6 +236,7 @@ class FirebaseStoreProductService {
       }
       await batch.commit();
     }
+    await this.bumpCatalogVersion();
   }
 
   async bulkDeleteStoreProducts(ids: string[]): Promise<void> {
@@ -237,10 +253,12 @@ class FirebaseStoreProductService {
       }
       await batch.commit();
     }
+    await this.bumpCatalogVersion();
   }
 
   async deleteStoreProduct(id: string): Promise<void> {
     await deleteDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
+    await this.bumpCatalogVersion();
   }
 
   async uploadPhoto(productId: string, file: File): Promise<string> {
@@ -249,17 +267,49 @@ class FirebaseStoreProductService {
       imageUrl: url,
       updatedAt: Timestamp.now(),
     });
+    await this.bumpCatalogVersion();
     return url;
   }
 
   async enrichStoreProductWithAi(params: EnrichStoreProductParams): Promise<StoreProductAiSuggestion> {
-    const callable = httpsCallable<EnrichStoreProductParams, StoreProductAiSuggestion>(
-      functions,
-      'enrichStoreProductWithAi',
-      { timeout: 120000 }
+    return executeWithGcpFallback(
+      'aiChat',
+      async () => {
+        const user = auth.currentUser;
+        if (!user) throw new Error('É necessário estar autenticado.');
+        const idToken = await user.getIdToken();
+        const response = await fetch(getVercelApiUrl('/api/ai-chat'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ action: 'enrichStoreProduct', ...params }),
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+          if (response.status === 413 && payload?.error?.code === 'vercel-payload-too-large') {
+            throw new VercelInfraError('A solicitação excede 4 MiB no gateway. Reduza a imagem ou habilite o fallback GCP.', 413);
+          }
+          if (response.status >= 500) {
+            throw new VercelInfraError(`Erro ao enriquecer produto com IA (${response.status}).`, response.status);
+          }
+          const err = new Error(payload?.error?.message || `Erro ao enriquecer produto com IA (${response.status})`);
+          (err as Error & { code?: string }).code = payload?.error?.code;
+          throw err;
+        }
+        return payload as StoreProductAiSuggestion;
+      },
+      async () => {
+        const callable = httpsCallable<EnrichStoreProductParams, StoreProductAiSuggestion>(
+          functions,
+          'enrichStoreProductWithAi',
+          { timeout: 120000 }
+        );
+        const result = await callable(params);
+        return result.data;
+      },
     );
-    const result = await callable(params);
-    return result.data;
   }
 
   async importFromInternalProduct(prod: Product): Promise<StoreProduct> {
