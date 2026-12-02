@@ -1,7 +1,7 @@
 # Migração do Frontend de Produção para Cloudflare Workers Static Assets
 
 - **ID:** `cloudflare-frontend-hosting`
-- **Status:** Em andamento
+- **Status:** Concluída
 - **Responsável:** Engenharia Luisices
 - **Atualizado em:** 2026-12-02
 - **Referências:** [deploy.yml](../../../.github/workflows/deploy.yml), [deploy-production.yml](../../../.github/workflows/deploy-production.yml), [deploy-cloudflare.yml](../../../.github/workflows/deploy-cloudflare.yml), [MIGRACAO_VERCEL_PENDENCIAS.md](../../../docs/MIGRACAO_VERCEL_PENDENCIAS.md), [luisices-cloudflare SKILL](../../../.agents/skills/luisices-cloudflare/SKILL.md)
@@ -91,4 +91,5 @@ Como a conta Cloudflare já hospeda os Workers de API (`functions-prod`) e CDN (
 
 ## Evidências de conclusão
 
-- **T2 concluída (2026-12-02):** run `#46982826254` (`success`) publicado em `https://luisices-frontend-prod.caiogarcia.workers.dev`. Validado via `curl`: `/login` e `/loja/` com `HTTP/2 200` e `cache-control: no-cache, no-store, must-revalidate` + headers de segurança (`X-Frame-Options: DENY`, `nosniff`, `HSTS`, `COOP: same-origin-allow-popups`); `/assets/main-BMeh_xyh.js` com `HTTP/2 200` e `cache-control: public, max-age=31536000, immutable`. Aguardando autorização para corte DNS e atualização de `deploy.yml` (`T3`).
+- **T2 concluída (2026-12-02):** run `#46982826254` (`success`) publicado em `https://luisices-frontend-prod.caiogarcia.workers.dev`. Validado via `curl`: `/login` e `/loja/` com `HTTP/2 200` e `cache-control: no-cache, no-store, must-revalidate` + headers de segurança (`X-Frame-Options: DENY`, `nosniff`, `HSTS`, `COOP: same-origin-allow-popups`); `/assets/main-BMeh_xyh.js` com `HTTP/2 200` e `cache-control: public, max-age=31536000, immutable`.
+- **T3–T6 concluídas (2026-12-02):** PR #220 mesclado em `main` (`18db354`), `Production Release (main)` (`#46985525122`) concluído com `success`. Validado ao vivo em `https://luisices.com.br/login` (`HTTP/2 200`, `server: cloudflare`, `cache-control: no-cache, no-store, must-revalidate`, `X-Frame-Options: DENY`, `nosniff`, `COOP: same-origin-allow-popups`) e `/assets/main-BMeh_xyh.js` (`HTTP/2 200`, `cache-control: public, max-age=31536000, immutable`); endpoints `*.workers.dev` fechados (`HTTP/2 404`). Removido cron de `monitor-github-pages-origin-tls.yml` e workflow temporário de preview, e atualizados `docs/DEPLOYMENT_RELEASE_FLOW.md`, `docs/DEPENDENCIAS_E_ARQUITETURA.md`, `docs/MIGRACAO_VERCEL_PENDENCIAS.md` e `.agents/skills/luisices-cloudflare/SKILL.md`.
