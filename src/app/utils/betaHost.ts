@@ -82,19 +82,23 @@ export function getVercelApiUrl(path: string): string {
 /**
  * `api.beta.luisices.com.br` é o Worker Cloudflare exclusivo para rotas Vercel/MCP (`/api/*`, `/mcp`).
  * Ele não faz proxy de callables Firebase (`/createOrder`, `/createOrderTrackingLink`, etc.).
- * Quando o Beta opera em modo GCP (ou aciona fallback GCP), `getFunctions(app)` deve usar
- * o endpoint nativo do Firebase/GCP (`undefined`), nunca `api.beta.luisices.com.br`.
+ * Já as Cloud Functions GCP de `luisices-dev` exigem o `x-origin-secret` injetado pelo Worker
+ * `https://api.dev.luisices.com.br` (chamadas diretas a `cloudfunctions.net` retornam 403).
+ * Portanto, em hosts Beta, `getFunctions(app)` deve sempre usar `https://api.dev.luisices.com.br`
+ * quando `VITE_FUNCTIONS_CUSTOM_DOMAIN` estiver vazio ou apontando para `api.beta.luisices.com.br`.
  */
 export function resolveFunctionsCustomDomain(
   rawCustomDomain: string | undefined,
   isBetaHost: boolean = isVercelBetaHost(),
 ): string | undefined {
   const trimmed = typeof rawCustomDomain === 'string' ? rawCustomDomain.trim() : '';
-  if (!trimmed) return undefined;
-  if (isBetaHost && trimmed.toLowerCase().includes('api.beta.luisices.com.br')) {
-    return undefined;
+  if (isBetaHost) {
+    if (!trimmed || trimmed.toLowerCase().includes('api.beta.luisices.com.br')) {
+      return 'https://api.dev.luisices.com.br';
+    }
+    return trimmed;
   }
-  return trimmed;
+  return trimmed || undefined;
 }
 
 /** @deprecated Use getVercelApiUrl for both Beta and Dev deployments. */

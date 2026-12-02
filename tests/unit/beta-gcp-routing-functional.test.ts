@@ -54,12 +54,17 @@ describe('Beta + GCP routing functional scenario', () => {
     vi.unstubAllGlobals();
   });
 
-  it('never routes Firebase callables through api.beta.luisices.com.br on Beta hosts', () => {
-    expect(resolveFunctionsCustomDomain('https://api.beta.luisices.com.br', true)).toBeUndefined();
+  it('routes Beta Firebase callables through api.dev.luisices.com.br instead of api.beta or direct cloudfunctions.net', () => {
+    expect(resolveFunctionsCustomDomain('https://api.beta.luisices.com.br', true)).toBe(
+      'https://api.dev.luisices.com.br',
+    );
+    expect(resolveFunctionsCustomDomain(undefined, true)).toBe(
+      'https://api.dev.luisices.com.br',
+    );
     expect(resolveFunctionsCustomDomain('https://api.dev.luisices.com.br', false)).toBe(
       'https://api.dev.luisices.com.br',
     );
-    expect(resolveFunctionsCustomDomain(undefined, true)).toBeUndefined();
+    expect(resolveFunctionsCustomDomain(undefined, false)).toBeUndefined();
   });
 
   it('routes orderTrackingService.createLink and listLinks to GCP callables when Beta is switched to GCP', async () => {
