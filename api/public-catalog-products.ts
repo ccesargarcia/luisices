@@ -27,7 +27,12 @@ export default async function handler(
     const { firestore } = getFirebaseAdmin();
     const result = await handleGetPublicCatalogProducts(
       {},
-      { getFirestore: () => firestore, isEmulator: false, bypassCache: true },
+      {
+        getFirestore: () => firestore,
+        isEmulator: false,
+        bypassCache: true,
+        includeStorefrontSettings: true,
+      },
     );
     return res.status(200).json(result);
   } catch (error) {

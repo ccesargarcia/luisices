@@ -63,7 +63,13 @@ async function fetchPublicCatalogProductsEdge() {
     });
     if (!res.ok) return null;
     const data = await res.json();
-    return Array.isArray(data?.products) ? data.products : null;
+    if (!Array.isArray(data?.products)) return null;
+    return {
+      products: data.products,
+      storefrontSettings: data?.storefrontSettings && typeof data.storefrontSettings === 'object'
+        ? data.storefrontSettings
+        : null,
+    };
   } catch {
     return null;
   }
@@ -75,7 +81,9 @@ export async function resolveStorePreviewMetadata(productSlug = null) {
   let url = CANONICAL_STORE_URL;
   let image = DEFAULT_STORE_IMAGE;
 
-  const products = await fetchPublicCatalogProductsEdge();
+  const catalog = await fetchPublicCatalogProductsEdge();
+  const products = Array.isArray(catalog) ? catalog : catalog?.products;
+  let preloadImage = '';
   if (Array.isArray(products)) {
     const activeProducts = products.filter((p) => p && p.status !== 'paused');
     const matched = productSlug ? findProductBySlug(activeProducts, productSlug) : null;
@@ -91,16 +99,24 @@ export async function resolveStorePreviewMetadata(productSlug = null) {
       }
       if (isValidHttpUrl(matched.imageUrl)) {
         image = matched.imageUrl.trim();
+        preloadImage = image;
       }
     } else {
       const firstWithImage = activeProducts.find((p) => isValidHttpUrl(p.imageUrl));
       if (firstWithImage) {
         image = firstWithImage.imageUrl.trim();
       }
+
+      const storefrontSettings = Array.isArray(catalog) ? null : catalog?.storefrontSettings;
+      const firstBanner = Array.isArray(storefrontSettings?.catalogBanners)
+        ? storefrontSettings.catalogBanners.find((banner) => isValidHttpUrl(banner?.imageUrl))?.imageUrl
+        : storefrontSettings?.catalogBanner;
+      if (isValidHttpUrl(firstBanner)) preloadImage = firstBanner.trim();
+      else if (firstWithImage) preloadImage = firstWithImage.imageUrl.trim();
     }
   }
 
-  return { title, description, url, image };
+  return { title, description, url, image, preloadImage };
 }
 
 export function buildDynamicSitemapXml(products) {
@@ -141,6 +157,15 @@ function buildInjectedHeadTags(meta) {
   const safeDesc = escapeHtmlAttr(meta.description);
   const safeUrl = escapeHtmlAttr(meta.url);
   const safeImage = escapeHtmlAttr(meta.image);
+  let preloadTag = '';
+  try {
+    const preloadUrl = new URL(meta.preloadImage || '');
+    if (preloadUrl.protocol === 'https:' && preloadUrl.hostname === 'cdn.luisices.com.br') {
+      preloadTag = `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadUrl.toString())}" fetchpriority="high" />`;
+    }
+  } catch {
+    // Ignore an invalid or external preload URL; the browser will load the image after rendering.
+  }
 
   return [
     `<meta name="description" content="${safeDesc}" />`,
@@ -152,6 +177,7 @@ function buildInjectedHeadTags(meta) {
     `<meta name="twitter:title" content="${safeTitle}" data-store-seo="true" />`,
     `<meta name="twitter:description" content="${safeDesc}" data-store-seo="true" />`,
     `<meta name="twitter:image" content="${safeImage}" data-store-seo="true" />`,
+    preloadTag,
   ].join('\n    ');
 }
 
@@ -211,7 +237,8 @@ export default {
     const normalizedPath = normalizePathname(url.pathname);
 
     if (normalizedPath === '/sitemap.xml') {
-      const products = await fetchPublicCatalogProductsEdge();
+      const catalog = await fetchPublicCatalogProductsEdge();
+      const products = Array.isArray(catalog) ? catalog : catalog?.products;
       if (Array.isArray(products)) {
         const xml = buildDynamicSitemapXml(products);
         return new Response(request.method === 'HEAD' ? null : xml, {

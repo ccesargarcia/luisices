@@ -260,14 +260,19 @@ export function BannerCarousel({
                     e.stopPropagation();
                     setCurrentIndex(dotIdx);
                   }}
-                  className={`transition-all duration-300 rounded-full cursor-pointer ${
-                    isActive
-                      ? 'w-5 sm:w-6 h-1.5 sm:h-2 bg-white shadow-xs'
-                      : 'w-1.5 sm:w-2 h-1.5 sm:h-2 bg-white/45 hover:bg-white/80'
-                  }`}
+                  className="flex min-h-6 min-w-6 items-center justify-center rounded-full cursor-pointer"
                   aria-label={`Ir para o banner ${dotIdx + 1}`}
                   aria-current={isActive ? 'true' : 'false'}
-                />
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`block rounded-full transition-all duration-300 ${
+                      isActive
+                        ? 'w-5 sm:w-6 h-1.5 sm:h-2 bg-white shadow-xs'
+                        : 'w-1.5 sm:w-2 h-1.5 sm:h-2 bg-white/45 group-hover:bg-white/80'
+                    }`}
+                  />
+                </button>
               );
             })}
           </div>

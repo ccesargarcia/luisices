@@ -18,6 +18,37 @@ const DATASTORE_AND_STORAGE_SCOPES = [
 const FIREBASE_JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 const PROFILE_CACHE_TTL_MS = 15_000;
+const PUBLIC_STORE_SETTING_FIELDS = new Set([
+  'businessName', 'businessPhone', 'businessTagline', 'featureFlags', 'instagramColabUrl',
+  'instagramUrl', 'name', 'storePublished', 'storeUnpublishMessage', 'tagline', 'websiteUrl',
+  'whatsappPhone', 'catalogAboutBadge', 'catalogAboutImageUrl', 'catalogAboutPillar1Text',
+  'catalogAboutPillar1Title', 'catalogAboutPillar2Text', 'catalogAboutPillar2Title',
+  'catalogAboutPillar3Text', 'catalogAboutPillar3Title', 'catalogAboutPillars', 'catalogAboutText',
+  'catalogAboutTitle', 'catalogAdvanceNoticeText', 'catalogAnnouncement', 'catalogBackgroundStyle',
+  'catalogBadge', 'catalogBanner', 'catalogBannerAutoPlay', 'catalogBannerFixed',
+  'catalogBannerInterval', 'catalogBanners', 'catalogButtonRadius', 'catalogButtonStyle',
+  'catalogCardDensity', 'catalogCategoryFilterStyle', 'catalogCustomSections', 'catalogDefaultSort',
+  'catalogFaq1A', 'catalogFaq1Q', 'catalogFaq2A', 'catalogFaq2Q', 'catalogFaq3A', 'catalogFaq3Q',
+  'catalogFaq4A', 'catalogFaq4Q', 'catalogFaq5A', 'catalogFaq5Q', 'catalogFaqBadge',
+  'catalogFaqItems', 'catalogFaqTitle', 'catalogFeature1Text', 'catalogFeature1Title',
+  'catalogFeature2Text', 'catalogFeature2Title', 'catalogFeature3Text', 'catalogFeature3Title',
+  'catalogFeature4Text', 'catalogFeature4Title', 'catalogFeatureItems', 'catalogFeaturesBadge',
+  'catalogFeaturesTitle', 'catalogFloatingWhatsAppText', 'catalogFooterBusinessHours',
+  'catalogFooterCopyright', 'catalogFooterLocation', 'catalogFooterNotice', 'catalogFooterText',
+  'catalogHeaderBackground', 'catalogHeaderBgColor', 'catalogHeaderHeight', 'catalogHeaderHideText',
+  'catalogHeaderLogoPosition', 'catalogHeaderTextColor', 'catalogHeroDescription', 'catalogHeroTitle',
+  'catalogHowItWorksBadge', 'catalogHowItWorksStep1Text', 'catalogHowItWorksStep1Title',
+  'catalogHowItWorksStep2Text', 'catalogHowItWorksStep2Title', 'catalogHowItWorksStep3Text',
+  'catalogHowItWorksStep3Title', 'catalogHowItWorksStep4Text', 'catalogHowItWorksStep4Title',
+  'catalogHowItWorksSteps', 'catalogHowItWorksSubtitle', 'catalogHowItWorksTitle',
+  'catalogImageAspect', 'catalogLogo', 'catalogMinOrderAmount', 'catalogPixDiscountText',
+  'catalogPrimaryColor', 'catalogProductsPerPage', 'catalogShowAbout', 'catalogShowBadgeBestSeller',
+  'catalogShowBadgeCustomizable', 'catalogShowBadgeLeadTime', 'catalogShowBadgeNew', 'catalogShowFaq',
+  'catalogShowFeatures', 'catalogShowFloatingWhatsApp', 'catalogShowHero', 'catalogShowHowItWorks',
+  'catalogStatusText', 'catalogStoreMode', 'catalogStoreName', 'catalogStoreTagline',
+  'catalogTypographyStyle', 'catalogWhatsappCustomizationLabel', 'catalogWhatsappFooter',
+  'catalogWhatsappGreeting', 'catalogWhatsappPhone',
+]);
 
 let cachedOAuthToken = {
   clientEmail: '',
@@ -171,6 +202,16 @@ function docIdFromName(name) {
   return parts[parts.length - 1] || '';
 }
 
+function selectPublicStorefrontSettings(settings) {
+  const storefrontSettings = {};
+  for (const field of PUBLIC_STORE_SETTING_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(settings || {}, field)) {
+      storefrontSettings[field] = settings[field];
+    }
+  }
+  return storefrontSettings;
+}
+
 export async function firestoreGetDoc(projectId, accessToken, docPath) {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${docPath}`;
   const response = await fetch(url, {
@@ -317,7 +358,10 @@ async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
 
   const accessToken = await getGoogleAccessToken(serviceAccount);
   const settings = await firestoreGetDoc(serviceAccount.projectId, accessToken, 'storeSettings/public');
-  let bodyPayload = { products: [] };
+  let bodyPayload = {
+    products: [],
+    storefrontSettings: selectPublicStorefrontSettings(settings.data),
+  };
   if (settings.exists && settings.data?.storePublished !== false) {
     const productDocs = await firestoreRunQuery(serviceAccount.projectId, accessToken, {
       from: [{ collectionId: 'storeProducts' }],
@@ -329,7 +373,10 @@ async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
         ].map((fieldPath) => ({ fieldPath })),
       },
     });
-    bodyPayload = { products: normalizeCatalogProducts(productDocs) };
+    bodyPayload = {
+      products: normalizeCatalogProducts(productDocs),
+      storefrontSettings: selectPublicStorefrontSettings(settings.data),
+    };
   }
 
   const response = jsonEdgeResponse(request, bodyPayload, 200, {
