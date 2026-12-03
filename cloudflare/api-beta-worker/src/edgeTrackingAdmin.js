@@ -211,7 +211,10 @@ async function authenticateTrackingAdmin(request, serviceAccount) {
   let decoded;
   try {
     decoded = await verifyFirebaseIdTokenEdge(match[1].trim(), serviceAccount.projectId);
-  } catch {
+  } catch (err) {
+    if (err?.isJwksInfraError) {
+      throw err;
+    }
     throw new EdgeCoreError('unauthenticated', 401, 'Sessão inválida ou expirada.');
   }
 

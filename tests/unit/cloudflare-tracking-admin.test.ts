@@ -598,4 +598,43 @@ describe('Cloudflare Workers — Edge-native Tracking Admin (/api/tracking-admin
     expect(deleteBatchRes.status).toBe(200);
     expect(await deleteBatchRes.json()).toEqual({ success: true, deletedCount: 1 });
   });
+
+  it('retorna 503 sem error.code quando endpoint JWKS falha (5xx/rede) para acionar fallback GCP', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const { idToken } = createSignedFirebaseIdToken({
+      projectId: 'luisices-dev',
+      uid: 'owner-1',
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      const parsed = new URL(url);
+      if (parsed.hostname === 'www.googleapis.com') {
+        return new Response('Bad Gateway', { status: 502 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }));
+
+    const res = await apiWorker.fetch(
+      new Request('https://api.luisices.com.br/api/tracking-admin', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://luisices.com.br',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ action: 'list' }),
+      }),
+      {
+        ENVIRONMENT: 'production',
+        FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+        ORDER_TRACKING_ENCRYPTION_KEY: encryptionKeyBase64,
+      },
+      {},
+    );
+
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.error?.code).toBeUndefined();
+  });
 });
