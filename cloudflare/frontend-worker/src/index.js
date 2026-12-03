@@ -70,14 +70,14 @@ function buildInjectedHeadTags(meta) {
 
   return [
     `<meta name="description" content="${safeDesc}" />`,
-    `<link rel="canonical" href="${safeUrl}" />`,
-    `<meta property="og:title" content="${safeTitle}" />`,
-    `<meta property="og:description" content="${safeDesc}" />`,
-    `<meta property="og:url" content="${safeUrl}" />`,
-    `<meta property="og:image" content="${safeImage}" />`,
-    `<meta name="twitter:title" content="${safeTitle}" />`,
-    `<meta name="twitter:description" content="${safeDesc}" />`,
-    `<meta name="twitter:image" content="${safeImage}" />`,
+    `<link rel="canonical" href="${safeUrl}" data-store-seo="true" />`,
+    `<meta property="og:title" content="${safeTitle}" data-store-seo="true" />`,
+    `<meta property="og:description" content="${safeDesc}" data-store-seo="true" />`,
+    `<meta property="og:url" content="${safeUrl}" data-store-seo="true" />`,
+    `<meta property="og:image" content="${safeImage}" data-store-seo="true" />`,
+    `<meta name="twitter:title" content="${safeTitle}" data-store-seo="true" />`,
+    `<meta name="twitter:description" content="${safeDesc}" data-store-seo="true" />`,
+    `<meta name="twitter:image" content="${safeImage}" data-store-seo="true" />`,
   ].join('\n    ');
 }
 

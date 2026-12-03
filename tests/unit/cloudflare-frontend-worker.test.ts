@@ -58,9 +58,9 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('<title>Luisices Papelaria Personalizada | Loja Online</title>');
-    expect(html).toContain('<link rel="canonical" href="https://luisices.com.br/loja" />');
-    expect(html).toContain('<meta property="og:url" content="https://luisices.com.br/loja" />');
-    expect(html).toContain('<meta property="og:image" content="https://cdn.luisices.com.br/planner.webp" />');
+    expect(html).toContain('<link rel="canonical" href="https://luisices.com.br/loja" data-store-seo="true" />');
+    expect(html).toContain('<meta property="og:url" content="https://luisices.com.br/loja" data-store-seo="true" />');
+    expect(html).toContain('<meta property="og:image" content="https://cdn.luisices.com.br/planner.webp" data-store-seo="true" />');
     expect(html).not.toContain('pausado.webp');
   });
 
@@ -81,7 +81,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
 
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain('<link rel="canonical" href="https://luisices.com.br/loja" />');
-    expect(html).toContain('<meta property="og:image" content="https://luisices.com.br/icon-512.png" />');
+    expect(html).toContain('<link rel="canonical" href="https://luisices.com.br/loja" data-store-seo="true" />');
+    expect(html).toContain('<meta property="og:image" content="https://luisices.com.br/icon-512.png" data-store-seo="true" />');
   });
 });
