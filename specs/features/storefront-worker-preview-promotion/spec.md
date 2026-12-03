@@ -89,4 +89,4 @@ O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente resp
 
 ## Evidências de conclusão
 
-- A preencher após CI, publicação e smoke tests dos dois previews.
+- Deploys Dev e Beta concluídos no SHA `9c2d4b4ca082eb6891279391f49acc31d842ffd3`; runs, URLs e resultados dos smokes estão registrados em [tasks.md](tasks.md).
