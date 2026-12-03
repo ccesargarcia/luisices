@@ -36,7 +36,7 @@ O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente resp
 
 - **RF-1:** A configuração base do Worker não deve publicar em `workers.dev`; ambientes `dev` e `beta` publicam Workers com nomes distintos em `workers.dev`.
 - **RF-2:** O workflow de push em `develop` constrói a SPA com configuração Firebase Dev e publica o Worker Dev.
-- **RF-3:** O workflow manual Beta valida que o SHA pertence ao histórico atual de `develop` e tem um run Dev concluído com sucesso para o mesmo SHA antes do deploy Beta.
+- **RF-3:** O workflow manual Beta valida que o SHA pertence ao histórico atual de `develop` e tem runs Vercel Dev e Worker preview Dev concluídos com sucesso para o mesmo SHA; se o SHA alterar o API Worker, também exige o job de deploy Cloudflare Dev bem-sucedido.
 - **RF-4:** O Worker seleciona API/CDN por ambiente, mantém canonical de Produção e não usa API de Produção nos previews; a SPA seleciona o provedor do ambiente preview e o gateway Dev autoriza somente sua origem exata.
 - **RF-5:** Todas as respostas do Worker e dos Static Assets em preview incluem `X-Robots-Tag: noindex, nofollow, noarchive`.
 - **RF-6:** Após o deploy, o workflow valida HTTP 200, noindex, canonical de Produção e presença do preload em um host CDN Luisices permitido.
@@ -44,7 +44,7 @@ O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente resp
 ## Critérios de aceitação
 
 - **CA-1 (RF-1):** Wrangler configura `workers_dev = false` na raiz/Produção e workers.dev apenas em `env.dev` e `env.beta`, sem `routes` nos dois previews.
-- **CA-2 (RF-2/RF-3):** O workflow publica Dev no push da branch `develop`; a promoção Beta falha sem confirmação, sem SHA ancestral ou sem run Dev bem-sucedido para o mesmo SHA.
+- **CA-2 (RF-2/RF-3):** O workflow publica Dev no push da branch `develop`; a promoção Beta falha sem confirmação, sem SHA ancestral, sem runs Vercel/Worker preview Dev bem-sucedidos para o mesmo SHA ou, quando aplicável, sem o API Worker Dev atualizado.
 - **CA-3 (RF-4/RF-5/RF-6):** Testes unitários cobrem seleção de API/CDN e provedor por ambiente, allowlist CORS exata do preview Dev, fallback explicitamente compartilhado Dev→Beta, canonical de Produção e cabeçalho noindex; smoke test remoto confirma o preload.
 
 ## Requisitos não funcionais e integridade
