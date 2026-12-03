@@ -642,7 +642,7 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
   });
 
   describe('Frontend Static Assets Worker & Security Headers', () => {
-    it('configura Static Assets SPA sem código dinâmico e com cabeçalhos de segurança estritos', () => {
+    it('configura Static Assets SPA com Worker de preview Open Graph e cabeçalhos de segurança estritos', () => {
       const wranglerRaw = readFileSync(resolve(process.cwd(), 'cloudflare/frontend-worker/wrangler.toml'), 'utf8');
       expect(wranglerRaw).toContain('name = "luisices-frontend-prod"');
       expect(wranglerRaw).toContain('[env.production]');
@@ -650,8 +650,9 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(wranglerRaw).toContain('pattern = "www.luisices.com.br/*"');
       expect(wranglerRaw).toContain('[assets]');
       expect(wranglerRaw).toContain('directory = "../../dist"');
+      expect(wranglerRaw).toContain('binding = "ASSETS"');
       expect(wranglerRaw).toContain('not_found_handling = "single-page-application"');
-      expect(wranglerRaw).not.toMatch(/^\s*main\s*=/m);
+      expect(wranglerRaw).toContain('main = "src/index.js"');
       expect(wranglerRaw).not.toContain('run_worker_first');
 
       const headersRaw = readFileSync(resolve(process.cwd(), 'public/_headers'), 'utf8');
