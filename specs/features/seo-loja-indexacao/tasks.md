@@ -13,3 +13,4 @@
   - Base: PSI Mobile `eevhap4ufb5jck0v4vxtzh`, LCP 9,7 s, CLS 0,209, 320 KiB estimados em imagens e acessibilidade 92.
   - Compatibilidade: quando a API Edge retorna erro, reaproveitar o fallback GCP existente e ler `storeSettings/public` sob demanda, sem bloquear o caminho de sucesso da API.
   - Pendências: validar typecheck/build/testes focados; revisar docs e paridade Dev/Beta; medir PSI após publicação. Imagens redimensionadas seguem pendentes de verificação de custo no plano Cloudflare; logo 404 está em dado publicado.
+  - Compatibilidade do fallback: respostas não JSON da API Edge são tratadas como falha de infraestrutura; com `VITE_USE_FIREBASE_EMULATOR=true`, usar callable local para preservar fixtures isolados em testes.

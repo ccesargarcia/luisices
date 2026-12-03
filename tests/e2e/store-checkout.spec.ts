@@ -27,7 +27,7 @@ test.describe('Checkout público ponta a ponta', () => {
       const search = page.locator('input[placeholder*="Buscar"]').first();
       await search.fill(PRODUCT_NAME);
 
-      const addToCart = page.getByRole('button', { name: 'Adicionar ao carrinho' });
+      const addToCart = page.getByRole('button', { name: new RegExp(`Adicionar à Sacola: ${PRODUCT_NAME}`) });
       await expect(addToCart).toHaveCount(1, { timeout: 10000 });
       await addToCart.click();
 
