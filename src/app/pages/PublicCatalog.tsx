@@ -837,7 +837,9 @@ export function PublicCatalog() {
     if (products.length === 0) return;
     const matched = findProductBySlug(products, urlProductSlug);
     if (matched && matched.status !== 'paused') {
-      setSelectedProductPreview((prev) => (prev?.id === matched.id ? prev : matched));
+      setSelectedProductPreview((prev) => (prev === matched ? prev : matched));
+    } else if (matched?.status === 'paused') {
+      setSelectedProductPreview(null);
     }
   }, [urlProductSlug, products]);
 
