@@ -185,7 +185,7 @@ export const orderTrackingService = {
     return executeEdgeOrGcpFallback(
       'trackingAdmin',
       async () => {
-        const result = await callEdgeTrackingApi<{ link: OrderTrackingLinkRecord | null }>('list', { orderId });
+        const result = await callEdgeTrackingApi<{ link: OrderTrackingLinkRecord | null }>('getForOrder', { orderId });
         return result.link;
       },
       async () => {
@@ -198,7 +198,7 @@ export const orderTrackingService = {
           return result.data.link;
         } catch (err) {
           if (import.meta.env.DEV) {
-            const result = await callEdgeTrackingApi<{ link: OrderTrackingLinkRecord | null }>('list', { orderId });
+            const result = await callEdgeTrackingApi<{ link: OrderTrackingLinkRecord | null }>('getForOrder', { orderId });
             return result.link;
           }
           throw err;

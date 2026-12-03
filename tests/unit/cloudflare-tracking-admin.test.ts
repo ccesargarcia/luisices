@@ -375,6 +375,7 @@ describe('Cloudflare Workers — Edge-native Tracking Admin (/api/tracking-admin
         }), { status: 200 });
       }
       if (parsed.pathname.endsWith('/documents:runQuery')) {
+        lastRunQuery = JSON.parse(String(init?.body || '{}'));
         return new Response(JSON.stringify([{ readTime: '2026-12-02T00:00:00Z' }]), { status: 200 });
       }
       if (parsed.pathname.endsWith('/documents:commit')) {
@@ -423,6 +424,7 @@ describe('Cloudflare Workers — Edge-native Tracking Admin (/api/tracking-admin
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
     const nodeCiphertext = encryptWithNodeCrypto(rawToken, encryptionKeyBase64);
     let lastCommit = null;
+    let lastRunQuery = null;
 
     vi.stubGlobal('fetch', vi.fn(async (input, init) => {
       const url = typeof input === 'string' ? input : input.url;
@@ -445,6 +447,7 @@ describe('Cloudflare Workers — Edge-native Tracking Admin (/api/tracking-admin
         }), { status: 200 });
       }
       if (parsed.pathname.endsWith('/documents:runQuery')) {
+        lastRunQuery = JSON.parse(String(init?.body || '{}'));
         return new Response(JSON.stringify([
           {
             document: {
@@ -559,6 +562,24 @@ describe('Cloudflare Workers — Edge-native Tracking Admin (/api/tracking-admin
     expect(getForOrderRes.status).toBe(200);
     const getForOrderBody = await getForOrderRes.json();
     expect(getForOrderBody.link?.token).toBe(rawToken);
+
+    const legacyListForOrderRes = await postBeta({ action: 'list', orderId: 'ord-1' });
+    expect(legacyListForOrderRes.status).toBe(200);
+    expect((await legacyListForOrderRes.json()).link?.token).toBe(rawToken);
+
+    const paginatedListRes = await postBeta({ action: 'list', cursor: tokenHash, pageSize: 20 });
+    expect(paginatedListRes.status).toBe(200);
+    expect(lastRunQuery?.structuredQuery?.orderBy).toEqual([
+      { field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' },
+      { field: { fieldPath: '__name__' }, direction: 'DESCENDING' },
+    ]);
+    expect(lastRunQuery?.structuredQuery?.startAt).toEqual({
+      values: [
+        { timestampValue: '2026-12-01T10:00:00.000Z' },
+        { referenceValue: `projects/luisices-dev/databases/(default)/documents/orderTrackingLinks/${tokenHash}` },
+      ],
+      before: false,
+    });
 
     const revokeRes = await postBeta({ action: 'revoke', orderId: 'ord-1' });
     expect(revokeRes.status).toBe(200);

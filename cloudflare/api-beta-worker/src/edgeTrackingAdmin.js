@@ -434,7 +434,10 @@ async function handleList({ uid, accessToken, profileExists, profile }, payload,
 
   const structuredQuery = {
     from: [{ collectionId: 'orderTrackingLinks' }],
-    orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+    orderBy: [
+      { field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' },
+      { field: { fieldPath: '__name__' }, direction: 'DESCENDING' },
+    ],
     limit: pageSize + 1,
   };
   if (!isAdmin) {
@@ -452,7 +455,10 @@ async function handleList({ uid, accessToken, profileExists, profile }, payload,
       throw new EdgeCoreError('invalid-argument', 400, 'Cursor de paginação inválido.');
     }
     structuredQuery.startAt = {
-      values: [{ timestampValue: cursorSnap.data.createdAt }],
+      values: [
+        { timestampValue: cursorSnap.data.createdAt },
+        { referenceValue: docName(projectId, `orderTrackingLinks/${cursorId}`) },
+      ],
       before: false,
     };
   }
@@ -675,7 +681,7 @@ export async function tryHandleEdgeTrackingAdmin(request, env, corsHeaders) {
     let result;
     if (action === 'create') {
       result = await handleCreate(authCtx, body, serviceAccount.projectId, encryptionKey);
-    } else if (action === 'getForOrder') {
+    } else if (action === 'getForOrder' || (action === 'list' && body?.orderId)) {
       result = await handleGetForOrder(authCtx, { orderId: body?.orderId }, serviceAccount.projectId, encryptionKey);
     } else if (action === 'list') {
       result = await handleList(authCtx, body, serviceAccount.projectId, encryptionKey);
