@@ -24,7 +24,23 @@ export function getPublicCatalogSnapshot(): Promise<PublicCatalogSnapshot> {
           ? data.storefrontSettings
           : undefined,
       };
+    }).catch(async (apiError) => {
+      // Dev pode desligar Vercel no Worker; reaproveita o fallback GCP já mantido pelo serviço.
+      const [{ firebaseCatalogOrderService }, { doc, getDoc }, { db }] = await Promise.all([
+        import('../../services/firebaseCatalogOrderService'),
+        import('firebase/firestore'),
+        import('../../lib/firebase'),
+      ]);
+      const [products, settingsSnapshot] = await Promise.all([
+        firebaseCatalogOrderService.getPublicCatalogProducts(),
+        getDoc(doc(db, 'storeSettings', 'public')),
+      ]);
+      if (!settingsSnapshot.exists() && products.length === 0) throw apiError;
+      return {
+      products: products.map((product) => ({ ...product })),
+        storefrontSettings: settingsSnapshot.exists() ? settingsSnapshot.data() : undefined,
+      };
     });
   }
-  return publicCatalogRequest;
+  return publicCatalogRequest!;
 }
