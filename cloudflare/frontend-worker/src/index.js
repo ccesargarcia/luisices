@@ -57,7 +57,7 @@ async function fetchPublicCatalogProductsEdge() {
     const res = await fetch(PUBLIC_CATALOG_API_URL, {
       method: 'GET',
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-        ? AbortSignal.timeout(800)
+        ? AbortSignal.timeout(350)
         : undefined,
       cf: { cacheTtl: 300, cacheEverything: true },
     });

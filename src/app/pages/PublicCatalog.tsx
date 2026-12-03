@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { lazy, Suspense, useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { 
   Search, 
@@ -42,9 +42,6 @@ import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { BannerCarousel, CatalogBannerItem } from '../components/catalog/BannerCarousel';
 import { CatalogFloatingWhatsApp } from '../components/catalog/CatalogFloatingWhatsApp';
-import { CatalogOrderSuccessModal } from '../components/catalog/CatalogOrderSuccessModal';
-import { CatalogCartDrawer } from '../components/catalog/CatalogCartDrawer';
-import { CatalogProductPreviewModal } from '../components/catalog/CatalogProductPreviewModal';
 import {
   InstitutionalPillarItem,
   InstitutionalStepItem,
@@ -63,6 +60,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+
+const CatalogOrderSuccessModal = lazy(() => import('../components/catalog/CatalogOrderSuccessModal').then((module) => ({ default: module.CatalogOrderSuccessModal })));
+const CatalogCartDrawer = lazy(() => import('../components/catalog/CatalogCartDrawer').then((module) => ({ default: module.CatalogCartDrawer })));
+const CatalogProductPreviewModal = lazy(() => import('../components/catalog/CatalogProductPreviewModal').then((module) => ({ default: module.CatalogProductPreviewModal })));
 
 export interface CatalogProduct {
   id: string;
@@ -1466,6 +1467,7 @@ export function PublicCatalog() {
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="text"
+                aria-label="Buscar produtos na loja"
                 placeholder="Buscar produtos, temas, lembranças..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -2022,11 +2024,21 @@ export function PublicCatalog() {
                   }
                 >
                   {/* Imagem do Produto (Proporção customizável: Quadrado 1:1 ou Retrato 4:5 Lookbook) */}
-                  <div 
+                  <div
                     className={`relative w-full overflow-hidden bg-stone-100 dark:bg-stone-900 cursor-pointer ${
                       businessInfo.imageAspect === 'portrait' ? 'aspect-[4/5]' : 'aspect-square'
                     }`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Ver detalhes de ${prod.name}`}
+                    aria-disabled={prod.status === 'paused'}
                     onClick={() => prod.status !== 'paused' && handleOpenPreview(prod)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        if (prod.status !== 'paused') handleOpenPreview(prod);
+                      }
+                    }}
                   >
                     <img
                       src={prod.imageUrl}
@@ -2035,7 +2047,7 @@ export function PublicCatalog() {
                         e.currentTarget.src = 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80';
                       }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      loading={index < 4 ? 'eager' : 'lazy'}
+                      loading={index === 0 ? 'eager' : 'lazy'}
                       fetchPriority={index === 0 ? 'high' : 'auto'}
                       decoding="async"
                     />
@@ -2780,7 +2792,7 @@ export function PublicCatalog() {
         )}
 
         {/* 5. Modal Responsivo de Prévia / Personalização */}
-        <CatalogProductPreviewModal
+        {selectedProductPreview && <Suspense fallback={null}><CatalogProductPreviewModal
           product={selectedProductPreview}
           onClose={handleClosePreview}
           previewCustomName={previewCustomName}
@@ -2792,10 +2804,11 @@ export function PublicCatalog() {
             handleClosePreview();
             setIsCartOpen(true);
           }}
-        />
+        /></Suspense>}
 
         {/* 6. Gaveta Lateral / Slide-over Drawer da Sacola de Pedidos */}
-        {featureFlags.enableOnlineOrders !== false && (
+        {featureFlags.enableOnlineOrders !== false && isCartOpen && (
+          <Suspense fallback={null}>
           <CatalogCartDrawer
             isOpen={isCartOpen}
             onClose={() => setIsCartOpen(false)}
@@ -2814,10 +2827,11 @@ export function PublicCatalog() {
             submittingOrder={submittingOrder}
             onSendToWhatsApp={handleSendToWhatsApp}
           />
+          </Suspense>
         )}
 
         {/* 7. Modal de Confirmação de Pedido Enviado */}
-        <CatalogOrderSuccessModal
+        {submittedOrderInfo && <Suspense fallback={null}><CatalogOrderSuccessModal
           orderInfo={submittedOrderInfo}
           onClose={() => setSubmittedOrderInfo(null)}
           onClearAndFinish={() => {
@@ -2828,7 +2842,7 @@ export function PublicCatalog() {
             try { sessionStorage.removeItem('luisices_catalog_checkout_attempt'); } catch {}
             try { sessionStorage.removeItem('luisices_catalog_customer_notes'); } catch {}
           }}
-        />
+        /></Suspense>}
 
         {/* 8. Botão Flutuante do WhatsApp */}
         {!isCartOpen && <CatalogFloatingWhatsApp businessInfo={businessInfo} />}

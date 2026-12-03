@@ -1,7 +1,7 @@
 # Links Individuais de Produtos na Loja & Sitemap Dinâmico (`loja-links-individuais`)
 
 - **ID:** `loja-links-individuais`
-- **Status:** Em andamento
+- **Status:** Concluída
 - **Responsável:** Engenharia Luisices
 - **Atualizado em:** 2026-12-03
 - **Referências:** [routes.tsx](../../../src/app/routes.tsx), [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx), [storeSeo.ts](../../../src/app/utils/storeSeo.ts), [frontend-worker/src/index.js](../../../cloudflare/frontend-worker/src/index.js), [public/sitemap.xml](../../../public/sitemap.xml)
