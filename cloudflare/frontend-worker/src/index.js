@@ -6,7 +6,30 @@ const DEFAULT_STORE_TITLE = 'Luisices Papelaria Personalizada | Loja Online';
 const DEFAULT_STORE_DESCRIPTION =
   'Papelaria personalizada de afeto Luisices. Cadernos, planners, agendas e presentes artesanais feitos sob encomenda. Faça seu pedido online!';
 const DEFAULT_STORE_IMAGE = 'https://luisices.com.br/icon-512.png';
-const PRELOAD_IMAGE_HOSTS = new Set(['cdn.luisices.com.br', 'firebasestorage.googleapis.com']);
+const STORE_CDN_ORIGIN = 'https://cdn.luisices.com.br';
+
+function resolvePreloadImageUrl(value) {
+  try {
+    const imageUrl = new URL(value || '');
+    if (imageUrl.protocol !== 'https:') return null;
+    if (imageUrl.hostname === 'cdn.luisices.com.br') return imageUrl;
+    if (imageUrl.hostname !== 'firebasestorage.googleapis.com') return null;
+
+    const encodedPath = imageUrl.pathname.match(/\/o\/(.+)$/)?.[1];
+    const storagePath = encodedPath
+      ? decodeURIComponent(encodedPath)
+      : imageUrl.searchParams.get('name');
+    if (!storagePath || storagePath.includes('\\')) return null;
+    const segments = storagePath.split('/');
+    if (segments.some((segment) => !segment || segment === '.' || segment === '..')) return null;
+
+    // Match toCdnUrl(): it preserves these characters in the path, and the
+    // browser normalizes the final request URL the same way for both tags.
+    return new URL(`${STORE_CDN_ORIGIN}/${storagePath}${imageUrl.search}`);
+  } catch {
+    return null;
+  }
+}
 
 function normalizePathname(pathname) {
   if (!pathname || pathname === '/') return '/';
@@ -159,13 +182,9 @@ function buildInjectedHeadTags(meta) {
   const safeUrl = escapeHtmlAttr(meta.url);
   const safeImage = escapeHtmlAttr(meta.image);
   let preloadTag = '';
-  try {
-    const preloadUrl = new URL(meta.preloadImage || '');
-    if (preloadUrl.protocol === 'https:' && PRELOAD_IMAGE_HOSTS.has(preloadUrl.hostname)) {
-      preloadTag = `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadUrl.toString())}" fetchpriority="high" />`;
-    }
-  } catch {
-    // Ignore an invalid or external preload URL; the browser will load the image after rendering.
+  const preloadUrl = resolvePreloadImageUrl(meta.preloadImage);
+  if (preloadUrl) {
+    preloadTag = `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadUrl.toString())}" fetchpriority="high" />`;
   }
 
   return [

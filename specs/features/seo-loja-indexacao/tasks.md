@@ -7,7 +7,7 @@
 - [x] **T5 — Preview SSR/HTMLRewriter na borda (`RF-5`):** criar `cloudflare/frontend-worker/src/index.js` + `binding = "ASSETS"` no `wrangler.toml` + testes em `tests/unit/cloudflare-frontend-worker.test.ts`.
 - [x] **T6 — Desempenho e acessibilidade da vitrine:** limitar a espera de metadados no Worker, dividir modais em chunks sob demanda, reduzir downloads eager de imagens, restaurar zoom e rotulagem/teclado acessíveis; remover preconnects sem uso inicial e priorizar API/CDN.
   - Evidência: `npm run typecheck` passou; `npm run build` passou; 3 arquivos Vitest passaram com 37 testes (`store-seo`, `cloudflare-frontend-worker`, `cloudflare-workers`); `git diff --check` passou. Build gerou chunks separados dos três modais.
-  - Limitação da medição inicial: o PSI API respondeu 429; um relatório posterior recuperado está documentado em T7, sem comparação pós-correção ainda.
+  - Limitação da medição inicial: o PSI API respondeu 429; um relatório posterior recuperado está documentado em T9, sem comparação pós-correção ainda.
   - Copiloto (Gemini) e MCP/ChatGPT sem impacto: nenhum fluxo, contrato ou endpoint foi alterado.
 - [x] **T7 — Desempenho e acessibilidade da vitrine:** endpoint público fornece as configurações permitidas junto dos produtos sem alterar a callable; Worker injeta metadados e preload quando a URL de imagem está na allowlist; chunks iniciais, imagens e acessibilidade foram otimizados.
   - Evidência histórica: PR #236 publicado em Produção; PR #237 passou Fast Checks, CodeQL e Semgrep e foi implantado em Dev/Beta. Foram mantidos o fallback GCP e o caminho da callable local para Firebase Emulator.
@@ -20,7 +20,7 @@
   - Copiloto (Gemini) e MCP/ChatGPT sem impacto: nenhuma ferramenta, contrato ou endpoint é alterado.
 - [ ] **T9 — Apontamentos restantes do PSI Mobile:** validar e otimizar LCP, imagens, JS inicial e CLS após a promoção.
   - PSI `vjm9zjz5ecqkes62eomsr9`: Performance 61, Acessibilidade 100, Boas Práticas 96, SEO 100; FCP 0,9 s, LCP 7,8 s, TBT 90 ms, CLS 0,209, 360 KiB estimados em imagens e 313 KiB de JavaScript não usado.
-  - Causa do preload ausente: os banners atuais usam `firebasestorage.googleapis.com`, mas o Worker aceitava só `cdn.luisices.com.br`. O código em `develop` aceita HTTPS apenas desses dois hosts; a cobertura inclui URL com token e rejeição de origem externa. O Worker de Produção ainda precisa ser promovido.
+  - Causa do preload ausente: os dados persistem banners como URL `firebasestorage.googleapis.com`, mas a vitrine os converte para `cdn.luisices.com.br` antes de renderizar. O Worker converte o caminho do Firebase para o mesmo URL do CDN antes do preload e preserva a query assinada. Após review do Codex, a serialização foi alinhada também para nomes com `+`, `@` e `,`; o teste verifica esses caracteres e rejeita origens externas.
   - Outros achados: logo público configurado retorna 404; `valid-source-maps` falha para bundle grande de PDF. A auditoria de compatibilidade do nome acessível reprovava card com texto visível fora do nome; correção está em `develop` e já foi implantada em Dev/Beta.
   - `https://loja.luisices.com.br/` responde 301 para `https://luisices.com.br/loja/`; `/loja` e `/loja/` respondem 200.
   - Pendências: revisar dependências administrativas carregadas pela vitrine, causas de CLS e dado público do logo. Imagens redimensionadas dependem de confirmação de custo/entitlement Cloudflare. Rodar nova medição PSI após o deploy de Produção.
