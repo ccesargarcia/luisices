@@ -52,3 +52,10 @@ A vitrine pública (`/loja` e `/catalogo`) não estava listada em [public/sitema
 - **Impacto no Copiloto (Gemini):** nenhum; catálogo público e carregamento de frontend não afetam ferramentas, dados, prompt ou orçamento do Copiloto.
 - **Impacto no MCP/ChatGPT:** nenhum; a mudança é restrita à resposta HTTP do catálogo público e não altera APIs MCP/OAuth nem a callable pública.
 - **Validação PSI:** não declarar melhora quantitativa até gerar uma nova execução após Dev/Beta/Prod. O PSI API ainda respondeu 429 quando consultada.
+
+## Compartilhamento de links de produto por ambiente
+
+- O botão de copiar link na prévia do produto usa a origem atual nos hosts Dev e Beta, para que links de teste permaneçam nesses ambientes.
+- Em Produção e hosts públicos alternativos, o link compartilhado continua usando `https://luisices.com.br/loja`.
+- O canonical SEO e o JSON-LD continuam apontando para Produção em todos os ambientes.
+- Copiloto (Gemini) e MCP/ChatGPT não são afetados; a alteração muda somente a URL copiada pelo frontend.

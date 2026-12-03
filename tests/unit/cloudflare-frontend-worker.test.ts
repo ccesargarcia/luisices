@@ -84,6 +84,42 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(html).not.toContain('pausado.webp');
   });
 
+  it('pré-carrega banners do Firebase Storage e não cria preload para origens externas', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      products: [],
+      storefrontSettings: {
+        catalogBanners: [
+          { id: 'firebase-banner', imageUrl: 'https://firebasestorage.googleapis.com/v0/b/store/o/store%2Fcatalog-banner%2Fbanner%2B%402026%2C.webp?alt=media&token=sample' },
+        ],
+      },
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    const res = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/loja'),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+
+    const html = await res.text();
+    expect(html).toContain('href="https://cdn.luisices.com.br/store/catalog-banner/banner+@2026,.webp?alt=media&amp;token=sample" fetchpriority="high"');
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      products: [],
+      storefrontSettings: {
+        catalogBanners: [{ id: 'external-banner', imageUrl: 'https://images.example.com/banner.webp' }],
+      },
+    }), { status: 200 }));
+    const externalRes = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/loja'),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+    expect(await externalRes.text()).not.toContain('rel="preload"');
+  });
+
   it('mantém preview com fallback /icon-512.png em /catalogo/ se a API falhar', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new Error('network error');

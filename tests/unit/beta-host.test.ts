@@ -3,6 +3,7 @@ import {
   getEdgePublicApiUrl,
   getVercelBetaApiUrl,
   isBetaDashboardRedesignEnabled,
+  resolveStorefrontShareBaseUrl,
 } from '../../src/app/utils/betaHost';
 
 describe('betaHost API URL selection', () => {
@@ -49,5 +50,32 @@ describe('betaHost API URL selection', () => {
     vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br', search: '' } });
     expect(getEdgePublicApiUrl('/api/public-order-tracking'))
       .toBe('https://api.beta.luisices.com.br/api/public-order-tracking');
+  });
+});
+
+describe('storefront share URL selection', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('preserves the active Beta storefront host', () => {
+    vi.stubGlobal('window', { location: { hostname: 'loja.beta.luisices.com.br', origin: 'https://loja.beta.luisices.com.br' } });
+
+    expect(resolveStorefrontShareBaseUrl('https://luisices.com.br/loja'))
+      .toBe('https://loja.beta.luisices.com.br/loja');
+  });
+
+  it('preserves the active Dev storefront host', () => {
+    vi.stubGlobal('window', { location: { hostname: 'loja.dev.luisices.com.br', origin: 'https://loja.dev.luisices.com.br' } });
+
+    expect(resolveStorefrontShareBaseUrl('https://luisices.com.br/loja'))
+      .toBe('https://loja.dev.luisices.com.br/loja');
+  });
+
+  it('keeps the canonical URL in Production and uses the active origin locally', () => {
+    const canonical = 'https://luisices.com.br/loja';
+    vi.stubGlobal('window', { location: { hostname: 'loja.luisices.com.br', origin: 'https://loja.luisices.com.br' } });
+    expect(resolveStorefrontShareBaseUrl(canonical)).toBe(canonical);
+
+    vi.stubGlobal('window', { location: { hostname: 'localhost', origin: 'http://localhost:4173' } });
+    expect(resolveStorefrontShareBaseUrl(canonical)).toBe('http://localhost:4173/loja');
   });
 });
