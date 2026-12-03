@@ -68,7 +68,12 @@ class FirebaseCatalogOrderService {
           Object.assign(err, { status: response.status });
           throw err;
         }
-        const data = await response.json();
+        let data: { products?: unknown };
+        try {
+          data = await response.json();
+        } catch {
+          throw new VercelInfraError('Resposta inválida da API pública do catálogo.', response.status);
+        }
         return Array.isArray(data?.products) ? data.products : [];
       },
       async () => {
