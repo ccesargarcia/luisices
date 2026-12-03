@@ -128,12 +128,27 @@ describe('SEO da Loja Pública (seo-loja-indexacao)', () => {
     expect(jsonLd.hasOfferCatalog.itemListElement[0].item).toMatchObject({
       '@type': 'Product',
       name: 'Planner Floral',
+      brand: {
+        '@type': 'Brand',
+        name: 'Luisices Papelaria',
+      },
       image: 'https://cdn.luisices.com.br/planner.webp',
       offers: {
         '@type': 'Offer',
         price: '129.90',
         priceCurrency: 'BRL',
         availability: 'https://schema.org/InStock',
+        hasMerchantReturnPolicy: {
+          '@type': 'MerchantReturnPolicy',
+          applicableCountry: 'BR',
+        },
+        shippingDetails: {
+          '@type': 'OfferShippingDetails',
+          shippingDestination: {
+            '@type': 'DefinedRegion',
+            addressCountry: 'BR',
+          },
+        },
       },
     });
   });

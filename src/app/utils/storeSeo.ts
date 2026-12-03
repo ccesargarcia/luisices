@@ -107,6 +107,10 @@ export function buildStoreJsonLd(input: StoreSeoInput): Record<string, unknown> 
       item: {
         '@type': 'Product',
         name: product.name.trim(),
+        brand: {
+          '@type': 'Brand',
+          name: storeName,
+        },
         ...(product.description?.trim() ? { description: product.description.trim().slice(0, 300) } : {}),
         ...(productImages.length > 0 ? { image: productImages[0] } : {}),
         ...(product.category?.trim() ? { category: product.category.trim() } : {}),
@@ -119,6 +123,36 @@ export function buildStoreJsonLd(input: StoreSeoInput): Record<string, unknown> 
                 priceCurrency: 'BRL',
                 availability: 'https://schema.org/InStock',
                 url: CANONICAL_STORE_URL,
+                hasMerchantReturnPolicy: {
+                  '@type': 'MerchantReturnPolicy',
+                  applicableCountry: 'BR',
+                  returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow',
+                  merchantReturnDays: 7,
+                  returnMethod: 'https://schema.org/ReturnByMail',
+                  returnFees: 'https://schema.org/FreeReturn',
+                },
+                shippingDetails: {
+                  '@type': 'OfferShippingDetails',
+                  shippingDestination: {
+                    '@type': 'DefinedRegion',
+                    addressCountry: 'BR',
+                  },
+                  deliveryTime: {
+                    '@type': 'ShippingDeliveryTime',
+                    handlingTime: {
+                      '@type': 'QuantitativeValue',
+                      minValue: 1,
+                      maxValue: 7,
+                      unitCode: 'DAY',
+                    },
+                    transitTime: {
+                      '@type': 'QuantitativeValue',
+                      minValue: 2,
+                      maxValue: 15,
+                      unitCode: 'DAY',
+                    },
+                  },
+                },
               },
             }
           : {}),
