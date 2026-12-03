@@ -169,8 +169,28 @@ jobs:
             assert.ok(response, `A vitrine preview não respondeu HTTP 200 dentro de 15s.${lastFetchError ? ` Último erro: ${lastFetchError.message}` : ''}`);
             assert.ok(preload, 'O HTML da vitrine deve incluir o preload LCP dentro de 15s.');
             assert.match(preload[1], /^https:\/\/cdn-dev\.luisices\.com\.br\//);
-            const assetResponse = await fetch(`${process.env.PREVIEW_URL}/index.html`, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
-            assert.match(assetResponse.headers.get('x-robots-tag') || '', /noindex/i, 'Assets diretos também devem ser noindex.');
+            let assetResponse;
+            let lastAssetError;
+            const assetDeadline = Date.now() + 15000;
+            while (!assetResponse && Date.now() < assetDeadline) {
+              const remainingMs = assetDeadline - Date.now();
+              try {
+                const candidate = await fetch(`${process.env.PREVIEW_URL}/index.html`, {
+                  method: 'HEAD',
+                  signal: AbortSignal.timeout(Math.min(5000, remainingMs)),
+                });
+                if (candidate.status !== 200 || !/noindex/i.test(candidate.headers.get('x-robots-tag') || '')) {
+                  throw new Error(`/index.html retornou HTTP ${candidate.status} sem noindex.`);
+                }
+                assetResponse = candidate;
+              } catch (error) {
+                lastAssetError = error;
+              }
+              if (!assetResponse && Date.now() < assetDeadline) {
+                await new Promise((resolve) => setTimeout(resolve, Math.min(500, assetDeadline - Date.now())));
+              }
+            }
+            assert.ok(assetResponse, `/index.html não confirmou HTTP 200 com noindex dentro de 15s.${lastAssetError ? ` Último erro: ${lastAssetError.message}` : ''}`);
             console.log(`Preview HTTP ${response.status}; X-Robots-Tag ativo; preload do CDN presente (${new URL(preload[1].replaceAll('&amp;', '&')).hostname}).`);
           })().catch((error) => {
             console.error(error.message);
