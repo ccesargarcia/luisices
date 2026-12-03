@@ -834,14 +834,14 @@ export function PublicCatalog() {
       setSelectedProductPreview(null);
       return;
     }
-    if (products.length === 0) return;
+    if (products.length === 0 && loadingProducts) return;
     const matched = findProductBySlug(products, urlProductSlug);
     if (matched && matched.status !== 'paused') {
       setSelectedProductPreview((prev) => (prev === matched ? prev : matched));
-    } else if (matched?.status === 'paused') {
+    } else if (!loadingProducts || matched?.status === 'paused') {
       setSelectedProductPreview(null);
     }
-  }, [urlProductSlug, products]);
+  }, [urlProductSlug, products, loadingProducts]);
 
   useEffect(() => {
     applyStoreSeoMetadata({
