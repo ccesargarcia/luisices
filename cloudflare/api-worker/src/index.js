@@ -48,6 +48,31 @@ const handler = {
       return proxyVercelDevRequest(request, env, vercelRoute, ctx);
     }
     if (vercelRoute && vercelRoute.kind === 'api') {
+      if (
+        ['GET', 'HEAD'].includes(request.method)
+        && ['/api/health', '/api/public-catalog-products', '/api/public-order-tracking'].includes(url.pathname)
+      ) {
+        if (url.pathname === '/api/public-order-tracking' && (env.PUBLIC_ORDER_TRACKING_LIMITER || env.VERCEL_API_LIMITER)) {
+          const clientIp = request.headers.get('cf-connecting-ip') || 'unknown';
+          const limiter = env.PUBLIC_ORDER_TRACKING_LIMITER || env.VERCEL_API_LIMITER;
+          const { success } = await limiter.limit({ key: clientIp });
+          if (!success) {
+            return new Response(JSON.stringify({
+              error: {
+                status: 'RESOURCE_EXHAUSTED',
+                message: 'Muitas consultas em sequência. Aguarde um pouco e tente novamente.',
+              },
+            }), {
+              status: 429,
+              headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+            });
+          }
+        }
+        const edgePublicResponse = await tryHandleEdgePublicApi(request, env, ctx, CORS_HEADERS);
+        if (edgePublicResponse) {
+          return edgePublicResponse;
+        }
+      }
       return vercelDisabledResponse(request, vercelRoute);
     }
 

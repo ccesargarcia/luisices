@@ -43,8 +43,20 @@ export function BannerCarousel({
   const validBanners = banners.filter((b) => Boolean(b && b.imageUrl));
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  const [mountedSlideIndices, setMountedSlideIndices] = useState<Set<number>>(() => new Set([0]));
   const touchStartXRef = useRef<number | null>(null);
   const touchEndXRef = useRef<number | null>(null);
+
+  const markSlideMounted = useCallback((index: number) => {
+    if (validBanners.length === 0) return;
+    const normalized = ((index % validBanners.length) + validBanners.length) % validBanners.length;
+    setMountedSlideIndices((prev) => {
+      if (prev.has(normalized)) return prev;
+      const next = new Set(prev);
+      next.add(normalized);
+      return next;
+    });
+  }, [validBanners.length]);
 
   // Garantir índice válido se a lista de banners mudar
   useEffect(() => {
@@ -53,15 +65,61 @@ export function BannerCarousel({
     }
   }, [validBanners.length, currentIndex]);
 
+  // Garante montagem do slide atual e pré-carrega o próximo apenas após load/ocioso para não disputar banda no LCP
+  useEffect(() => {
+    if (validBanners.length <= 1) return;
+    markSlideMounted(currentIndex);
+
+    const nextIndex = (currentIndex + 1) % validBanners.length;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+
+    const scheduleNextMount = () => {
+      if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
+        idleId = (window as any).requestIdleCallback(() => markSlideMounted(nextIndex), { timeout: 2000 });
+      } else {
+        timeoutId = setTimeout(() => markSlideMounted(nextIndex), 1200);
+      }
+    };
+
+    if (typeof document !== 'undefined' && document.readyState !== 'complete' && typeof window !== 'undefined') {
+      const onLoad = () => scheduleNextMount();
+      window.addEventListener('load', onLoad, { once: true });
+      return () => {
+        window.removeEventListener('load', onLoad);
+        if (timeoutId !== null) clearTimeout(timeoutId);
+        if (idleId !== null && typeof (window as any).cancelIdleCallback === 'function') {
+          (window as any).cancelIdleCallback(idleId);
+        }
+      };
+    }
+
+    scheduleNextMount();
+    return () => {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (idleId !== null && typeof window !== 'undefined' && typeof (window as any).cancelIdleCallback === 'function') {
+        (window as any).cancelIdleCallback(idleId);
+      }
+    };
+  }, [currentIndex, validBanners.length, markSlideMounted]);
+
   const goToNext = useCallback(() => {
     if (validBanners.length <= 1) return;
-    setCurrentIndex((prev) => (prev + 1) % validBanners.length);
-  }, [validBanners.length]);
+    setCurrentIndex((prev) => {
+      const next = (prev + 1) % validBanners.length;
+      markSlideMounted(next);
+      return next;
+    });
+  }, [validBanners.length, markSlideMounted]);
 
   const goToPrev = useCallback(() => {
     if (validBanners.length <= 1) return;
-    setCurrentIndex((prev) => (prev - 1 + validBanners.length) % validBanners.length);
-  }, [validBanners.length]);
+    setCurrentIndex((prev) => {
+      const target = (prev - 1 + validBanners.length) % validBanners.length;
+      markSlideMounted(target);
+      return target;
+    });
+  }, [validBanners.length, markSlideMounted]);
 
   // Transição automática estilo propaganda (autoplay com pausa ao interagir)
   useEffect(() => {
@@ -153,17 +211,20 @@ export function BannerCarousel({
       >
         {validBanners.map((banner, idx) => {
           const isActive = idx === currentIndex;
+          const shouldRenderImage = isActive || mountedSlideIndices.has(idx);
           const safeBannerLink = sanitizeBannerLink(banner.linkUrl);
           const innerContent = (
             <>
-              <img
-                src={banner.imageUrl}
-                alt={banner.title || `Banner ${idx + 1} de ${storeName}`}
-                className="w-full h-full object-cover object-center"
-                decoding="async"
-                loading={idx === 0 ? 'eager' : 'lazy'}
-                {...({ fetchpriority: idx === 0 ? 'high' : 'low' } as any)}
-              />
+              {shouldRenderImage && (
+                <img
+                  src={banner.imageUrl}
+                  alt={banner.title || `Banner ${idx + 1} de ${storeName}`}
+                  className="w-full h-full object-cover object-center"
+                  decoding="async"
+                  loading={idx === 0 ? 'eager' : 'lazy'}
+                  {...({ fetchpriority: idx === 0 ? 'high' : 'low' } as any)}
+                />
+              )}
 
               {/* Título ou Link indicador */}
               {(banner.title || safeBannerLink) && (

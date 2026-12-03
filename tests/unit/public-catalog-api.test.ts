@@ -77,4 +77,37 @@ describe('public catalog snapshot', () => {
     expect(getPublicProducts).toHaveBeenCalledOnce();
     expect(getPublicSettings).toHaveBeenCalledOnce();
   });
+
+  it('permite cache HTTP/CDN na leitura da vitrine e extrai bootstrap JSON com segurança', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ products: [], storefrontSettings: { catalogStoreName: 'Luisices' } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { getPublicCatalogSnapshot, readBootstrappedStoreSettings } = await import('../../src/app/utils/publicCatalogApi');
+
+    await getPublicCatalogSnapshot();
+    expect(fetchMock).toHaveBeenCalledWith('https://api.test/api/public-catalog-products', { method: 'GET' });
+
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => (id === 'luisices-store-bootstrap'
+        ? { textContent: '{"catalogStoreName":"Luisices","catalogBanners":[{"id":"b1","imageUrl":"https://cdn.test/b.webp"}]}' }
+        : null),
+    });
+    expect(readBootstrappedStoreSettings()).toEqual({
+      catalogStoreName: 'Luisices',
+      catalogBanners: [{ id: 'b1', imageUrl: 'https://cdn.test/b.webp' }],
+    });
+
+    vi.stubGlobal('document', {
+      getElementById: () => ({ textContent: '[1, 2, 3]' }),
+    });
+    expect(readBootstrappedStoreSettings()).toBeNull();
+
+    vi.stubGlobal('document', {
+      getElementById: () => ({ textContent: '{invalid-json' }),
+    });
+    expect(readBootstrappedStoreSettings()).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });

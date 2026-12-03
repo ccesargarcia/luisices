@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import cdnWorker from '../../cloudflare/cdn-worker/src/index.js';
 import apiWorker from '../../cloudflare/api-worker/src/index.js';
+import { RULE_EXPRESSION } from '../../scripts/ensure-mcp-cache-bypass.mjs';
 
 describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
   beforeEach(() => {
@@ -466,7 +467,7 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(mockFetch).not.toHaveBeenCalled();
     });
 
-    it('não encaminha para Vercel chamadas sem Origin, preservando o fallback GCP', async () => {
+    it('não encaminha para Vercel chamadas admin sem Origin, preservando o fallback GCP', async () => {
       const mockFetch = vi.fn();
       vi.stubGlobal('fetch', mockFetch);
       const request = new Request('https://api.dev.luisices.com.br/api/users-admin', {
@@ -485,6 +486,76 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ error: { code: 'vercel-disabled' } });
       expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('serve /api/public-catalog-products sem Origin direto na Edge Dev para Workers SSR', async () => {
+      const { privateKey } = generateKeyPairSync('rsa', {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+      });
+      const saJson = JSON.stringify({
+        project_id: 'luisices-dev',
+        client_email: 'edge-dev@luisices-dev.iam.gserviceaccount.com',
+        private_key: privateKey,
+      });
+
+      const mockFetch = vi.fn(async (input) => {
+        const url = typeof input === 'string' ? input : input.url;
+        if (url === 'https://oauth2.googleapis.com/token') {
+          return new Response(JSON.stringify({ access_token: 'tok-dev-ssr', expires_in: 3600 }), { status: 200 });
+        }
+        if (url.endsWith('/documents/storeSettings/public')) {
+          return new Response(JSON.stringify({
+            fields: {
+              storePublished: { booleanValue: true },
+              catalogBanner: { stringValue: 'https://cdn-dev.luisices.com.br/store/catalog-banner/dev.webp' },
+            },
+          }), { status: 200 });
+        }
+        if (url.endsWith('/documents:runQuery')) {
+          return new Response(JSON.stringify([
+            {
+              document: {
+                name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/dev-prod-1',
+                fields: {
+                  name: { stringValue: 'Agenda Dev' },
+                  price: { doubleValue: 75 },
+                  status: { stringValue: 'active' },
+                },
+              },
+            },
+          ]), { status: 200 });
+        }
+        throw new Error(`Unexpected upstream call: ${url}`);
+      });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const response = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+        method: 'GET',
+      }), {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: 'https://luisices-dev.vercel.app',
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        FIREBASE_SERVICE_ACCOUNT_JSON: saJson,
+      }, {});
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('X-Edge-Handler')).toBe('cloudflare-worker');
+      expect(response.headers.get('Cache-Control')).toContain('max-age=60');
+      const body = await response.json();
+      expect(body.products).toHaveLength(1);
+      expect(body.products[0]).toMatchObject({ id: 'dev-prod-1', name: 'Agenda Dev' });
+    });
+
+    it('mantém rule expression de cache bypass liberando vitrine/rastreio públicos e bloqueando MCP/OAuth/galeria', () => {
+      expect(RULE_EXPRESSION).toContain('not http.request.uri.path in');
+      expect(RULE_EXPRESSION).toContain('"/api/public-catalog-products"');
+      expect(RULE_EXPRESSION).toContain('"/api/public-order-tracking"');
+      expect(RULE_EXPRESSION).not.toContain('"/mcp"');
+      expect(RULE_EXPRESSION).not.toContain('"/oauth/"');
+      expect(RULE_EXPRESSION).not.toContain('"/api/gallery-media"');
     });
 
     it('rejeita origem parecida, mas não idêntica, ao alias Vercel permitido', async () => {

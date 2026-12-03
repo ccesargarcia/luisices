@@ -260,6 +260,40 @@ function getEdgeCache() {
   return typeof caches !== 'undefined' && caches?.default ? caches.default : null;
 }
 
+function buildCacheableResponse(response) {
+  const headers = new Headers(response.headers);
+  headers.delete('Vary');
+  headers.delete('Access-Control-Allow-Origin');
+  headers.delete('Access-Control-Allow-Methods');
+  headers.delete('Access-Control-Allow-Headers');
+  headers.delete('Access-Control-Expose-Headers');
+  headers.delete('Access-Control-Max-Age');
+  headers.delete('X-Edge-Cache');
+  return new Response(response.clone().body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function applyCacheHitResponse(request, hit, corsHeaders) {
+  const headers = new Headers(hit.headers);
+  headers.delete('Vary');
+  headers.delete('Access-Control-Allow-Origin');
+  headers.delete('Access-Control-Allow-Methods');
+  headers.delete('Access-Control-Allow-Headers');
+  headers.delete('Access-Control-Expose-Headers');
+  headers.delete('Access-Control-Max-Age');
+  for (const [k, v] of Object.entries(corsHeaders)) headers.set(k, v);
+  headers.set('X-Edge-Cache', 'HIT');
+  headers.set('X-Edge-Handler', 'cloudflare-worker');
+  if (request.method === 'HEAD') {
+    void hit.body?.cancel?.();
+    return new Response(null, { status: hit.status, headers });
+  }
+  return new Response(hit.body, { status: hit.status, headers });
+}
+
 export function jsonEdgeResponse(request, bodyObj, status, headersObj) {
   const headers = {
     ...headersObj,
@@ -342,14 +376,7 @@ async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
     try {
       const hit = await cache.match(cacheKey);
       if (hit) {
-        const headers = new Headers(hit.headers);
-        for (const [k, v] of Object.entries(corsHeaders)) headers.set(k, v);
-        headers.set('X-Edge-Cache', 'HIT');
-        headers.set('X-Edge-Handler', 'cloudflare-worker');
-        return new Response(request.method === 'HEAD' ? null : hit.body, {
-          status: hit.status,
-          headers,
-        });
+        return applyCacheHitResponse(request, hit, corsHeaders);
       }
     } catch {
       // Silencioso: segue para Firestore REST
@@ -385,8 +412,7 @@ async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
     'X-Edge-Cache': 'MISS',
   });
   if (cache && request.method === 'GET') {
-    const cacheable = response.clone();
-    const putPromise = cache.put(cacheKey, cacheable).catch(() => {});
+    const putPromise = cache.put(cacheKey, buildCacheableResponse(response)).catch(() => {});
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
   }
   return response;
@@ -473,14 +499,7 @@ async function handleEdgePublicOrderTracking(request, env, ctx, corsHeaders) {
     try {
       const hit = await cache.match(cacheKey);
       if (hit) {
-        const headers = new Headers(hit.headers);
-        for (const [k, v] of Object.entries(corsHeaders)) headers.set(k, v);
-        headers.set('X-Edge-Cache', 'HIT');
-        headers.set('X-Edge-Handler', 'cloudflare-worker');
-        return new Response(request.method === 'HEAD' ? null : hit.body, {
-          status: hit.status,
-          headers,
-        });
+        return applyCacheHitResponse(request, hit, corsHeaders);
       }
     } catch {
       // Silencioso: segue para Firestore REST
@@ -559,8 +578,7 @@ async function handleEdgePublicOrderTracking(request, env, ctx, corsHeaders) {
     'X-Edge-Cache': 'MISS',
   });
   if (cache && request.method === 'GET') {
-    const cacheable = response.clone();
-    const putPromise = cache.put(cacheKey, cacheable).catch(() => {});
+    const putPromise = cache.put(cacheKey, buildCacheableResponse(response)).catch(() => {});
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
   }
   return response;

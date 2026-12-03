@@ -29,13 +29,21 @@ function resolveStorefrontConfig(env = {}) {
   if (!env.STOREFRONT_PREVIEW_ENV) {
     return {
       apiUrl: PUBLIC_CATALOG_API_URL,
+      apiOrigin: new URL(PUBLIC_CATALOG_API_URL).origin,
       cdnOrigin: STORE_CDN_ORIGIN,
       isPreview: false,
     };
   }
 
   const config = STOREFRONT_PREVIEW_CONFIGS[env.STOREFRONT_PREVIEW_ENV];
-  return config ? { ...config, isPreview: true } : { apiUrl: null, cdnOrigin: null, isPreview: true };
+  if (!config) {
+    return { apiUrl: null, apiOrigin: null, cdnOrigin: null, isPreview: true };
+  }
+  return {
+    ...config,
+    apiOrigin: new URL(config.apiUrl).origin,
+    isPreview: true,
+  };
 }
 
 function resolvePreloadImageUrl(value, cdnOrigin = STORE_CDN_ORIGIN) {
@@ -65,6 +73,45 @@ function resolvePreloadImageUrl(value, cdnOrigin = STORE_CDN_ORIGIN) {
   } catch {
     return null;
   }
+}
+
+function normalizeBootstrapMediaUrl(value, cdnOrigin) {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  return resolvePreloadImageUrl(trimmed, cdnOrigin)?.toString() || trimmed;
+}
+
+function sanitizeStorefrontBootstrapSettings(rawSettings, cdnOrigin) {
+  if (!rawSettings || typeof rawSettings !== 'object' || Array.isArray(rawSettings)) {
+    return null;
+  }
+  const entries = Object.entries(rawSettings);
+  if (entries.length === 0) return null;
+
+  const sanitized = { ...rawSettings };
+  for (const field of ['catalogBanner', 'catalogLogo', 'catalogHeaderBackground', 'catalogAboutImageUrl']) {
+    if (typeof sanitized[field] === 'string') {
+      sanitized[field] = normalizeBootstrapMediaUrl(sanitized[field], cdnOrigin);
+    }
+  }
+  if (Array.isArray(sanitized.catalogBanners)) {
+    sanitized.catalogBanners = sanitized.catalogBanners.map((banner) => (
+      banner && typeof banner === 'object' && !Array.isArray(banner)
+        ? { ...banner, imageUrl: normalizeBootstrapMediaUrl(banner.imageUrl, cdnOrigin) }
+        : banner
+    ));
+  }
+  return sanitized;
+}
+
+function serializeSafeJsonForHtml(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 function normalizePathname(pathname) {
@@ -112,26 +159,68 @@ function isValidHttpUrl(value) {
   return typeof value === 'string' && /^https?:\/\//i.test(value.trim());
 }
 
-async function fetchPublicCatalogProductsEdge(config = resolveStorefrontConfig()) {
+async function fetchPublicCatalogProductsEdge(config = resolveStorefrontConfig(), ctx = null) {
   const apiUrls = [config.apiUrl, config.apiFallbackUrl].filter(Boolean);
+  const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+
   for (const apiUrl of apiUrls) {
+    const cacheKey = edgeCache
+      ? new Request(`https://luisices.com.br/__edge-cache/public-catalog?url=${encodeURIComponent(apiUrl)}`, { method: 'GET' })
+      : null;
+
+    if (edgeCache && cacheKey) {
+      try {
+        const hit = await edgeCache.match(cacheKey);
+        if (hit && hit.ok) {
+          const cachedData = await hit.json();
+          if (Array.isArray(cachedData?.products)) {
+            return {
+              products: cachedData.products,
+              storefrontSettings: cachedData?.storefrontSettings && typeof cachedData.storefrontSettings === 'object'
+                ? cachedData.storefrontSettings
+                : null,
+            };
+          }
+        }
+      } catch {
+        // Fallback to upstream API fetch when edge cache read fails.
+      }
+    }
+
     try {
       const res = await fetch(apiUrl, {
         method: 'GET',
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
           ? AbortSignal.timeout(config.timeoutMs || 350)
           : undefined,
-        cf: { cacheTtl: 300, cacheEverything: true },
+        cf: { cacheTtl: 60, cacheEverything: true },
       });
       if (!res.ok) continue;
       const data = await res.json();
       if (!Array.isArray(data?.products)) continue;
-      return {
+
+      const payload = {
         products: data.products,
         storefrontSettings: data?.storefrontSettings && typeof data.storefrontSettings === 'object'
           ? data.storefrontSettings
           : null,
       };
+      if (edgeCache && cacheKey) {
+        const cacheResponse = new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=60',
+          },
+        });
+        const putPromise = edgeCache.put(cacheKey, cacheResponse).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(putPromise);
+        } else {
+          await putPromise;
+        }
+      }
+      return payload;
     } catch {
       // Try the explicitly configured preview fallback, if one exists.
     }
@@ -139,14 +228,19 @@ async function fetchPublicCatalogProductsEdge(config = resolveStorefrontConfig()
   return null;
 }
 
-export async function resolveStorePreviewMetadata(productSlug = null, config = resolveStorefrontConfig()) {
+export async function resolveStorePreviewMetadata(productSlug = null, config = resolveStorefrontConfig(), ctx = null) {
   let title = DEFAULT_STORE_TITLE;
   let description = DEFAULT_STORE_DESCRIPTION;
   let url = CANONICAL_STORE_URL;
   let image = DEFAULT_STORE_IMAGE;
 
-  const catalog = await fetchPublicCatalogProductsEdge(config);
+  const catalog = await fetchPublicCatalogProductsEdge(config, ctx);
   const products = Array.isArray(catalog) ? catalog : catalog?.products;
+  const storefrontSettings = Array.isArray(catalog) ? null : catalog?.storefrontSettings;
+  const bootstrapSettings = sanitizeStorefrontBootstrapSettings(
+    storefrontSettings,
+    config.cdnOrigin || STORE_CDN_ORIGIN,
+  );
   let preloadImage = '';
   if (Array.isArray(products)) {
     const activeProducts = products.filter((p) => p && p.status !== 'paused');
@@ -171,7 +265,6 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
         image = firstWithImage.imageUrl.trim();
       }
 
-      const storefrontSettings = Array.isArray(catalog) ? null : catalog?.storefrontSettings;
       const firstBanner = Array.isArray(storefrontSettings?.catalogBanners)
         ? storefrontSettings.catalogBanners.find((banner) => isValidHttpUrl(banner?.imageUrl))?.imageUrl
         : storefrontSettings?.catalogBanner;
@@ -180,7 +273,7 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
     }
   }
 
-  return { title, description, url, image, preloadImage };
+  return { title, description, url, image, preloadImage, bootstrapSettings };
 }
 
 export function buildDynamicSitemapXml(products) {
@@ -226,6 +319,9 @@ function buildInjectedHeadTags(meta) {
   if (preloadUrl) {
     preloadTag = `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadUrl.toString())}" fetchpriority="high" />`;
   }
+  const bootstrapTag = meta.bootstrapSettings
+    ? `<script id="luisices-store-bootstrap" type="application/json" data-store-seo="true">${serializeSafeJsonForHtml(meta.bootstrapSettings)}</script>`
+    : '';
 
   return [
     `<meta name="description" content="${safeDesc}" />`,
@@ -238,7 +334,10 @@ function buildInjectedHeadTags(meta) {
     `<meta name="twitter:description" content="${safeDesc}" data-store-seo="true" />`,
     `<meta name="twitter:image" content="${safeImage}" data-store-seo="true" />`,
     preloadTag,
-  ].join('\n    ');
+    bootstrapTag,
+  ]
+    .filter(Boolean)
+    .join('\n    ');
 }
 
 export function rewriteStoreHtmlResponse(assetResponse, meta) {
@@ -248,7 +347,7 @@ export function rewriteStoreHtmlResponse(assetResponse, meta) {
         el.remove();
       },
     };
-    return new HTMLRewriter()
+    const rewriter = new HTMLRewriter()
       .on('title', {
         element(el) {
           el.setInnerContent(meta.title);
@@ -263,6 +362,22 @@ export function rewriteStoreHtmlResponse(assetResponse, meta) {
       .on('meta[name="twitter:title"]', removeTag)
       .on('meta[name="twitter:description"]', removeTag)
       .on('meta[name="twitter:image"]', removeTag)
+      .on('script#luisices-store-bootstrap', removeTag);
+
+    if (meta.isPreview && (meta.apiOrigin || meta.cdnOrigin)) {
+      rewriter.on('link[rel="preconnect"]', {
+        element(el) {
+          const href = el.getAttribute('href');
+          if (href === PUBLIC_CATALOG_API_URL.replace('/api/public-catalog-products', '') && meta.apiOrigin) {
+            el.setAttribute('href', meta.apiOrigin);
+          } else if (href === STORE_CDN_ORIGIN && meta.cdnOrigin) {
+            el.setAttribute('href', meta.cdnOrigin);
+          }
+        },
+      });
+    }
+
+    return rewriter
       .on('head', {
         element(el) {
           el.append(`\n    ${buildInjectedHeadTags(meta)}\n  `, { html: true });
@@ -272,12 +387,29 @@ export function rewriteStoreHtmlResponse(assetResponse, meta) {
   }
 
   return assetResponse.text().then((html) => {
-    const cleaned = html
+    let cleaned = html
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlText(meta.title)}</title>`)
       .replace(/<meta\s+name=["']description["'][^>]*>\s*/gi, '')
       .replace(/<link\s+rel=["']canonical["'][^>]*>\s*/gi, '')
       .replace(/<meta\s+property=["']og:(title|description|url|image)["'][^>]*>\s*/gi, '')
-      .replace(/<meta\s+name=["']twitter:(title|description|image)["'][^>]*>\s*/gi, '');
+      .replace(/<meta\s+name=["']twitter:(title|description|image)["'][^>]*>\s*/gi, '')
+      .replace(/<script\s+id=["']luisices-store-bootstrap["'][^>]*>[\s\S]*?<\/script>\s*/gi, '');
+
+    if (meta.isPreview) {
+      if (meta.apiOrigin) {
+        cleaned = cleaned.replace(
+          /(<link\s+rel=["']preconnect["'][^>]*href=["'])https:\/\/api\.luisices\.com\.br(["'][^>]*>)/gi,
+          `$1${escapeHtmlAttr(meta.apiOrigin)}$2`,
+        );
+      }
+      if (meta.cdnOrigin) {
+        cleaned = cleaned.replace(
+          /(<link\s+rel=["']preconnect["'][^>]*href=["'])https:\/\/cdn\.luisices\.com\.br(["'][^>]*>)/gi,
+          `$1${escapeHtmlAttr(meta.cdnOrigin)}$2`,
+        );
+      }
+    }
+
     const withHead = cleaned.replace(/<\/head>/i, `    ${buildInjectedHeadTags(meta)}\n  </head>`);
     return new Response(withHead, {
       status: assetResponse.status,
@@ -300,7 +432,7 @@ async function applyPreviewRobotsHeader(response, isPreview) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const config = resolveStorefrontConfig(env);
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return applyPreviewRobotsHeader(await env.ASSETS.fetch(request), config.isPreview);
@@ -310,7 +442,7 @@ export default {
     const normalizedPath = normalizePathname(url.pathname);
 
     if (normalizedPath === '/sitemap.xml') {
-      const catalog = await fetchPublicCatalogProductsEdge(config);
+      const catalog = await fetchPublicCatalogProductsEdge(config, ctx);
       const products = Array.isArray(catalog) ? catalog : catalog?.products;
       if (Array.isArray(products)) {
         const xml = buildDynamicSitemapXml(products);
@@ -341,8 +473,10 @@ export default {
       return applyPreviewRobotsHeader(assetResponse, config.isPreview);
     }
 
-    const meta = await resolveStorePreviewMetadata(storeRoute.productSlug, config);
+    const meta = await resolveStorePreviewMetadata(storeRoute.productSlug, config, ctx);
     meta.cdnOrigin = config.cdnOrigin;
+    meta.apiOrigin = config.apiOrigin;
+    meta.isPreview = config.isPreview;
     return applyPreviewRobotsHeader(rewriteStoreHtmlResponse(assetResponse, meta), config.isPreview);
   },
 };

@@ -211,8 +211,8 @@ export class FirebaseStorageService {
     const validation = await validateFileSignature(file, ['image/jpeg', 'image/png', 'image/webp']);
     if (!validation.valid) throw new Error(validation.error || 'Arquivo deve ser uma imagem válida (JPEG, PNG ou WebP).');
 
-    // Otimiza para WebP garantindo carregamento instantâneo para clientes no mobile
-    const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1920, quality: 0.85, fallbackOnError: false });
+    // Otimiza para WebP com dimensão ideal de vitrine para reduzir payload no mobile
+    const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1000, quality: 0.82, fallbackOnError: false });
     if (optimizedFile.size > 5 * 1024 * 1024) throw new Error('Imagem muito grande. Máximo: 5MB');
 
     const timestamp = Date.now();
@@ -256,15 +256,24 @@ export class FirebaseStorageService {
 
     // Definir resolução máxima ideal dependendo do tipo de imagem
     const maxDimension =
-      folder === 'banner' || folder === 'catalog-banner' || folder === 'catalog-header' || folder === 'catalog-about'
+      folder === 'catalog-banner' || folder === 'catalog-header'
+        ? 1600
+        : folder === 'banner' || folder === 'catalog-about'
         ? 2560
-        : folder === 'avatar' || folder === 'logo' || folder === 'tracking-logo' || folder === 'catalog-logo'
+        : folder === 'catalog-logo'
+        ? 480
+        : folder === 'avatar' || folder === 'logo' || folder === 'tracking-logo'
         ? 1000
         : 1920;
 
+    const quality =
+      folder === 'catalog-banner' || folder === 'catalog-header' || folder === 'catalog-logo'
+        ? 0.84
+        : 0.88;
+
     const optimizedFile = await optimizeImageToWebP(file, {
       maxDimension,
-      quality: 0.88,
+      quality,
       fallbackOnError: false,
       forceResize: folder === 'tracking-logo',
     });
