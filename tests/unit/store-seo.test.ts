@@ -181,4 +181,36 @@ describe('SEO da Loja Pública (seo-loja-indexacao)', () => {
     expect(mockDoc.head.querySelector('meta[property="og:image"]')).toBeNull();
     expect(mockDoc.getElementById('luisices-store-jsonld')).toBeNull();
   });
+
+  it('applyStoreSeoMetadata e buildStoreJsonLd focam no produto individual quando activeProduct está definido', () => {
+    const mockDoc = createMockDocument();
+    vi.stubGlobal('document', mockDoc);
+
+    const activeProduct = {
+      id: 'OmtaiSpXqeuDc3weE4Ff',
+      name: 'Chaveiro Teacher',
+      description: 'Lindo chaveiro artesanal',
+      price: 3.5,
+      imageUrl: 'https://cdn.luisices.com.br/chaveiro.png',
+      status: 'active',
+    };
+
+    applyStoreSeoMetadata({
+      storeName: 'Luisices Ateliê',
+      activeProduct,
+      products: [activeProduct],
+    });
+
+    expect(mockDoc.title).toBe('Chaveiro Teacher | Luisices Ateliê');
+    expect(mockDoc.head.querySelector('link[rel="canonical"]')?.attrs.href).toBe(
+      'https://luisices.com.br/loja/chaveiro-teacher--OmtaiSpXqeuDc3weE4Ff',
+    );
+    const jsonLd = buildStoreJsonLd({
+      storeName: 'Luisices Ateliê',
+      activeProduct,
+    }) as any;
+    expect(jsonLd['@type']).toBe('Product');
+    expect(jsonLd.name).toBe('Chaveiro Teacher');
+    expect(jsonLd.url).toBe('https://luisices.com.br/loja/chaveiro-teacher--OmtaiSpXqeuDc3weE4Ff');
+  });
 });

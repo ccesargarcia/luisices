@@ -1,4 +1,5 @@
-const STORE_ROUTES = new Set(['/loja', '/catalogo']);
+import { buildProductSlug, findProductBySlug } from './productSlug.js';
+
 const CANONICAL_STORE_URL = 'https://luisices.com.br/loja';
 const PUBLIC_CATALOG_API_URL = 'https://api.luisices.com.br/api/public-catalog-products';
 const DEFAULT_STORE_TITLE = 'Luisices Papelaria Personalizada | Loja Online';
@@ -9,6 +10,18 @@ const DEFAULT_STORE_IMAGE = 'https://luisices.com.br/icon-512.png';
 function normalizePathname(pathname) {
   if (!pathname || pathname === '/') return '/';
   return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+}
+
+function parseStoreRoute(pathname) {
+  const normalized = normalizePathname(pathname);
+  if (normalized === '/loja' || normalized === '/catalogo') {
+    return { isStore: true, productSlug: null };
+  }
+  const match = normalized.match(/^\/(?:loja|catalogo)\/([^/]+)$/i);
+  if (match) {
+    return { isStore: true, productSlug: match[1] };
+  }
+  return { isStore: false, productSlug: null };
 }
 
 function escapeHtmlAttr(value) {
@@ -26,12 +39,20 @@ function escapeHtmlText(value) {
     .replace(/>/g, '&gt;');
 }
 
+function escapeXml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 function isValidHttpUrl(value) {
   return typeof value === 'string' && /^https?:\/\//i.test(value.trim());
 }
 
-export async function resolveStorePreviewMetadata() {
-  let image = DEFAULT_STORE_IMAGE;
+async function fetchPublicCatalogProductsEdge() {
   try {
     const res = await fetch(PUBLIC_CATALOG_API_URL, {
       method: 'GET',
@@ -40,26 +61,79 @@ export async function resolveStorePreviewMetadata() {
         : undefined,
       cf: { cacheTtl: 300, cacheEverything: true },
     });
-    if (res.ok) {
-      const data = await res.json();
-      const products = Array.isArray(data?.products) ? data.products : [];
-      const firstWithImage = products.find(
-        (p) => p && p.status !== 'paused' && isValidHttpUrl(p.imageUrl),
-      );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.products) ? data.products : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveStorePreviewMetadata(productSlug = null) {
+  let title = DEFAULT_STORE_TITLE;
+  let description = DEFAULT_STORE_DESCRIPTION;
+  let url = CANONICAL_STORE_URL;
+  let image = DEFAULT_STORE_IMAGE;
+
+  const products = await fetchPublicCatalogProductsEdge();
+  if (Array.isArray(products)) {
+    const activeProducts = products.filter((p) => p && p.status !== 'paused');
+    const matched = productSlug ? findProductBySlug(activeProducts, productSlug) : null;
+
+    if (matched) {
+      const slug = buildProductSlug(matched.id, matched.name);
+      title = `${String(matched.name || 'Produto').trim()} | Luisices Papelaria Personalizada`;
+      if (typeof matched.description === 'string' && matched.description.trim()) {
+        description = matched.description.trim().slice(0, 240);
+      }
+      if (slug) {
+        url = `${CANONICAL_STORE_URL}/${slug}`;
+      }
+      if (isValidHttpUrl(matched.imageUrl)) {
+        image = matched.imageUrl.trim();
+      }
+    } else {
+      const firstWithImage = activeProducts.find((p) => isValidHttpUrl(p.imageUrl));
       if (firstWithImage) {
         image = firstWithImage.imageUrl.trim();
       }
     }
-  } catch {
-    // Fallback imediato para ícone padrão da marca se a API demorar ou falhar
   }
 
-  return {
-    title: DEFAULT_STORE_TITLE,
-    description: DEFAULT_STORE_DESCRIPTION,
-    url: CANONICAL_STORE_URL,
-    image,
-  };
+  return { title, description, url, image };
+}
+
+export function buildDynamicSitemapXml(products) {
+  const staticUrls = [
+    { loc: 'https://luisices.com.br/loja', changefreq: 'daily', priority: '1.0' },
+    { loc: 'https://luisices.com.br/catalogo', changefreq: 'daily', priority: '0.8' },
+    { loc: 'https://luisices.com.br/login', changefreq: 'monthly', priority: '0.3' },
+    { loc: 'https://luisices.com.br/registrar', changefreq: 'monthly', priority: '0.3' },
+    { loc: 'https://luisices.com.br/recuperar-senha', changefreq: 'monthly', priority: '0.2' },
+  ];
+
+  const productUrls = (Array.isArray(products) ? products : [])
+    .filter((p) => p && p.id && p.status !== 'paused')
+    .map((p) => {
+      const slug = buildProductSlug(p.id, p.name);
+      return slug
+        ? {
+            loc: `${CANONICAL_STORE_URL}/${slug}`,
+            changefreq: 'weekly',
+            priority: '0.9',
+          }
+        : null;
+    })
+    .filter(Boolean);
+
+  const entries = [...staticUrls, ...productUrls]
+    .map(
+      (entry) =>
+        `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`,
+    )
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>\n`;
 }
 
 function buildInjectedHeadTags(meta) {
@@ -135,7 +209,24 @@ export default {
 
     const url = new URL(request.url);
     const normalizedPath = normalizePathname(url.pathname);
-    if (!STORE_ROUTES.has(normalizedPath)) {
+
+    if (normalizedPath === '/sitemap.xml') {
+      const products = await fetchPublicCatalogProductsEdge();
+      if (Array.isArray(products)) {
+        const xml = buildDynamicSitemapXml(products);
+        return new Response(request.method === 'HEAD' ? null : xml, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/xml; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+          },
+        });
+      }
+      return env.ASSETS.fetch(request);
+    }
+
+    const storeRoute = parseStoreRoute(url.pathname);
+    if (!storeRoute.isStore) {
       return env.ASSETS.fetch(request);
     }
 
@@ -149,7 +240,7 @@ export default {
       return assetResponse;
     }
 
-    const meta = await resolveStorePreviewMetadata();
+    const meta = await resolveStorePreviewMetadata(storeRoute.productSlug);
     return rewriteStoreHtmlResponse(assetResponse, meta);
   },
 };

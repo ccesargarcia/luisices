@@ -84,4 +84,76 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(html).toContain('<link rel="canonical" href="https://luisices.com.br/loja" data-store-seo="true" />');
     expect(html).toContain('<meta property="og:image" content="https://luisices.com.br/icon-512.png" data-store-seo="true" />');
   });
+
+  it('reescreve Open Graph e canonical específicos para /loja/<slug> com os dados do produto', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      products: [
+        {
+          id: 'p1',
+          name: 'Planner Floral',
+          description: 'Planner artesanal exclusivo',
+          status: 'active',
+          imageUrl: 'https://cdn.luisices.com.br/planner.webp',
+        },
+        {
+          id: 'p2',
+          name: 'Chaveiro Teacher',
+          description: 'Lindo chaveiro para professor',
+          status: 'active',
+          imageUrl: 'https://cdn.luisices.com.br/chaveiro.png',
+        },
+      ],
+    }), { status: 200 })));
+
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    const res = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/loja/chaveiro-teacher--p2', { method: 'GET' }),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('<title>Chaveiro Teacher | Luisices Papelaria Personalizada</title>');
+    expect(html).toContain('<link rel="canonical" href="https://luisices.com.br/loja/chaveiro-teacher--p2" data-store-seo="true" />');
+    expect(html).toContain('<meta property="og:image" content="https://cdn.luisices.com.br/chaveiro.png" data-store-seo="true" />');
+  });
+
+  it('serve /sitemap.xml dinamicamente com produtos ativos e faz fallback ao asset estático se API falhar', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      products: [
+        { id: 'p1', name: 'Planner Floral', status: 'active' },
+        { id: 'p2', name: 'Item Pausado', status: 'paused' },
+      ],
+    }), { status: 200 })));
+
+    const assetsFetch = vi.fn(async () => new Response('<urlset>static</urlset>', {
+      status: 200,
+      headers: { 'content-type': 'application/xml' },
+    }));
+
+    const dynamicRes = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/sitemap.xml', { method: 'GET' }),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+    expect(dynamicRes.status).toBe(200);
+    expect(dynamicRes.headers.get('Content-Type')).toContain('application/xml');
+    const xml = await dynamicRes.text();
+    expect(xml).toContain('<loc>https://luisices.com.br/loja</loc>');
+    expect(xml).toContain('<loc>https://luisices.com.br/loja/planner-floral--p1</loc>');
+    expect(xml).not.toContain('item-pausado--p2');
+    expect(assetsFetch).not.toHaveBeenCalled();
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('error', { status: 503 })));
+    const fallbackRes = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/sitemap.xml', { method: 'GET' }),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+    expect(fallbackRes.status).toBe(200);
+    expect(await fallbackRes.text()).toContain('<urlset>static</urlset>');
+    expect(assetsFetch).toHaveBeenCalledTimes(1);
+  });
 });

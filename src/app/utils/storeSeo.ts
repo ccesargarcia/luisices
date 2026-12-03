@@ -1,3 +1,5 @@
+import { buildProductSlug } from './productSlug';
+
 export interface StoreSeoProductInput {
   id: string;
   name: string;
@@ -19,6 +21,7 @@ export interface StoreSeoInput {
   instagram?: string;
   website?: string;
   products?: StoreSeoProductInput[];
+  activeProduct?: StoreSeoProductInput | null;
 }
 
 export const CANONICAL_STORE_URL = 'https://luisices.com.br/loja';
@@ -77,11 +80,68 @@ function isProductAvailableForSeo(product: StoreSeoProductInput): boolean {
   return true;
 }
 
+function buildProductSchemaItem(
+  product: StoreSeoProductInput,
+  storeName: string,
+  productUrl: string,
+): Record<string, unknown> {
+  const productImages = resolveProductImages(product);
+  const price = Number(product.price);
+  const hasPrice = Number.isFinite(price) && price > 0;
+  const available = isProductAvailableForSeo(product);
+
+  return {
+    '@type': 'Product',
+    name: product.name.trim(),
+    brand: {
+      '@type': 'Brand',
+      name: storeName,
+    },
+    ...(product.description?.trim() ? { description: product.description.trim().slice(0, 300) } : {}),
+    ...(productImages.length > 0 ? { image: productImages[0] } : {}),
+    ...(product.category?.trim() ? { category: product.category.trim() } : {}),
+    url: productUrl,
+    ...(hasPrice && available
+      ? {
+          offers: {
+            '@type': 'Offer',
+            price: price.toFixed(2),
+            priceCurrency: 'BRL',
+            availability: 'https://schema.org/InStock',
+            url: productUrl,
+            hasMerchantReturnPolicy: {
+              '@type': 'MerchantReturnPolicy',
+              applicableCountry: 'BR',
+              returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow',
+              merchantReturnDays: 7,
+              returnMethod: 'https://schema.org/ReturnByMail',
+              returnFees: 'https://schema.org/FreeReturn',
+            },
+          },
+        }
+      : {}),
+  };
+}
+
+export function resolveStoreSeoCanonicalUrl(activeProduct?: StoreSeoProductInput | null): string {
+  if (!activeProduct?.id) return CANONICAL_STORE_URL;
+  const slug = buildProductSlug(activeProduct.id, activeProduct.name);
+  return slug ? `${CANONICAL_STORE_URL}/${slug}` : CANONICAL_STORE_URL;
+}
+
 export function buildStoreJsonLd(input: StoreSeoInput): Record<string, unknown> {
   const storeName = input.storeName.trim() || 'Luisices Papelaria Personalizada';
   const description =
     input.tagline?.trim() ||
     'Papelaria personalizada de afeto, cadernos, planners, agendas e presentes artesanais feitos sob encomenda.';
+
+  if (input.activeProduct?.id && input.activeProduct?.name) {
+    const productUrl = resolveStoreSeoCanonicalUrl(input.activeProduct);
+    return {
+      '@context': 'https://schema.org',
+      ...buildProductSchemaItem(input.activeProduct, storeName, productUrl),
+    };
+  }
 
   const sameAs: string[] = [];
   if (input.instagram?.trim()) {
@@ -96,47 +156,15 @@ export function buildStoreJsonLd(input: StoreSeoInput): Record<string, unknown> 
     .filter(isProductAvailableForSeo)
     .slice(0, 30);
 
-  const itemListElement = availableProducts.map((product, index) => {
-    const productImages = resolveProductImages(product);
-    const price = Number(product.price);
-    const hasPrice = Number.isFinite(price) && price > 0;
-
-    return {
-      '@type': 'ListItem',
-      position: index + 1,
-      item: {
-        '@type': 'Product',
-        name: product.name.trim(),
-        brand: {
-          '@type': 'Brand',
-          name: storeName,
-        },
-        ...(product.description?.trim() ? { description: product.description.trim().slice(0, 300) } : {}),
-        ...(productImages.length > 0 ? { image: productImages[0] } : {}),
-        ...(product.category?.trim() ? { category: product.category.trim() } : {}),
-        url: CANONICAL_STORE_URL,
-        ...(hasPrice
-          ? {
-              offers: {
-                '@type': 'Offer',
-                price: price.toFixed(2),
-                priceCurrency: 'BRL',
-                availability: 'https://schema.org/InStock',
-                url: CANONICAL_STORE_URL,
-                hasMerchantReturnPolicy: {
-                  '@type': 'MerchantReturnPolicy',
-                  applicableCountry: 'BR',
-                  returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow',
-                  merchantReturnDays: 7,
-                  returnMethod: 'https://schema.org/ReturnByMail',
-                  returnFees: 'https://schema.org/FreeReturn',
-                },
-              },
-            }
-          : {}),
-      },
-    };
-  });
+  const itemListElement = availableProducts.map((product, index) => ({
+    '@type': 'ListItem',
+    position: index + 1,
+    item: buildProductSchemaItem(
+      product,
+      storeName,
+      resolveStoreSeoCanonicalUrl(product),
+    ),
+  }));
 
   const storeImage = isValidHttpUrl(input.banner)
     ? input.banner.trim()
@@ -167,20 +195,26 @@ export function buildStoreJsonLd(input: StoreSeoInput): Record<string, unknown> 
 export function applyStoreSeoMetadata(input: StoreSeoInput): void {
   if (typeof document === 'undefined') return;
   const storeName = input.storeName.trim() || 'Luisices Papelaria Personalizada';
+  const activeProduct = input.activeProduct;
+  const canonicalUrl = resolveStoreSeoCanonicalUrl(activeProduct);
   const description =
+    activeProduct?.description?.trim() ||
     input.tagline?.trim() ||
     `${storeName} — Papelaria personalizada de afeto, cadernos, planners e presentes artesanais sob encomenda.`;
-  const title = `${storeName} | Loja Online`;
+  const title = activeProduct?.name?.trim()
+    ? `${activeProduct.name.trim()} | ${storeName}`
+    : `${storeName} | Loja Online`;
 
   document.title = title;
-  upsertCanonicalLink(CANONICAL_STORE_URL);
+  upsertCanonicalLink(canonicalUrl);
   upsertMetaTag('name', 'description', description, false);
   upsertMetaTag('property', 'og:title', title, true);
   upsertMetaTag('property', 'og:description', description, true);
-  upsertMetaTag('property', 'og:url', CANONICAL_STORE_URL, true);
+  upsertMetaTag('property', 'og:url', canonicalUrl, true);
 
   const availableProducts = (input.products || []).filter(isProductAvailableForSeo);
   const previewImage = [
+    ...(activeProduct ? resolveProductImages(activeProduct) : []),
     input.banner,
     input.logo,
     ...availableProducts.flatMap(resolveProductImages),
