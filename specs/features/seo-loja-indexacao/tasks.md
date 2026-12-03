@@ -5,3 +5,7 @@
 - [x] **T3 — Metadados dinâmicos e JSON-LD (`RF-4`, `CA-2`):** criar `src/app/utils/storeSeo.ts` e integrar em `src/app/pages/PublicCatalog.tsx`.
 - [x] **T4 — Validação (`CA-1`–`CA-3`):** criar `tests/unit/store-seo.test.ts` e rodar `npm run typecheck` + Vitest.
 - [x] **T5 — Preview SSR/HTMLRewriter na borda (`RF-5`):** criar `cloudflare/frontend-worker/src/index.js` + `binding = "ASSETS"` no `wrangler.toml` + testes em `tests/unit/cloudflare-frontend-worker.test.ts`.
+- [x] **T6 — Desempenho e acessibilidade da vitrine:** limitar a espera de metadados no Worker, dividir modais em chunks sob demanda, reduzir downloads eager de imagens, restaurar zoom e rotulagem/teclado acessíveis; remover preconnects sem uso inicial e priorizar API/CDN.
+  - Evidência: `npm run typecheck` passou; `npm run build` passou; 3 arquivos Vitest passaram com 37 testes (`store-seo`, `cloudflare-frontend-worker`, `cloudflare-workers`); `git diff --check` passou. Build gerou chunks separados dos três modais.
+  - Limitação: scores e auditorias exatas do PSI não puderam ser recuperados (API com quota 429; página e Chromium indisponíveis); não afirmar melhoria quantitativa sem nova medição.
+  - Copiloto (Gemini) e MCP/ChatGPT sem impacto: nenhum fluxo, contrato ou endpoint foi alterado.

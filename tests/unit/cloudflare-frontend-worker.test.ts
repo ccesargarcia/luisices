@@ -18,6 +18,22 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     vi.unstubAllGlobals();
   });
 
+  it('limita a espera da API de catálogo que prepara os metadados HTML', async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ products: [] }), { status: 200 })));
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    await frontendWorker.fetch(
+      new Request('https://luisices.com.br/loja'),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+
+    expect(timeoutSpy).toHaveBeenCalledWith(350);
+  });
+
   it('encaminha rotas fora da loja (/login, /assets/*) direto para env.ASSETS sem chamar API', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
