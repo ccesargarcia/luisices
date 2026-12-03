@@ -6,6 +6,7 @@ const DEFAULT_STORE_TITLE = 'Luisices Papelaria Personalizada | Loja Online';
 const DEFAULT_STORE_DESCRIPTION =
   'Papelaria personalizada de afeto Luisices. Cadernos, planners, agendas e presentes artesanais feitos sob encomenda. Faça seu pedido online!';
 const DEFAULT_STORE_IMAGE = 'https://luisices.com.br/icon-512.png';
+const PRELOAD_IMAGE_HOSTS = new Set(['cdn.luisices.com.br', 'firebasestorage.googleapis.com']);
 
 function normalizePathname(pathname) {
   if (!pathname || pathname === '/') return '/';
@@ -160,7 +161,7 @@ function buildInjectedHeadTags(meta) {
   let preloadTag = '';
   try {
     const preloadUrl = new URL(meta.preloadImage || '');
-    if (preloadUrl.protocol === 'https:' && preloadUrl.hostname === 'cdn.luisices.com.br') {
+    if (preloadUrl.protocol === 'https:' && PRELOAD_IMAGE_HOSTS.has(preloadUrl.hostname)) {
       preloadTag = `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadUrl.toString())}" fetchpriority="high" />`;
     }
   } catch {

@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { formatCurrency } from '../../utils/currency';
 import { buildProductSlug } from '../../utils/productSlug';
 import { CANONICAL_STORE_URL } from '../../utils/storeSeo';
+import { resolveStorefrontShareBaseUrl } from '../../utils/betaHost';
 import { FormattedDescription } from '../FormattedDescription';
 import {
   normalizePhoneForWhatsApp,
@@ -61,7 +62,8 @@ export function CatalogProductPreviewModal({
           <button
             onClick={async () => {
               const slug = buildProductSlug(product.id, product.name);
-              const url = slug ? `${CANONICAL_STORE_URL}/${slug}` : CANONICAL_STORE_URL;
+              const baseUrl = resolveStorefrontShareBaseUrl(CANONICAL_STORE_URL);
+              const url = slug ? `${baseUrl}/${slug}` : baseUrl;
               try {
                 await navigator.clipboard.writeText(url);
                 toast.success('Link do produto copiado!');

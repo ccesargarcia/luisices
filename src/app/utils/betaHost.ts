@@ -88,6 +88,19 @@ export function isProductionAppHost(): boolean {
   return host !== null && PRODUCTION_APP_HOSTS.has(host);
 }
 
+/** Uses the current environment's storefront host for product sharing, preserving production canonical URLs. */
+export function resolveStorefrontShareBaseUrl(canonicalStoreUrl: string): string {
+  if (typeof window === 'undefined') return canonicalStoreUrl;
+
+  const host = getBrowserHostname();
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+  if (isVercelBetaHost() || isRedesignDevHost() || isLocalHost) {
+    return `${window.location.origin}/loja`;
+  }
+
+  return canonicalStoreUrl;
+}
+
 export function isRedesignDevHost(): boolean {
   const host = getBrowserHostname();
   return host !== null && (REDESIGN_DEV_HOSTS.has(host) || VERCEL_DEV_HOSTS.has(host));
