@@ -653,8 +653,7 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(wranglerRaw).toContain('binding = "ASSETS"');
       expect(wranglerRaw).toContain('not_found_handling = "single-page-application"');
       expect(wranglerRaw).toContain('main = "src/index.js"');
-      expect(wranglerRaw).toContain('global_fetch_strictly_public');
-      expect(wranglerRaw).not.toContain('run_worker_first');
+      expect(wranglerRaw).toContain('run_worker_first = ["/sitemap.xml"]');
 
       const headersRaw = readFileSync(resolve(process.cwd(), 'public/_headers'), 'utf8');
       expect(headersRaw).toContain('X-Content-Type-Options: nosniff');

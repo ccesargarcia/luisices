@@ -1,6 +1,9 @@
 import React from 'react';
-import { X, Tag, Clock, ShoppingBag, MessageCircle } from 'lucide-react';
+import { X, Tag, Clock, ShoppingBag, MessageCircle, Share2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { formatCurrency } from '../../utils/currency';
+import { buildProductSlug } from '../../utils/productSlug';
+import { CANONICAL_STORE_URL } from '../../utils/storeSeo';
 import { FormattedDescription } from '../FormattedDescription';
 import {
   normalizePhoneForWhatsApp,
@@ -55,6 +58,24 @@ export function CatalogProductPreviewModal({
             className="w-full h-full object-cover"
             decoding="async"
           />
+          <button
+            onClick={async () => {
+              const slug = buildProductSlug(product.id, product.name);
+              const url = slug ? `${CANONICAL_STORE_URL}/${slug}` : CANONICAL_STORE_URL;
+              try {
+                await navigator.clipboard.writeText(url);
+                toast.success('Link do produto copiado!');
+              } catch {
+                toast.error('Não foi possível copiar o link.');
+              }
+            }}
+            className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 text-white text-xs font-semibold hover:bg-black/70 backdrop-blur-xs transition-colors cursor-pointer z-10"
+            aria-label="Copiar link do produto"
+            title="Copiar link do produto"
+          >
+            <Share2 size={14} />
+            <span>Copiar link</span>
+          </button>
           <button
             onClick={onClose}
             className="absolute top-3 right-3 p-2 rounded-full bg-black/50 text-white hover:bg-black/70 backdrop-blur-xs transition-colors cursor-pointer z-10"

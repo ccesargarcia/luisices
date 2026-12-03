@@ -254,11 +254,21 @@ export const router = isCatalogSubdomain
         errorElement: <ErrorBoundary />,
       },
       {
+        path: '/loja/:productSlug',
+        element: <Lazy><PublicCatalog /></Lazy>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
         path: '/lojinha',
         element: <Navigate to="/loja" replace />,
       },
       {
         path: '/catalogo',
+        element: <Lazy><PublicCatalog /></Lazy>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: '/catalogo/:productSlug',
         element: <Lazy><PublicCatalog /></Lazy>,
         errorElement: <ErrorBoundary />,
       },

@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { 
   Search, 
   ShoppingBag, 
@@ -29,6 +30,7 @@ import {
 import { toast } from 'sonner';
 import { formatCurrency } from '../utils/currency';
 import { applyStoreSeoMetadata, resetStoreSeoMetadata } from '../utils/storeSeo';
+import { buildProductSlug, findProductBySlug } from '../utils/productSlug';
 import {
   normalizePhoneForWhatsApp,
   formatPhoneForDisplay,
@@ -166,6 +168,29 @@ export function restoreAdminTheme() {
 }
 
 export function PublicCatalog() {
+  const { productSlug: routeProductSlug } = useParams<{ productSlug?: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const urlProductSlug = useMemo(() => {
+    if (routeProductSlug) return routeProductSlug;
+    const path = location.pathname.replace(/^\/+|\/+$/g, '');
+    if (!path) return null;
+    const lower = path.toLowerCase();
+    if (lower === 'loja' || lower === 'catalogo' || lower === 'lojinha' || lower === 'catalog') {
+      return null;
+    }
+    const storePrefixMatch = path.match(/^(?:loja|catalogo)\/([^/]+)$/i);
+    if (storePrefixMatch) return storePrefixMatch[1];
+    return path.includes('/') ? null : path;
+  }, [routeProductSlug, location.pathname]);
+
+  const storeBasePath = useMemo(() => {
+    const lower = location.pathname.toLowerCase();
+    if (lower === '/catalogo' || lower.startsWith('/catalogo/')) return '/catalogo';
+    if (lower === '/loja' || lower.startsWith('/loja/')) return '/loja';
+    return '';
+  }, [location.pathname]);
 
   // Controle de tema: recupera preferência salva no localStorage para persistir entre recarregamentos
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
@@ -804,6 +829,36 @@ export function PublicCatalog() {
     };
   }, [isAnyModalOpen]);
 
+  const lastUrlMatchedIdRef = useRef<string | null>(null);
+
+  const handleClosePreview = useCallback(() => {
+    lastUrlMatchedIdRef.current = null;
+    setSelectedProductPreview(null);
+    if (urlProductSlug) {
+      navigate(storeBasePath || '/');
+    }
+  }, [urlProductSlug, navigate, storeBasePath]);
+
+  useEffect(() => {
+    if (!urlProductSlug) {
+      lastUrlMatchedIdRef.current = null;
+      setSelectedProductPreview(null);
+      return;
+    }
+    if (products.length === 0 && loadingProducts) return;
+    const matched = findProductBySlug(products, urlProductSlug);
+    if (matched && matched.status !== 'paused') {
+      if (lastUrlMatchedIdRef.current !== matched.id) {
+        lastUrlMatchedIdRef.current = matched.id;
+        setPreviewCustomName('');
+      }
+      setSelectedProductPreview((prev) => (prev === matched ? prev : matched));
+    } else if (!loadingProducts || matched?.status === 'paused') {
+      lastUrlMatchedIdRef.current = null;
+      setSelectedProductPreview(null);
+    }
+  }, [urlProductSlug, products, loadingProducts]);
+
   useEffect(() => {
     applyStoreSeoMetadata({
       storeName: businessInfo.name,
@@ -821,6 +876,17 @@ export function PublicCatalog() {
         status: product.status,
         category: product.category,
       })),
+      activeProduct: selectedProductPreview
+        ? {
+            id: selectedProductPreview.id,
+            name: selectedProductPreview.name,
+            description: selectedProductPreview.description,
+            price: selectedProductPreview.price,
+            imageUrl: selectedProductPreview.imageUrl,
+            status: selectedProductPreview.status,
+            category: selectedProductPreview.category,
+          }
+        : null,
     });
   }, [
     businessInfo.name,
@@ -830,6 +896,7 @@ export function PublicCatalog() {
     businessInfo.instagram,
     businessInfo.website,
     products,
+    selectedProductPreview,
   ]);
 
   useEffect(() => {
@@ -845,7 +912,7 @@ export function PublicCatalog() {
         if (submittedOrderInfo) {
           setSubmittedOrderInfo(null);
         } else if (selectedProductPreview) {
-          setSelectedProductPreview(null);
+          handleClosePreview();
         } else if (isCartOpen) {
           setIsCartOpen(false);
         } else if (isBottomSheetOpen) {
@@ -857,7 +924,7 @@ export function PublicCatalog() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedProductPreview, isCartOpen, submittedOrderInfo, isBottomSheetOpen, isCategoryDropdownOpen]);
+  }, [selectedProductPreview, handleClosePreview, isCartOpen, submittedOrderInfo, isBottomSheetOpen, isCategoryDropdownOpen]);
 
   // Categorias dinâmicas derivadas dos produtos
   const categories = useMemo(() => {
@@ -1163,8 +1230,16 @@ export function PublicCatalog() {
   };
 
   const handleOpenPreview = (product: CatalogProduct) => {
+    lastUrlMatchedIdRef.current = product.id;
     setSelectedProductPreview(product);
     setPreviewCustomName('');
+    const slug = buildProductSlug(product.id, product.name);
+    if (slug) {
+      const targetPath = storeBasePath ? `${storeBasePath}/${slug}` : `/${slug}`;
+      if (location.pathname !== targetPath) {
+        navigate(targetPath);
+      }
+    }
   };
 
   // ─── Página de Loja Despublicada (Manutenção / Fora do Ar) ───
@@ -2707,14 +2782,14 @@ export function PublicCatalog() {
         {/* 5. Modal Responsivo de Prévia / Personalização */}
         <CatalogProductPreviewModal
           product={selectedProductPreview}
-          onClose={() => setSelectedProductPreview(null)}
+          onClose={handleClosePreview}
           previewCustomName={previewCustomName}
           setPreviewCustomName={setPreviewCustomName}
           businessInfo={businessInfo}
           enableOnlineOrders={featureFlags.enableOnlineOrders !== false}
           onAddToCart={(prod, customName) => {
             addToCart(prod, customName);
-            setSelectedProductPreview(null);
+            handleClosePreview();
             setIsCartOpen(true);
           }}
         />
