@@ -829,16 +829,32 @@ export function PublicCatalog() {
     };
   }, [isAnyModalOpen]);
 
+  const lastUrlMatchedIdRef = useRef<string | null>(null);
+
+  const handleClosePreview = useCallback(() => {
+    lastUrlMatchedIdRef.current = null;
+    setSelectedProductPreview(null);
+    if (urlProductSlug) {
+      navigate(storeBasePath || '/');
+    }
+  }, [urlProductSlug, navigate, storeBasePath]);
+
   useEffect(() => {
     if (!urlProductSlug) {
+      lastUrlMatchedIdRef.current = null;
       setSelectedProductPreview(null);
       return;
     }
     if (products.length === 0 && loadingProducts) return;
     const matched = findProductBySlug(products, urlProductSlug);
     if (matched && matched.status !== 'paused') {
+      if (lastUrlMatchedIdRef.current !== matched.id) {
+        lastUrlMatchedIdRef.current = matched.id;
+        setPreviewCustomName('');
+      }
       setSelectedProductPreview((prev) => (prev === matched ? prev : matched));
     } else if (!loadingProducts || matched?.status === 'paused') {
+      lastUrlMatchedIdRef.current = null;
       setSelectedProductPreview(null);
     }
   }, [urlProductSlug, products, loadingProducts]);
@@ -896,7 +912,7 @@ export function PublicCatalog() {
         if (submittedOrderInfo) {
           setSubmittedOrderInfo(null);
         } else if (selectedProductPreview) {
-          setSelectedProductPreview(null);
+          handleClosePreview();
         } else if (isCartOpen) {
           setIsCartOpen(false);
         } else if (isBottomSheetOpen) {
@@ -908,7 +924,7 @@ export function PublicCatalog() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedProductPreview, isCartOpen, submittedOrderInfo, isBottomSheetOpen, isCategoryDropdownOpen]);
+  }, [selectedProductPreview, handleClosePreview, isCartOpen, submittedOrderInfo, isBottomSheetOpen, isCategoryDropdownOpen]);
 
   // Categorias dinâmicas derivadas dos produtos
   const categories = useMemo(() => {
@@ -1214,6 +1230,7 @@ export function PublicCatalog() {
   };
 
   const handleOpenPreview = (product: CatalogProduct) => {
+    lastUrlMatchedIdRef.current = product.id;
     setSelectedProductPreview(product);
     setPreviewCustomName('');
     const slug = buildProductSlug(product.id, product.name);
@@ -1222,13 +1239,6 @@ export function PublicCatalog() {
       if (location.pathname !== targetPath) {
         navigate(targetPath);
       }
-    }
-  };
-
-  const handleClosePreview = () => {
-    setSelectedProductPreview(null);
-    if (urlProductSlug) {
-      navigate(storeBasePath || '/');
     }
   };
 
