@@ -1,9 +1,12 @@
 name = "luisices-frontend-prod-preview"
+main = "src/index.js"
 compatibility_date = "2024-09-01"
+compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = true
 
 [assets]
 directory = "../../dist"
+binding = "ASSETS"
 not_found_handling = "single-page-application"
 html_handling = "auto-trailing-slash"
 
@@ -16,6 +19,7 @@ head_sampling_rate = 1
 
 [env.production]
 name = "luisices-frontend-prod"
+main = "src/index.js"
 workers_dev = false
 routes = [
   { pattern = "luisices.com.br/*", zone_name = "luisices.com.br" },
@@ -24,6 +28,7 @@ routes = [
 
 [env.production.assets]
 directory = "../../dist"
+binding = "ASSETS"
 not_found_handling = "single-page-application"
 html_handling = "auto-trailing-slash"
 

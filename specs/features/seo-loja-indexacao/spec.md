@@ -26,7 +26,8 @@ A vitrine pública (`/loja` e `/catalogo`) não estava listada em [public/sitema
 - **RF-1:** Atualizar [public/sitemap.xml](../../../public/sitemap.xml) para incluir `https://luisices.com.br/loja` e `https://luisices.com.br/catalogo`, mantendo URLs que retornam `HTTP 200` (sem URLs `301`).
 - **RF-2:** Atualizar [public/robots.txt](../../../public/robots.txt) para bloquear também `/acompanhar` e `/oauth/`, preservando o acesso a `/loja` e `/catalogo`.
 - **RF-3:** Adicionar metadados base Open Graph / Twitter em [index.html](../../../index.html).
-- **RF-4:** Atualizar dinamicamente título, descrição, `canonical` (`https://luisices.com.br/loja`), Open Graph e `<script type="application/ld+json">` (`Store` + catálogo de `Product`) quando [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx) estiver montado, restaurando o título/descrição padrão ao sair da rota.
+- **RF-4:** Atualizar dinamicamente título, descrição, `canonical` (`https://luisices.com.br/loja`), Open Graph e `<script type="application/ld+json">` (`Store` + catálogo de `Product`) quando [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx) estiver montado, restaurando o título/descrição padrão e removendo tags da loja ao sair da rota.
+- **RF-5:** No Worker de frontend ([cloudflare/frontend-worker/src/index.js](../../../cloudflare/frontend-worker/src/index.js)), interceptar `GET /loja` e `GET /catalogo` para reescrever `title`, `description`, `canonical`, `og:*` e `twitter:*` no HTML bruto via `HTMLRewriter` (com imagem do primeiro produto ativo em `/api/public-catalog-products` e fallback para `/icon-512.png`), garantindo preview rico no WhatsApp, Instagram e Telegram.
 
 ## Critérios de aceitação
 
