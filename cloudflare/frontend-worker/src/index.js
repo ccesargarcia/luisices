@@ -12,10 +12,12 @@ const STOREFRONT_PREVIEW_CONFIGS = Object.freeze({
     apiUrl: 'https://api.dev.luisices.com.br/api/public-catalog-products',
     apiFallbackUrl: 'https://api.beta.luisices.com.br/api/public-catalog-products',
     cdnOrigin: 'https://cdn-dev.luisices.com.br',
+    timeoutMs: 1500,
   }),
   beta: Object.freeze({
     apiUrl: 'https://api.beta.luisices.com.br/api/public-catalog-products',
     cdnOrigin: 'https://cdn-dev.luisices.com.br',
+    timeoutMs: 1500,
   }),
 });
 const ALLOWED_STORE_CDN_ORIGINS = new Set([
@@ -117,7 +119,7 @@ async function fetchPublicCatalogProductsEdge(config = resolveStorefrontConfig()
       const res = await fetch(apiUrl, {
         method: 'GET',
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-          ? AbortSignal.timeout(350)
+          ? AbortSignal.timeout(config.timeoutMs || 350)
           : undefined,
         cf: { cacheTtl: 300, cacheEverything: true },
       });

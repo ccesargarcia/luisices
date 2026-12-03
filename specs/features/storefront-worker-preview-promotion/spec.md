@@ -51,7 +51,7 @@ O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente resp
 
 - Segurança/privacidade: `workers.dev` é acessível publicamente; não há rotas customizadas, dados privados nem credenciais Firebase Admin nos Worker previews. O bundle recebe somente configuração Firebase Web pública já utilizada em Dev/Beta.
 - Integridade: somente endpoints `GET` públicos de catálogo são consultados para metadados; o checkout não é alterado.
-- Desempenho/observabilidade: mantém timeout de 350 ms por API e adiciona fallback apenas em Dev; Workers recebem observabilidade Cloudflare.
+- Desempenho/observabilidade: mantém timeout de 350 ms em Produção e usa 1500 ms por chamada apenas em Dev/Beta para tolerar latência de cold start; Dev mantém fallback de leitura explícito. Workers recebem observabilidade Cloudflare.
 - Compatibilidade de API/dados: preserva o endpoint e o payload existentes; usa Beta como fallback apenas porque a API Beta atualmente compartilha Firebase Dev.
 
 ## Erros e casos-limite

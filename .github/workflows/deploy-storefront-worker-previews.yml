@@ -159,7 +159,7 @@ jobs:
           {
             echo "## Storefront Worker preview (${TARGET_ENV})"
             echo
-            echo "- SHA: `${SOURCE_SHA}`"
+            printf -- '- SHA: `%s`\n' "$SOURCE_SHA"
             if [ -n "$PREVIEW_URL" ]; then echo "- URL: ${PREVIEW_URL}/loja/"; fi
             echo '- Public catalog API: environment-specific; Dev uses Beta API only as a read fallback because both currently share Firebase Dev.'
             echo '- The Worker adds `X-Robots-Tag: noindex, nofollow, noarchive` and does not attach custom-domain routes.'
