@@ -27,6 +27,8 @@ Pedidos revisados em **25/10/2026**, com base no código da branch `develop`. Es
 
 Fonte das rotas e aliases: [routes.tsx](../src/app/routes.tsx). A disponibilidade de um endereço não concede acesso aos dados.
 
+Ao copiar o link de um produto na prévia da loja, Dev e Beta preservam o host do ambiente atual. Em Produção, o link usa `https://luisices.com.br/loja`; o canonical SEO permanece nesse domínio em todos os ambientes.
+
 ## Os módulos fazem sentido juntos?
 
 Sim. Existem três fluxos complementares:

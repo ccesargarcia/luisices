@@ -2051,7 +2051,7 @@ export function PublicCatalog() {
                     }`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Ver detalhes de ${prod.name}${prod.badge ? `, ${prod.badge}` : ''}, ${formatCurrency(prod.price)}`}
+                    aria-label={`Ver detalhes${prod.badge ? ` ${prod.badge}` : ''} ${formatCurrency(prod.price)}: ${prod.name}${prod.status === 'paused' ? ', Pausado' : ''}`}
                     aria-disabled={prod.status === 'paused'}
                     onClick={() => prod.status !== 'paused' && handleOpenPreview(prod)}
                     onKeyDown={(event) => {
