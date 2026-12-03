@@ -12,7 +12,6 @@
 import {
   firestoreGetDoc,
   firestoreRunQuery,
-  getCachedProfileEdge,
   getGoogleAccessToken,
   jsonEdgeResponse,
   lookupFirebaseAuthUserEdge,
@@ -219,7 +218,7 @@ async function authenticateTrackingAdmin(request, serviceAccount) {
   const accessToken = await getGoogleAccessToken(serviceAccount);
   const [authUser, profileSnap] = await Promise.all([
     lookupFirebaseAuthUserEdge(serviceAccount.projectId, accessToken, decoded.uid),
-    getCachedProfileEdge(serviceAccount.projectId, accessToken, decoded.uid),
+    firestoreGetDoc(serviceAccount.projectId, accessToken, `userProfiles/${decoded.uid}`),
   ]);
 
   if (!authUser || authUser.disabled === true) {
