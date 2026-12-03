@@ -1,10 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router';
-import { ProtectedRoute } from './components/ProtectedRoute';
-import { PermissionRoute } from './components/PermissionRoute';
-import { ErrorBoundary } from './components/ErrorBoundary';
 import { Loader2 } from 'lucide-react';
-import { canAccessPricing, canAccessArchivedOrders, canAccessEmails } from './types';
+import { canAccessPricing, canAccessArchivedOrders, canAccessEmails, UserProfile } from './types';
 import {
   canAccessStoreCustomization,
   canAccessStoreOrders,
@@ -24,6 +21,10 @@ import {
  * 4. Fallback final amigável com ErrorBoundary para o usuário se o reload não resolver.
  */
 const CHUNK_RELOAD_KEY = 'luisices_chunk_auto_reload_attempted';
+
+const ProtectedRoute = lazyWithRetry(() => import('./components/ProtectedRoute'), 'ProtectedRoute');
+const PermissionRoute = lazyWithRetry(() => import('./components/PermissionRoute'), 'PermissionRoute');
+const RouteErrorBoundary = lazyWithRetry(() => import('./components/ErrorBoundary'), 'ErrorBoundary');
 
 function isChunkOrStaleDeployError(err: unknown): boolean {
   if (!err) return false;
@@ -162,6 +163,10 @@ function Lazy({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<PageLoader />}>{children}</Suspense>;
 }
 
+function LazyRouteErrorBoundary() {
+  return <Lazy><RouteErrorBoundary /></Lazy>;
+}
+
 // Configurar basename para GitHub Pages
 // Em desenvolvimento: '' (vazio)
 // Em produção (GitHub Pages): '/luisices/' ou o nome do seu repositório
@@ -205,7 +210,7 @@ export const router = isCatalogSubdomain
       {
         path: '/',
         element: <Lazy><PublicCatalog /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/login',
@@ -214,49 +219,49 @@ export const router = isCatalogSubdomain
       {
         path: '*',
         element: <Lazy><PublicCatalog /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
     ], { basename })
   : createBrowserRouter([
       {
         path: '/acompanhar/:token',
         element: <Lazy><PublicOrderTracking /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/login',
         element: <Lazy><Login /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/registrar',
         element: <Lazy><Register /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/recuperar-senha',
         element: <Lazy><ResetPassword /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/action',
         element: <Lazy><AuthAction /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/oauth-consent',
         element: <Lazy><OAuthConsent /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/loja',
         element: <Lazy><PublicCatalog /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/loja/:productSlug',
         element: <Lazy><PublicCatalog /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/lojinha',
@@ -265,12 +270,12 @@ export const router = isCatalogSubdomain
       {
         path: '/catalogo',
         element: <Lazy><PublicCatalog /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/catalogo/:productSlug',
         element: <Lazy><PublicCatalog /></Lazy>,
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
       },
       {
         path: '/catalog',
@@ -291,7 +296,7 @@ export const router = isCatalogSubdomain
             </Lazy>
           </ProtectedRoute>
         ),
-        errorElement: <ErrorBoundary />,
+        errorElement: <LazyRouteErrorBoundary />,
     children: [
       {
         index: true,
@@ -299,11 +304,11 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'dashboard',
-        element: <Lazy><PermissionRoute check={p => p.dashboard}><Dashboard /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => p.dashboard}><Dashboard /></PermissionRoute></Lazy>,
       },
       {
         path: 'pedidos-arquivados',
-        element: <Lazy><PermissionRoute check={p => canAccessArchivedOrders(p, 'view')}><ArchivedOrders /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessArchivedOrders(p, 'view')}><ArchivedOrders /></PermissionRoute></Lazy>,
       },
       {
         path: 'arquivados',
@@ -311,15 +316,15 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'agenda',
-        element: <Lazy><PermissionRoute check={p => p.orders?.view ?? false}><WeeklyCalendar /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => p.orders?.view ?? false}><WeeklyCalendar /></PermissionRoute></Lazy>,
       },
       {
         path: 'clientes',
-        element: <Lazy><PermissionRoute check={p => p.customers?.view ?? false}><Customers /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => p.customers?.view ?? false}><Customers /></PermissionRoute></Lazy>,
       },
       {
         path: 'whatsapp',
-        element: <Lazy><PermissionRoute check={p => canAccessWhatsApp(p)}><WhatsAppChat /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessWhatsApp(p)}><WhatsAppChat /></PermissionRoute></Lazy>,
       },
       {
         path: 'chat-whatsapp',
@@ -327,27 +332,27 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'relatorios',
-        element: <Lazy><PermissionRoute check={p => Boolean(p?.reports)}><Reports /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => Boolean(p?.reports)}><Reports /></PermissionRoute></Lazy>,
       },
       {
         path: 'orcamentos',
-        element: <Lazy><PermissionRoute check={p => p.quotes?.view ?? false}><Quotes /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => p.quotes?.view ?? false}><Quotes /></PermissionRoute></Lazy>,
       },
       {
         path: 'produtos',
-        element: <Lazy><PermissionRoute check={p => p.products?.view ?? false}><Products /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => p.products?.view ?? false}><Products /></PermissionRoute></Lazy>,
       },
       {
         path: 'precificacao',
-        element: <Lazy><PermissionRoute check={p => canAccessPricing(p, 'view')}><Pricing /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessPricing(p, 'view')}><Pricing /></PermissionRoute></Lazy>,
       },
       {
         path: 'calculadora-insumos',
-        element: <Lazy><PermissionRoute check={p => canAccessPricing(p, 'view')}><ArtisanPricingPage /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessPricing(p, 'view')}><ArtisanPricingPage /></PermissionRoute></Lazy>,
       },
       {
         path: 'estoque-insumos',
-        element: <Lazy><PermissionRoute check={p => canAccessPricing(p, 'view')}><ArtisanPricingPage /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessPricing(p, 'view')}><ArtisanPricingPage /></PermissionRoute></Lazy>,
       },
       {
         path: 'calculadora-precos',
@@ -355,27 +360,27 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'galeria',
-        element: <Lazy><PermissionRoute check={p => p.gallery?.view ?? false}><Gallery /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => p.gallery?.view ?? false}><Gallery /></PermissionRoute></Lazy>,
       },
       {
         path: 'permutas',
-        element: <Lazy><PermissionRoute check={p => Boolean(p?.exchanges)}><Exchanges /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => Boolean(p?.exchanges)}><Exchanges /></PermissionRoute></Lazy>,
       },
       {
         path: 'configuracoes',
-        element: <Lazy><PermissionRoute check={p => Boolean(p?.settings)}><Settings /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => Boolean(p?.settings)}><Settings /></PermissionRoute></Lazy>,
       },
       {
         path: 'personalizar-lojinha',
-        element: <Lazy><PermissionRoute check={p => canAccessStoreCustomization(p)}><StoreCustomization /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessStoreCustomization(p)}><StoreCustomization /></PermissionRoute></Lazy>,
       },
       {
         path: 'produtos-lojinha',
-        element: <Lazy><PermissionRoute check={p => canAccessStoreProducts(p)}><StoreProducts /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessStoreProducts(p)}><StoreProducts /></PermissionRoute></Lazy>,
       },
       {
         path: 'pedidos-lojinha',
-        element: <Lazy><PermissionRoute check={p => canAccessStoreOrders(p)}><StoreOrders /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessStoreOrders(p)}><StoreOrders /></PermissionRoute></Lazy>,
       },
       {
         path: 'lojinha/pedidos',
@@ -391,15 +396,15 @@ export const router = isCatalogSubdomain
       },
       {
         path: 'usuarios',
-        element: <Lazy><PermissionRoute check={p => p.users?.view ?? false}><Users /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => p.users?.view ?? false}><Users /></PermissionRoute></Lazy>,
       },
       {
         path: 'emails',
-        element: <Lazy><PermissionRoute check={p => canAccessEmails(p, 'view')}><Emails /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => canAccessEmails(p, 'view')}><Emails /></PermissionRoute></Lazy>,
       },
       {
         path: 'links-acompanhamento',
-        element: <Lazy><PermissionRoute check={p => p.orders?.view ?? false}><PublicTrackingLinks /></PermissionRoute></Lazy>,
+        element: <Lazy><PermissionRoute check={(p: UserProfile['permissions']) => p.orders?.view ?? false}><PublicTrackingLinks /></PermissionRoute></Lazy>,
       },
       {
         path: 'ajuda',

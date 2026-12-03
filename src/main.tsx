@@ -1,11 +1,20 @@
 import { createRoot } from "react-dom/client";
 import App from "./app/App";
 import "./styles/index.css";
-import { initSentry } from "./lib/sentry";
-import { authPersistenceReady, legacyFirestoreCacheCleanup, recoverFirestorePersistence } from "./lib/firebase";
 
-// Inicializa monitoramento de erros e performance do Sentry (Build: 2026-10-13)
-initSentry();
+const initializeSentry = () => {
+  void import("./lib/sentry").then(({ initSentry }) => initSentry());
+};
+
+const requestIdleCallback = (window as Window & {
+  requestIdleCallback?: (callback: IdleRequestCallback, options?: IdleRequestOptions) => number;
+}).requestIdleCallback;
+
+if (typeof requestIdleCallback === "function") {
+  requestIdleCallback.call(window, initializeSentry, { timeout: 5000 });
+} else {
+  window.addEventListener("load", initializeSentry, { once: true });
+}
 
 // Desregistra proativamente qualquer Service Worker legado e limpa CacheStorage do navegador
 if (typeof window !== 'undefined') {
@@ -58,14 +67,8 @@ window.addEventListener('unhandledrejection', (event) => {
   if (isFirestoreAssertion) {
     event.preventDefault(); // Impede que o erro derrube a aplicação
     console.warn('[Firebase Shield] Asserção interna do Firestore interceptada e neutralizada:', reasonStr);
-    recoverFirestorePersistence().catch(() => {});
+    void import("./lib/firebase").then(({ recoverFirestorePersistence }) => recoverFirestorePersistence()).catch(() => {});
   }
 });
 
-void Promise.all([authPersistenceReady, legacyFirestoreCacheCleanup]).then(
-  () => createRoot(document.getElementById("root")!).render(<App />),
-  error => {
-    console.error('[Firebase] Falha ao preparar armazenamento local seguro:', error);
-    createRoot(document.getElementById("root")!).render(<App />);
-  },
-);
+createRoot(document.getElementById("root")!).render(<App />);

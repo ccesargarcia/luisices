@@ -9,6 +9,8 @@ function handleGetPublicCatalogProducts(request, options = {}) {
   return coreHandler(request, {
     getFirestore: options.getFirestore || getFirestore,
     isEmulator: options.isEmulator,
+    bypassCache: options.bypassCache,
+    includeStorefrontSettings: options.includeStorefrontSettings,
   });
 }
 

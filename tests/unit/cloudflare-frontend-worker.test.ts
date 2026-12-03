@@ -59,6 +59,9 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
         { id: 'paused-1', status: 'paused', imageUrl: 'https://cdn.luisices.com.br/pausado.webp' },
         { id: 'active-1', status: 'active', imageUrl: 'https://cdn.luisices.com.br/planner.webp' },
       ],
+      storefrontSettings: {
+        catalogBanners: [{ id: 'banner-1', imageUrl: 'https://cdn.luisices.com.br/loja/banner.webp' }],
+      },
     }), { status: 200 })));
 
     const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
@@ -77,6 +80,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(html).toContain('<link rel="canonical" href="https://luisices.com.br/loja" data-store-seo="true" />');
     expect(html).toContain('<meta property="og:url" content="https://luisices.com.br/loja" data-store-seo="true" />');
     expect(html).toContain('<meta property="og:image" content="https://cdn.luisices.com.br/planner.webp" data-store-seo="true" />');
+    expect(html).toContain('<link rel="preload" as="image" href="https://cdn.luisices.com.br/loja/banner.webp" fetchpriority="high" />');
     expect(html).not.toContain('pausado.webp');
   });
 
