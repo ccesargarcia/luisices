@@ -46,6 +46,19 @@ describe('betaHost API URL selection', () => {
     expect(isBetaDashboardRedesignEnabled()).toBe(true);
   });
 
+  it.each(['dev', 'beta'] as const)('enables the matching storefront redesign in the %s Worker preview', (environment) => {
+    vi.stubEnv('VITE_STOREFRONT_PREVIEW_ENV', environment);
+    vi.stubGlobal('window', {
+      location: {
+        hostname: `luisices-frontend-${environment}-preview.example.workers.dev`,
+        search: '',
+      },
+    });
+
+    expect(isStorefrontPreviewHost()).toBe(true);
+    expect(isBetaDashboardRedesignEnabled()).toBe(true);
+  });
+
   it('selects api.luisices.com.br for Edge-Native public APIs in Production', () => {
     vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });
     expect(getEdgePublicApiUrl('/api/public-catalog-products'))

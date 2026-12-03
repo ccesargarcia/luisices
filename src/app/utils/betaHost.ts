@@ -79,7 +79,7 @@ syncBetaRedesignPreviewFromUrl();
  * `?betaRedesign=1` (ou `0` para desativar).
  */
 export function isBetaDashboardRedesignEnabled(): boolean {
-  if (isVercelBetaHost() || isRedesignDevHost() || isProductionAppHost()) return true;
+  if (isStorefrontPreviewHost() || isVercelBetaHost() || isRedesignDevHost() || isProductionAppHost()) return true;
   if (!import.meta.env.DEV || typeof window === 'undefined') return false;
 
   const fromUrl = syncBetaRedesignPreviewFromUrl();
