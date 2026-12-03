@@ -131,28 +131,6 @@ export function buildStoreJsonLd(input: StoreSeoInput): Record<string, unknown> 
                   returnMethod: 'https://schema.org/ReturnByMail',
                   returnFees: 'https://schema.org/FreeReturn',
                 },
-                shippingDetails: {
-                  '@type': 'OfferShippingDetails',
-                  shippingDestination: {
-                    '@type': 'DefinedRegion',
-                    addressCountry: 'BR',
-                  },
-                  deliveryTime: {
-                    '@type': 'ShippingDeliveryTime',
-                    handlingTime: {
-                      '@type': 'QuantitativeValue',
-                      minValue: 1,
-                      maxValue: 7,
-                      unitCode: 'DAY',
-                    },
-                    transitTime: {
-                      '@type': 'QuantitativeValue',
-                      minValue: 2,
-                      maxValue: 15,
-                      unitCode: 'DAY',
-                    },
-                  },
-                },
               },
             }
           : {}),

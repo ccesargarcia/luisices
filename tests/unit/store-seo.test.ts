@@ -142,15 +142,9 @@ describe('SEO da Loja Pública (seo-loja-indexacao)', () => {
           '@type': 'MerchantReturnPolicy',
           applicableCountry: 'BR',
         },
-        shippingDetails: {
-          '@type': 'OfferShippingDetails',
-          shippingDestination: {
-            '@type': 'DefinedRegion',
-            addressCountry: 'BR',
-          },
-        },
       },
     });
+    expect(jsonLd.hasOfferCatalog.itemListElement[0].item.offers.shippingDetails).toBeUndefined();
   });
 
   it('applyStoreSeoMetadata aplica canonical/OG/JSON-LD com imageUrl e resetStoreSeoMetadata remove todas as tags da loja', () => {
