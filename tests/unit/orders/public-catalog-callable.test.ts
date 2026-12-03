@@ -95,6 +95,36 @@ describe('getPublicCatalogProducts callable', () => {
     );
   });
 
+  it('includes only public storefront presentation fields for the HTTP catalog response', async () => {
+    mocks.settings.mockResolvedValueOnce({
+      exists: true,
+      data: () => ({
+        storePublished: true,
+        catalogBanner: 'https://cdn.luisices.com.br/banner.webp',
+        catalogStoreName: 'Luisices',
+        privateApiKey: 'must-not-leak',
+      }),
+    });
+
+    await expect(handleGetPublicCatalogProducts({}, {
+      getFirestore: mocks.getFirestore,
+      isEmulator: true,
+      includeStorefrontSettings: true,
+    })).resolves.toMatchObject({
+      products: [],
+      storefrontSettings: {
+        storePublished: true,
+        catalogBanner: 'https://cdn.luisices.com.br/banner.webp',
+        catalogStoreName: 'Luisices',
+      },
+    });
+    await expect(handleGetPublicCatalogProducts({}, {
+      getFirestore: mocks.getFirestore,
+      isEmulator: true,
+      includeStorefrontSettings: true,
+    })).resolves.not.toHaveProperty('storefrontSettings.privateApiKey');
+  });
+
   it('reuses cache when catalogVersion matches and invalidates immediately when it changes', async () => {
     mocks.settings.mockResolvedValue({
       exists: true,

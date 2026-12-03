@@ -30,6 +30,8 @@ flowchart TD
 
 O navegador também utiliza serviços de observabilidade, consulta de CEP e URLs de mídia. O CDN de mídia é uma integração externa; não inferir configuração de cache, permissões do bucket ou disponibilidade apenas pelo domínio.
 
+A vitrine pública usa `src/app/utils/publicCatalogApi.ts` para buscar produtos e configurações visuais em uma única resposta HTTP do catálogo; a resposta pode incluir `storefrontSettings` restrito a campos públicos. A callable `getPublicCatalogProducts` mantém seu resultado `{ products }`. A página carrega Firebase como fallback/checkout sob demanda; a autenticação administrativa também é isolada da entrada da loja.
+
 ## Dependências por responsabilidade
 
 | Área | Pacotes/serviços | Uso |

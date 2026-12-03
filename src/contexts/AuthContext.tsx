@@ -2,7 +2,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { User } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { authPersistenceReady, db, legacyFirestoreCacheCleanup } from '../lib/firebase';
 import { firebaseAuthService } from '../services/firebaseAuthService';
 import { firebaseUserService } from '../services/firebaseUserService';
 import { UserProfile, ADMIN_PERMISSIONS, DEFAULT_USER_PERMISSIONS, EMPLOYEE_PERMISSIONS } from '../app/types';
@@ -73,11 +73,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [presence, user]);
 
   useEffect(() => {
+    let isActive = true;
     let profileUnsub: (() => void) | null = null;
     let deviceUnsub: (() => void) | null = null;
     let inactivityUnsub: (() => void) | null = null;
 
-    const authUnsubscribe = firebaseAuthService.onAuthChange(async (u) => {
+    let authUnsubscribe: (() => void) | null = null;
+
+    void Promise.all([authPersistenceReady, legacyFirestoreCacheCleanup]).then(() => {
+      if (!isActive) return;
+      authUnsubscribe = firebaseAuthService.onAuthChange(async (u) => {
       void retainOnlyUserEmailCache(u?.uid || null);
       // Se for o mesmo usuário e os listeners já estiverem ativos, apenas atualiza o objeto user (ex: token refresh).
       // Se os listeners não estiverem ativos (ex: novo login consecutivo), prossegue com a inicialização completa.
@@ -383,15 +388,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUserProfile(null);
         setLoading(false);
       }
+      });
+    }).catch((error) => {
+      console.error('[Firebase] Falha ao preparar autenticação segura:', error);
+      setLoading(false);
     });
 
     return () => {
+      isActive = false;
       authTransitionRef.current += 1;
       currentUidRef.current = null;
       if (profileUnsub) profileUnsub();
       if (deviceUnsub) deviceUnsub();
       if (inactivityUnsub) inactivityUnsub();
-      authUnsubscribe();
+      authUnsubscribe?.();
     };
   }, [listenerGeneration]);
 

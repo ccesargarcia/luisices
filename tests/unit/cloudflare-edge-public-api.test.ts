@@ -92,7 +92,11 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
       if (url.endsWith('/documents/storeSettings/public')) {
         return new Response(JSON.stringify({
           name: 'projects/luisices-dev/databases/(default)/documents/storeSettings/public',
-          fields: { storePublished: { booleanValue: true } },
+          fields: {
+            storePublished: { booleanValue: true },
+            catalogBanner: { stringValue: 'https://cdn.luisices.com.br/banner.webp' },
+            privateApiKey: { stringValue: 'must-not-leak' },
+          },
         }), { status: 200 });
       }
       if (url.endsWith('/documents:runQuery')) {
@@ -148,6 +152,11 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
       leadTimeDays: 7,
       status: 'active',
     });
+    expect(body.storefrontSettings).toMatchObject({
+      storePublished: true,
+      catalogBanner: 'https://cdn.luisices.com.br/banner.webp',
+    });
+    expect(body.storefrontSettings).not.toHaveProperty('privateApiKey');
   });
 
   it('faz fallback transparente ao upstream Vercel para /api/public-catalog-products sem Service Account', async () => {

@@ -38,20 +38,18 @@ import {
   generateProductInquiryWhatsAppMessage,
   generateBespokeConsultationWhatsAppMessage,
 } from '../utils/whatsapp';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { BannerCarousel, CatalogBannerItem } from '../components/catalog/BannerCarousel';
 import { CatalogFloatingWhatsApp } from '../components/catalog/CatalogFloatingWhatsApp';
-import {
+import type {
   InstitutionalPillarItem,
   InstitutionalStepItem,
   InstitutionalFeatureItem,
   InstitutionalFaqItem,
   InstitutionalCustomSection,
 } from '../../services/firebaseSettingsService';
-import { firebaseCatalogOrderService } from '../../services/firebaseCatalogOrderService';
 import { secureRandomId } from '../utils/random';
 import { toCdnUrl } from '../utils/cdnUtils';
+import { getPublicCatalogSnapshot } from '../utils/publicCatalogApi';
 import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import {
   Select,
@@ -704,11 +702,24 @@ export function PublicCatalog() {
       }
     } catch {}
 
-    // Buscar versão atualizada no Firestore
-    getDoc(doc(db, 'storeSettings', 'public'))
-      .then((publicSettingsSnap) => {
+    getPublicCatalogSnapshot()
+      .then(async ({ storefrontSettings }) => {
         if (!isMounted) return;
-        if (publicSettingsSnap.exists()) {
+        if (storefrontSettings) {
+          try {
+            localStorage.setItem('luisices_public_store_settings', JSON.stringify(storefrontSettings));
+          } catch {}
+          applySettings(storefrontSettings);
+          return;
+        }
+
+        // Compatibilidade temporária com respostas antigas do endpoint público.
+        const [{ doc, getDoc }, { db }] = await Promise.all([
+          import('firebase/firestore'),
+          import('../../lib/firebase'),
+        ]);
+        const publicSettingsSnap = await getDoc(doc(db, 'storeSettings', 'public'));
+        if (isMounted && publicSettingsSnap.exists()) {
           const s = publicSettingsSnap.data();
           try {
             localStorage.setItem('luisices_public_store_settings', JSON.stringify(s));
@@ -795,13 +806,23 @@ export function PublicCatalog() {
       });
     };
 
-    firebaseCatalogOrderService.getPublicCatalogProducts()
-      .then((publicProducts) => {
+    getPublicCatalogSnapshot()
+      .then(({ products: publicProducts }) => {
         if (!isMounted) return;
         processProducts(publicProducts.map((product) => ({ id: product.id, data: () => product })));
       })
-      .catch((err) => {
+      .catch(async (err) => {
         console.warn('Erro ao carregar produtos da vitrine pública:', err);
+        try {
+          const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
+          const publicProducts = await firebaseCatalogOrderService.getPublicCatalogProducts();
+          if (isMounted) {
+            processProducts(publicProducts.map((product) => ({ id: product.id, data: () => product })));
+            return;
+          }
+        } catch (fallbackErr) {
+          console.warn('Fallback de produtos da vitrine indisponível:', fallbackErr);
+        }
         if (isMounted) {
           setCatalogLoadError(true);
           setLoadingProducts(false);
@@ -1152,6 +1173,7 @@ export function PublicCatalog() {
         })),
         customerNotes: customerNotes.trim(),
       });
+      const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
       const receipt = await firebaseCatalogOrderService.createCatalogOrder({
         orderCode: '',
         idempotencyKey: getCheckoutIdempotencyKey(checkoutFingerprint),
@@ -1789,7 +1811,6 @@ export function PublicCatalog() {
                     type="button"
                     onClick={() => setIsBottomSheetOpen(true)}
                     className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--store-primary,#613d3e)] dark:bg-[#f4b7b9] text-white dark:text-[#4c2527] font-bold text-xs shadow-sm hover:opacity-95 active:scale-95 transition cursor-pointer min-h-[44px]"
-                    aria-label="Abrir gaveta de temas e ocasiões"
                   >
                     <SlidersHorizontal size={14} />
                     <span>Temas &amp; Ocasiões</span>
@@ -2030,7 +2051,7 @@ export function PublicCatalog() {
                     }`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Ver detalhes de ${prod.name}`}
+                    aria-label={`Ver detalhes de ${prod.name}${prod.badge ? `, ${prod.badge}` : ''}, ${formatCurrency(prod.price)}`}
                     aria-disabled={prod.status === 'paused'}
                     onClick={() => prod.status !== 'paused' && handleOpenPreview(prod)}
                     onKeyDown={(event) => {
@@ -2098,7 +2119,7 @@ export function PublicCatalog() {
                     <div className="space-y-1.5 pt-1">
                       <div className="flex items-center justify-between gap-1">
                         {businessInfo.showBadgeLeadTime && (
-                          <div className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-medium text-amber-700 dark:text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-md">
+                          <div className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-medium text-foreground bg-muted px-2 py-0.5 rounded-md">
                             <Clock size={11} />
                             <span>{prod.leadTimeDays > 0 ? `Até ${prod.leadTimeDays} dias úteis` : 'Pronta entrega'}</span>
                           </div>
@@ -2136,7 +2157,7 @@ export function PublicCatalog() {
                         }}
                         className="w-full mt-2 py-2 sm:py-2.5 px-3 rounded-[var(--btn-radius)] font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 bg-[var(--btn-bg)] text-[var(--btn-text)] border-2 border-[var(--btn-border)] hover:opacity-95 active:scale-98 transition-all shadow-xs cursor-pointer"
                         title={prod.isCustomizable ? 'Personalizar e adicionar à sacola' : 'Adicionar à sacola de encomendas'}
-                        aria-label="Adicionar ao carrinho"
+                        aria-label={`Adicionar à Sacola: ${prod.name}${prod.isCustomizable ? ', personalizar' : ''}`}
                       >
                         <ShoppingBag size={13} className="shrink-0" />
                         <span>Adicionar à Sacola</span>
