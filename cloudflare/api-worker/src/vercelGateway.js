@@ -1,7 +1,9 @@
 import { tryHandleEdgePublicApi } from './edgePublicApi.js';
+import { tryHandleEdgeTrackingAdmin } from './edgeTrackingAdmin.js';
 
 const VERCEL_API_METHODS = new Map([
   ['/api/health', new Set(['GET', 'HEAD'])],
+  ['/api/tracking-admin', new Set(['POST'])],
   ['/api/gallery-media', new Set(['GET', 'HEAD'])],
   ['/api/alexa', new Set(['POST'])],
   ['/api/ai-chat', new Set(['POST'])],
@@ -183,6 +185,23 @@ export async function proxyVercelDevRequest(request, env, route, ctx) {
   if (route.kind === 'api') {
     const edgeResponse = await tryHandleEdgePublicApi(request, env, ctx, responseCors);
     if (edgeResponse) return edgeResponse;
+    const edgeTrackingResponse = await tryHandleEdgeTrackingAdmin(request, env, responseCors);
+    if (edgeTrackingResponse) return edgeTrackingResponse;
+    if (pathname === '/api/tracking-admin') {
+      return new Response(JSON.stringify({
+        error: {
+          status: 'UNAVAILABLE',
+          message: 'Edge tracking fallback required.',
+        },
+      }), {
+        status: 503,
+        headers: {
+          ...responseCors,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
   }
 
   const originSecret = typeof env.ORIGIN_SECRET === 'string' ? env.ORIGIN_SECRET.trim() : '';

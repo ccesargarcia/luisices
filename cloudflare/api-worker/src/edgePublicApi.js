@@ -171,7 +171,7 @@ function docIdFromName(name) {
   return parts[parts.length - 1] || '';
 }
 
-async function firestoreGetDoc(projectId, accessToken, docPath) {
+export async function firestoreGetDoc(projectId, accessToken, docPath) {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${docPath}`;
   const response = await fetch(url, {
     method: 'GET',
@@ -192,7 +192,7 @@ async function firestoreGetDoc(projectId, accessToken, docPath) {
   };
 }
 
-async function firestoreRunQuery(projectId, accessToken, structuredQuery) {
+export async function firestoreRunQuery(projectId, accessToken, structuredQuery) {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents:runQuery`;
   const response = await fetch(url, {
     method: 'POST',
@@ -219,7 +219,7 @@ function getEdgeCache() {
   return typeof caches !== 'undefined' && caches?.default ? caches.default : null;
 }
 
-function jsonEdgeResponse(request, bodyObj, status, headersObj) {
+export function jsonEdgeResponse(request, bodyObj, status, headersObj) {
   const headers = {
     ...headersObj,
     'Content-Type': 'application/json; charset=utf-8',
@@ -636,7 +636,7 @@ function canReadGalleryItemEdge(uid, profile, item) {
   return Boolean(canViewGallery && (item.userId === uid || profile.role === 'funcionario'));
 }
 
-async function lookupFirebaseAuthUserEdge(projectId, accessToken, uid) {
+export async function lookupFirebaseAuthUserEdge(projectId, accessToken, uid) {
   const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:lookup`;
   const response = await fetch(url, {
     method: 'POST',
@@ -654,7 +654,7 @@ async function lookupFirebaseAuthUserEdge(projectId, accessToken, uid) {
   return user || null;
 }
 
-async function getCachedProfileEdge(projectId, accessToken, uid) {
+export async function getCachedProfileEdge(projectId, accessToken, uid) {
   const nowMs = Date.now();
   const hit = cachedProfiles.get(uid);
   if (hit && hit.expiresAtMs > nowMs) {
