@@ -392,8 +392,10 @@ export function rewriteStoreHtmlResponse(assetResponse, meta) {
       .replace(/<meta\s+name=["']description["'][^>]*>\s*/gi, '')
       .replace(/<link\s+rel=["']canonical["'][^>]*>\s*/gi, '')
       .replace(/<meta\s+property=["']og:(title|description|url|image)["'][^>]*>\s*/gi, '')
-      .replace(/<meta\s+name=["']twitter:(title|description|image)["'][^>]*>\s*/gi, '')
-      .replace(/<script\s+id=["']luisices-store-bootstrap["'][^>]*>[\s\S]*?<\/script>\s*/gi, '');
+      .replace(/<meta\s+name=["']twitter:(title|description|image)["'][^>]*>\s*/gi, '');
+
+    // The fallback rewrites the original static Vite asset, which has no Worker bootstrap tag.
+    // In Cloudflare, HTMLRewriter removes an existing bootstrap structurally above.
 
     if (meta.isPreview) {
       if (meta.apiOrigin) {
