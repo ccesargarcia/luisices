@@ -1,4 +1,5 @@
 import { tryHandleEdgePublicApi } from './edgePublicApi.js';
+import { tryHandleEdgeTrackingAdmin } from './edgeTrackingAdmin.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -92,6 +93,7 @@ async function getMcpRateLimitKey(request, clientIp) {
 
 const ALLOWED_ROUTES = new Map([
   ['/api/health', new Set(['GET', 'HEAD'])],
+  ['/api/tracking-admin', new Set(['POST'])],
   [GALLERY_MEDIA_PATH, new Set(['GET', 'HEAD'])],
   ['/api/alexa', new Set(['POST'])],
   [AI_CHAT_PATH, new Set(['POST'])],
@@ -248,6 +250,23 @@ export default {
     if (!isMcpRoute) {
       const edgeResponse = await tryHandleEdgePublicApi(request, env, ctx, corsHeaders);
       if (edgeResponse) return edgeResponse;
+      const edgeTrackingResponse = await tryHandleEdgeTrackingAdmin(request, env, corsHeaders);
+      if (edgeTrackingResponse) return edgeTrackingResponse;
+      if (url.pathname === '/api/tracking-admin') {
+        return new Response(JSON.stringify({
+          error: {
+            status: 'UNAVAILABLE',
+            message: 'Edge tracking fallback required.',
+          },
+        }), {
+          status: 503,
+          headers: {
+            ...corsHeaders,
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
     }
 
     const originSecret = typeof env.BETA_VERCEL_ORIGIN_SECRET === 'string'

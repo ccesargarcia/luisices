@@ -1,13 +1,13 @@
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
-import { executeEdgeOrGcpFallback, executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
-import { getEdgePublicApiUrl, getVercelApiUrl } from '../app/utils/betaHost';
+import { executeEdgeOrGcpFallback, VercelInfraError } from './backendRoutingService';
+import { getEdgePublicApiUrl } from '../app/utils/betaHost';
 
-async function callBetaTrackingApi<T>(action: string, payload: Record<string, unknown>): Promise<T> {
+async function callEdgeTrackingApi<T>(action: string, payload: Record<string, unknown>): Promise<T> {
   const user = auth.currentUser;
   if (!user) throw new Error('Entre na sua conta para gerenciar links de acompanhamento.');
   const idToken = await user.getIdToken();
-  const response = await fetch(getVercelApiUrl('/api/order-tracking'), {
+  const response = await fetch(getEdgePublicApiUrl('/api/tracking-admin'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -72,15 +72,15 @@ async function executeTrackingAdmin<T>(
   payload: Record<string, unknown>,
   gcpCall: () => Promise<T>,
 ): Promise<T> {
-  return executeWithGcpFallback(
-    'orderTrackingAdmin',
-    () => callBetaTrackingApi<T>(action, payload),
+  return executeEdgeOrGcpFallback(
+    'trackingAdmin',
+    () => callEdgeTrackingApi<T>(action, payload),
     async () => {
       try {
         return await gcpCall();
       } catch (err) {
         if (import.meta.env.DEV) {
-          return await callBetaTrackingApi<T>(action, payload);
+          return await callEdgeTrackingApi<T>(action, payload);
         }
         throw err;
       }
@@ -129,9 +129,9 @@ export const orderTrackingService = {
     for (let offset = 0; offset < uniqueIds.length; offset += batchSize) {
       const chunk = uniqueIds.slice(offset, offset + batchSize);
       try {
-        const resultData = await executeWithGcpFallback(
-          'orderTrackingAdmin',
-          () => callBetaTrackingApi<{ success: boolean; deletedCount: number }>('deleteBatch', { linkIds: chunk }),
+        const resultData = await executeEdgeOrGcpFallback(
+          'trackingAdmin',
+          () => callEdgeTrackingApi<{ success: boolean; deletedCount: number }>('deleteBatch', { linkIds: chunk }),
           async () => (await httpsCallable<{ linkIds: string[] }, { success: boolean; deletedCount: number }>(functions, 'deleteOrderTrackingLinksBatch')({ linkIds: chunk })).data,
         );
         const removed = resultData.success && resultData.deletedCount === chunk.length;
@@ -154,9 +154,9 @@ export const orderTrackingService = {
   },
 
   async listLinks(cursor: string | null = null): Promise<{ links: OrderTrackingLinkRecord[]; nextCursor: string | null }> {
-    return executeWithGcpFallback(
-      'orderTrackingAdmin',
-      () => callBetaTrackingApi<{ links: OrderTrackingLinkRecord[]; nextCursor: string | null }>('list', {
+    return executeEdgeOrGcpFallback(
+      'trackingAdmin',
+      () => callEdgeTrackingApi<{ links: OrderTrackingLinkRecord[]; nextCursor: string | null }>('list', {
         cursor,
         pageSize: 50,
       }),
@@ -170,7 +170,7 @@ export const orderTrackingService = {
           return result.data;
         } catch (err) {
           if (import.meta.env.DEV) {
-            return await callBetaTrackingApi<{ links: OrderTrackingLinkRecord[]; nextCursor: string | null }>('list', {
+            return await callEdgeTrackingApi<{ links: OrderTrackingLinkRecord[]; nextCursor: string | null }>('list', {
               cursor,
               pageSize: 50,
             });
@@ -182,10 +182,10 @@ export const orderTrackingService = {
   },
 
   async getLinkForOrder(orderId: string): Promise<OrderTrackingLinkRecord | null> {
-    return executeWithGcpFallback(
-      'orderTrackingAdmin',
+    return executeEdgeOrGcpFallback(
+      'trackingAdmin',
       async () => {
-        const result = await callBetaTrackingApi<{ link: OrderTrackingLinkRecord | null }>('list', { orderId });
+        const result = await callEdgeTrackingApi<{ link: OrderTrackingLinkRecord | null }>('getForOrder', { orderId });
         return result.link;
       },
       async () => {
@@ -198,7 +198,7 @@ export const orderTrackingService = {
           return result.data.link;
         } catch (err) {
           if (import.meta.env.DEV) {
-            const result = await callBetaTrackingApi<{ link: OrderTrackingLinkRecord | null }>('list', { orderId });
+            const result = await callEdgeTrackingApi<{ link: OrderTrackingLinkRecord | null }>('getForOrder', { orderId });
             return result.link;
           }
           throw err;

@@ -171,7 +171,7 @@ function docIdFromName(name) {
   return parts[parts.length - 1] || '';
 }
 
-async function firestoreGetDoc(projectId, accessToken, docPath) {
+export async function firestoreGetDoc(projectId, accessToken, docPath) {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${docPath}`;
   const response = await fetch(url, {
     method: 'GET',
@@ -192,7 +192,7 @@ async function firestoreGetDoc(projectId, accessToken, docPath) {
   };
 }
 
-async function firestoreRunQuery(projectId, accessToken, structuredQuery) {
+export async function firestoreRunQuery(projectId, accessToken, structuredQuery) {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents:runQuery`;
   const response = await fetch(url, {
     method: 'POST',
@@ -219,7 +219,7 @@ function getEdgeCache() {
   return typeof caches !== 'undefined' && caches?.default ? caches.default : null;
 }
 
-function jsonEdgeResponse(request, bodyObj, status, headersObj) {
+export function jsonEdgeResponse(request, bodyObj, status, headersObj) {
   const headers = {
     ...headersObj,
     'Content-Type': 'application/json; charset=utf-8',
@@ -534,14 +534,30 @@ async function fetchFirebaseJwks(forceRefresh = false) {
   if (!forceRefresh && cachedJwks.keys && cachedJwks.expiresAtMs > nowMs) {
     return cachedJwks.keys;
   }
-  const response = await fetch(FIREBASE_JWKS_URL, { method: 'GET' });
+  let response;
+  try {
+    response = await fetch(FIREBASE_JWKS_URL, { method: 'GET' });
+  } catch (err) {
+    throw Object.assign(new Error(`Failed to fetch Firebase JWKS: ${err?.message || String(err)}`), {
+      isJwksInfraError: true,
+    });
+  }
   if (!response.ok) {
-    throw new Error(`Failed to fetch Firebase JWKS (${response.status})`);
+    throw Object.assign(new Error(`Failed to fetch Firebase JWKS (${response.status})`), {
+      isJwksInfraError: true,
+    });
   }
   const cacheControl = response.headers.get('cache-control') || '';
   const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
   const maxAgeMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 300_000;
-  const body = await response.json();
+  let body;
+  try {
+    body = await response.json();
+  } catch (err) {
+    throw Object.assign(new Error(`Invalid Firebase JWKS JSON: ${err?.message || String(err)}`), {
+      isJwksInfraError: true,
+    });
+  }
   const keys = Array.isArray(body?.keys) ? body.keys : [];
   cachedJwks = { keys, expiresAtMs: nowMs + maxAgeMs };
   return keys;
@@ -636,7 +652,7 @@ function canReadGalleryItemEdge(uid, profile, item) {
   return Boolean(canViewGallery && (item.userId === uid || profile.role === 'funcionario'));
 }
 
-async function lookupFirebaseAuthUserEdge(projectId, accessToken, uid) {
+export async function lookupFirebaseAuthUserEdge(projectId, accessToken, uid) {
   const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:lookup`;
   const response = await fetch(url, {
     method: 'POST',
@@ -654,7 +670,7 @@ async function lookupFirebaseAuthUserEdge(projectId, accessToken, uid) {
   return user || null;
 }
 
-async function getCachedProfileEdge(projectId, accessToken, uid) {
+export async function getCachedProfileEdge(projectId, accessToken, uid) {
   const nowMs = Date.now();
   const hit = cachedProfiles.get(uid);
   if (hit && hit.expiresAtMs > nowMs) {

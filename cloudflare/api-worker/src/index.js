@@ -1,5 +1,6 @@
 import { withSentry, captureException, getTraceData } from '@sentry/cloudflare';
 import { tryHandleEdgePublicApi } from './edgePublicApi.js';
+import { tryHandleEdgeTrackingAdmin } from './edgeTrackingAdmin.js';
 import {
   getVercelGatewayRoute,
   isVercelDevCanaryOrigin,
@@ -86,7 +87,17 @@ const handler = {
     if (edgePublicResponse) {
       return edgePublicResponse;
     }
-    if (!isDev && url.pathname.startsWith('/api/') && (request.method === 'GET' || request.method === 'HEAD')) {
+    const edgeTrackingResponse = await tryHandleEdgeTrackingAdmin(request, env, CORS_HEADERS);
+    if (edgeTrackingResponse) {
+      return edgeTrackingResponse;
+    }
+    if (
+      !isDev
+      && (
+        (url.pathname.startsWith('/api/') && (request.method === 'GET' || request.method === 'HEAD'))
+        || (url.pathname === '/api/tracking-admin' && request.method === 'POST')
+      )
+    ) {
       return new Response(JSON.stringify({
         error: {
           status: 'UNAVAILABLE',

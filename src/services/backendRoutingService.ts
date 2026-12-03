@@ -9,6 +9,7 @@ export type BackendRouteKey =
   | 'publicCatalogProducts'
   | 'publicCatalogOrder'
   | 'publicOrderTracking'
+  | 'trackingAdmin'
   | 'orderTrackingAdmin'
   | 'aiChat'
   | 'alexa'
@@ -56,6 +57,7 @@ export const DEFAULT_BACKEND_ROUTING: BackendRoutingConfig = {
     publicCatalogProducts: 'inherit',
     publicCatalogOrder: 'inherit',
     publicOrderTracking: 'inherit',
+    trackingAdmin: 'inherit',
     orderTrackingAdmin: 'inherit',
     aiChat: 'inherit',
     alexa: 'inherit',
@@ -103,6 +105,7 @@ function normalizeConfig(raw: unknown): BackendRoutingConfig {
       publicCatalogProducts: pickRoute('publicCatalogProducts'),
       publicCatalogOrder: pickRoute('publicCatalogOrder'),
       publicOrderTracking: pickRoute('publicOrderTracking'),
+      trackingAdmin: pickRoute('trackingAdmin'),
       orderTrackingAdmin: pickRoute('orderTrackingAdmin'),
       aiChat: pickRoute('aiChat'),
       alexa: pickRoute('alexa'),
@@ -208,6 +211,7 @@ export const EDGE_NATIVE_ROUTE_KEYS = new Set<BackendRouteKey>([
   'galleryMedia',
   'publicCatalogProducts',
   'publicOrderTracking',
+  'trackingAdmin',
 ]);
 
 export function resolveEffectiveProductionProvider(

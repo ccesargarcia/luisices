@@ -19,6 +19,8 @@ on:
         required: false
       DEV_FUNCTIONS_SENTRY_DSN:
         required: false
+      DEV_ORDER_TRACKING_ENCRYPTION_KEY:
+        required: false
       DEV_ORIGIN_SECRET:
         required: false
       DEV_SENTRY_DSN:
@@ -35,9 +37,13 @@ on:
         required: false
       ORIGIN_SECRET:
         required: false
+      ORDER_TRACKING_ENCRYPTION_KEY:
+        required: false
       PROD_CLOUDFLARE_SENTRY_DSN:
         required: false
       PROD_FUNCTIONS_SENTRY_DSN:
+        required: false
+      PROD_ORDER_TRACKING_ENCRYPTION_KEY:
         required: false
       PROD_ORIGIN_SECRET:
         required: false
@@ -141,6 +147,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           FIREBASE_SERVICE_ACCOUNT_DEV: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
+          DEV_ORDER_TRACKING_ENCRYPTION_KEY: ${{ secrets.DEV_ORDER_TRACKING_ENCRYPTION_KEY || secrets.ORDER_TRACKING_ENCRYPTION_KEY }}
         run: |
           echo "🚀 Realizando deploy do API Gateway Worker em DEV (api.dev.luisices.com.br)..."
           if [ -n "${{ secrets.DEV_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}" ]; then
@@ -148,6 +155,9 @@ jobs:
           fi
           if [ -n "$FIREBASE_SERVICE_ACCOUNT_DEV" ]; then
             printf '%s' "$FIREBASE_SERVICE_ACCOUNT_DEV" | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON -c cloudflare/api-worker/wrangler.toml -e dev || true
+          fi
+          if [ -n "$DEV_ORDER_TRACKING_ENCRYPTION_KEY" ]; then
+            printf '%s' "$DEV_ORDER_TRACKING_ENCRYPTION_KEY" | npx wrangler secret put ORDER_TRACKING_ENCRYPTION_KEY -c cloudflare/api-worker/wrangler.toml -e dev || true
           fi
           DEV_SENTRY_DSN="${{ secrets.DEV_CLOUDFLARE_SENTRY_DSN || secrets.DEV_FUNCTIONS_SENTRY_DSN || secrets.DEV_SENTRY_DSN || secrets.DEV_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}"
           if [ -n "$DEV_SENTRY_DSN" ]; then
@@ -175,6 +185,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           FIREBASE_SERVICE_ACCOUNT_PROD: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD || secrets.PROD_FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PROD_ORDER_TRACKING_ENCRYPTION_KEY: ${{ secrets.PROD_ORDER_TRACKING_ENCRYPTION_KEY || secrets.ORDER_TRACKING_ENCRYPTION_KEY }}
         run: |
           echo "🚀 Realizando deploy do API Gateway Worker em PRODUÇÃO (api.luisices.com.br)..."
           if [ -n "${{ secrets.PROD_ORIGIN_SECRET || secrets.ORIGIN_SECRET }}" ]; then
@@ -182,6 +193,9 @@ jobs:
           fi
           if [ -n "$FIREBASE_SERVICE_ACCOUNT_PROD" ]; then
             printf '%s' "$FIREBASE_SERVICE_ACCOUNT_PROD" | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON -c cloudflare/api-worker/wrangler.toml -e production || true
+          fi
+          if [ -n "$PROD_ORDER_TRACKING_ENCRYPTION_KEY" ]; then
+            printf '%s' "$PROD_ORDER_TRACKING_ENCRYPTION_KEY" | npx wrangler secret put ORDER_TRACKING_ENCRYPTION_KEY -c cloudflare/api-worker/wrangler.toml -e production || true
           fi
           PROD_SENTRY_DSN="${{ secrets.PROD_CLOUDFLARE_SENTRY_DSN || secrets.PROD_FUNCTIONS_SENTRY_DSN || secrets.PROD_SENTRY_DSN || secrets.PROD_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN }}"
           if [ -n "$PROD_SENTRY_DSN" ]; then
