@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '../utils/currency';
+import { applyStoreSeoMetadata, resetStoreSeoMetadata } from '../utils/storeSeo';
 import {
   normalizePhoneForWhatsApp,
   formatPhoneForDisplay,
@@ -802,6 +803,40 @@ export function PublicCatalog() {
       document.body.style.overflow = '';
     };
   }, [isAnyModalOpen]);
+
+  useEffect(() => {
+    applyStoreSeoMetadata({
+      storeName: businessInfo.name,
+      tagline: businessInfo.tagline,
+      logo: businessInfo.logo,
+      banner: businessInfo.banner,
+      instagram: businessInfo.instagram,
+      website: businessInfo.website,
+      products: products.map((product) => ({
+        id: product.id,
+        name: product.name,
+        description: product.description,
+        price: product.price,
+        imageUrl: product.imageUrl,
+        status: product.status,
+        category: product.category,
+      })),
+    });
+  }, [
+    businessInfo.name,
+    businessInfo.tagline,
+    businessInfo.logo,
+    businessInfo.banner,
+    businessInfo.instagram,
+    businessInfo.website,
+    products,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      resetStoreSeoMetadata();
+    };
+  }, []);
 
   // Fechar modal, gaveta ou sacola com a tecla Escape
   useEffect(() => {
