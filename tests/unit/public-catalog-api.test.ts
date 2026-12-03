@@ -24,6 +24,7 @@ describe('public catalog snapshot', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'false');
   });
 
   it('uses the public API response without loading the Firebase fallback', async () => {
@@ -54,6 +55,25 @@ describe('public catalog snapshot', () => {
       products: [{ id: 'fallback-product' }],
       storefrontSettings: { catalogBanner: 'https://cdn.test/fallback-banner.jpg' },
     });
+    expect(getPublicProducts).toHaveBeenCalledOnce();
+    expect(getPublicSettings).toHaveBeenCalledOnce();
+  });
+
+  it('uses Firebase Emulator fixtures without requesting the Edge API', async () => {
+    vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'true');
+    vi.stubGlobal('fetch', vi.fn());
+    getPublicProducts.mockResolvedValue([{ id: 'emulator-product' }]);
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogBanner: 'https://cdn.test/emulator-banner.jpg' }),
+    });
+    const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
+
+    await expect(getPublicCatalogSnapshot()).resolves.toEqual({
+      products: [{ id: 'emulator-product' }],
+      storefrontSettings: { catalogBanner: 'https://cdn.test/emulator-banner.jpg' },
+    });
+    expect(fetch).not.toHaveBeenCalled();
     expect(getPublicProducts).toHaveBeenCalledOnce();
     expect(getPublicSettings).toHaveBeenCalledOnce();
   });
