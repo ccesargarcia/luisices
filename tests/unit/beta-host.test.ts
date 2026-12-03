@@ -7,7 +7,10 @@ import {
 } from '../../src/app/utils/betaHost';
 
 describe('betaHost API URL selection', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 
   it('uses api.beta for Beta storefronts', () => {
     vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br' } });
@@ -50,6 +53,23 @@ describe('betaHost API URL selection', () => {
     vi.stubGlobal('window', { location: { hostname: 'beta.luisices.com.br', search: '' } });
     expect(getEdgePublicApiUrl('/api/public-order-tracking'))
       .toBe('https://api.beta.luisices.com.br/api/public-order-tracking');
+  });
+
+  it.each([
+    ['dev', 'https://api.dev.luisices.com.br'],
+    ['beta', 'https://api.beta.luisices.com.br'],
+  ] as const)('pins storefront preview API calls to %s', (environment, expectedOrigin) => {
+    vi.stubEnv('VITE_STOREFRONT_PREVIEW_ENV', environment);
+    vi.stubGlobal('window', {
+      location: { hostname: 'luisices-frontend-preview.caiogarcia.workers.dev', origin: 'https://luisices-frontend-preview.caiogarcia.workers.dev' },
+    });
+
+    expect(getEdgePublicApiUrl('/api/public-catalog-products'))
+      .toBe(`${expectedOrigin}/api/public-catalog-products`);
+    expect(getVercelBetaApiUrl('/api/public-order-tracking'))
+      .toBe(`${expectedOrigin}/api/public-order-tracking`);
+    expect(resolveStorefrontShareBaseUrl('https://luisices.com.br/loja'))
+      .toBe('https://luisices-frontend-preview.caiogarcia.workers.dev/loja');
   });
 });
 

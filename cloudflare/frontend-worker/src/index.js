@@ -7,13 +7,47 @@ const DEFAULT_STORE_DESCRIPTION =
   'Papelaria personalizada de afeto Luisices. Cadernos, planners, agendas e presentes artesanais feitos sob encomenda. Faça seu pedido online!';
 const DEFAULT_STORE_IMAGE = 'https://luisices.com.br/icon-512.png';
 const STORE_CDN_ORIGIN = 'https://cdn.luisices.com.br';
+const STOREFRONT_PREVIEW_CONFIGS = Object.freeze({
+  dev: Object.freeze({
+    apiUrl: 'https://api.dev.luisices.com.br/api/public-catalog-products',
+    apiFallbackUrl: 'https://api.beta.luisices.com.br/api/public-catalog-products',
+    cdnOrigin: 'https://cdn-dev.luisices.com.br',
+  }),
+  beta: Object.freeze({
+    apiUrl: 'https://api.beta.luisices.com.br/api/public-catalog-products',
+    cdnOrigin: 'https://cdn-dev.luisices.com.br',
+  }),
+});
+const ALLOWED_STORE_CDN_ORIGINS = new Set([
+  'https://cdn.luisices.com.br',
+  'https://cdn-dev.luisices.com.br',
+]);
 
-function resolvePreloadImageUrl(value) {
+function resolveStorefrontConfig(env = {}) {
+  if (!env.STOREFRONT_PREVIEW_ENV) {
+    return {
+      apiUrl: PUBLIC_CATALOG_API_URL,
+      cdnOrigin: STORE_CDN_ORIGIN,
+      isPreview: false,
+    };
+  }
+
+  const config = STOREFRONT_PREVIEW_CONFIGS[env.STOREFRONT_PREVIEW_ENV];
+  return config ? { ...config, isPreview: true } : { apiUrl: null, cdnOrigin: null, isPreview: true };
+}
+
+function resolvePreloadImageUrl(value, cdnOrigin = STORE_CDN_ORIGIN) {
   try {
     const imageUrl = new URL(value || '');
     if (imageUrl.protocol !== 'https:') return null;
-    if (imageUrl.hostname === 'cdn.luisices.com.br') return imageUrl;
+    if (ALLOWED_STORE_CDN_ORIGINS.has(imageUrl.origin)) {
+      if (cdnOrigin !== STORE_CDN_ORIGIN && ALLOWED_STORE_CDN_ORIGINS.has(cdnOrigin)) {
+        imageUrl.hostname = new URL(cdnOrigin).hostname;
+      }
+      return imageUrl;
+    }
     if (imageUrl.hostname !== 'firebasestorage.googleapis.com') return null;
+    if (!ALLOWED_STORE_CDN_ORIGINS.has(cdnOrigin)) return null;
 
     const encodedPath = imageUrl.pathname.match(/\/o\/(.+)$/)?.[1];
     const storagePath = encodedPath
@@ -25,7 +59,7 @@ function resolvePreloadImageUrl(value) {
 
     // Match toCdnUrl(): it preserves these characters in the path, and the
     // browser normalizes the final request URL the same way for both tags.
-    return new URL(`${STORE_CDN_ORIGIN}/${storagePath}${imageUrl.search}`);
+    return new URL(`${cdnOrigin}/${storagePath}${imageUrl.search}`);
   } catch {
     return null;
   }
@@ -76,36 +110,40 @@ function isValidHttpUrl(value) {
   return typeof value === 'string' && /^https?:\/\//i.test(value.trim());
 }
 
-async function fetchPublicCatalogProductsEdge() {
-  try {
-    const res = await fetch(PUBLIC_CATALOG_API_URL, {
-      method: 'GET',
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-        ? AbortSignal.timeout(350)
-        : undefined,
-      cf: { cacheTtl: 300, cacheEverything: true },
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (!Array.isArray(data?.products)) return null;
-    return {
-      products: data.products,
-      storefrontSettings: data?.storefrontSettings && typeof data.storefrontSettings === 'object'
-        ? data.storefrontSettings
-        : null,
-    };
-  } catch {
-    return null;
+async function fetchPublicCatalogProductsEdge(config = resolveStorefrontConfig()) {
+  const apiUrls = [config.apiUrl, config.apiFallbackUrl].filter(Boolean);
+  for (const apiUrl of apiUrls) {
+    try {
+      const res = await fetch(apiUrl, {
+        method: 'GET',
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+          ? AbortSignal.timeout(350)
+          : undefined,
+        cf: { cacheTtl: 300, cacheEverything: true },
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!Array.isArray(data?.products)) continue;
+      return {
+        products: data.products,
+        storefrontSettings: data?.storefrontSettings && typeof data.storefrontSettings === 'object'
+          ? data.storefrontSettings
+          : null,
+      };
+    } catch {
+      // Try the explicitly configured preview fallback, if one exists.
+    }
   }
+  return null;
 }
 
-export async function resolveStorePreviewMetadata(productSlug = null) {
+export async function resolveStorePreviewMetadata(productSlug = null, config = resolveStorefrontConfig()) {
   let title = DEFAULT_STORE_TITLE;
   let description = DEFAULT_STORE_DESCRIPTION;
   let url = CANONICAL_STORE_URL;
   let image = DEFAULT_STORE_IMAGE;
 
-  const catalog = await fetchPublicCatalogProductsEdge();
+  const catalog = await fetchPublicCatalogProductsEdge(config);
   const products = Array.isArray(catalog) ? catalog : catalog?.products;
   let preloadImage = '';
   if (Array.isArray(products)) {
@@ -182,7 +220,7 @@ function buildInjectedHeadTags(meta) {
   const safeUrl = escapeHtmlAttr(meta.url);
   const safeImage = escapeHtmlAttr(meta.image);
   let preloadTag = '';
-  const preloadUrl = resolvePreloadImageUrl(meta.preloadImage);
+  const preloadUrl = resolvePreloadImageUrl(meta.preloadImage, meta.cdnOrigin);
   if (preloadUrl) {
     preloadTag = `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadUrl.toString())}" fetchpriority="high" />`;
   }
@@ -247,47 +285,62 @@ export function rewriteStoreHtmlResponse(assetResponse, meta) {
   });
 }
 
+async function applyPreviewRobotsHeader(response, isPreview) {
+  const resolvedResponse = await response;
+  if (!isPreview) return resolvedResponse;
+  const headers = new Headers(resolvedResponse.headers);
+  headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  return new Response(resolvedResponse.body, {
+    status: resolvedResponse.status,
+    statusText: resolvedResponse.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request, env) {
+    const config = resolveStorefrontConfig(env);
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return env.ASSETS.fetch(request);
+      return applyPreviewRobotsHeader(await env.ASSETS.fetch(request), config.isPreview);
     }
 
     const url = new URL(request.url);
     const normalizedPath = normalizePathname(url.pathname);
 
     if (normalizedPath === '/sitemap.xml') {
-      const catalog = await fetchPublicCatalogProductsEdge();
+      const catalog = await fetchPublicCatalogProductsEdge(config);
       const products = Array.isArray(catalog) ? catalog : catalog?.products;
       if (Array.isArray(products)) {
         const xml = buildDynamicSitemapXml(products);
-        return new Response(request.method === 'HEAD' ? null : xml, {
+        const response = new Response(request.method === 'HEAD' ? null : xml, {
           status: 200,
           headers: {
             'Content-Type': 'application/xml; charset=utf-8',
             'Cache-Control': 'public, max-age=300',
           },
         });
+        return applyPreviewRobotsHeader(response, config.isPreview);
       }
-      return env.ASSETS.fetch(request);
+      return applyPreviewRobotsHeader(await env.ASSETS.fetch(request), config.isPreview);
     }
 
     const storeRoute = parseStoreRoute(url.pathname);
     if (!storeRoute.isStore) {
-      return env.ASSETS.fetch(request);
+      return applyPreviewRobotsHeader(await env.ASSETS.fetch(request), config.isPreview);
     }
 
     const assetResponse = await env.ASSETS.fetch(request);
     const contentType = assetResponse.headers.get('content-type') || '';
     if (!assetResponse.ok || !contentType.toLowerCase().includes('text/html')) {
-      return assetResponse;
+      return applyPreviewRobotsHeader(assetResponse, config.isPreview);
     }
 
     if (request.method === 'HEAD') {
-      return assetResponse;
+      return applyPreviewRobotsHeader(assetResponse, config.isPreview);
     }
 
-    const meta = await resolveStorePreviewMetadata(storeRoute.productSlug);
-    return rewriteStoreHtmlResponse(assetResponse, meta);
+    const meta = await resolveStorePreviewMetadata(storeRoute.productSlug, config);
+    meta.cdnOrigin = config.cdnOrigin;
+    return applyPreviewRobotsHeader(rewriteStoreHtmlResponse(assetResponse, meta), config.isPreview);
   },
 };

@@ -1,0 +1,161 @@
+name: Deploy storefront Worker preview (Dev)
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - '.github/workflows/deploy-storefront-worker-previews.yml'
+      - 'cloudflare/frontend-worker/**'
+      - 'index.html'
+      - 'public/**'
+      - 'src/**'
+      - 'vite.config.*'
+      - 'package*.json'
+      - 'tsconfig*.json'
+permissions:
+  contents: read
+
+concurrency:
+  group: storefront-worker-preview-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    name: Deploy storefront Worker (Dev)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET_ENV: dev
+      SOURCE_SHA: ${{ github.sha }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+    steps:
+      - name: Checkout do SHA selecionado
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
+
+      - name: Validate Dev deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo 'Secrets CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID são obrigatórias.' >&2
+            exit 1
+          fi
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Create environment-specific frontend configuration
+        env:
+          FIREBASE_API_KEY: ${{ secrets.DEV_VITE_FIREBASE_API_KEY }}
+          FIREBASE_AUTH_DOMAIN: ${{ secrets.DEV_VITE_FIREBASE_AUTH_DOMAIN }}
+          FIREBASE_PROJECT_ID: ${{ secrets.DEV_VITE_FIREBASE_PROJECT_ID }}
+          FIREBASE_STORAGE_BUCKET: ${{ secrets.DEV_VITE_FIREBASE_STORAGE_BUCKET }}
+          FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.DEV_VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          FIREBASE_APP_ID: ${{ secrets.DEV_VITE_FIREBASE_APP_ID }}
+          FIREBASE_MEASUREMENT_ID: ${{ secrets.DEV_VITE_FIREBASE_MEASUREMENT_ID }}
+          FIREBASE_DATABASE_URL: ${{ secrets.DEV_VITE_FIREBASE_DATABASE_URL }}
+          SENTRY_DSN: ${{ secrets.DEV_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const required = {
+            VITE_FIREBASE_API_KEY: process.env.FIREBASE_API_KEY,
+            VITE_FIREBASE_AUTH_DOMAIN: process.env.FIREBASE_AUTH_DOMAIN,
+            VITE_FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+            VITE_FIREBASE_STORAGE_BUCKET: process.env.FIREBASE_STORAGE_BUCKET,
+            VITE_FIREBASE_MESSAGING_SENDER_ID: process.env.FIREBASE_MESSAGING_SENDER_ID,
+            VITE_FIREBASE_APP_ID: process.env.FIREBASE_APP_ID,
+          };
+          for (const [key, value] of Object.entries(required)) {
+            if (!value) throw new Error(`Secret obrigatório ausente para preview: ${key}`);
+          }
+
+          const environment = 'dev';
+          const values = {
+            ...required,
+            VITE_FIREBASE_MEASUREMENT_ID: process.env.FIREBASE_MEASUREMENT_ID || '',
+            VITE_FIREBASE_DATABASE_URL: process.env.FIREBASE_DATABASE_URL || '',
+            VITE_STORAGE_CDN_URL: 'https://cdn-dev.luisices.com.br',
+            VITE_FUNCTIONS_CUSTOM_DOMAIN: 'https://api.dev.luisices.com.br',
+            VITE_STOREFRONT_PREVIEW_ENV: environment,
+            VITE_BASE_PATH: '/',
+            VITE_SENTRY_DSN: process.env.SENTRY_DSN || '',
+          };
+          fs.writeFileSync('.env.local', `${Object.entries(values)
+            .filter(([, value]) => Boolean(value))
+            .map(([key, value]) => `${key}=${value}`)
+            .join('\n')}\n`, 'utf8');
+          console.log(`Configuração Firebase compartilhada com Dev gravada para preview ${environment}; valores não exibidos.`);
+          NODE
+
+      - name: Build frontend assets
+        run: npm run build
+
+      - name: Deploy to isolated workers.dev environment
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/wrangler deploy -c cloudflare/frontend-worker/wrangler.toml -e "$TARGET_ENV" 2>&1 | tee /tmp/storefront-worker-deploy.log
+          preview_url="$(grep -Eo 'https://[[:alnum:].-]+\.workers\.dev' /tmp/storefront-worker-deploy.log | tail -n 1 || true)"
+          if [ -z "$preview_url" ]; then
+            echo 'O Wrangler não retornou a URL workers.dev do preview.' >&2
+            exit 1
+          fi
+          echo "preview_url=$preview_url" >> "$GITHUB_OUTPUT"
+          echo "Preview $TARGET_ENV publicado em $preview_url"
+
+      - name: Verify storefront preview
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREVIEW_URL="$PREVIEW_URL" node <<'NODE'
+          const assert = require('node:assert/strict');
+          (async () => {
+            const response = await fetch(`${process.env.PREVIEW_URL}/loja/`, { signal: AbortSignal.timeout(15000) });
+            const html = await response.text();
+            assert.equal(response.status, 200, 'A vitrine preview deve responder HTTP 200.');
+            assert.match(response.headers.get('x-robots-tag') || '', /noindex/i, 'O preview não deve ser indexado.');
+            assert.match(html, /<link rel="canonical" href="https:\/\/luisices\.com\.br\/loja/);
+            const preload = html.match(/<link rel="preload" as="image" href="([^"]+)"/);
+            assert.ok(preload, 'O HTML da vitrine deve incluir o preload LCP.');
+            assert.match(preload[1], /^https:\/\/cdn(?:-dev)?\.luisices\.com\.br\//);
+            console.log(`Preview HTTP ${response.status}; X-Robots-Tag ativo; preload do CDN presente (${new URL(preload[1].replaceAll('&amp;', '&')).hostname}).`);
+          })().catch((error) => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Summarize preview deployment
+        if: always()
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
+          SOURCE_SHA: ${{ env.SOURCE_SHA }}
+          TARGET_ENV: ${{ env.TARGET_ENV }}
+        run: |
+          {
+            echo "## Storefront Worker preview (${TARGET_ENV})"
+            echo
+            echo "- SHA: `${SOURCE_SHA}`"
+            if [ -n "$PREVIEW_URL" ]; then echo "- URL: ${PREVIEW_URL}/loja/"; fi
+            echo '- Public catalog API: environment-specific; Dev uses Beta API only as a read fallback because both currently share Firebase Dev.'
+            echo '- The Worker adds `X-Robots-Tag: noindex, nofollow, noarchive` and does not attach custom-domain routes.'
+          } >> "$GITHUB_STEP_SUMMARY"

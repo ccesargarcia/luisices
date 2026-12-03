@@ -646,6 +646,10 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const wranglerRaw = readFileSync(resolve(process.cwd(), 'cloudflare/frontend-worker/wrangler.toml'), 'utf8');
       expect(wranglerRaw).toContain('name = "luisices-frontend-prod"');
       expect(wranglerRaw).toContain('[env.production]');
+      expect(wranglerRaw).toContain('[env.dev]');
+      expect(wranglerRaw).toContain('name = "luisices-frontend-dev-preview"');
+      expect(wranglerRaw).toContain('[env.beta]');
+      expect(wranglerRaw).toContain('name = "luisices-frontend-beta-preview"');
       expect(wranglerRaw).toContain('pattern = "luisices.com.br/*"');
       expect(wranglerRaw).toContain('pattern = "www.luisices.com.br/*"');
       expect(wranglerRaw).toContain('[assets]');

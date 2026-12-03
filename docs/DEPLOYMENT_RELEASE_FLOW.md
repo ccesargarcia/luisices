@@ -59,6 +59,16 @@ O workflow `.github/workflows/deploy-vercel-beta.yml` publica no projeto Vercel 
 
 O Beta desta migração valida a hospedagem/frontend na Vercel e usa intencionalmente o backend Firebase Dev, incluindo a conta de serviço `FIREBASE_SERVICE_ACCOUNT_DEV`. Portanto, os deploys Vercel são independentes, mas dados e chamadas de backend continuam compartilhados com Dev. O workflow não altera DNS, domínios, branch de produção, variáveis Vercel, Firebase Auth, Workers ou Functions.
 
+## Preview isolado do Worker da vitrine (Cloudflare)
+
+O frontend Worker também possui previews isolados no Cloudflare Workers Free (`workers.dev`), sem rotas customizadas:
+
+1. O workflow `.github/workflows/deploy-storefront-worker-previews.yml` publica automaticamente `luisices-frontend-dev-preview` a partir de `develop` quando há alterações de frontend/Worker.
+2. Após validar Dev, o operador aciona o mesmo workflow manualmente na branch `develop`, informando o SHA completo já publicado com sucesso em Dev e confirmando a promoção. O job consulta o histórico atual da branch e exige um run Dev verde para o mesmo SHA antes de publicar `luisices-frontend-beta-preview`.
+3. O smoke test verifica a loja em `/loja/`, `X-Robots-Tag: noindex`, canonical de Produção e preload de uma imagem no CDN Luisices. Os previews não recebem domínios públicos nem substituem os deploys Vercel Dev/Beta.
+
+O Worker Dev consulta `api.dev` primeiro e usa `api.beta` apenas como fallback temporário de leitura: o endpoint `api.dev` atualmente retorna `503 vercel-disabled`, enquanto Beta compartilha Firebase Dev. Ambos os previews usam `cdn-dev`; o bundle React marca `VITE_STOREFRONT_PREVIEW_ENV` para direcionar API e links copiados ao ambiente selecionado. Se Dev/Beta deixarem de compartilhar Firebase Dev, remover o fallback Dev→Beta antes da migração.
+
 Impacto em IA: Copiloto/Gemini não muda. MCP/ChatGPT não tem contrato, ferramenta, escopo ou OAuth alterado; o gateway é apenas consultado em modo read-only como pré-condição da publicação.
 
 ## Entradas de deploy manual
