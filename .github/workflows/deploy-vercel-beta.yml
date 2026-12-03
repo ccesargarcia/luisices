@@ -4,17 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: 'SHA completo de um commit aprovado e presente em develop'
+        description: 'SHA completo já publicado com sucesso em Vercel Dev e preview Worker Dev'
         required: true
         type: string
       confirm_beta_environment:
-        description: 'Confirme que o ambiente Production do projeto Vercel está configurado para Beta'
+        description: 'Confirme que Vercel Production e o preview Cloudflare estão configurados para Beta'
         required: true
         type: boolean
         default: false
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: "vercel-beta-manual"
@@ -30,6 +31,8 @@ jobs:
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
           CONFIRM_BETA: ${{ inputs.confirm_beta_environment }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ "$GITHUB_REF" != 'refs/heads/develop' ]; then
             echo 'Execute esta promoção escolhendo a branch develop no seletor do GitHub Actions.' >&2
@@ -43,12 +46,43 @@ jobs:
             echo 'Informe um SHA completo de 40 caracteres.' >&2
             exit 1
           fi
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo 'Secrets CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID são obrigatórias para o preview Worker Beta.' >&2
+            exit 1
+          fi
 
       - name: Checkout do commit aprovado
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ inputs.source_sha }}
           fetch-depth: 0
+
+      - name: Confirmar preview Dev bem-sucedido para o mesmo SHA
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dev_run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-storefront-worker-previews.yml/runs?branch=develop&event=push&per_page=100" \
+            --jq ".workflow_runs | map(select(.head_sha == \"$SOURCE_SHA\" and .conclusion == \"success\")) | .[0].id // empty")"
+          if [ -z "$dev_run_id" ]; then
+            echo 'Não existe deploy do Worker preview Dev com sucesso para esse SHA; Beta não será publicado.' >&2
+            exit 1
+          fi
+          vercel_dev_run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-vercel-dev.yml/runs?branch=develop&event=push&per_page=100" \
+            --jq ".workflow_runs | map(select(.head_sha == \"$SOURCE_SHA\" and .conclusion == \"success\")) | .[0].id // empty")"
+          if [ -z "$vercel_dev_run_id" ]; then
+            echo 'Não existe deploy Vercel Dev com sucesso para esse SHA; Beta não será publicado.' >&2
+            exit 1
+          fi
+          dev_infra_run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-dev.yml/runs?branch=develop&event=push&per_page=100" \
+            --jq ".workflow_runs | map(select(.head_sha == \"$SOURCE_SHA\" and .conclusion == \"success\")) | .[0].id // empty")"
+          if [ -z "$dev_infra_run_id" ]; then
+            echo 'Não existe workflow deploy-dev.yml concluído com sucesso para esse SHA; Beta não será publicado.' >&2
+            exit 1
+          fi
+          echo "Deploy Dev run $dev_infra_run_id, Vercel Dev run $vercel_dev_run_id e Worker preview Dev run $dev_run_id aprovados para o SHA solicitado."
 
       - name: Confirmar que o commit pertence ao histórico atual de develop
         env:
@@ -144,6 +178,7 @@ jobs:
             VITE_FIREBASE_DATABASE_URL: pick('VITE_FIREBASE_DATABASE_URL', 'DEV_VITE_FIREBASE_DATABASE_URL'),
             VITE_STORAGE_CDN_URL: pick('VITE_STORAGE_CDN_URL', 'DEV_VITE_STORAGE_CDN_URL'),
             VITE_FUNCTIONS_CUSTOM_DOMAIN: parsed.VITE_FUNCTIONS_CUSTOM_DOMAIN || 'https://api.dev.luisices.com.br',
+            VITE_STOREFRONT_PREVIEW_ENV: 'beta',
             VITE_SENTRY_DSN: parsed.VITE_SENTRY_DSN || (process.env.BETA_VITE_SENTRY_DSN || '').trim(),
           };
 
@@ -212,10 +247,46 @@ jobs:
           echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
           echo "Vercel deploy concluído: $DEPLOY_URL"
 
+      - name: Deploy storefront Worker preview (Beta)
+        id: storefront-preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/wrangler deploy -c cloudflare/frontend-worker/wrangler.toml -e beta 2>&1 | tee /tmp/storefront-worker-beta-deploy.log
+          PREVIEW_URL="$(grep -Eo 'https://[[:alnum:].-]+\.workers\.dev' /tmp/storefront-worker-beta-deploy.log | tail -n 1 || true)"
+          if [ -z "$PREVIEW_URL" ]; then
+            echo 'O Wrangler não retornou a URL workers.dev do preview Beta.' >&2
+            exit 1
+          fi
+          PREVIEW_URL="$PREVIEW_URL" node <<'NODE'
+          const assert = require('node:assert/strict');
+          (async () => {
+            const response = await fetch(`${process.env.PREVIEW_URL}/loja/`, { signal: AbortSignal.timeout(15000) });
+            const html = await response.text();
+            assert.equal(response.status, 200, 'A vitrine preview Beta deve responder HTTP 200.');
+            assert.match(response.headers.get('x-robots-tag') || '', /noindex/i, 'O preview Beta não deve ser indexado.');
+            assert.match(html, /<link rel="canonical" href="https:\/\/luisices\.com\.br\/loja/);
+            const preload = html.match(/<link rel="preload" as="image" href="([^"]+)"/);
+            assert.ok(preload, 'O HTML do preview Beta deve incluir o preload LCP.');
+            assert.match(preload[1], /^https:\/\/cdn(?:-dev)?\.luisices\.com\.br\//);
+            console.log(`Preview Beta HTTP ${response.status}; noindex ativo; preload presente em ${new URL(preload[1].replaceAll('&amp;', '&')).hostname}.`);
+          })().catch((error) => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+          echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+          echo "Preview Worker Beta publicado em $PREVIEW_URL para $SOURCE_SHA"
+
       - name: Resumo do Deploy
         if: always()
         env:
           DEPLOY_URL: ${{ steps.vercel-deploy.outputs.url }}
+          STOREFRONT_PREVIEW_URL: ${{ steps.storefront-preview.outputs.preview_url }}
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           {
@@ -224,4 +295,5 @@ jobs:
             echo "- **URL do Deploy:** $DEPLOY_URL"
             echo "- **Commit promovido:** $SOURCE_SHA"
             echo '- **Domínios Beta:** configurados previamente no projeto Vercel'
+            echo "- **Preview Worker isolado:** ${STOREFRONT_PREVIEW_URL}/loja/"
           } >> "$GITHUB_STEP_SUMMARY"

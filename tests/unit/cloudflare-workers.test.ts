@@ -569,6 +569,43 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(mockFetch).toHaveBeenCalledTimes(3);
     });
 
+    it('permite somente a origem exata do Worker preview Dev no gateway Vercel', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      vi.stubGlobal('fetch', mockFetch);
+      const previewOrigin = 'https://luisices-frontend-dev-preview.caiogarcia.workers.dev';
+      const env = {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_API_ROUTING_ORIGINS: previewOrigin,
+        VERCEL_API_ORIGIN: 'https://luisices-dev.vercel.app',
+        ORIGIN_SECRET: 'origin-secret',
+      };
+
+      const preflight = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-order', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: previewOrigin,
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'content-type',
+        },
+      }), env, {});
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(previewOrigin);
+
+      const response = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-order', {
+        method: 'POST',
+        headers: { Origin: previewOrigin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      }), env, {});
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Access-Control-Allow-Origin')).toBe(previewOrigin);
+      expect(mockFetch).toHaveBeenCalledOnce();
+      expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/api/public-catalog-order');
+    });
+
     it('encaminha mídia privada da galeria ao endpoint correto mantendo bearer e sem cache público', async () => {
       const mockFetch = vi.fn().mockResolvedValue(new Response('private-image', {
         status: 200,
@@ -646,6 +683,12 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       const wranglerRaw = readFileSync(resolve(process.cwd(), 'cloudflare/frontend-worker/wrangler.toml'), 'utf8');
       expect(wranglerRaw).toContain('name = "luisices-frontend-prod"');
       expect(wranglerRaw).toContain('[env.production]');
+      expect(wranglerRaw).toContain('[env.dev]');
+      expect(wranglerRaw).toContain('name = "luisices-frontend-dev-preview"');
+      expect(wranglerRaw).toContain('[env.beta]');
+      expect(wranglerRaw).toContain('name = "luisices-frontend-beta-preview"');
+      expect(wranglerRaw).toContain('[env.dev.assets]\ndirectory = "../../dist"\nbinding = "ASSETS"\nrun_worker_first = true');
+      expect(wranglerRaw).toContain('[env.beta.assets]\ndirectory = "../../dist"\nbinding = "ASSETS"\nrun_worker_first = true');
       expect(wranglerRaw).toContain('pattern = "luisices.com.br/*"');
       expect(wranglerRaw).toContain('pattern = "www.luisices.com.br/*"');
       expect(wranglerRaw).toContain('[assets]');

@@ -35,6 +35,15 @@ function getBrowserHostname(): string | null {
   return window.location.hostname.toLowerCase().replace(/\.$/, '');
 }
 
+function getStorefrontPreviewEnvironment(): 'dev' | 'beta' | null {
+  const environment = import.meta.env.VITE_STOREFRONT_PREVIEW_ENV;
+  return environment === 'dev' || environment === 'beta' ? environment : null;
+}
+
+export function isStorefrontPreviewHost(): boolean {
+  return getStorefrontPreviewEnvironment() !== null;
+}
+
 export function isVercelBetaHost(): boolean {
   const host = getBrowserHostname();
   return host !== null && VERCEL_BETA_HOSTS.has(host);
@@ -91,6 +100,7 @@ export function isProductionAppHost(): boolean {
 /** Uses the current environment's storefront host for product sharing, preserving production canonical URLs. */
 export function resolveStorefrontShareBaseUrl(canonicalStoreUrl: string): string {
   if (typeof window === 'undefined') return canonicalStoreUrl;
+  if (getStorefrontPreviewEnvironment()) return `${window.location.origin}/loja`;
 
   const host = getBrowserHostname();
   const isLocalHost = host === 'localhost' || host === '127.0.0.1';
@@ -117,6 +127,9 @@ export function isVercelFrontendHost(): boolean {
 
 export function getVercelApiUrl(path: string): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const previewEnvironment = getStorefrontPreviewEnvironment();
+  if (previewEnvironment === 'beta') return `https://api.beta.luisices.com.br${normalizedPath}`;
+  if (previewEnvironment === 'dev') return `https://api.dev.luisices.com.br${normalizedPath}`;
   if (isVercelBetaHost()) return `https://api.beta.luisices.com.br${normalizedPath}`;
   if (isVercelDevHost()) return `https://api.dev.luisices.com.br${normalizedPath}`;
   return normalizedPath;
@@ -124,6 +137,9 @@ export function getVercelApiUrl(path: string): string {
 
 export function getEdgePublicApiUrl(path: string): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const previewEnvironment = getStorefrontPreviewEnvironment();
+  if (previewEnvironment === 'beta') return `https://api.beta.luisices.com.br${normalizedPath}`;
+  if (previewEnvironment === 'dev') return `https://api.dev.luisices.com.br${normalizedPath}`;
   if (isVercelBetaHost()) return `https://api.beta.luisices.com.br${normalizedPath}`;
   if (isVercelDevHost()) return `https://api.dev.luisices.com.br${normalizedPath}`;
   if (isProductionAppHost()) return `https://api.luisices.com.br${normalizedPath}`;
