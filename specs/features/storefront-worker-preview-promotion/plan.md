@@ -12,7 +12,7 @@ Adicionar dois ambientes Wrangler sem rotas customizadas, configurar o Worker pa
 | Wrangler | `cloudflare/frontend-worker/wrangler.toml` | Desabilitar workers.dev na configuração base; adicionar env Dev/Beta isolados |
 | Frontend | `src/app/utils/betaHost.ts` | Roteamento explícito de API e link compartilhado quando o build identifica preview Dev/Beta |
 | CI/CD | `.github/workflows/deploy-storefront-worker-previews.yml`, `.github/workflows/deploy-vercel-dev.yml`, `.github/workflows/deploy-vercel-beta.yml` | Push `develop` publica os previews Vercel/Worker Dev; workflow manual existente promove Vercel e Worker Beta após os dois deploys Dev do mesmo SHA |
-| Testes | `tests/unit/beta-host.test.ts`, `tests/unit/cloudflare-frontend-worker.test.ts`, `tests/unit/cloudflare-workers.test.ts` | Cobrir seleção de ambiente, serialização do preload, noindex e nomes/isolamento Wrangler |
+| Testes | `tests/unit/beta-host.test.ts`, `tests/unit/backend-routing.test.ts`, `tests/unit/cloudflare-frontend-worker.test.ts`, `tests/unit/cloudflare-workers.test.ts` | Cobrir seleção de ambiente/provedor, serialização do preload, noindex e nomes/isolamento Wrangler |
 
 ## Contratos, dados e compatibilidade
 
@@ -27,7 +27,7 @@ Adicionar dois ambientes Wrangler sem rotas customizadas, configurar o Worker pa
 - Tokens Cloudflare vêm somente de GitHub Actions Secrets.
 - Credenciais Firebase Web são públicas, já usadas nos builds Dev/Beta; nenhum service account vai ao bundle ou Worker.
 - A promoção Beta consulta o GitHub Actions para exigir runs Vercel Dev e Worker preview Dev bem-sucedidos com o SHA idêntico.
-- Os Workers de preview não recebem rotas customizadas e acrescentam `X-Robots-Tag: noindex, nofollow, noarchive` a todas as respostas.
+- Os Workers de preview não recebem rotas customizadas; `run_worker_first=true` encaminha todas as respostas de assets pelo Worker, que acrescenta `X-Robots-Tag: noindex, nofollow, noarchive`.
 - Se ambos endpoints do catálogo falharem, preserva HTML estático sem buscar dados de Produção.
 
 ## UX e documentação

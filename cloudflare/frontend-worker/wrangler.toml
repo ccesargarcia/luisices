@@ -28,7 +28,7 @@ STOREFRONT_PREVIEW_ENV = "dev"
 [env.dev.assets]
 directory = "../../dist"
 binding = "ASSETS"
-run_worker_first = ["/sitemap.xml", "/loja", "/loja/*", "/catalogo", "/catalogo/*"]
+run_worker_first = true
 not_found_handling = "single-page-application"
 html_handling = "auto-trailing-slash"
 
@@ -49,7 +49,7 @@ STOREFRONT_PREVIEW_ENV = "beta"
 [env.beta.assets]
 directory = "../../dist"
 binding = "ASSETS"
-run_worker_first = ["/sitemap.xml", "/loja", "/loja/*", "/catalogo", "/catalogo/*"]
+run_worker_first = true
 not_found_handling = "single-page-application"
 html_handling = "auto-trailing-slash"
 

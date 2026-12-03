@@ -6,11 +6,16 @@ on:
       - develop
     paths:
       - '.github/workflows/deploy-storefront-worker-previews.yml'
+      - '.github/workflows/deploy-vercel-dev.yml'
       - 'cloudflare/frontend-worker/**'
+      - 'cloudflare/api-worker/**'
+      - 'api/**'
+      - 'functions/**'
       - 'index.html'
       - 'public/**'
       - 'src/**'
       - 'vite.config.*'
+      - 'vercel.json'
       - 'package*.json'
       - 'tsconfig*.json'
 permissions:

@@ -3,6 +3,7 @@ import {
   getEdgePublicApiUrl,
   getVercelBetaApiUrl,
   isBetaDashboardRedesignEnabled,
+  isStorefrontPreviewHost,
   resolveStorefrontShareBaseUrl,
 } from '../../src/app/utils/betaHost';
 
@@ -68,6 +69,7 @@ describe('betaHost API URL selection', () => {
       .toBe(`${expectedOrigin}/api/public-catalog-products`);
     expect(getVercelBetaApiUrl('/api/public-order-tracking'))
       .toBe(`${expectedOrigin}/api/public-order-tracking`);
+    expect(isStorefrontPreviewHost()).toBe(true);
     expect(resolveStorefrontShareBaseUrl('https://luisices.com.br/loja'))
       .toBe('https://luisices-frontend-preview.caiogarcia.workers.dev/loja');
   });

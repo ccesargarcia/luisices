@@ -1,6 +1,6 @@
 import { doc, onSnapshot, runTransaction, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { isProductionAppHost, isVercelFrontendHost } from '../app/utils/betaHost';
+import { isProductionAppHost, isStorefrontPreviewHost, isVercelFrontendHost } from '../app/utils/betaHost';
 
 export type BackendProvider = 'vercel' | 'gcp';
 export type RouteOverride = 'inherit' | BackendProvider;
@@ -200,7 +200,7 @@ export async function saveBackendRoutingConfig(
 export function resolveEffectiveProvider(
   routeKey: BackendRouteKey,
   config: BackendRoutingConfig = getBackendRoutingConfig(),
-  isVercelHost: boolean = isVercelFrontendHost(),
+  isVercelHost: boolean = isVercelFrontendHost() || isStorefrontPreviewHost(),
 ): BackendProvider {
   if (!isVercelHost) return 'gcp';
   const override = config.routes[routeKey];

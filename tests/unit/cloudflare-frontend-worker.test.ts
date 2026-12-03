@@ -181,6 +181,21 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive');
   });
 
+  it('aplica noindex a assets fora das rotas da vitrine em previews', async () => {
+    const assetsFetch = vi.fn(async () => new Response('<html>app</html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    const response = await frontendWorker.fetch(new Request('https://preview.workers.dev/index.html'), {
+      STOREFRONT_PREVIEW_ENV: 'dev',
+      ASSETS: { fetch: assetsFetch },
+    });
+
+    expect(await response.text()).toContain('app');
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive');
+  });
+
   it('converte preload legado do CDN de Produção para CDN Dev nos previews', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       products: [{ id: 'legacy', name: 'Produto legado', imageUrl: 'https://cdn.luisices.com.br/legacy.webp' }],

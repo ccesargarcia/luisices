@@ -650,6 +650,8 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(wranglerRaw).toContain('name = "luisices-frontend-dev-preview"');
       expect(wranglerRaw).toContain('[env.beta]');
       expect(wranglerRaw).toContain('name = "luisices-frontend-beta-preview"');
+      expect(wranglerRaw).toContain('[env.dev.assets]\ndirectory = "../../dist"\nbinding = "ASSETS"\nrun_worker_first = true');
+      expect(wranglerRaw).toContain('[env.beta.assets]\ndirectory = "../../dist"\nbinding = "ASSETS"\nrun_worker_first = true');
       expect(wranglerRaw).toContain('pattern = "luisices.com.br/*"');
       expect(wranglerRaw).toContain('pattern = "www.luisices.com.br/*"');
       expect(wranglerRaw).toContain('[assets]');

@@ -40,6 +40,10 @@ function getStorefrontPreviewEnvironment(): 'dev' | 'beta' | null {
   return environment === 'dev' || environment === 'beta' ? environment : null;
 }
 
+export function isStorefrontPreviewHost(): boolean {
+  return getStorefrontPreviewEnvironment() !== null;
+}
+
 export function isVercelBetaHost(): boolean {
   const host = getBrowserHostname();
   return host !== null && VERCEL_BETA_HOSTS.has(host);
