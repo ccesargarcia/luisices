@@ -830,7 +830,11 @@ export function PublicCatalog() {
   }, [isAnyModalOpen]);
 
   useEffect(() => {
-    if (!urlProductSlug || products.length === 0) return;
+    if (!urlProductSlug) {
+      setSelectedProductPreview(null);
+      return;
+    }
+    if (products.length === 0) return;
     const matched = findProductBySlug(products, urlProductSlug);
     if (matched && matched.status !== 'paused') {
       setSelectedProductPreview((prev) => (prev?.id === matched.id ? prev : matched));
