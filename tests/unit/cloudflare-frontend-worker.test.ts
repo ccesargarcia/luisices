@@ -89,7 +89,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
       products: [],
       storefrontSettings: {
         catalogBanners: [
-          { id: 'firebase-banner', imageUrl: 'https://firebasestorage.googleapis.com/v0/b/store/o/store%2Fcatalog-banner%2Fbanner.webp?alt=media&token=sample' },
+          { id: 'firebase-banner', imageUrl: 'https://firebasestorage.googleapis.com/v0/b/store/o/store%2Fcatalog-banner%2Fbanner%2B%402026%2C.webp?alt=media&token=sample' },
         ],
       },
     }), { status: 200 }));
@@ -105,7 +105,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     );
 
     const html = await res.text();
-    expect(html).toContain('href="https://cdn.luisices.com.br/store/catalog-banner/banner.webp?alt=media&amp;token=sample" fetchpriority="high"');
+    expect(html).toContain('href="https://cdn.luisices.com.br/store/catalog-banner/banner+@2026,.webp?alt=media&amp;token=sample" fetchpriority="high"');
 
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
       products: [],

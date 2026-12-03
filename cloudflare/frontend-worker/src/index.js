@@ -23,9 +23,9 @@ function resolvePreloadImageUrl(value) {
     const segments = storagePath.split('/');
     if (segments.some((segment) => !segment || segment === '.' || segment === '..')) return null;
 
-    const cdnUrl = new URL(segments.map(encodeURIComponent).join('/'), `${STORE_CDN_ORIGIN}/`);
-    cdnUrl.search = imageUrl.search;
-    return cdnUrl;
+    // Match toCdnUrl(): it preserves these characters in the path, and the
+    // browser normalizes the final request URL the same way for both tags.
+    return new URL(`${STORE_CDN_ORIGIN}/${storagePath}${imageUrl.search}`);
   } catch {
     return null;
   }
