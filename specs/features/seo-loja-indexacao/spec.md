@@ -34,3 +34,14 @@ A vitrine pública (`/loja` e `/catalogo`) não estava listada em [public/sitema
 - **CA-1 (RF-1/RF-2):** `public/sitemap.xml` contém `https://luisices.com.br/loja` e `public/robots.txt` mantém `/loja` liberado com `Sitemap: https://luisices.com.br/sitemap.xml`.
 - **CA-2 (RF-4):** Ao renderizar `PublicCatalog`, o documento recebe `canonical` `https://luisices.com.br/loja`, `og:*` preenchidos e `JSON-LD` válido de `Store` com `Product`/`Offer` em `BRL`.
 - **CA-3:** `npm run typecheck` e testes unitários em `tests/unit/store-seo.test.ts` passam sem erros.
+
+## Otimização de carregamento e acessibilidade (2026-12-03)
+
+- Auditoria local confirmou que o Worker aguardava a API pública por até 800 ms antes de responder HTML com metadados; o limite foi reduzido para 350 ms, mantendo o fallback de metadados e o enriquecimento OG por produto quando a API responde.
+- Os três modais da loja agora são carregados sob demanda, e apenas a primeira imagem do catálogo é eager/high priority. Imagens subsequentes usam lazy loading.
+- O HTML permite zoom do navegador, e a busca e a abertura de produtos têm nomes acessíveis e suporte a teclado. Foram removidos preconnects sem uso inicial e incluídos os hosts da API e CDN utilizados pela vitrine.
+- Verificação HTTP em 2026-12-03: `loja.luisices.com.br/` responde 301 em um salto para `luisices.com.br/loja/`; `/loja` e `/loja/` respondem 200. A URL sem barra mantém canonical sem barra. Nenhuma mudança de redirect foi necessária.
+- **Impacto no Copiloto (Gemini):** nenhum; somente HTML e carregamento da vitrine pública.
+- **Impacto no MCP/ChatGPT:** nenhum; contratos MCP/OAuth e APIs públicas não foram alterados.
+- **Limitação da auditoria PSI:** o relatório fornecido não ficou acessível pelo leitor; a API PageSpeed respondeu 429 (quota diária do projeto sem cota) e o navegador automatizado estava sem Chromium. Scores e a lista exata de auditorias sinalizadas não foram confirmados.
+- Permanecem para medição PSI: bytes/formato/dimensões reais das imagens, contraste em conteúdo customizado e impacto quantitativo em LCP/FCP/TBT/CLS.
