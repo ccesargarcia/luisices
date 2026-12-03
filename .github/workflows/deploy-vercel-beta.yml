@@ -265,14 +265,43 @@ jobs:
           PREVIEW_URL="$PREVIEW_URL" node <<'NODE'
           const assert = require('node:assert/strict');
           (async () => {
-            const response = await fetch(`${process.env.PREVIEW_URL}/loja/`, { signal: AbortSignal.timeout(15000) });
-            const html = await response.text();
-            assert.equal(response.status, 200, 'A vitrine preview Beta deve responder HTTP 200.');
-            assert.match(response.headers.get('x-robots-tag') || '', /noindex/i, 'O preview Beta não deve ser indexado.');
-            assert.match(html, /<link rel="canonical" href="https:\/\/luisices\.com\.br\/loja/);
-            const preload = html.match(/<link rel="preload" as="image" href="([^"]+)"/);
-            assert.ok(preload, 'O HTML do preview Beta deve incluir o preload LCP.');
-            assert.match(preload[1], /^https:\/\/cdn(?:-dev)?\.luisices\.com\.br\//);
+            let response;
+            let html;
+            let preload;
+            let lastFetchError;
+            const deadline = Date.now() + 15000;
+            while (!preload && Date.now() < deadline) {
+              const remainingMs = deadline - Date.now();
+              let candidate;
+              let candidateHtml;
+              try {
+                candidate = await fetch(`${process.env.PREVIEW_URL}/loja/`, {
+                  signal: AbortSignal.timeout(Math.min(5000, remainingMs)),
+                });
+                if (candidate.status !== 200) {
+                  throw new Error(`A vitrine preview Beta respondeu HTTP ${candidate.status}.`);
+                }
+                candidateHtml = await candidate.text();
+                lastFetchError = undefined;
+              } catch (error) {
+                lastFetchError = error;
+              }
+              if (candidate && candidate.status === 200 && candidateHtml !== undefined) {
+                response = candidate;
+                html = candidateHtml;
+                assert.match(response.headers.get('x-robots-tag') || '', /noindex/i, 'O preview Beta não deve ser indexado.');
+                assert.match(html, /<link rel="canonical" href="https:\/\/luisices\.com\.br\/loja/);
+                preload = html.match(/<link rel="preload" as="image" href="([^"]+)"/);
+              }
+              if (!preload && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, Math.min(500, deadline - Date.now())));
+              }
+            }
+            assert.ok(response, `A vitrine preview Beta não respondeu HTTP 200 dentro de 15s.${lastFetchError ? ` Último erro: ${lastFetchError.message}` : ''}`);
+            assert.ok(preload, 'O HTML do preview Beta deve incluir o preload LCP dentro de 15s.');
+            assert.match(preload[1], /^https:\/\/cdn-dev\.luisices\.com\.br\//);
+            const assetResponse = await fetch(`${process.env.PREVIEW_URL}/index.html`, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+            assert.match(assetResponse.headers.get('x-robots-tag') || '', /noindex/i, 'Assets diretos também devem ser noindex.');
             console.log(`Preview Beta HTTP ${response.status}; noindex ativo; preload presente em ${new URL(preload[1].replaceAll('&amp;', '&')).hostname}.`);
           })().catch((error) => {
             console.error(error.message);
