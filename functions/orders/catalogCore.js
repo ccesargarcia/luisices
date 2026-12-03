@@ -1,21 +1,75 @@
 /** Núcleo puro da leitura do catálogo público da loja (compartilhado entre Cloud Functions e Vercel). */
 
 const CATALOG_CACHE_TTL_MS = 60_000;
-let publicCatalogCache = { version: null, products: null, expiresAt: 0 };
+let publicCatalogCache = { version: null, products: null, storefrontSettings: null, expiresAt: 0 };
+
+const PUBLIC_STOREFRONT_SETTING_FIELDS = [
+  'businessName', 'businessPhone', 'businessTagline', 'featureFlags',
+  'instagramColabUrl', 'instagramUrl', 'name', 'storePublished',
+  'storeUnpublishMessage', 'tagline', 'websiteUrl', 'whatsappPhone',
+  'catalogAboutBadge', 'catalogAboutImageUrl', 'catalogAboutPillar1Text',
+  'catalogAboutPillar1Title', 'catalogAboutPillar2Text', 'catalogAboutPillar2Title',
+  'catalogAboutPillar3Text', 'catalogAboutPillar3Title', 'catalogAboutPillars',
+  'catalogAboutText', 'catalogAboutTitle', 'catalogAdvanceNoticeText',
+  'catalogAnnouncement', 'catalogBackgroundStyle', 'catalogBadge', 'catalogBanner',
+  'catalogBannerAutoPlay', 'catalogBannerFixed', 'catalogBannerInterval', 'catalogBanners',
+  'catalogButtonRadius', 'catalogButtonStyle', 'catalogCardDensity',
+  'catalogCategoryFilterStyle', 'catalogCustomSections', 'catalogDefaultSort',
+  'catalogFaq1A', 'catalogFaq1Q', 'catalogFaq2A', 'catalogFaq2Q', 'catalogFaq3A',
+  'catalogFaq3Q', 'catalogFaq4A', 'catalogFaq4Q', 'catalogFaq5A', 'catalogFaq5Q',
+  'catalogFaqBadge', 'catalogFaqItems', 'catalogFaqTitle', 'catalogFeature1Text',
+  'catalogFeature1Title', 'catalogFeature2Text', 'catalogFeature2Title',
+  'catalogFeature3Text', 'catalogFeature3Title', 'catalogFeature4Text',
+  'catalogFeature4Title', 'catalogFeatureItems', 'catalogFeaturesBadge',
+  'catalogFeaturesTitle', 'catalogFloatingWhatsAppText', 'catalogFooterBusinessHours',
+  'catalogFooterCopyright', 'catalogFooterLocation', 'catalogFooterNotice',
+  'catalogFooterText', 'catalogHeaderBackground', 'catalogHeaderBgColor',
+  'catalogHeaderHeight', 'catalogHeaderHideText', 'catalogHeaderLogoPosition',
+  'catalogHeaderTextColor', 'catalogHeroDescription', 'catalogHeroTitle',
+  'catalogHowItWorksBadge', 'catalogHowItWorksStep1Text', 'catalogHowItWorksStep1Title',
+  'catalogHowItWorksStep2Text', 'catalogHowItWorksStep2Title', 'catalogHowItWorksStep3Text',
+  'catalogHowItWorksStep3Title', 'catalogHowItWorksStep4Text', 'catalogHowItWorksStep4Title',
+  'catalogHowItWorksSteps', 'catalogHowItWorksSubtitle', 'catalogHowItWorksTitle',
+  'catalogImageAspect', 'catalogLogo', 'catalogMinOrderAmount', 'catalogPixDiscountText',
+  'catalogPrimaryColor', 'catalogProductsPerPage', 'catalogShowAbout',
+  'catalogShowBadgeBestSeller', 'catalogShowBadgeCustomizable', 'catalogShowBadgeLeadTime',
+  'catalogShowBadgeNew', 'catalogShowFaq', 'catalogShowFeatures',
+  'catalogShowFloatingWhatsApp', 'catalogShowHero', 'catalogShowHowItWorks',
+  'catalogStatusText', 'catalogStoreMode', 'catalogStoreName', 'catalogStoreTagline',
+  'catalogTypographyStyle', 'catalogWhatsappCustomizationLabel', 'catalogWhatsappFooter',
+  'catalogWhatsappGreeting', 'catalogWhatsappPhone',
+];
+
+function selectPublicStorefrontSettings(settings) {
+  const publicSettings = {};
+  for (const field of PUBLIC_STOREFRONT_SETTING_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(settings || {}, field)) {
+      publicSettings[field] = settings[field];
+    }
+  }
+  return publicSettings;
+}
 
 /** Handler separado para validar projeção e disponibilidade com um Firestore controlado. */
 async function handleGetPublicCatalogProducts(_request, {
   getFirestore: getDb,
   isEmulator = process.env.FUNCTIONS_EMULATOR === 'true',
   bypassCache = false,
+  includeStorefrontSettings = false,
 } = {}) {
   if (typeof getDb !== 'function') {
     throw new Error('getFirestore é obrigatório.');
   }
   const db = getDb();
   const settings = await db.doc('storeSettings/public').get();
-  if (!settings.exists || settings.data()?.storePublished === false) return { products: [] };
-  const catalogVersion = settings.data()?.catalogVersion ?? settings.updateTime?.toMillis?.() ?? null;
+  const settingData = settings.exists ? settings.data() || {} : {};
+  const storefrontSettings = selectPublicStorefrontSettings(settingData);
+  if (!settings.exists || settingData.storePublished === false) {
+    return includeStorefrontSettings
+      ? { products: [], storefrontSettings }
+      : { products: [] };
+  }
+  const catalogVersion = settingData.catalogVersion ?? settings.updateTime?.toMillis?.() ?? null;
   if (
     !bypassCache &&
     !isEmulator &&
@@ -24,7 +78,12 @@ async function handleGetPublicCatalogProducts(_request, {
     catalogVersion !== null &&
     publicCatalogCache.version === catalogVersion
   ) {
-    return { products: publicCatalogCache.products };
+    return includeStorefrontSettings
+      ? {
+          products: publicCatalogCache.products,
+          storefrontSettings: publicCatalogCache.storefrontSettings || storefrontSettings,
+        }
+      : { products: publicCatalogCache.products };
   }
   const snapshot = await db.collection('storeProducts')
     .select('name', 'price', 'unitPrice', 'category', 'description', 'imageUrl', 'photoUrl', 'images', 'leadTimeDays', 'badge', 'isCustomizable', 'active', 'status', 'order', 'createdAt')
@@ -61,10 +120,11 @@ async function handleGetPublicCatalogProducts(_request, {
     publicCatalogCache = {
       version: catalogVersion,
       products,
+      storefrontSettings,
       expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
     };
   }
-  return { products };
+  return includeStorefrontSettings ? { products, storefrontSettings } : { products };
 }
 
 module.exports = { handleGetPublicCatalogProducts };

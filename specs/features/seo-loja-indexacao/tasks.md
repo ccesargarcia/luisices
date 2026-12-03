@@ -9,3 +9,6 @@
   - Evidência: `npm run typecheck` passou; `npm run build` passou; 3 arquivos Vitest passaram com 37 testes (`store-seo`, `cloudflare-frontend-worker`, `cloudflare-workers`); `git diff --check` passou. Build gerou chunks separados dos três modais.
   - Limitação: scores e auditorias exatas do PSI não puderam ser recuperados (API com quota 429; página e Chromium indisponíveis); não afirmar melhoria quantitativa sem nova medição.
   - Copiloto (Gemini) e MCP/ChatGPT sem impacto: nenhum fluxo, contrato ou endpoint foi alterado.
+- [ ] **T7 — LCP, dependências de inicialização e apontamentos restantes do PSI:** responder configurações públicas junto dos produtos via endpoint HTTP (campo opcional, projetado por allowlist; callable preservada), pré-carregar o primeiro banner na resposta HTML do Worker, separar chunks administrativos/Firebase/telemetria e corrigir contraste, rótulos e área de toque do carrossel.
+  - Base: PSI Mobile `eevhap4ufb5jck0v4vxtzh`, LCP 9,7 s, CLS 0,209, 320 KiB estimados em imagens e acessibilidade 92.
+  - Pendências: validar typecheck/build/testes focados; revisar docs e paridade Dev/Beta; medir PSI após publicação. Imagens redimensionadas seguem pendentes de verificação de custo no plano Cloudflare; logo 404 está em dado publicado.
