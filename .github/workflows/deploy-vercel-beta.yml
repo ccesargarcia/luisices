@@ -76,22 +76,13 @@ jobs:
             echo 'Não existe deploy Vercel Dev com sucesso para esse SHA; Beta não será publicado.' >&2
             exit 1
           fi
-          if ! git diff --quiet "${SOURCE_SHA}^1" "$SOURCE_SHA" -- cloudflare/api-worker/; then
-            api_dev_run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-dev.yml/runs?branch=develop&event=push&per_page=100" \
-              --jq ".workflow_runs | map(select(.head_sha == \"$SOURCE_SHA\" and .conclusion == \"success\")) | .[0].id // empty")"
-            if [ -z "$api_dev_run_id" ]; then
-              echo 'Este SHA altera o API Worker, mas não há deploy Dev bem-sucedido do workflow deploy-dev.yml.' >&2
-              exit 1
-            fi
-            api_worker_job_result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$api_dev_run_id/jobs" \
-              --jq '.jobs[] | select(.name | contains("Deploy Cloudflare Workers (Dev)")) | .conclusion // empty')"
-            if [ "$api_worker_job_result" != 'success' ]; then
-              echo 'O job de deploy do API Worker Dev não concluiu com sucesso; Beta não será publicado.' >&2
-              exit 1
-            fi
-            echo "API Worker Dev run $api_dev_run_id também está aprovado para o SHA solicitado."
+          dev_infra_run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-dev.yml/runs?branch=develop&event=push&per_page=100" \
+            --jq ".workflow_runs | map(select(.head_sha == \"$SOURCE_SHA\" and .conclusion == \"success\")) | .[0].id // empty")"
+          if [ -z "$dev_infra_run_id" ]; then
+            echo 'Não existe workflow deploy-dev.yml concluído com sucesso para esse SHA; Beta não será publicado.' >&2
+            exit 1
           fi
-          echo "Vercel Dev run $vercel_dev_run_id e Worker preview Dev run $dev_run_id aprovados para o SHA solicitado."
+          echo "Deploy Dev run $dev_infra_run_id, Vercel Dev run $vercel_dev_run_id e Worker preview Dev run $dev_run_id aprovados para o SHA solicitado."
 
       - name: Confirmar que o commit pertence ao histórico atual de develop
         env:

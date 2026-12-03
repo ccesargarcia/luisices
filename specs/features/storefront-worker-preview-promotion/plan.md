@@ -27,7 +27,7 @@ Adicionar dois ambientes Wrangler sem rotas customizadas, configurar o Worker pa
 
 - Tokens Cloudflare vêm somente de GitHub Actions Secrets.
 - Credenciais Firebase Web são públicas, já usadas nos builds Dev/Beta; nenhum service account vai ao bundle ou Worker.
-- A promoção Beta consulta o GitHub Actions para exigir runs Vercel Dev e Worker preview Dev bem-sucedidos com o SHA idêntico; quando o SHA altera `cloudflare/api-worker/**`, exige também o deploy desse Worker em Dev.
+- A promoção Beta consulta o GitHub Actions para exigir runs `deploy-dev.yml`, Vercel Dev e Worker preview Dev bem-sucedidos com o SHA idêntico. O workflow `deploy-dev.yml` valida/publica Cloudflare API quando qualquer commit do push altera `cloudflare/api-worker/**`.
 - Os Workers de preview não recebem rotas customizadas; `run_worker_first=true` encaminha todas as respostas de assets pelo Worker, que acrescenta `X-Robots-Tag: noindex, nofollow, noarchive`.
 - Se ambos endpoints do catálogo falharem, preserva HTML estático sem buscar dados de Produção.
 
