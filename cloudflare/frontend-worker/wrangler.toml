@@ -1,6 +1,7 @@
 name = "luisices-frontend-prod-preview"
 main = "src/index.js"
 compatibility_date = "2024-09-01"
+compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = true
 
 [assets]
