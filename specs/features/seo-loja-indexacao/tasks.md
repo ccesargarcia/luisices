@@ -13,5 +13,7 @@
   - Base: PSI Mobile `eevhap4ufb5jck0v4vxtzh`, LCP 9,7 s, CLS 0,209, 320 KiB estimados em imagens e acessibilidade 92.
   - Compatibilidade: quando a API Edge retorna erro, reaproveitar o fallback GCP existente e ler `storeSettings/public` sob demanda, sem bloquear o caminho de sucesso da API.
   - Isolamento do Firebase Emulator: quando `VITE_USE_FIREBASE_EMULATOR=true`, usar a callable local diretamente para que os testes recebam fixtures isolados em vez do catálogo encaminhado pelo proxy `/api`.
+  - Compatibilidade do fallback: respostas não JSON da API Edge são classificadas como falha de infraestrutura para acionar o fallback GCP; em Emulator, o catálogo usa callable local e preserva fixtures isolados.
   - Evidência: typecheck/build locais passaram; 53 testes focados iniciais e 28 testes após a correção do fallback passaram; PR Fast Checks e CodeQL passaram; Dev e Beta foram publicados e responderam HTTP 200. A API pública Beta retornou `storefrontSettings` e 13 produtos.
+  - Evidência adicional: PR #237 passou Fast Checks, CodeQL e Semgrep; o merge `d31cf2b` foi implantado em Dev e Beta, com vitrines HTTP 200 e API Beta respondendo configurações e 13 produtos. No PR #236, quatro shards E2E, security rules, Fast Checks, CodeQL e Semgrep passaram.
   - Pendências de mensuração: gerar nova execução PSI para comparar LCP/FCP/TBT/CLS. Redimensionamento de imagens não ativado enquanto custo/entitlement Cloudflare não estiverem confirmados; logo 404 depende de dado publicado.
