@@ -1,7 +1,7 @@
 # Gestão Administrativa de Links de Acompanhamento na Borda Cloudflare
 
 - **ID:** `cloudflare-tracking-admin`
-- **Status:** Em andamento
+- **Status:** Concluída
 - **Responsável:** Engenharia Luisices
 - **Atualizado em:** 2026-12-02
 - **Referências:** [trackingAdminCore.js](../../../functions/orders/trackingAdminCore.js), [orderTrackingService.ts](../../../src/services/orderTrackingService.ts), [edgePublicApi.js](../../../cloudflare/api-worker/src/edgePublicApi.js), [backendRoutingService.ts](../../../src/services/backendRoutingService.ts)

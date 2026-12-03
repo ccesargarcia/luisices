@@ -42,7 +42,7 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [critical-cloud-monitoring](critical-cloud-monitoring/spec.md) | Monitoramento crítico e dashboards SRE | Em andamento | Sondas HTTPS, alertas críticos GCP, WhatsApp/Kuma e dashboards SRE Prod/Dev com Golden Signals; jornadas autenticadas e SLOs seguem pendentes. |
 | [copilot-mcp-quality](copilot-mcp-quality/spec.md) | Consistência e avaliação de IA | Em andamento | T1–T3, T5 e T6 concluídas; a avaliação Gemini live (T4) permanece sem resultado pontuado e o fechamento final depende dessa evidência. |
 | [cloudflare-frontend-hosting](cloudflare-frontend-hosting/spec.md) | Migração do Frontend de Produção para Cloudflare Workers Static Assets | Concluída | Produção (`luisices.com.br` e `www`) servida por `luisices-frontend-prod` (`#46985525122`), `workers.dev` fechado (`404`), `MX`/fallback Pages preservados e docs atualizados. |
-| [cloudflare-tracking-admin](cloudflare-tracking-admin/spec.md) | Gestão Administrativa de Links de Acompanhamento na Borda Cloudflare | Em andamento | Spec, plano e tarefas para portar `create`, `getForOrder`, `list`, `revoke`, `revokeById`, `delete` e `deleteBatch` para `POST /api/tracking-admin` com Web Crypto AES-256-GCM e fallback GCP. |
+| [cloudflare-tracking-admin](cloudflare-tracking-admin/spec.md) | Gestão Administrativa de Links de Acompanhamento na Borda Cloudflare | Concluída | Spec, plano e tarefas para portar `create`, `getForOrder`, `list`, `revoke`, `revokeById`, `delete` e `deleteBatch` para `POST /api/tracking-admin` com Web Crypto AES-256-GCM e fallback GCP. |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
 ## Baseline do sistema existente

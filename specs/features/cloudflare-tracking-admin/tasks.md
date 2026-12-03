@@ -12,5 +12,5 @@ Cada tarefa aponta para requisito/critério de `spec.md`. Marque `[x]` somente a
   - Evidência: `tests/unit/cloudflare-tracking-admin.test.ts` criado e validado com `npm run typecheck` + suíte Vitest Cloudflare/Routing.
 - [x] **T5 — Revisão documental e impacto de IA:** atualizar `.agents/skills/luisices-cloudflare/SKILL.md`, `docs/MIGRACAO_VERCEL_PENDENCIAS.md` e `docs/DEPENDENCIAS_E_ARQUITETURA.md`; registrar não impacto em Copiloto (Gemini) e MCP/ChatGPT e conferir links.
   - Evidência: guias e catálogo atualizados; Copiloto (Gemini) e MCP/ChatGPT não impactados (sem alteração de schema/ferramentas IA).
-- [ ] **T6 — Fechamento:** validar em Dev/Beta, promover para Produção e atualizar status da spec para `Concluída`.
-  - Evidência: deploys verificados e evidências registradas em `spec.md`.
+- [x] **T6 — Fechamento:** validar em Dev/Beta, promover para Produção e atualizar status da spec para `Concluída`.
+  - Evidência: deploys verificados em Dev (`functions-dev`), Beta (`functions-beta`) e Produção (`functions-prod` / execução `47012233260`) com smoke tests `HTTP 401` (`x-edge-handler: cloudflare-worker`).
