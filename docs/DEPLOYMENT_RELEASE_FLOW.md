@@ -63,11 +63,11 @@ O Beta desta migração valida a hospedagem/frontend na Vercel e usa intencional
 
 O frontend Worker também possui previews isolados no Cloudflare Workers Free (`workers.dev`), sem rotas customizadas:
 
-1. O workflow `.github/workflows/deploy-storefront-worker-previews.yml` publica automaticamente `luisices-frontend-dev-preview` a partir de `develop` quando há alterações de frontend/Worker.
-2. Após validar Dev, o operador aciona o mesmo workflow manualmente na branch `develop`, informando o SHA completo já publicado com sucesso em Dev e confirmando a promoção. O job consulta o histórico atual da branch e exige um run Dev verde para o mesmo SHA antes de publicar `luisices-frontend-beta-preview`.
-3. O smoke test verifica a loja em `/loja/`, `X-Robots-Tag: noindex`, canonical de Produção e preload de uma imagem no CDN Luisices. Os previews não recebem domínios públicos nem substituem os deploys Vercel Dev/Beta.
+1. O workflow `.github/workflows/deploy-storefront-worker-previews.yml` publica automaticamente `luisices-frontend-dev-preview` a partir de `develop` para os caminhos frontend, API e Functions promovíveis, mantendo o SHA igual ao deploy Vercel Dev.
+2. Após validar Dev, o operador aciona `.github/workflows/deploy-vercel-beta.yml` manualmente na branch `develop`, informando o SHA completo publicado com sucesso em Vercel Dev e Worker Dev e confirmando Beta. O job consulta o histórico atual da branch e exige os dois runs verdes para o mesmo SHA antes de publicar Vercel e `luisices-frontend-beta-preview`.
+3. O smoke test verifica a loja em `/loja/`, `X-Robots-Tag: noindex`, canonical de Produção e preload de uma imagem no CDN Luisices. `run_worker_first=true` garante o cabeçalho também em assets diretos. Os previews não recebem domínios públicos nem substituem os deploys Vercel Dev/Beta.
 
-O Worker Dev consulta `api.dev` primeiro e usa `api.beta` apenas como fallback temporário de leitura: o endpoint `api.dev` atualmente retorna `503 vercel-disabled`, enquanto Beta compartilha Firebase Dev. Ambos os previews usam `cdn-dev`; o bundle React marca `VITE_STOREFRONT_PREVIEW_ENV` para direcionar API e links copiados ao ambiente selecionado. Se Dev/Beta deixarem de compartilhar Firebase Dev, remover o fallback Dev→Beta antes da migração.
+O Worker Dev consulta `api.dev` primeiro e usa `api.beta` apenas como fallback temporário de leitura: o endpoint `api.dev` atualmente retorna `503 vercel-disabled`, enquanto Beta compartilha Firebase Dev. Ambos os previews usam `cdn-dev`; o bundle React marca `VITE_STOREFRONT_PREVIEW_ENV` para direcionar API e links copiados ao ambiente selecionado. A origem exata do Worker Dev também está na allowlist CORS e na allowlist de roteamento Vercel do API Worker Dev para permitir catálogo e checkout sem curinga. Se Dev/Beta deixarem de compartilhar Firebase Dev, remover o fallback Dev→Beta antes da migração.
 
 Impacto em IA: Copiloto/Gemini não muda. MCP/ChatGPT não tem contrato, ferramenta, escopo ou OAuth alterado; o gateway é apenas consultado em modo read-only como pré-condição da publicação.
 

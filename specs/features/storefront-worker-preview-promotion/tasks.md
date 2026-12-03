@@ -9,7 +9,7 @@ Cada tarefa aponta para requisito/critério de `spec.md`. Marque `[x]` somente a
 - [ ] **T3 — Deploy automático Dev e promoção Beta (`RF-2`, `RF-3`, `RF-6`):** workflows Dev cobrem todos os caminhos promovíveis, smoke test e workflow manual Beta existente com confirmação, ancestralidade e runs Vercel/Worker Dev verdes no mesmo SHA.
   - Evidência: CI do workflow passa; deploy Dev e Beta publicados em URLs workers.dev distintas sem rotas customizadas.
 - [x] **T4 — Validação local:** typecheck, build e quatro arquivos de teste unitário relevantes.
-  - Evidência: `npm run typecheck` passou; Vitest passou com 52 testes em 4 arquivos; `npm run build` concluiu com sucesso e manteve seis avisos conhecidos de `__VITE_PUBLIC_ASSET__...` não resolvidos no build.
+  - Evidência: `npm run typecheck` passou; Vitest passou com 53 testes em 4 arquivos; `npm run build` concluiu com sucesso e manteve seis avisos conhecidos de `__VITE_PUBLIC_ASSET__...` não resolvidos no build. YAML e TOML dos dois Workers são válidos.
   - Limitação: dry-run local do Wrangler não executa em Android arm64 (workerd não oferece essa plataforma); o deploy e smoke test serão validados no runner Linux após o merge.
 - [x] **T5 — Revisão documental e impacto de IA:** atualizar documentação viva, spec, índice e links; confirmar não impacto em Copiloto e MCP.
   - Evidência: documentos revisados e justificativa de integrações incluída.

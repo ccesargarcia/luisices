@@ -11,6 +11,7 @@ Adicionar dois ambientes Wrangler sem rotas customizadas, configurar o Worker pa
 | Worker | `cloudflare/frontend-worker/src/index.js` | Selecionar API/CDN por ambiente, fallback somente Dev→Beta e aplicar X-Robots-Tag nos previews |
 | Wrangler | `cloudflare/frontend-worker/wrangler.toml` | Desabilitar workers.dev na configuração base; adicionar env Dev/Beta isolados |
 | Frontend | `src/app/utils/betaHost.ts` | Roteamento explícito de API e link compartilhado quando o build identifica preview Dev/Beta |
+| API Dev | `cloudflare/api-worker/src/vercelGateway.js`, `cloudflare/api-worker/wrangler.toml` | Autorizar apenas a origem workers.dev fixa do preview Dev em CORS e roteamento Vercel |
 | CI/CD | `.github/workflows/deploy-storefront-worker-previews.yml`, `.github/workflows/deploy-vercel-dev.yml`, `.github/workflows/deploy-vercel-beta.yml` | Push `develop` publica os previews Vercel/Worker Dev; workflow manual existente promove Vercel e Worker Beta após os dois deploys Dev do mesmo SHA |
 | Testes | `tests/unit/beta-host.test.ts`, `tests/unit/backend-routing.test.ts`, `tests/unit/cloudflare-frontend-worker.test.ts`, `tests/unit/cloudflare-workers.test.ts` | Cobrir seleção de ambiente/provedor, serialização do preload, noindex e nomes/isolamento Wrangler |
 

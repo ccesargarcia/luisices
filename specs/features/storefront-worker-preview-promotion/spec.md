@@ -4,13 +4,13 @@
 - **Status:** Em andamento
 - **Responsável:** Engenharia Luisices
 - **Atualizado em:** 2026-12-03
-- **Referências:** [Worker da vitrine](../../../cloudflare/frontend-worker/src/index.js), [Wrangler](../../../cloudflare/frontend-worker/wrangler.toml), [workflow de previews](../../../.github/workflows/deploy-storefront-worker-previews.yml), [fluxo de release](../../../docs/DEPLOYMENT_RELEASE_FLOW.md)
+- **Referências:** [Worker da vitrine](../../../cloudflare/frontend-worker/src/index.js), [Wrangler frontend](../../../cloudflare/frontend-worker/wrangler.toml), [gateway API Dev](../../../cloudflare/api-worker/src/vercelGateway.js), [Wrangler API](../../../cloudflare/api-worker/wrangler.toml), [workflow de previews](../../../.github/workflows/deploy-storefront-worker-previews.yml), [fluxo de release](../../../docs/DEPLOYMENT_RELEASE_FLOW.md)
 
 ## Problema e contexto
 
 O Worker da vitrine pública tinha somente rotas customizadas em Produção. O fluxo de Dev ignorava mudanças em `cloudflare/frontend-worker/**`, e Beta publicava apenas o frontend Vercel. Isso impedia validar mudanças de HTML, canonical e preload do LCP nos ambientes de pré-produção.
 
-O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente responde `503` com `vercel-disabled`; a API Beta responde `200` e usa o Firebase Dev compartilhado pelos projetos Vercel Dev/Beta. O preview Dev usa a API Dev como primária e a API Beta somente como fallback de leitura até o endpoint Dev voltar a responder normalmente.
+O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente responde `503` com `vercel-disabled`; a API Beta responde `200` e usa o Firebase Dev compartilhado pelos projetos Vercel Dev/Beta. O preview Dev usa a API Dev como primária e a API Beta somente como fallback de leitura até o endpoint Dev voltar a responder normalmente. A origem fixa `https://luisices-frontend-dev-preview.caiogarcia.workers.dev` é autorizada no CORS e no roteamento Vercel do API Worker Dev para os fluxos públicos do catálogo/checkout.
 
 ## Objetivos
 
@@ -37,7 +37,7 @@ O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente resp
 - **RF-1:** A configuração base do Worker não deve publicar em `workers.dev`; ambientes `dev` e `beta` publicam Workers com nomes distintos em `workers.dev`.
 - **RF-2:** O workflow de push em `develop` constrói a SPA com configuração Firebase Dev e publica o Worker Dev.
 - **RF-3:** O workflow manual Beta valida que o SHA pertence ao histórico atual de `develop` e tem um run Dev concluído com sucesso para o mesmo SHA antes do deploy Beta.
-- **RF-4:** O Worker seleciona API/CDN por ambiente, mantém canonical de Produção e não usa API de Produção nos previews.
+- **RF-4:** O Worker seleciona API/CDN por ambiente, mantém canonical de Produção e não usa API de Produção nos previews; a SPA seleciona o provedor do ambiente preview e o gateway Dev autoriza somente sua origem exata.
 - **RF-5:** Todas as respostas do Worker e dos Static Assets em preview incluem `X-Robots-Tag: noindex, nofollow, noarchive`.
 - **RF-6:** Após o deploy, o workflow valida HTTP 200, noindex, canonical de Produção e presença do preload em um host CDN Luisices permitido.
 
@@ -45,7 +45,7 @@ O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente resp
 
 - **CA-1 (RF-1):** Wrangler configura `workers_dev = false` na raiz/Produção e workers.dev apenas em `env.dev` e `env.beta`, sem `routes` nos dois previews.
 - **CA-2 (RF-2/RF-3):** O workflow publica Dev no push da branch `develop`; a promoção Beta falha sem confirmação, sem SHA ancestral ou sem run Dev bem-sucedido para o mesmo SHA.
-- **CA-3 (RF-4/RF-5/RF-6):** Testes unitários cobrem seleção de API/CDN e provedor por ambiente, fallback explicitamente compartilhado Dev→Beta, canonical de Produção e cabeçalho noindex; smoke test remoto confirma o preload.
+- **CA-3 (RF-4/RF-5/RF-6):** Testes unitários cobrem seleção de API/CDN e provedor por ambiente, allowlist CORS exata do preview Dev, fallback explicitamente compartilhado Dev→Beta, canonical de Produção e cabeçalho noindex; smoke test remoto confirma o preload.
 
 ## Requisitos não funcionais e integridade
 
@@ -64,6 +64,7 @@ O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente resp
 ## Dados e contratos afetados
 
 - Nenhuma coleção ou contrato é modificado.
+- O gateway Dev recebe somente a origem workers.dev exata do Worker preview nas allowlists CORS e Vercel; nenhum domínio-curinga é adicionado.
 - O Worker usa `GET https://api.dev.luisices.com.br/api/public-catalog-products`, fallback de leitura `GET https://api.beta.luisices.com.br/api/public-catalog-products` somente em Dev, e `GET https://api.beta.luisices.com.br/api/public-catalog-products` em Beta.
 
 ## Impacto na documentação
