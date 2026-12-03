@@ -812,7 +812,15 @@ export function PublicCatalog() {
       banner: businessInfo.banner,
       instagram: businessInfo.instagram,
       website: businessInfo.website,
-      products,
+      products: products.map((product) => ({
+        id: product.id,
+        name: product.name,
+        description: product.description,
+        price: product.price,
+        imageUrl: product.imageUrl,
+        status: product.status,
+        category: product.category,
+      })),
     });
   }, [
     businessInfo.name,
