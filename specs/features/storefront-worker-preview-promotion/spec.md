@@ -45,7 +45,7 @@ O endpoint `api.dev.luisices.com.br/api/public-catalog-products` atualmente resp
 
 - **CA-1 (RF-1):** Wrangler configura `workers_dev = false` na raiz/Produção e workers.dev apenas em `env.dev` e `env.beta`, sem `routes` nos dois previews.
 - **CA-2 (RF-2/RF-3):** O workflow publica Dev no push da branch `develop`; a promoção Beta falha sem confirmação, sem SHA ancestral ou sem runs `deploy-dev.yml`, Vercel Dev e Worker preview Dev bem-sucedidos para o mesmo SHA.
-- **CA-3 (RF-4/RF-5/RF-6):** Testes unitários cobrem seleção de API/CDN e provedor por ambiente, allowlist CORS exata do preview Dev, fallback explicitamente compartilhado Dev→Beta, canonical de Produção e cabeçalho noindex; smoke test remoto repete falhas transitórias de transporte/status e ausência de preload até o prazo total de 15 segundos, exige `cdn-dev` e confirma noindex em `/loja/` e `/index.html`.
+- **CA-3 (RF-4/RF-5/RF-6):** Testes unitários cobrem seleção de API/CDN e provedor por ambiente, allowlist CORS exata do preview Dev, fallback explicitamente compartilhado Dev→Beta, canonical de Produção e cabeçalho noindex; smoke test remoto repete falhas transitórias de transporte/status e ausência de preload até o prazo total de 15 segundos, exige `cdn-dev` e confirma noindex em `/loja/` e `/index.html` (incluindo propagação temporária do cabeçalho após o deploy).
 
 ## Requisitos não funcionais e integridade
 
