@@ -11,5 +11,7 @@ Disallow: /configuracoes
 Disallow: /usuarios
 Disallow: /corrigir-valores
 Disallow: /action
+Disallow: /acompanhar
+Disallow: /oauth/
 
 Sitemap: https://luisices.com.br/sitemap.xml
