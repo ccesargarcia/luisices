@@ -53,6 +53,18 @@ export interface PublicCatalogProduct {
 
 class FirebaseCatalogOrderService {
   async getPublicCatalogProducts(): Promise<PublicCatalogProduct[]> {
+    const getProductsFromGcp = async () => {
+      const getProducts = httpsCallable<void, { products: PublicCatalogProduct[] }>(functions, 'getPublicCatalogProducts');
+      const response = await getProducts();
+      return Array.isArray(response.data?.products) ? response.data.products : [];
+    };
+
+    // Testes e desenvolvimento com Emulator devem usar os dados isolados locais,
+    // sem buscar o catálogo real via proxy de /api.
+    if (import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true') {
+      return getProductsFromGcp();
+    }
+
     return executeEdgeOrGcpFallback(
       'publicCatalogProducts',
       async () => {
@@ -78,9 +90,7 @@ class FirebaseCatalogOrderService {
       },
       async () => {
         try {
-          const getProducts = httpsCallable<void, { products: PublicCatalogProduct[] }>(functions, 'getPublicCatalogProducts');
-          const response = await getProducts();
-          return Array.isArray(response.data?.products) ? response.data.products : [];
+          return await getProductsFromGcp();
         } catch (err) {
           if (import.meta.env.DEV) {
             const devRes = await fetch('/api/public-catalog-products', { method: 'GET', cache: 'no-store' });
