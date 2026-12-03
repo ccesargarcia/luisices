@@ -25,7 +25,7 @@ vi.mock('../../src/app/components/ui/sonner', () => ({
   Toaster: () => null,
 }));
 
-import { VercelBetaTelemetry } from '../../src/app/App';
+import { VercelBetaTelemetry } from '../../src/app/VercelBetaTelemetry';
 
 describe('VercelBetaTelemetry host gating', () => {
   afterEach(() => {
