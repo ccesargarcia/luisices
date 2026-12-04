@@ -19,7 +19,3 @@
 
 ## Impacto em IA
 - Não aplicável ao Copiloto (Gemini) nem ao MCP/ChatGPT: não há alteração em tools, schemas, permissões ou dados consultados.
-
-## Atualização de experiência mobile
-
-A prévia do produto usa o primitive responsivo (`ResponsiveDialog`), mostra a foto inteira com `object-fit: contain`, oferece ampliação e mantém o CTA fixo na base com safe area. Na prévia, compartilhar é um ícone do WhatsApp sem texto e sem ação de copiar link. Quando pedidos online estão ativos, o rodapé mostra apenas “Adicionar à Sacola”; quando estão desativados, a consulta comercial continua como ação principal.
