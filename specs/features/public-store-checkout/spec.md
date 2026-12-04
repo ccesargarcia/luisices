@@ -3,7 +3,7 @@
 - **ID:** `public-store-checkout`
 - **Status:** Implementada e publicada em Beta
 - **Responsável:** Luisices
-- **Atualizado em:** 2026-11-16
+- **Atualizado em:** 2026-12-04
 - **Referências:** `docs/FUNCIONALIDADES.md`; `docs/MODELAGEM_AMEACAS_SEGURANCA.md`; `functions/README.md`; `functions/orders/catalog.js`; `functions/orders/index.js`; `functions/common/rateLimiters.js`; `src/app/pages/PublicCatalog.tsx`; `src/app/pages/StoreOrders.tsx`; `src/services/firebaseCatalogOrderService.ts`; `firestore.rules`; `tests/unit/public-checkout-callable.test.ts`; `tests/e2e/store-checkout.spec.ts`.
 
 ## Problema e contexto
