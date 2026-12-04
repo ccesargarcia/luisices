@@ -33,3 +33,7 @@
 - [x] **T11 — Remover alerta CodeQL no fallback de HTML do Worker:** eliminar a regex que tentava retirar o script de bootstrap do HTML. O fallback recebe o `index.html` estático, que não contém esse marcador; no Cloudflare, a remoção continua sendo feita estruturalmente por `HTMLRewriter`.
   - Evidência: `npm run typecheck`, `npm run build` e `CI=true npx vitest run tests/unit/cloudflare-frontend-worker.test.ts tests/unit/cloudflare-workers.test.ts` passaram. CodeQL passou e o Worker foi redeployado em Dev e Beta no SHA `c24d6932843dbf24a2b8dba106df41313f04cb72`.
   - Copiloto (Gemini) e MCP/ChatGPT sem impacto: é uma alteração de sanitização do HTML estático do frontend, sem mudança em ferramentas, contratos, dados ou endpoints.
+
+- [ ] **T13 — Remover URLs de produto pausado do índice:** o sitemap já exclui produtos pausados, mas a rota individual continuava respondendo 200 sem instrução `noindex`, permitindo que uma URL anteriormente indexada permanecesse nos resultados até nova análise do Google. O Worker agora emite `X-Robots-Tag: noindex, follow` quando uma resposta válida do catálogo confirma produto pausado ou inexistente. API indisponível não gera `noindex`, preservando páginas ativas durante falha temporária.
+  - Pendente: validar no Dev e Beta, promover para Produção, conferir o cabeçalho na URL pausada e solicitar nova leitura da URL no Search Console para acelerar a atualização do índice.
+  - Copiloto (Gemini) e MCP/ChatGPT sem impacto: mudança de indexação em rotas públicas; nenhum fluxo, contrato, ferramenta ou endpoint foi alterado.

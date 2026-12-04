@@ -242,11 +242,14 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
     config.cdnOrigin || STORE_CDN_ORIGIN,
   );
   let preloadImage = '';
+  let noindex = false;
   if (Array.isArray(products)) {
     const activeProducts = products.filter((p) => p && p.status !== 'paused');
     const matched = productSlug ? findProductBySlug(activeProducts, productSlug) : null;
+    noindex = Boolean(productSlug && !matched);
 
     if (matched) {
+      noindex = false;
       const slug = buildProductSlug(matched.id, matched.name);
       title = `${String(matched.name || 'Produto').trim()} | Luisices Papelaria Personalizada`;
       if (typeof matched.description === 'string' && matched.description.trim()) {
@@ -273,7 +276,7 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
     }
   }
 
-  return { title, description, url, image, preloadImage, bootstrapSettings };
+  return { title, description, url, image, preloadImage, bootstrapSettings, noindex };
 }
 
 export function buildDynamicSitemapXml(products) {
@@ -421,11 +424,11 @@ export function rewriteStoreHtmlResponse(assetResponse, meta) {
   });
 }
 
-async function applyPreviewRobotsHeader(response, isPreview) {
+async function applyPreviewRobotsHeader(response, isPreview, noindex = false) {
   const resolvedResponse = await response;
-  if (!isPreview) return resolvedResponse;
+  if (!isPreview && !noindex) return resolvedResponse;
   const headers = new Headers(resolvedResponse.headers);
-  headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  headers.set('X-Robots-Tag', isPreview ? 'noindex, nofollow, noarchive' : 'noindex, follow');
   return new Response(resolvedResponse.body, {
     status: resolvedResponse.status,
     statusText: resolvedResponse.statusText,
@@ -479,6 +482,10 @@ export default {
     meta.cdnOrigin = config.cdnOrigin;
     meta.apiOrigin = config.apiOrigin;
     meta.isPreview = config.isPreview;
-    return applyPreviewRobotsHeader(rewriteStoreHtmlResponse(assetResponse, meta), config.isPreview);
+    return applyPreviewRobotsHeader(
+      rewriteStoreHtmlResponse(assetResponse, meta),
+      config.isPreview,
+      meta.noindex,
+    );
   },
 };
