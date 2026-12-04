@@ -3,7 +3,7 @@
 - **ID:** `seo-loja-indexacao`
 - **Status:** Concluída
 - **Responsável:** Engenharia Luisices
-- **Atualizado em:** 2026-12-03
+- **Atualizado em:** 2026-12-04
 - **Referências:** [public/sitemap.xml](../../../public/sitemap.xml), [public/robots.txt](../../../public/robots.txt), [index.html](../../../index.html), [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx)
 
 ## Problema e contexto
@@ -28,12 +28,14 @@ A vitrine pública (`/loja` e `/catalogo`) não estava listada em [public/sitema
 - **RF-3:** Adicionar metadados base Open Graph / Twitter em [index.html](../../../index.html).
 - **RF-4:** Atualizar dinamicamente título, descrição, `canonical` (`https://luisices.com.br/loja`), Open Graph e `<script type="application/ld+json">` (`Store` + catálogo de `Product`) quando [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx) estiver montado, restaurando o título/descrição padrão e removendo tags da loja ao sair da rota.
 - **RF-5:** No Worker de frontend ([cloudflare/frontend-worker/src/index.js](../../../cloudflare/frontend-worker/src/index.js)), interceptar `GET /loja` e `GET /catalogo` para reescrever `title`, `description`, `canonical`, `og:*` e `twitter:*` no HTML bruto via `HTMLRewriter` (com imagem do primeiro produto ativo em `/api/public-catalog-products` e fallback para `/icon-512.png`), garantindo preview rico no WhatsApp, Instagram e Telegram.
+- **RF-6:** Em URLs individuais de produto, emitir `X-Robots-Tag: noindex, follow` quando a API confirmar que o produto está pausado ou não existe; não emitir `noindex` quando a API estiver indisponível, para evitar desindexação temporária de produtos ativos.
 
 ## Critérios de aceitação
 
 - **CA-1 (RF-1/RF-2):** `public/sitemap.xml` contém `https://luisices.com.br/loja` e `public/robots.txt` mantém `/loja` liberado com `Sitemap: https://luisices.com.br/sitemap.xml`.
 - **CA-2 (RF-4):** Ao renderizar `PublicCatalog`, o documento recebe `canonical` `https://luisices.com.br/loja`, `og:*` preenchidos e `JSON-LD` válido de `Store` com `Product`/`Offer` em `BRL`.
 - **CA-3:** `npm run typecheck` e testes unitários em `tests/unit/store-seo.test.ts` passam sem erros.
+- **CA-4:** O Worker em Produção marca com `noindex, follow` somente uma rota de produto ausente/pausado confirmada por resposta válida do catálogo; produto ativo e falha/timeout da API permanecem sem esse cabeçalho.
 
 ## Otimização de carregamento e acessibilidade (2026-12-03)
 
