@@ -2,9 +2,7 @@ import React from 'react';
 import { X, Tag, Clock, ShoppingBag, MessageCircle, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '../../utils/currency';
-import { buildProductSlug } from '../../utils/productSlug';
-import { CANONICAL_STORE_URL } from '../../utils/storeSeo';
-import { resolveStorefrontShareBaseUrl } from '../../utils/betaHost';
+import { buildProductStoreUrl, buildWhatsAppProductShareUrl } from '../../utils/productSharing';
 import { FormattedDescription } from '../FormattedDescription';
 import {
   normalizePhoneForWhatsApp,
@@ -59,25 +57,37 @@ export function CatalogProductPreviewModal({
             className="w-full h-full object-cover"
             decoding="async"
           />
-          <button
-            onClick={async () => {
-              const slug = buildProductSlug(product.id, product.name);
-              const baseUrl = resolveStorefrontShareBaseUrl(CANONICAL_STORE_URL);
-              const url = slug ? `${baseUrl}/${slug}` : baseUrl;
-              try {
-                await navigator.clipboard.writeText(url);
-                toast.success('Link do produto copiado!');
-              } catch {
-                toast.error('Não foi possível copiar o link.');
-              }
-            }}
-            className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 text-white text-xs font-semibold hover:bg-black/70 backdrop-blur-xs transition-colors cursor-pointer z-10"
-            aria-label="Copiar link do produto"
-            title="Copiar link do produto"
-          >
-            <Share2 size={14} />
-            <span>Copiar link</span>
-          </button>
+          <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const url = buildProductStoreUrl(product.id, product.name);
+                try {
+                  await navigator.clipboard.writeText(url);
+                  toast.success('Link do produto copiado!');
+                } catch {
+                  toast.error('Não foi possível copiar o link.');
+                }
+              }}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-xs transition-colors hover:bg-black/80 cursor-pointer"
+              aria-label="Copiar link do produto"
+              title="Copiar link do produto"
+            >
+              <Share2 size={14} />
+              <span>Copiar link</span>
+            </button>
+            <a
+              href={buildWhatsAppProductShareUrl(product.id, product.name)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
+              aria-label={`Compartilhar ${product.name} no WhatsApp`}
+              title="Compartilhar no WhatsApp"
+            >
+              <MessageCircle size={14} />
+              <span>WhatsApp</span>
+            </a>
+          </div>
           <button
             onClick={onClose}
             className="absolute top-3 right-3 p-2 rounded-full bg-black/50 text-white hover:bg-black/70 backdrop-blur-xs transition-colors cursor-pointer z-10"
