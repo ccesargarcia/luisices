@@ -6,6 +6,7 @@ import {
 } from '../../utils/whatsapp';
 
 export interface CatalogFloatingWhatsAppProps {
+  cartBarVisible?: boolean;
   businessInfo: {
     showFloatingWhatsApp?: boolean;
     whatsapp?: string;
@@ -14,7 +15,7 @@ export interface CatalogFloatingWhatsAppProps {
   };
 }
 
-export function CatalogFloatingWhatsApp({ businessInfo }: CatalogFloatingWhatsAppProps) {
+export function CatalogFloatingWhatsApp({ businessInfo, cartBarVisible = false }: CatalogFloatingWhatsAppProps) {
   if (!businessInfo.showFloatingWhatsApp || !businessInfo.whatsapp) {
     return null;
   }
@@ -26,7 +27,10 @@ export function CatalogFloatingWhatsApp({ businessInfo }: CatalogFloatingWhatsAp
   });
 
   return (
-    <aside aria-label="Atendimento WhatsApp" className="fixed bottom-6 right-6 z-40 flex items-center gap-2 group">
+    <aside
+      aria-label="Atendimento WhatsApp"
+      className={`fixed ${cartBarVisible ? 'bottom-[calc(7rem+env(safe-area-inset-bottom,0px))] sm:bottom-6' : 'bottom-6'} right-6 z-40 flex items-center gap-2 group`}
+    >
       {businessInfo.floatingWhatsAppText && (
         <div className="hidden sm:flex items-center px-3 py-1.5 rounded-full bg-white dark:bg-[#1f191b] border border-stone-200/80 dark:border-[#ebcdcd]/20 shadow-lg text-xs font-semibold text-stone-800 dark:text-stone-200 backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
           <span>{businessInfo.floatingWhatsAppText}</span>
