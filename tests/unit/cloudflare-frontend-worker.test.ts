@@ -286,6 +286,32 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(html).toContain('<title>Chaveiro Teacher | Luisices Papelaria Personalizada</title>');
     expect(html).toContain('<link rel="canonical" href="https://luisices.com.br/loja/chaveiro-teacher--p2" data-store-seo="true" />');
     expect(html).toContain('<meta property="og:image" content="https://cdn.luisices.com.br/chaveiro.png" data-store-seo="true" />');
+    expect(res.headers.get('X-Robots-Tag')).toBeNull();
+  });
+
+  it('envia noindex para URL de produto pausado, mas preserva indexação se a API falhar', async () => {
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      products: [{ id: 'p-paused', name: 'Produto Pausado', status: 'paused' }],
+    }), { status: 200 })));
+
+    const pausedResponse = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/loja/produto-pausado--p-paused'),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+    expect(pausedResponse.status).toBe(200);
+    expect(pausedResponse.headers.get('X-Robots-Tag')).toBe('noindex, follow');
+
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('catalog unavailable'); }));
+    const unavailableResponse = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/loja/produto-pausado--p-paused'),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+    expect(unavailableResponse.status).toBe(200);
+    expect(unavailableResponse.headers.get('X-Robots-Tag')).toBeNull();
   });
 
   it('serve /sitemap.xml dinamicamente com produtos ativos e faz fallback ao asset estático se API falhar', async () => {
