@@ -61,6 +61,7 @@ Esta spec consolida o fluxo da encomenda e registra a proteção de borda implem
 - **CA-9 (RF-11, RF-12):** status e exclusão só mudam pelo operador autorizado; conversão cria no máximo um pedido interno vinculado e persiste o vínculo de conversão. Dados legados sem verificação server-side são revalidados antes de virarem pedido de produção.
 - **CA-10 (RF-4, RF-12):** dados de contato inseridos durante a conversão passam a compor o pedido interno, mas a submissão pública inicial não afirma armazenar o nome ou telefone do visitante.
 - **CA-11 (RF-1, RF-9):** no host Beta, a leitura pública do catálogo passa pelo Worker `functions-beta`, mantém o mesmo payload e fallback GCP e retorna os dados sem cache. A Vercel recusa chamada direta sem `x-beta-edge-secret`; a rota do Worker permite apenas GET/HEAD, aplica limite por caminho/IP e não encaminha a rota para outras origens/hosts.
+- **CA-12 (interface mobile):** quando a barra fixa da sacola estiver visível, o atalho flutuante do WhatsApp fica acima dela em telas estreitas; sem a barra, e em telas `sm` ou maiores, mantém o posicionamento habitual. Ambos continuam acessíveis.
 
 ## Requisitos não funcionais e integridade
 

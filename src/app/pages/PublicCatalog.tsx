@@ -2888,7 +2888,10 @@ export function PublicCatalog() {
         /></Suspense>}
 
         {/* 8. Botão Flutuante do WhatsApp */}
-        {!isCartOpen && <CatalogFloatingWhatsApp businessInfo={businessInfo} />}
+        {!isCartOpen && <CatalogFloatingWhatsApp
+          businessInfo={businessInfo}
+          cartBarVisible={featureFlags.enableOnlineOrders !== false && totalItemsCount > 0 && !selectedProductPreview}
+        />}
       </div>
     </div>
   );
