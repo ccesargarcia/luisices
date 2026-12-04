@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Clock, Maximize2, MessageCircle, ShoppingBag, Tag, X } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
 import { buildWhatsAppProductShareUrl } from '../../utils/productSharing';
@@ -32,6 +32,9 @@ export interface CatalogProductPreviewModalProps {
     [key: string]: any;
   };
   enableOnlineOrders: boolean;
+  buttonStyleVars: React.CSSProperties;
+  isImageExpanded: boolean;
+  setIsImageExpanded: (expanded: boolean) => void;
   onAddToCart: (product: CatalogProduct, customName?: string) => void;
 }
 
@@ -42,9 +45,11 @@ export function CatalogProductPreviewModal({
   setPreviewCustomName,
   businessInfo,
   enableOnlineOrders,
+  buttonStyleVars,
+  isImageExpanded,
+  setIsImageExpanded,
   onAddToCart,
 }: CatalogProductPreviewModalProps) {
-  const [isImageExpanded, setIsImageExpanded] = useState(false);
   if (!product) return null;
 
   const productInquiryUrl = `https://wa.me/${normalizePhoneForWhatsApp(businessInfo.whatsapp || '')}?text=${encodeURIComponent(
@@ -72,6 +77,7 @@ export function CatalogProductPreviewModal({
         <ResponsiveDialogContent
           hideClose
           noPadding
+          style={buttonStyleVars}
           className="h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] w-full max-w-[calc(100vw-0.5rem)] rounded-t-3xl border border-glass-border bg-background sm:h-[88dvh] sm:max-h-[88dvh] sm:max-w-4xl sm:rounded-3xl"
         >
           <div className="flex min-h-full flex-col md:min-h-0 md:flex-row">

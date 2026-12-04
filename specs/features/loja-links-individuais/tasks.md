@@ -16,3 +16,6 @@
 
 - [ ] **T9 — Prévia mobile com imagem integral e ação simplificada:** trocar o modal próprio pelo primitive responsivo, exibir a imagem inteira com ampliação, deixar apenas o ícone WhatsApp sobre a foto e manter o CTA fixo compatível com a configuração de pedidos online.
 - [ ] **T10 — Documentar e validar a nova prévia:** atualizar o guia e esta spec; executar typecheck e build antes da entrega Dev/Beta. Copiloto Gemini e MCP/ChatGPT sem impacto: alteração de apresentação da loja, sem mudanças nos contratos, ferramentas ou permissões.
+
+- [x] **T11 — Corrigir apontamentos Codex da PR #253:** encaminhar as variáveis visuais do storefront ao conteúdo portaled e evitar que Escape feche a prévia quando a foto ampliada está no topo da pilha.
+- [x] **T12 — Revalidar correções do review:** `npm run typecheck`, `npm run build` e `git diff --check` passaram; build com avisos de placeholders `__VITE_PUBLIC_ASSET__` não resolvidos em build time. Nenhum impacto em API, Copiloto Gemini ou MCP/ChatGPT.

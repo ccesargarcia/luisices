@@ -27,7 +27,7 @@ Pedidos revisados em **25/10/2026**, com base no código da branch `develop`. Es
 
 Fonte das rotas e aliases: [routes.tsx](../src/app/routes.tsx). A disponibilidade de um endereço não concede acesso aos dados.
 
-Na vitrine, cada produto ativo pode ser compartilhado pelo WhatsApp a partir do card ou da prévia; na prévia mobile, o compartilhamento é representado apenas pelo ícone do WhatsApp sobre a foto. Dev e Beta preservam o host do ambiente atual no link compartilhado. Em Produção, ele usa `https://luisices.com.br/loja`; o canonical SEO permanece nesse domínio em todos os ambientes. A prévia mostra a imagem inteira e mantém “Adicionar à Sacola” fixo quando pedidos online estão ativos. Se pedidos online estiverem desativados, mantém a consulta ao WhatsApp comercial como ação principal.
+Na vitrine, cada produto ativo pode ser compartilhado pelo WhatsApp a partir do card ou da prévia; na prévia mobile, o compartilhamento é representado apenas pelo ícone do WhatsApp sobre a foto. Dev e Beta preservam o host do ambiente atual no link compartilhado. Em Produção, ele usa `https://luisices.com.br/loja`; o canonical SEO permanece nesse domínio em todos os ambientes. A prévia mostra a imagem inteira, preserva a configuração visual dos botões da loja e mantém “Adicionar à Sacola” fixo quando pedidos online estão ativos. A ampliação da foto pode ser fechada sem descartar detalhes de personalização. Se pedidos online estiverem desativados, mantém a consulta ao WhatsApp comercial como ação principal.
 
 ## Os módulos fazem sentido juntos?
 
