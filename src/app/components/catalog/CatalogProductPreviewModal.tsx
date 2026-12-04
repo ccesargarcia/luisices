@@ -1,24 +1,13 @@
 import React from 'react';
-import { Clock, Maximize2, MessageCircle, ShoppingBag, Tag, X } from 'lucide-react';
+import { X, Tag, Clock, ShoppingBag, MessageCircle, Share2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { formatCurrency } from '../../utils/currency';
-import { buildWhatsAppProductShareUrl } from '../../utils/productSharing';
+import { buildProductStoreUrl, buildWhatsAppProductShareUrl } from '../../utils/productSharing';
 import { FormattedDescription } from '../FormattedDescription';
 import {
   normalizePhoneForWhatsApp,
   generateProductInquiryWhatsAppMessage,
 } from '../../utils/whatsapp';
-import {
-  ResponsiveDialog,
-  ResponsiveDialogContent,
-  ResponsiveDialogDescription,
-  ResponsiveDialogTitle,
-} from '../ui/responsive-dialog';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '../ui/dialog';
 import type { CatalogProduct } from '../../pages/PublicCatalog';
 
 export interface CatalogProductPreviewModalProps {
@@ -32,9 +21,6 @@ export interface CatalogProductPreviewModalProps {
     [key: string]: any;
   };
   enableOnlineOrders: boolean;
-  buttonStyleVars: React.CSSProperties;
-  isImageExpanded: boolean;
-  setIsImageExpanded: (expanded: boolean) => void;
   onAddToCart: (product: CatalogProduct, customName?: string) => void;
 }
 
@@ -45,194 +31,181 @@ export function CatalogProductPreviewModal({
   setPreviewCustomName,
   businessInfo,
   enableOnlineOrders,
-  buttonStyleVars,
-  isImageExpanded,
-  setIsImageExpanded,
   onAddToCart,
 }: CatalogProductPreviewModalProps) {
   if (!product) return null;
 
-  const productInquiryUrl = `https://wa.me/${normalizePhoneForWhatsApp(businessInfo.whatsapp || '')}?text=${encodeURIComponent(
-    generateProductInquiryWhatsAppMessage({
-      businessName: businessInfo.name,
-      productName: product.name,
-      price: product.price,
-      category: product.category,
-      leadTimeDays: product.leadTimeDays,
-      customName: previewCustomName,
-    })
-  )}`;
-
   return (
-    <>
-      <ResponsiveDialog
-        open={Boolean(product)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setIsImageExpanded(false);
-            onClose();
-          }
-        }}
-      >
-        <ResponsiveDialogContent
-          hideClose
-          noPadding
-          style={buttonStyleVars}
-          className="h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] w-full max-w-[calc(100vw-0.5rem)] rounded-t-3xl border border-glass-border bg-background sm:h-[88dvh] sm:max-h-[88dvh] sm:max-w-4xl sm:rounded-3xl"
-        >
-          <div className="flex min-h-full flex-col md:min-h-0 md:flex-row">
-            <ResponsiveDialogTitle className="sr-only">
-              Detalhes de {product.name}
-            </ResponsiveDialogTitle>
-            <ResponsiveDialogDescription className="sr-only">
-              Foto, informações e opções para este produto.
-            </ResponsiveDialogDescription>
+    <div className="fixed inset-0 z-modal flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+      {/* Backdrop clicável para fechar no mobile e desktop */}
+      <div
+        className="absolute inset-0"
+        onClick={onClose}
+        aria-hidden="true"
+      />
 
-            <section className="relative mx-4 mt-2 flex h-[min(42dvh,24rem)] min-h-56 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-glass-border bg-muted/60 p-2 md:mx-0 md:mt-0 md:h-auto md:min-h-[24rem] md:w-1/2 md:rounded-none md:border-0 md:border-r md:p-6">
-              <img
-                src={product.imageUrl}
-                alt={product.name}
-                onError={(event) => {
-                  event.currentTarget.src = 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80';
-                }}
-                className="h-full w-full object-contain"
-                decoding="async"
-              />
+      <div className="relative z-10 w-full sm:max-w-2xl md:max-w-3xl h-auto max-h-[90vh] sm:max-h-[85vh] flex flex-col md:flex-row rounded-t-3xl sm:rounded-3xl bg-background border border-glass-border shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 sm:zoom-in-95">
 
-              <a
-                href={buildWhatsAppProductShareUrl(product.id, product.name)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="absolute left-3 top-3 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-emerald-600 text-white shadow-md transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                aria-label={`Compartilhar ${product.name} no WhatsApp`}
-                title="Compartilhar no WhatsApp"
-              >
-                <MessageCircle size={20} aria-hidden="true" />
-              </a>
-
-              <button
-                type="button"
-                onClick={() => setIsImageExpanded(true)}
-                className="absolute bottom-3 right-3 inline-flex min-h-11 items-center gap-2 rounded-full border border-glass-border bg-card/90 px-4 text-sm font-semibold text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                aria-label={`Ampliar foto de ${product.name}`}
-              >
-                <Maximize2 size={16} aria-hidden="true" />
-                <span>Ampliar</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onClose}
-                className="absolute right-3 top-3 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-card/90 text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                aria-label="Fechar prévia"
-              >
-                <X size={20} aria-hidden="true" />
-              </button>
-
-              {product.badge && (
-                <span className="absolute bottom-3 left-3 rounded-md bg-primary px-3 py-1 text-xs font-bold text-primary-foreground">
-                  {product.badge}
-                </span>
-              )}
-            </section>
-
-            <div className="flex min-h-0 flex-1 flex-col md:w-1/2">
-              <div className="flex-1 space-y-4 px-4 pb-4 pt-5 sm:px-6 md:min-h-0 md:overflow-y-auto md:overscroll-contain">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
-                    <span className="inline-flex items-center gap-1 rounded-md border border-primary/20 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
-                      <Tag size={13} className="shrink-0" aria-hidden="true" />
-                      <span>{product.category || 'Geral'}</span>
-                    </span>
-                    <h2 className="text-lg font-extrabold leading-snug text-foreground sm:text-xl">
-                      {product.name}
-                    </h2>
-                  </div>
-                  <span className="shrink-0 pt-1 text-lg font-extrabold tabular-nums text-primary sm:text-xl">
-                    {formatCurrency(product.price)}
-                  </span>
-                </div>
-
-                <div className="text-sm leading-relaxed text-muted-foreground">
-                  <FormattedDescription text={product.description} />
-                </div>
-
-                <div className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200">
-                  <Clock size={16} className="shrink-0" aria-hidden="true" />
-                  <span>
-                    Prazo de confecção:{' '}
-                    <strong>
-                      {product.leadTimeDays > 0
-                        ? `até ${product.leadTimeDays} dias úteis`
-                        : 'Pronta entrega'}
-                    </strong>
-                  </span>
-                </div>
-
-                {product.isCustomizable && (
-                  <div className="space-y-2">
-                    <label htmlFor="preview-custom-name" className="block text-sm font-semibold text-foreground">
-                      Nome ou tema para personalização:
-                    </label>
-                    <input
-                      id="preview-custom-name"
-                      type="text"
-                      placeholder="Ex: Nome da criança, idade ou tema desejado"
-                      value={previewCustomName}
-                      onChange={(event) => setPreviewCustomName(event.target.value)}
-                      className="min-h-11 w-full rounded-xl border border-input bg-background px-3.5 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      Você também poderá combinar mais detalhes da arte depois no WhatsApp.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="sticky bottom-0 shrink-0 border-t border-glass-border bg-background/95 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-md sm:px-6 md:static">
-                {enableOnlineOrders ? (
-                  <button
-                    type="button"
-                    onClick={() => onAddToCart(product, previewCustomName)}
-                    className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--btn-radius)] border border-[var(--btn-border)] bg-[var(--btn-bg)] px-4 py-3.5 text-sm font-bold text-[var(--btn-text)] shadow-md transition-all hover:opacity-95 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                  >
-                    <ShoppingBag size={18} aria-hidden="true" />
-                    <span>Adicionar à Sacola</span>
-                  </button>
-                ) : (
-                  <a
-                    href={productInquiryUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3.5 text-sm font-bold text-white shadow-md transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                  >
-                    <MessageCircle size={18} aria-hidden="true" />
-                    <span>Consultar no WhatsApp</span>
-                  </a>
-                )}
-              </div>
-            </div>
-          </div>
-        </ResponsiveDialogContent>
-      </ResponsiveDialog>
-
-      <Dialog open={isImageExpanded} onOpenChange={setIsImageExpanded}>
-        <DialogContent
-          size="full"
-          className="flex min-h-[80dvh] items-center justify-center bg-background/95 p-4 sm:min-h-[90dvh]"
-        >
-          <DialogTitle className="sr-only">Foto de {product.name}</DialogTitle>
-          <DialogDescription className="sr-only">
-            Foto ampliada do produto. Feche esta janela para voltar aos detalhes.
-          </DialogDescription>
+        {/* Coluna Esquerda (Desktop): Imagem */}
+        <div className="relative h-40 sm:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
           <img
             src={product.imageUrl}
             alt={product.name}
-            className="max-h-[78dvh] w-full object-contain sm:max-h-[86dvh]"
+            onError={(e) => {
+              e.currentTarget.src = 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80';
+            }}
+            className="w-full h-full object-cover"
             decoding="async"
           />
-        </DialogContent>
-      </Dialog>
-    </>
+          <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const url = buildProductStoreUrl(product.id, product.name);
+                try {
+                  await navigator.clipboard.writeText(url);
+                  toast.success('Link do produto copiado!');
+                } catch {
+                  toast.error('Não foi possível copiar o link.');
+                }
+              }}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-foreground/80 px-3 py-1.5 text-xs font-semibold text-background backdrop-blur-xs transition-colors hover:bg-foreground cursor-pointer"
+              aria-label="Copiar link do produto"
+              title="Copiar link do produto"
+            >
+              <Share2 size={14} />
+              <span>Copiar link</span>
+            </button>
+            <a
+              href={buildWhatsAppProductShareUrl(product.id, product.name)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
+              aria-label={`Compartilhar ${product.name} no WhatsApp`}
+              title="Compartilhar no WhatsApp"
+            >
+              <MessageCircle size={14} />
+              <span>WhatsApp</span>
+            </a>
+          </div>
+          <button
+            onClick={onClose}
+            className="absolute top-3 right-3 p-2 rounded-full bg-foreground/70 text-background hover:bg-foreground/90 backdrop-blur-xs transition-colors cursor-pointer z-10"
+            aria-label="Fechar prévia"
+          >
+            <X size={18} />
+          </button>
+          {product.badge && (
+            <span className="absolute bottom-3 left-3 px-3 py-1 rounded-md text-xs font-bold bg-primary/90 text-primary-foreground backdrop-blur-sm">
+              {product.badge}
+            </span>
+          )}
+        </div>
+
+        {/* Coluna Direita (Desktop): Detalhes, Customização e Adição */}
+        <div className="p-4 sm:p-6 flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
+          <div className="space-y-3 overflow-y-auto flex-1 min-h-0 pr-1 overscroll-contain">
+            <div className="flex justify-between items-start gap-2">
+              <div>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20 mb-1">
+                  <Tag size={11} className="shrink-0" />
+                  <span>{product.category || 'Geral'}</span>
+                </span>
+                <h3 className="text-base sm:text-xl font-extrabold text-foreground leading-snug">
+                  {product.name}
+                </h3>
+              </div>
+              <span className="text-base sm:text-xl font-extrabold text-primary tabular-nums shrink-0">
+                {formatCurrency(product.price)}
+              </span>
+            </div>
+
+            <div className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+              <FormattedDescription text={product.description} />
+            </div>
+
+            <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 text-xs">
+              <Clock size={14} className="shrink-0" />
+              <span>Prazo de confecção: <strong>{product.leadTimeDays > 0 ? `até ${product.leadTimeDays} dias úteis` : 'Pronta entrega'}</strong></span>
+            </div>
+
+            {/* Campo de Personalização */}
+            {product.isCustomizable && (
+              <div className="space-y-1.5 pt-1">
+                <label className="block text-xs font-semibold text-foreground">
+                  Nome ou tema para personalização:
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Nome da criança, idade ou tema desejado"
+                  value={previewCustomName}
+                  onChange={(e) => setPreviewCustomName(e.target.value)}
+                  className="w-full px-3.5 py-2 text-base sm:text-xs rounded-xl bg-card border border-glass-border text-foreground focus:outline-none focus:ring-2 focus:ring-ring/30"
+                />
+                <p className="text-[10px] text-muted-foreground">
+                  Você também poderá combinar mais detalhes da arte depois no WhatsApp.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Ação de Adicionar ou Consulta direta via WhatsApp */}
+          <div className="pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-0 border-t border-glass-border shrink-0 bg-background space-y-2">
+            {enableOnlineOrders ? (
+              <>
+                <button
+                  onClick={() => onAddToCart(product, previewCustomName)}
+                  className="w-full py-3.5 px-4 rounded-[var(--btn-radius)] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-[var(--btn-bg)] text-[var(--btn-text)] border border-[var(--btn-border)] hover:opacity-95 active:scale-[0.98] transition-all shadow-md cursor-pointer"
+                >
+                  <ShoppingBag size={16} />
+                  <span>Adicionar à Sacola</span>
+                </button>
+
+                {businessInfo.whatsapp && (
+                  <a
+                    href={`https://wa.me/${normalizePhoneForWhatsApp(businessInfo.whatsapp)}?text=${encodeURIComponent(
+                      generateProductInquiryWhatsAppMessage({
+                        businessName: businessInfo.name,
+                        productName: product.name,
+                        price: product.price,
+                        category: product.category,
+                        leadTimeDays: product.leadTimeDays,
+                        customName: previewCustomName,
+                      })
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2.5 px-3 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 border border-emerald-600/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 active:scale-98 transition-all cursor-pointer"
+                  >
+                    <MessageCircle size={15} />
+                    <span>Tirar dúvidas deste item no WhatsApp</span>
+                  </a>
+                )}
+              </>
+            ) : (
+              <a
+                href={`https://wa.me/${normalizePhoneForWhatsApp(businessInfo.whatsapp || '')}?text=${encodeURIComponent(
+                  generateProductInquiryWhatsAppMessage({
+                    businessName: businessInfo.name,
+                    productName: product.name,
+                    price: product.price,
+                    category: product.category,
+                    leadTimeDays: product.leadTimeDays,
+                    customName: previewCustomName,
+                  })
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-md cursor-pointer"
+              >
+                <MessageCircle size={16} />
+                <span>Consultar no WhatsApp</span>
+              </a>
+            )}
+          </div>
+        </div>
+
+      </div>
+    </div>
   );
 }

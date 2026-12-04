@@ -455,7 +455,6 @@ export function PublicCatalog() {
 
   const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
   const [selectedProductPreview, setSelectedProductPreview] = useState<CatalogProduct | null>(null);
-  const [isPreviewImageExpanded, setIsPreviewImageExpanded] = useState(false);
   const [customerNotes, setCustomerNotes] = useState<string>(() => {
     try { return sessionStorage.getItem('luisices_catalog_customer_notes') || ''; } catch { return ''; }
   });
@@ -861,7 +860,6 @@ export function PublicCatalog() {
   const lastUrlMatchedIdRef = useRef<string | null>(null);
 
   const handleClosePreview = useCallback(() => {
-    setIsPreviewImageExpanded(false);
     lastUrlMatchedIdRef.current = null;
     setSelectedProductPreview(null);
     if (urlProductSlug) {
@@ -872,7 +870,6 @@ export function PublicCatalog() {
   useEffect(() => {
     if (!urlProductSlug) {
       lastUrlMatchedIdRef.current = null;
-      setIsPreviewImageExpanded(false);
       setSelectedProductPreview(null);
       return;
     }
@@ -881,13 +878,11 @@ export function PublicCatalog() {
     if (matched && matched.status !== 'paused') {
       if (lastUrlMatchedIdRef.current !== matched.id) {
         lastUrlMatchedIdRef.current = matched.id;
-        setIsPreviewImageExpanded(false);
         setPreviewCustomName('');
       }
       setSelectedProductPreview((prev) => (prev === matched ? prev : matched));
     } else if (!loadingProducts || matched?.status === 'paused') {
       lastUrlMatchedIdRef.current = null;
-      setIsPreviewImageExpanded(false);
       setSelectedProductPreview(null);
     }
   }, [urlProductSlug, products, loadingProducts]);
@@ -942,7 +937,6 @@ export function PublicCatalog() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (isPreviewImageExpanded) return;
         if (submittedOrderInfo) {
           setSubmittedOrderInfo(null);
         } else if (selectedProductPreview) {
@@ -958,7 +952,7 @@ export function PublicCatalog() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedProductPreview, handleClosePreview, isCartOpen, submittedOrderInfo, isBottomSheetOpen, isCategoryDropdownOpen, isPreviewImageExpanded]);
+  }, [selectedProductPreview, handleClosePreview, isCartOpen, submittedOrderInfo, isBottomSheetOpen, isCategoryDropdownOpen]);
 
   // Categorias dinâmicas derivadas dos produtos
   const categories = useMemo(() => {
@@ -1265,7 +1259,6 @@ export function PublicCatalog() {
   };
 
   const handleOpenPreview = (product: CatalogProduct) => {
-    setIsPreviewImageExpanded(false);
     lastUrlMatchedIdRef.current = product.id;
     setSelectedProductPreview(product);
     setPreviewCustomName('');
@@ -1415,13 +1408,9 @@ export function PublicCatalog() {
   };
 
   const isBetaStorefront = isBetaDashboardRedesignEnabled();
-  const storefrontStyleVars = {
-    '--store-primary': businessInfo.primaryColor || '#613d3e',
-    ...getButtonVars(),
-  } as React.CSSProperties;
 
   return (
-    <div className={isDarkMode ? 'dark' : 'light'} style={storefrontStyleVars}>
+    <div className={isDarkMode ? 'dark' : 'light'} style={{ '--store-primary': businessInfo.primaryColor || '#613d3e', ...getButtonVars() } as React.CSSProperties}>
 
       {/* 
         Container Principal com Iluminação Atmosférica Radial (Glassmorphism & Depth) ou Papel Clean Solid
@@ -2867,9 +2856,6 @@ export function PublicCatalog() {
           setPreviewCustomName={setPreviewCustomName}
           businessInfo={businessInfo}
           enableOnlineOrders={featureFlags.enableOnlineOrders !== false}
-          buttonStyleVars={storefrontStyleVars}
-          isImageExpanded={isPreviewImageExpanded}
-          setIsImageExpanded={setIsPreviewImageExpanded}
           onAddToCart={(prod, customName) => {
             addToCart(prod, customName);
             handleClosePreview();
