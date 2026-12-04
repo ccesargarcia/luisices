@@ -13,3 +13,6 @@
   - Evidência: spec, plano, índice e `docs/FUNCIONALIDADES.md` atualizados; links locais conferidos; `npm run typecheck` e `git diff --check` passaram.
 - [ ] **T8 — Validar em Dev/Beta e preparar promoção (`CA-5`):** revisar os botões em viewport móvel e confirmar URLs geradas em Dev/Beta antes de preparar entrega em Produção.
   - Evidência pendente: deploy e validação nos ambientes Dev/Beta.
+
+- [ ] **T9 — Prévia mobile com imagem integral e ação simplificada:** trocar o modal próprio pelo primitive responsivo, exibir a imagem inteira com ampliação, deixar apenas o ícone WhatsApp sobre a foto e manter o CTA fixo compatível com a configuração de pedidos online.
+- [ ] **T10 — Documentar e validar a nova prévia:** atualizar o guia e esta spec; executar typecheck e build antes da entrega Dev/Beta. Copiloto Gemini e MCP/ChatGPT sem impacto: alteração de apresentação da loja, sem mudanças nos contratos, ferramentas ou permissões.
