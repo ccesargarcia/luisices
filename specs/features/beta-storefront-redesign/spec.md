@@ -38,12 +38,14 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 - **RF-1:** Ativar o visual Boutique Liquid Glass somente quando `isBetaDashboardRedesignEnabled()` retornar `true`.
 - **RF-2:** Atualizar barra de busca/ações, Hero da loja, cards da grade de produtos e barra flutuante mobile da sacola com tokens semânticos (`bg-card`, `border-glass-border`, `text-foreground`, `text-muted-foreground`, `bg-primary`, `shadow-[var(--glass-shadow)]`).
 - **RF-3:** Preservar `BannerCarousel`, personalização `--store-primary` quando configurada, busca, filtros de categorias, `CatalogCartDrawer`, WhatsApp e modais existentes.
+- **RF-4:** Nos previews isolados `workers.dev`, ativar a mesma apresentação da vitrine do ambiente correspondente (Dev ou Beta), para que a validação visual represente a versão que será promovida.
 
 ## Critérios de aceitação
 
 - **CA-1:** Em `loja.luisices.com.br` e `loja.dev.luisices.com.br`, a vitrine permanece inalterada.
 - **CA-2:** No Beta (`loja.beta.luisices.com.br` ou `/loja?betaRedesign=1` local), barra de ações, hero, cards e barra mobile da sacola exibem Liquid Glass semântico em modo claro e escuro, sem cores hex novas e com alvos táteis adequados.
 - **CA-3:** `npm run typecheck` e testes unitários passam sem regressões.
+- **CA-4:** Builds dos previews Dev e Beta ativam `isBetaDashboardRedesignEnabled()` quando `VITE_STOREFRONT_PREVIEW_ENV` está definido para aquele ambiente.
 
 ## Impacto na documentação
 

@@ -488,4 +488,99 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
     expect(body.products).toHaveLength(1);
     expect(body.products[0]).toMatchObject({ id: 'prod-1', name: 'Caderno Prod', price: 49.9 });
   });
+
+  it('isola cache da borda por endpoint sem Vary e reaplica Origin CORS e HEAD em Dev e Beta', async () => {
+    const cacheStore = new Map<string, Response>();
+    vi.stubGlobal('caches', {
+      default: {
+        match: vi.fn(async (key: Request | string) => {
+          const k = typeof key === 'string' ? key : key.url;
+          const stored = cacheStore.get(k);
+          return stored ? stored.clone() : undefined;
+        }),
+        put: vi.fn(async (key: Request | string, value: Response) => {
+          const k = typeof key === 'string' ? key : key.url;
+          cacheStore.set(k, value.clone());
+        }),
+      },
+    });
+
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    let runQueryCount = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-cache-test', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.endsWith('/documents/storeSettings/public')) {
+        return new Response(JSON.stringify({ fields: { storePublished: { booleanValue: true } } }), { status: 200 });
+      }
+      if (url.endsWith('/documents:runQuery')) {
+        runQueryCount += 1;
+        return new Response(JSON.stringify([
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/p-cache',
+              fields: {
+                name: { stringValue: 'Caderno Cache' },
+                price: { doubleValue: 55 },
+                status: { stringValue: 'active' },
+              },
+            },
+          },
+        ]), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }));
+
+    const devEnv = {
+      ENVIRONMENT: 'dev',
+      VERCEL_API_ROUTING_ENABLED: 'true',
+      VERCEL_API_ROUTING_ORIGINS: 'https://loja.dev.luisices.com.br,https://dev.luisices.com.br',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    };
+    const betaEnv = { ENVIRONMENT: 'dev', FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson };
+    const ctx = { waitUntil: vi.fn((promise: Promise<unknown>) => promise) };
+
+    const devMiss = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://loja.dev.luisices.com.br' },
+    }), devEnv, ctx);
+    expect(devMiss.status).toBe(200);
+    expect(devMiss.headers.get('X-Edge-Cache')).toBe('MISS');
+    expect(devMiss.headers.get('Access-Control-Allow-Origin')).toBe('https://loja.dev.luisices.com.br');
+    expect(runQueryCount).toBe(1);
+
+    const cachedDevEntry = cacheStore.get('https://api.dev.luisices.com.br/api/public-catalog-products');
+    expect(cachedDevEntry).toBeDefined();
+    expect(cachedDevEntry?.headers.get('Vary')).toBeNull();
+    expect(cachedDevEntry?.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    const devHitDifferentOrigin = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://dev.luisices.com.br' },
+    }), devEnv, ctx);
+    expect(devHitDifferentOrigin.status).toBe(200);
+    expect(devHitDifferentOrigin.headers.get('X-Edge-Cache')).toBe('HIT');
+    expect(devHitDifferentOrigin.headers.get('Access-Control-Allow-Origin')).toBe('https://dev.luisices.com.br');
+    expect(runQueryCount).toBe(1);
+
+    const betaMiss = await apiBetaWorker.fetch(new Request('https://api.beta.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://loja.beta.luisices.com.br' },
+    }), betaEnv, ctx);
+    expect(betaMiss.status).toBe(200);
+    expect(betaMiss.headers.get('X-Edge-Cache')).toBe('MISS');
+    expect(betaMiss.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(runQueryCount).toBe(2);
+
+    const betaHeadHit = await apiBetaWorker.fetch(new Request('https://api.beta.luisices.com.br/api/public-catalog-products', {
+      method: 'HEAD',
+      headers: { Origin: 'https://beta.luisices.com.br' },
+    }), betaEnv, ctx);
+    expect(betaHeadHit.status).toBe(200);
+    expect(betaHeadHit.headers.get('X-Edge-Cache')).toBe('HIT');
+    expect(await betaHeadHit.text()).toBe('');
+    expect(runQueryCount).toBe(2);
+  });
 });

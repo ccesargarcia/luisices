@@ -45,6 +45,7 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [cloudflare-tracking-admin](cloudflare-tracking-admin/spec.md) | Gestão Administrativa de Links de Acompanhamento na Borda Cloudflare | Concluída | Spec, plano e tarefas para portar `create`, `getForOrder`, `list`, `revoke`, `revokeById`, `delete` e `deleteBatch` para `POST /api/tracking-admin` com Web Crypto AES-256-GCM e fallback GCP. |
 | [seo-loja-indexacao](seo-loja-indexacao/spec.md) | Indexação SEO da Loja Pública no Google | Concluída | Sitemap, robots.txt, canonical `https://luisices.com.br/loja`, Open Graph e JSON-LD (`Store`/`Product`) na vitrine pública. |
 | [loja-links-individuais](loja-links-individuais/spec.md) | Links Individuais de Produtos na Loja & Sitemap Dinâmico | Concluída | URLs individuais `/loja/<slug>-<id>`, deep-link no modal, preview OG por produto e `/sitemap.xml` dinâmico na borda Cloudflare. |
+| [storefront-worker-preview-promotion](storefront-worker-preview-promotion/spec.md) | Previews isolados do Worker da vitrine | Em andamento | Deploy automático Dev e promoção manual Beta em `workers.dev`, noindex e gate por SHA testado em Dev. |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
 ## Baseline do sistema existente

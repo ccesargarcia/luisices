@@ -1,16 +1,14 @@
 #!/usr/bin/env node
 
+import { fileURLToPath } from 'node:url';
+
 const API_TOKEN = process.env.CLOUDFLARE_API_TOKEN;
 const API_BASE = 'https://api.cloudflare.com/client/v4';
 const ZONE_NAME = 'luisices.com.br';
 const RULESET_PHASE = 'http_request_cache_settings';
 const RULE_REF = 'luisices_mcp_api_cache_bypass';
-const RULE_DESCRIPTION = 'Luisices API and MCP: bypass edge cache except metadata';
-const RULE_EXPRESSION = '(http.host in {"api.dev.luisices.com.br" "api.luisices.com.br"} and not http.request.uri.path in {"/openapi.json" "/openapi.yaml" "/schema" "/.well-known/ai-plugin.json" "/ai-plugin.json" "/.well-known/plugin.json" "/plugin.json" "/.well-known/oauth-protected-resource" "/.well-known/oauth-authorization-server" "/.well-known/openid-configuration"})';
-
-if (!API_TOKEN) {
-  throw new Error('CLOUDFLARE_API_TOKEN não está configurado.');
-}
+const RULE_DESCRIPTION = 'Luisices API and MCP: bypass edge cache except metadata and public catalog';
+export const RULE_EXPRESSION = '(http.host in {"api.dev.luisices.com.br" "api.luisices.com.br"} and not http.request.uri.path in {"/openapi.json" "/openapi.yaml" "/schema" "/.well-known/ai-plugin.json" "/ai-plugin.json" "/.well-known/plugin.json" "/plugin.json" "/.well-known/oauth-protected-resource" "/.well-known/oauth-authorization-server" "/.well-known/openid-configuration" "/api/public-catalog-products" "/api/public-order-tracking"})';
 
 async function cfRequest(path, options = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -87,7 +85,13 @@ async function main() {
   console.log(`Cache bypass atualizado e colocado ao final do ruleset ${ruleset.id}.`);
 }
 
-main().catch((error) => {
-  console.error(`Não foi possível configurar o bypass de cache MCP/API: ${error.message}`);
-  process.exitCode = 1;
-});
+const isEntrypoint = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isEntrypoint) {
+  if (!API_TOKEN) {
+    throw new Error('CLOUDFLARE_API_TOKEN não está configurado.');
+  }
+  main().catch((error) => {
+    console.error(`Não foi possível configurar o bypass de cache MCP/API: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

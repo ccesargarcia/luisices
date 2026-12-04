@@ -15,7 +15,9 @@ on:
       - 'functions/**'
       - 'vercel.json'
       - 'cloudflare/api-worker/**'
+      - 'cloudflare/frontend-worker/**'
       - '.github/workflows/deploy-vercel-dev.yml'
+      - '.github/workflows/deploy-storefront-worker-previews.yml'
   workflow_dispatch:
 
 permissions:

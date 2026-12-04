@@ -6,6 +6,7 @@ import {
   resolveEffectiveProductionProvider,
   resolveEffectiveProvider,
   shouldUseEdgePublicApiForRoute,
+  shouldUseVercelForRoute,
 } from '../../src/services/backendRoutingService';
 
 describe('backendRoutingService', () => {
@@ -47,7 +48,18 @@ describe('backendRoutingService', () => {
     expect(isFallbackEligibleError(timeoutErr)).toBe(true);
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each(['dev', 'beta'])('usa o provedor de ambiente no preview storefront %s', (environment) => {
+    vi.stubEnv('VITE_STOREFRONT_PREVIEW_ENV', environment);
+    vi.stubGlobal('window', { location: { hostname: 'luisices-frontend-preview.caiogarcia.workers.dev', search: '' } });
+
+    expect(shouldUseVercelForRoute('publicCatalogOrder')).toBe(true);
+    expect(shouldUseEdgePublicApiForRoute('publicCatalogProducts')).toBe(true);
+  });
 
   it('habilita rotas Edge-Native em Produção mantendo rotas Vercel/admin apenas em Dev/Beta', () => {
     vi.stubGlobal('window', { location: { hostname: 'luisices.com.br', search: '' } });

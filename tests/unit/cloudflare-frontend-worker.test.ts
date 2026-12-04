@@ -34,6 +34,22 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(timeoutSpy).toHaveBeenCalledWith(350);
   });
 
+  it('dá margem de cold start aos endpoints de catálogo em previews, sem alterar Produção', async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ products: [] }), { status: 200 })));
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    await frontendWorker.fetch(new Request('https://preview.workers.dev/loja/'), {
+      STOREFRONT_PREVIEW_ENV: 'dev',
+      ASSETS: { fetch: assetsFetch },
+    });
+
+    expect(timeoutSpy).toHaveBeenCalledWith(1500);
+  });
+
   it('encaminha rotas fora da loja (/login, /assets/*) direto para env.ASSETS sem chamar API', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -118,6 +134,100 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
       { ASSETS: { fetch: assetsFetch } },
     );
     expect(await externalRes.text()).not.toContain('rel="preload"');
+  });
+
+  it('mantém o preview Dev no catálogo compartilhado sem usar dados de Produção e não indexa o preview', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'dev api unavailable' }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        products: [],
+        storefrontSettings: {
+          catalogBanners: [{
+            id: 'dev-banner',
+            imageUrl: 'https://firebasestorage.googleapis.com/v0/b/luisices-dev/o/store%2Fcatalog-banner%2Fdev.webp?alt=media',
+          }],
+        },
+      }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    const response = await frontendWorker.fetch(new Request('https://preview.workers.dev/loja'), {
+      STOREFRONT_PREVIEW_ENV: 'dev',
+      ASSETS: { fetch: assetsFetch },
+    });
+    const html = await response.text();
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.dev.luisices.com.br/api/public-catalog-products',
+      'https://api.beta.luisices.com.br/api/public-catalog-products',
+    ]);
+    expect(html).toContain('href="https://cdn-dev.luisices.com.br/store/catalog-banner/dev.webp?alt=media" fetchpriority="high"');
+    expect(html).toContain('href="https://luisices.com.br/loja" data-store-seo="true"');
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive');
+  });
+
+  it('usa API Beta e CDN Dev no preview Beta com noindex', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      products: [],
+      storefrontSettings: {
+        catalogBanners: [{
+          id: 'beta-banner',
+          imageUrl: 'https://firebasestorage.googleapis.com/v0/b/luisices-dev/o/store%2Fcatalog-banner%2Fbeta.webp?alt=media',
+        }],
+      },
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    const response = await frontendWorker.fetch(new Request('https://preview.workers.dev/loja'), {
+      STOREFRONT_PREVIEW_ENV: 'beta',
+      ASSETS: { fetch: assetsFetch },
+    });
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.beta.luisices.com.br/api/public-catalog-products',
+    ]);
+    expect(await response.text()).toContain('href="https://cdn-dev.luisices.com.br/store/catalog-banner/beta.webp?alt=media" fetchpriority="high"');
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive');
+  });
+
+  it('aplica noindex a assets fora das rotas da vitrine em previews', async () => {
+    const assetsFetch = vi.fn(async () => new Response('<html>app</html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    const response = await frontendWorker.fetch(new Request('https://preview.workers.dev/index.html'), {
+      STOREFRONT_PREVIEW_ENV: 'dev',
+      ASSETS: { fetch: assetsFetch },
+    });
+
+    expect(await response.text()).toContain('app');
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive');
+  });
+
+  it('converte preload legado do CDN de Produção para CDN Dev nos previews', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      products: [{ id: 'legacy', name: 'Produto legado', imageUrl: 'https://cdn.luisices.com.br/legacy.webp' }],
+      storefrontSettings: {},
+    }), { status: 200 })));
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    const response = await frontendWorker.fetch(new Request('https://preview.workers.dev/loja'), {
+      STOREFRONT_PREVIEW_ENV: 'dev',
+      ASSETS: { fetch: assetsFetch },
+    });
+
+    expect(await response.text()).toContain('href="https://cdn-dev.luisices.com.br/legacy.webp" fetchpriority="high"');
   });
 
   it('mantém preview com fallback /icon-512.png em /catalogo/ se a API falhar', async () => {
@@ -211,5 +321,68 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(fallbackRes.status).toBe(200);
     expect(await fallbackRes.text()).toContain('<urlset>static</urlset>');
     expect(assetsFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('injeta bootstrap sanitizado de storefrontSettings, reescreve preconnect em preview e usa cache de borda 60s', async () => {
+    const htmlWithPreconnect = `<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="preconnect" href="https://api.luisices.com.br" crossorigin />
+    <link rel="preconnect" href="https://cdn.luisices.com.br" crossorigin />
+    <title>Luisices | Papelaria Personalizada de Afeto</title>
+  </head>
+  <body><div id="root"></div></body>
+</html>`;
+    const cacheStore = new Map<string, Response>();
+    vi.stubGlobal('caches', {
+      default: {
+        match: vi.fn(async (key: Request | string) => {
+          const k = typeof key === 'string' ? key : key.url;
+          const stored = cacheStore.get(k);
+          return stored ? stored.clone() : undefined;
+        }),
+        put: vi.fn(async (key: Request | string, value: Response) => {
+          const k = typeof key === 'string' ? key : key.url;
+          cacheStore.set(k, value.clone());
+        }),
+      },
+    });
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      products: [
+        { id: 'paused-only', status: 'paused', imageUrl: 'https://cdn.luisices.com.br/pausado.webp' },
+      ],
+      storefrontSettings: {
+        catalogStoreName: 'Luisices </script><script>alert(1)</script>',
+        catalogBanners: [
+          {
+            id: 'banner-1',
+            imageUrl: 'https://firebasestorage.googleapis.com/v0/b/luisices-dev/o/store%2Fcatalog-banner%2Fhero.webp?alt=media',
+          },
+        ],
+      },
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const assetsFetch = vi.fn(async () => new Response(htmlWithPreconnect, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+    const env = { STOREFRONT_PREVIEW_ENV: 'dev', ASSETS: { fetch: assetsFetch } };
+    const ctx = { waitUntil: vi.fn((promise: Promise<unknown>) => promise) };
+
+    const res1 = await frontendWorker.fetch(new Request('https://preview.workers.dev/loja'), env, ctx);
+    const html = await res1.text();
+
+    expect(html).toContain('href="https://api.dev.luisices.com.br"');
+    expect(html).toContain('href="https://cdn-dev.luisices.com.br"');
+    expect(html).toContain('<script id="luisices-store-bootstrap" type="application/json" data-store-seo="true">');
+    expect(html).toContain('\\u003c/script\\u003e\\u003cscript\\u003ealert(1)\\u003c/script\\u003e');
+    expect(html).toContain('https://cdn-dev.luisices.com.br/store/catalog-banner/hero.webp?alt=media');
+    expect(html).not.toContain('pausado.webp');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await frontendWorker.fetch(new Request('https://preview.workers.dev/loja'), env, ctx);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

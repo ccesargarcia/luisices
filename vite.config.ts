@@ -52,6 +52,9 @@ export default defineConfig(() => {
         output: {
           // Vite 8 / rolldown expects manualChunks to be a function.
           manualChunks(id: string) {
+            if (id.includes('vite/preload-helper') || id.includes('preload-helper')) {
+              return 'vendor-react';
+            }
             if (!id.includes('/node_modules/')) return;
 
             const pkgPath = id.split('/node_modules/')[1];

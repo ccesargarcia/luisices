@@ -43,6 +43,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://catalogo.dev.luisices.com.br',
   'https://lojinha.dev.luisices.com.br',
   'https://luisices-dev.vercel.app',
+  'https://luisices-frontend-dev-preview.caiogarcia.workers.dev',
 ]);
 const MCP_BODY_LIMIT = 64 * 1024;
 const AI_BODY_LIMIT = 4 * 1024 * 1024;

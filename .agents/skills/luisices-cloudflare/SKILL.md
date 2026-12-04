@@ -29,8 +29,10 @@ Luisices uses Cloudflare for edge routing, caching, and rate limiting:
    * **Prod Route:** `cdn.luisices.com.br/*` ➔ proxies to `papelaria-dashboard.firebasestorage.app` (TTL: 1 year / 31536000s)
 
 3. **Frontend Static Assets Worker (`cloudflare/frontend-worker/`)**:
-   * **Prod Routes (`-e production`):** `luisices.com.br/*` and `www.luisices.com.br/*` ➔ Worker `luisices-frontend-prod` serving `dist/` with `not_found_handling = "single-page-application"` and `public/_headers` (no dynamic JS `main`, zero extra egress/asset-request cost).
-   * **Preview (`deploy-cloudflare-frontend-preview.yml`):** `luisices-frontend-prod-preview` on `*.workers.dev` (`workers_dev = true`).
+   * **Prod Routes (`-e production`):** `luisices.com.br/*` and `www.luisices.com.br/*` ➔ Worker `luisices-frontend-prod` serving `dist/` with `not_found_handling = "single-page-application"` and `public/_headers`.
+   * **Dev preview:** `luisices-frontend-dev-preview` em `workers.dev`, publicado automaticamente de `develop` pelo workflow `deploy-storefront-worker-previews.yml`.
+   * **Beta preview:** `luisices-frontend-beta-preview` em `workers.dev`, publicado manualmente pelo mesmo workflow somente para SHA com deploy Dev bem-sucedido.
+   * Os previews não têm rotas customizadas e enviam `X-Robots-Tag: noindex, nofollow, noarchive`. O deploy base também fica desativado (`workers_dev = false`).
 
 ---
 
@@ -63,6 +65,8 @@ CI=true ./node_modules/.bin/vitest run tests/unit/cloudflare-workers.test.ts
 ## 🚀 2. Deployment Procedures
 
 Always deploy to **Dev** first and verify before deploying to **Production**.
+
+For the storefront Worker, use `.github/workflows/deploy-storefront-worker-previews.yml`: a push to `develop` publishes the Dev preview; manual Beta promotion requires the exact same SHA to have a successful Dev preview run first. Do not deploy the base Wrangler config without an explicit environment.
 
 ### Development Deploy:
 ```bash

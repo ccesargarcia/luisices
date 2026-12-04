@@ -49,7 +49,7 @@ import type {
 } from '../../services/firebaseSettingsService';
 import { secureRandomId } from '../utils/random';
 import { toCdnUrl } from '../utils/cdnUtils';
-import { getPublicCatalogSnapshot } from '../utils/publicCatalogApi';
+import { getPublicCatalogSnapshot, readBootstrappedStoreSettings } from '../utils/publicCatalogApi';
 import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import {
   Select,
@@ -108,6 +108,23 @@ function readCachedCatalogProducts(): CatalogProduct[] {
   } catch {
     return [];
   }
+}
+
+function getInitialStoreSettingsSnapshot(): { settings: any; hasInitial: boolean } {
+  const bootstrapped = readBootstrappedStoreSettings();
+  if (bootstrapped) {
+    return { settings: bootstrapped, hasInitial: true };
+  }
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('luisices_public_store_settings') : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { settings: parsed, hasInitial: true };
+      }
+    }
+  } catch {}
+  return { settings: null, hasInitial: false };
 }
 
 export interface CartItem {
@@ -200,17 +217,12 @@ export function PublicCatalog() {
     return false;
   });
 
+  const initialStoreSnapshot = useMemo(() => getInitialStoreSettingsSnapshot(), []);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [sortBy, setSortBy] = useState<string>(() => {
-    try {
-      const raw = typeof window !== 'undefined' ? localStorage.getItem('luisices_public_store_settings') : null;
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.catalogDefaultSort) return parsed.catalogDefaultSort;
-      }
-    } catch {}
-    return 'destaque';
+    const saved = initialStoreSnapshot.settings;
+    return saved?.catalogDefaultSort || 'destaque';
   });
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
   const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState<boolean>(false);
@@ -247,6 +259,7 @@ export function PublicCatalog() {
   // Produtos reais carregados em tempo real via Firestore (cache em memória do SDK)
   const [products, setProducts] = useState<CatalogProduct[]>(readCachedCatalogProducts);
   const [loadingProducts, setLoadingProducts] = useState(true);
+  const [loadingSettings, setLoadingSettings] = useState<boolean>(() => !initialStoreSnapshot.hasInitial);
   const [catalogLoadError, setCatalogLoadError] = useState(false);
 
   // Limpeza de caches obsoletos de produtos no localStorage
@@ -256,13 +269,15 @@ export function PublicCatalog() {
     } catch {}
   }, []);
 
-  // Informações do negócio e customizações da lojinha (recuperadas do localStorage para evitar qualquer flash no reload)
+  // Informações do negócio e customizações da lojinha (recuperadas do bootstrap HTML/localStorage para evitar CLS no reload)
   const [businessInfo, setBusinessInfo] = useState(() => {
-    let saved: any = null;
-    try {
-      const raw = typeof window !== 'undefined' ? localStorage.getItem('luisices_public_store_settings') : null;
-      if (raw) saved = JSON.parse(raw);
-    } catch {}
+    const saved: any = initialStoreSnapshot.settings;
+    const rawBanners = saved?.catalogBanners || saved?.banners;
+    const normalizedBanners: CatalogBannerItem[] = Array.isArray(rawBanners) && rawBanners.length > 0
+      ? rawBanners.map((b: CatalogBannerItem) => ({ ...b, imageUrl: toCdnUrl(b.imageUrl) }))
+      : (saved?.catalogBanner || saved?.banner
+        ? [{ id: 'b-default', imageUrl: toCdnUrl(saved?.catalogBanner || saved?.banner) }]
+        : []);
 
     return {
       name: saved?.catalogStoreName || saved?.name || saved?.businessName || 'Luisices Papelaria Personalizada',
@@ -275,13 +290,13 @@ export function PublicCatalog() {
         ? saved.instagramColabUrl.replace(/^https?:\/\/(www\.)?instagram\.com\//, '').replace(/\/$/, '')
         : (saved?.instagramColab || ''),
       website: saved?.websiteUrl || saved?.website || '',
-      logo: saved?.catalogLogo || saved?.logo || '',
-      banner: saved?.catalogBanner || saved?.banner || '',
-      banners: (saved?.catalogBanners || saved?.banners || []) as CatalogBannerItem[],
+      logo: toCdnUrl(saved?.catalogLogo || saved?.logo) || '',
+      banner: toCdnUrl(saved?.catalogBanner || saved?.banner) || '',
+      banners: normalizedBanners,
       bannerInterval: Number(saved?.catalogBannerInterval || saved?.bannerInterval) || 5,
       bannerAutoPlay: saved?.catalogBannerAutoPlay !== undefined ? Boolean(saved.catalogBannerAutoPlay) : (saved?.bannerAutoPlay ?? true),
       bannerFixed: saved?.catalogBannerFixed !== undefined ? Boolean(saved.catalogBannerFixed) : (saved?.bannerFixed ?? false),
-      headerBackground: saved?.catalogHeaderBackground || saved?.headerBackground || '',
+      headerBackground: toCdnUrl(saved?.catalogHeaderBackground || saved?.headerBackground) || '',
       headerBgColor: saved?.catalogHeaderBgColor || saved?.headerBgColor || '',
       headerTextColor: (saved?.catalogHeaderTextColor || saved?.headerTextColor || 'dark') as 'dark' | 'light',
       headerLogoPosition: (saved?.catalogHeaderLogoPosition || saved?.headerLogoPosition || 'left') as 'left' | 'center' | 'full',
@@ -450,35 +465,17 @@ export function PublicCatalog() {
 
   // Estado de publicação da loja (feature flag principal)
   const [storePublished, setStorePublished] = useState<boolean>(() => {
-    try {
-      const cached = localStorage.getItem('luisices_public_store_settings');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        return parsed.storePublished !== undefined ? Boolean(parsed.storePublished) : true;
-      }
-    } catch {}
-    return true; // padrão: publicada
+    const parsed = initialStoreSnapshot.settings;
+    return parsed?.storePublished !== undefined ? Boolean(parsed.storePublished) : true;
   });
   const [storeUnpublishMessage, setStoreUnpublishMessage] = useState<string>(() => {
-    try {
-      const cached = localStorage.getItem('luisices_public_store_settings');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        return parsed.storeUnpublishMessage || '';
-      }
-    } catch {}
-    return '';
+    return initialStoreSnapshot.settings?.storeUnpublishMessage || '';
   });
-  const [featureFlags, setFeatureFlags] = useState<Record<string, boolean>>(() => {
-    try {
-      const cached = localStorage.getItem('luisices_public_store_settings');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        return { enableOnlineOrders: true, enableDarkMode: true, ...(parsed.featureFlags || {}) };
-      }
-    } catch {}
-    return { enableOnlineOrders: true, enableDarkMode: true };
-  });
+  const [featureFlags, setFeatureFlags] = useState<Record<string, boolean>>(() => ({
+    enableOnlineOrders: true,
+    enableDarkMode: true,
+    ...(initialStoreSnapshot.settings?.featureFlags || {}),
+  }));
 
   useEffect(() => {
     setLogoError(false);
@@ -694,13 +691,18 @@ export function PublicCatalog() {
       }
     };
 
-    // Tentar carregar do cache local primeiro para renderização imediata
-    try {
-      const cached = localStorage.getItem('luisices_public_store_settings');
-      if (cached) {
-        applySettings(JSON.parse(cached));
-      }
-    } catch {}
+    // Tentar carregar do bootstrap HTML ou cache local primeiro para renderização imediata
+    if (initialStoreSnapshot.settings) {
+      setLoadingSettings(false);
+    } else {
+      try {
+        const cached = localStorage.getItem('luisices_public_store_settings');
+        if (cached) {
+          applySettings(JSON.parse(cached));
+          setLoadingSettings(false);
+        }
+      } catch {}
+    }
 
     getPublicCatalogSnapshot()
       .then(async ({ storefrontSettings }) => {
@@ -729,12 +731,15 @@ export function PublicCatalog() {
       })
       .catch((settingsErr) => {
         console.warn('Configurações públicas locais em uso:', settingsErr);
+      })
+      .finally(() => {
+        if (isMounted) setLoadingSettings(false);
       });
 
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [initialStoreSnapshot.settings]);
 
   // Carregar apenas a projeção pública filtrada pelo backend.
   useEffect(() => {
@@ -1623,8 +1628,8 @@ export function PublicCatalog() {
           )}
         </section>
 
-        {/* Banner de Capa Rotativo / Carrossel Panorâmico (se cadastrado) */}
-        {((businessInfo.banners && businessInfo.banners.length > 0) || businessInfo.banner) && (
+        {/* Banner de Capa Rotativo / Carrossel Panorâmico (com reserva de altura contra CLS no carregamento frio) */}
+        {((businessInfo.banners && businessInfo.banners.length > 0) || Boolean(businessInfo.banner)) ? (
           <div className="w-full relative z-0">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4">
               <BannerCarousel
@@ -1639,7 +1644,13 @@ export function PublicCatalog() {
               />
             </div>
           </div>
-        )}
+        ) : loadingSettings ? (
+          <div className="w-full relative z-0" aria-hidden="true">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4">
+              <div className="w-full aspect-[3.2/1] sm:aspect-[4/1] md:aspect-[4.5/1] rounded-2xl sm:rounded-3xl bg-muted/60 animate-pulse border border-border/40" />
+            </div>
+          </div>
+        ) : null}
 
         {/* 2. Conteúdo Principal Responsivo (Desktop até max-w-7xl) */}
         <main className="relative z-10 flex-1">
@@ -2024,14 +2035,21 @@ export function PublicCatalog() {
               Array.from({ length: 8 }).map((_, i) => (
                 <div
                   key={`skeleton-${i}`}
-                  className="flex flex-col h-full rounded-2xl bg-white/70 dark:bg-[#1f191b]/85 border border-white/60 dark:border-[#ebcdcd]/15 p-3 space-y-3 animate-pulse"
+                  className="flex flex-col h-full rounded-2xl bg-card/70 border border-border/40 overflow-hidden animate-pulse"
                 >
-                  <div className={`w-full rounded-xl bg-stone-200/80 dark:bg-stone-800 ${businessInfo.imageAspect === 'portrait' ? 'aspect-[4/5]' : 'aspect-square'}`} />
-                  <div className="space-y-1.5 flex-1">
-                    <div className="h-3 w-1/3 rounded bg-stone-200/70 dark:bg-stone-800" />
-                    <div className="h-4 w-4/5 rounded bg-stone-200/80 dark:bg-stone-800" />
+                  <div className={`w-full bg-muted/70 ${businessInfo.imageAspect === 'portrait' ? 'aspect-[4/5]' : 'aspect-square'}`} />
+                  <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between space-y-2">
+                    <div className="space-y-1.5">
+                      <div className="h-5 w-20 rounded-md bg-muted/70" />
+                      <div className="h-4 w-11/12 rounded bg-muted/80" />
+                      <div className="h-3.5 w-2/3 rounded bg-muted/60" />
+                    </div>
+                    <div className="space-y-1.5 pt-1">
+                      <div className="h-4 w-24 rounded-md bg-muted/60" />
+                      <div className="hidden sm:block h-5 w-20 rounded bg-muted/70" />
+                    </div>
+                    <div className="h-9 w-full rounded-[var(--btn-radius)] bg-muted/80 mt-2" />
                   </div>
-                  <div className="h-8 w-full rounded-xl bg-stone-200/80 dark:bg-stone-800 mt-2" />
                 </div>
               ))
             ) : (
@@ -2069,7 +2087,11 @@ export function PublicCatalog() {
                       }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       loading={index === 0 ? 'eager' : 'lazy'}
-                      fetchPriority={index === 0 ? 'high' : 'auto'}
+                      {...({
+                        fetchpriority: index === 0 && !((businessInfo.banners && businessInfo.banners.length > 0) || Boolean(businessInfo.banner))
+                          ? 'high'
+                          : 'auto',
+                      } as any)}
                       decoding="async"
                     />
                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
