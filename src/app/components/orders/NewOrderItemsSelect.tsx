@@ -45,19 +45,6 @@ export function NewOrderItemsSelect({
             </span>
           )}
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="gap-1 h-7 text-xs"
-          disabled={products.length >= 10}
-          title={products.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
-          onClick={() =>
-            onProductsChange((prev) => [...prev, { name: '', quantity: '1', unitPrice: '' }])
-          }
-        >
-          <Plus className="size-3" /> Adicionar item
-        </Button>
       </div>
 
       <div className="overflow-x-auto -mx-1 px-1">
@@ -218,6 +205,22 @@ export function NewOrderItemsSelect({
             })}
           </div>
         </div>
+      </div>
+
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="gap-1 min-h-11 text-xs"
+          disabled={products.length >= 10}
+          title={products.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
+          onClick={() =>
+            onProductsChange((prev) => [...prev, { name: '', quantity: '1', unitPrice: '' }])
+          }
+        >
+          <Plus className="size-3" /> Adicionar item
+        </Button>
       </div>
 
       {totalPrice > 0 && (

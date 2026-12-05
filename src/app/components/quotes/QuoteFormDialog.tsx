@@ -341,12 +341,7 @@ export function QuoteFormDialog({
 
           {/* Itens */}
           <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label>Itens / Produtos *</Label>
-              <Button type="button" variant="outline" size="sm" onClick={addItem} className="shrink-0">
-                <Plus className="size-3 mr-1" /> Adicionar item
-              </Button>
-            </div>
+            <Label>Itens / Produtos *</Label>
 
             <div className="min-w-0 overflow-hidden rounded-md border">
               <div className="min-w-0">
@@ -504,6 +499,11 @@ export function QuoteFormDialog({
                   <span />
                 </div>
               </div>
+            </div>
+            <div className="flex justify-end">
+              <Button type="button" variant="outline" size="sm" onClick={addItem} className="min-h-11">
+                <Plus className="size-3 mr-1" /> Adicionar item
+              </Button>
             </div>
           </div>
 

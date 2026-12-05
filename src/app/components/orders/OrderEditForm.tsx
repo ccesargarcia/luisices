@@ -104,28 +104,13 @@ export function OrderEditForm({
 
       {/* Produtos */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Label>Produtos *</Label>
-            {editProducts.length >= 10 && (
-              <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">
-                (Máximo de 10 itens)
-              </span>
-            )}
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="gap-1 h-7 text-xs"
-            disabled={editProducts.length >= 10}
-            title={editProducts.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
-            onClick={() =>
-              onEditProductsChange((prev) => [...prev, { name: '', quantity: '1', unitPrice: '' }])
-            }
-          >
-            <Plus className="size-3" /> Adicionar item
-          </Button>
+        <div className="flex items-center gap-2">
+          <Label>Produtos *</Label>
+          {editProducts.length >= 10 && (
+            <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">
+              (Máximo de 10 itens)
+            </span>
+          )}
         </div>
         <div className="overflow-x-auto">
           <div className="min-w-[280px]">
@@ -207,6 +192,21 @@ export function OrderEditForm({
             )}
           </div>
         </div>
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-1 min-h-11 text-xs"
+            disabled={editProducts.length >= 10}
+            title={editProducts.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
+            onClick={() =>
+              onEditProductsChange((prev) => [...prev, { name: '', quantity: '1', unitPrice: '' }])
+            }
+          >
+            <Plus className="size-3" /> Adicionar item
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -274,22 +274,6 @@ export function OrderEditForm({
               <p className="text-sm font-medium text-purple-800 dark:text-purple-300">
                 O que você recebe em troca
               </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1 h-7 text-xs"
-                disabled={editExchangeItems.length >= 10}
-                title={editExchangeItems.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
-                onClick={() =>
-                  onEditExchangeItemsChange((prev) => [
-                    ...prev,
-                    { name: '', quantity: '1', unitPrice: '' },
-                  ])
-                }
-              >
-                <Plus className="size-3" /> Adicionar item
-              </Button>
             </div>
             <div className="overflow-x-auto">
               <div className="min-w-[280px]">
@@ -383,6 +367,24 @@ export function OrderEditForm({
                   ) : null;
                 })()}
               </div>
+            </div>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1 min-h-11 text-xs"
+                disabled={editExchangeItems.length >= 10}
+                title={editExchangeItems.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
+                onClick={() =>
+                  onEditExchangeItemsChange((prev) => [
+                    ...prev,
+                    { name: '', quantity: '1', unitPrice: '' },
+                  ])
+                }
+              >
+                <Plus className="size-3" /> Adicionar item
+              </Button>
             </div>
           </div>
 
