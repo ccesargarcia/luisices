@@ -41,6 +41,7 @@ import { NavigationOrderSection, DEFAULT_NAV_ORDER } from '../components/setting
 import { CardDensitySection } from '../components/settings/CardDensitySection';
 import { HeaderFooterCustomizationSection } from '../components/settings/HeaderFooterCustomizationSection';
 import { WhatsAppTemplateSection } from '../components/settings/WhatsAppTemplateSection';
+import { DEFAULT_ORDER_WHATSAPP_TEMPLATE } from '../utils/whatsapp';
 import { OrderTrackingTemplateSection } from '../components/settings/OrderTrackingTemplateSection';
 import { AlexaSettingsSection } from '../components/settings/AlexaSettingsSection';
 import { McpSettingsSection } from '../components/settings/McpSettingsSection';
@@ -138,6 +139,7 @@ export function Settings() {
   const [savingNavOrder, setSavingNavOrder] = useState(false);
   const [whatsappGreeting, setWhatsappGreeting] = useState('');
   const [whatsappSignature, setWhatsappSignature] = useState('');
+  const [whatsappOrderTemplate, setWhatsappOrderTemplate] = useState(DEFAULT_ORDER_WHATSAPP_TEMPLATE);
   const [savingWhatsappTemplate, setSavingWhatsappTemplate] = useState(false);
   const [savingSuperfrete, setSavingSuperfrete] = useState(false);
   const [sessionIdleTimeoutMinutes, setSessionIdleTimeoutMinutes] = useState<0 | 15 | 30 | 60>(DEFAULT_SESSION_IDLE_TIMEOUT_MINUTES);
@@ -193,6 +195,7 @@ export function Settings() {
       setNavOrder(merged);
       setWhatsappGreeting(settings.whatsappGreeting ?? '');
       setWhatsappSignature(settings.whatsappSignature ?? '');
+      setWhatsappOrderTemplate(settings.whatsappOrderTemplate ?? DEFAULT_ORDER_WHATSAPP_TEMPLATE);
       setDeliveryAlertDays(settings.deliveryAlertDays ?? 3);
       setDefaultDeliveryDays(settings.defaultDeliveryDays ?? 0);
       setDefaultPaymentMethod(settings.defaultPaymentMethod ?? '');
@@ -362,7 +365,7 @@ export function Settings() {
   const handleWhatsappSave = async () => {
     setSavingWhatsappTemplate(true);
     try {
-      await updateSettings({ whatsappGreeting, whatsappSignature });
+      await updateSettings({ whatsappGreeting, whatsappSignature, whatsappOrderTemplate });
       toast.success('Template do WhatsApp salvo!');
     } catch {
       toast.error('Erro ao salvar template');
@@ -625,6 +628,8 @@ export function Settings() {
             onWhatsappGreetingChange={setWhatsappGreeting}
             whatsappSignature={whatsappSignature}
             onWhatsappSignatureChange={setWhatsappSignature}
+            whatsappOrderTemplate={whatsappOrderTemplate}
+            onWhatsappOrderTemplateChange={setWhatsappOrderTemplate}
             onSave={handleWhatsappSave}
             saving={savingWhatsappTemplate}
           />

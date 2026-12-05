@@ -54,7 +54,30 @@ export function formatPhoneForWhatsApp(phone: string): string {
 /**
  * Gerar mensagem formatada do pedido para WhatsApp
  */
-export function generateOrderMessage(order: Order): string {
+export const DEFAULT_ORDER_WHATSAPP_TEMPLATE = `🎨 *{empresa}*
+
+Olá, {nome}! 👋
+
+📋 *Detalhes do Pedido*
+━━━━━━━━━━━━━━━━━━━━
+🏷️ Produto: {produto}
+📦 Quantidade: {quantidade} unidades
+💰 Valor: {valor}
+📅 Entrega prevista: {entrega}
+📊 Status: {status}
+{pagamento}
+{producao}
+{observacoes}
+━━━━━━━━━━━━━━━━━━━━
+📞 Dúvidas? Responda esta mensagem!
+
+Obrigado pela preferência! 🙏`;
+
+export function generateOrderMessage(
+  order: Order,
+  template = DEFAULT_ORDER_WHATSAPP_TEMPLATE,
+  businessName = 'Papelaria Personalizada',
+): string {
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('pt-BR', {
       style: 'currency',
@@ -77,25 +100,14 @@ export function generateOrderMessage(order: Order): string {
     cancelled: '❌ Cancelado',
   };
 
-  let message = `🎨 *Papelaria Personalizada*\n\n`;
-  message += `Olá, ${order.customerName}! 👋\n\n`;
-  message += `📋 *Detalhes do Pedido*\n`;
-  message += `━━━━━━━━━━━━━━━━━━━━\n`;
-  message += `🏷️ Produto: ${order.productName}\n`;
-  message += `📦 Quantidade: ${order.quantity} unidades\n`;
-  message += `💰 Valor: ${formatCurrency(order.price)}\n`;
-  message += `📅 Entrega prevista: ${formatDate(order.deliveryDate)}\n`;
-  message += `📊 Status: ${statusLabels[order.status] || order.status}\n`;
+  const paymentLines: string[] = [];
 
   // Informações de pagamento se disponíveis
   if (order.payment) {
-    message += `\n💳 *Pagamento*\n`;
-    message += `━━━━━━━━━━━━━━━━━━━━\n`;
-    message += `💵 Total: ${formatCurrency(order.payment.totalAmount)}\n`;
-    message += `✅ Pago: ${formatCurrency(order.payment.paidAmount)}\n`;
+    paymentLines.push(`💳 *Pagamento*`, `━━━━━━━━━━━━━━━━━━━━`, `💵 Total: ${formatCurrency(order.payment.totalAmount)}`, `✅ Pago: ${formatCurrency(order.payment.paidAmount)}`);
 
     if (order.payment.remainingAmount > 0) {
-      message += `⚠️ Restante: ${formatCurrency(order.payment.remainingAmount)}\n`;
+      paymentLines.push(`⚠️ Restante: ${formatCurrency(order.payment.remainingAmount)}`);
     }
 
     if (order.payment.method) {
@@ -106,19 +118,18 @@ export function generateOrderMessage(order: Order): string {
         debit: '💳 Cartão de Débito',
         transfer: '🏦 Transferência',
       };
-      message += `💳 Forma: ${methodLabels[order.payment.method] || order.payment.method}\n`;
+      paymentLines.push(`💳 Forma: ${methodLabels[order.payment.method] || order.payment.method}`);
     }
   }
 
   // Workflow de produção se disponível
+  let productionMessage = '';
   if (order.productionWorkflow) {
     const steps = order.productionWorkflow.steps;
     const completedSteps = Object.values(steps).filter(step => step.completed).length;
     const totalSteps = Object.keys(steps).length;
 
-    message += `\n🏭 *Progresso da Produção*\n`;
-    message += `━━━━━━━━━━━━━━━━━━━━\n`;
-    message += `📊 ${completedSteps}/${totalSteps} etapas concluídas\n`;
+    const productionLines = [`🏭 *Progresso da Produção*`, `━━━━━━━━━━━━━━━━━━━━`, `📊 ${completedSteps}/${totalSteps} etapas concluídas`];
 
     const stepLabels: Record<string, string> = {
       design: '🎨 Design',
@@ -132,22 +143,27 @@ export function generateOrderMessage(order: Order): string {
 
     Object.entries(steps).forEach(([key, step]) => {
       const icon = step.completed ? '✅' : '⏳';
-      message += `${icon} ${stepLabels[key as keyof typeof stepLabels] || key}\n`;
+      productionLines.push(`${icon} ${stepLabels[key as keyof typeof stepLabels] || key}`);
     });
+    productionMessage = productionLines.join('\n');
   }
 
-  // Notas adicionais
-  if (order.notes) {
-    message += `\n📝 *Observações*\n`;
-    message += `━━━━━━━━━━━━━━━━━━━━\n`;
-    message += `${order.notes}\n`;
-  }
+  const values: Record<string, string> = {
+    empresa: businessName || 'Papelaria Personalizada',
+    nome: order.customerName || '',
+    produto: order.productName || '',
+    quantidade: String(order.quantity ?? ''),
+    valor: formatCurrency(order.price),
+    entrega: order.deliveryDate ? formatDate(order.deliveryDate) : '',
+    status: statusLabels[order.status] || order.status,
+    pagamento: paymentLines.join('\n'),
+    producao: productionMessage,
+    observacoes: order.notes ? `📝 *Observações*\n━━━━━━━━━━━━━━━━━━━━\n${order.notes}` : '',
+  };
 
-  message += `\n━━━━━━━━━━━━━━━━━━━━\n`;
-  message += `📞 Dúvidas? Responda esta mensagem!\n`;
-  message += `\nObrigado pela preferência! 🙏`;
-
-  return message;
+  return template.replace(/\{([a-z_]+)\}/gi, (placeholder, key: string) =>
+    Object.prototype.hasOwnProperty.call(values, key.toLowerCase()) ? values[key.toLowerCase()] : placeholder,
+  ).replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /**
@@ -169,8 +185,8 @@ export function openWhatsApp(phone: string, message: string): void {
 /**
  * Abrir WhatsApp diretamente para o cliente do pedido
  */
-export function openWhatsAppForOrder(order: Order): void {
-  const message = generateOrderMessage(order);
+export function openWhatsAppForOrder(order: Order, template?: string, businessName?: string): void {
+  const message = generateOrderMessage(order, template || DEFAULT_ORDER_WHATSAPP_TEMPLATE, businessName);
   openWhatsApp(order.customerPhone, message);
 }
 

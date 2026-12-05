@@ -160,6 +160,7 @@ export interface UserSettings {
   // WhatsApp template
   whatsappGreeting?: string;   // Ex: "Olá {nome}! Segue o orçamento *{numero}*:"
   whatsappSignature?: string;  // Ex: "Atenciosamente, Papelaria XYZ"
+  whatsappOrderTemplate?: string; // Modelo completo da mensagem compartilhada a partir do pedido
 
   // Dashboard preferences
   dashboardCards?: string[];
