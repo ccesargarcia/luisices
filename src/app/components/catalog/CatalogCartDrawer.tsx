@@ -1,7 +1,18 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ShoppingBag, X, Trash2, Minus, Plus, Percent, AlertCircle, Send } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
 import type { CartItem } from '../../pages/PublicCatalog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../ui/alert-dialog';
+import { Button } from '../ui/button';
 
 export interface CatalogCartDrawerProps {
   isOpen: boolean;
@@ -9,6 +20,7 @@ export interface CatalogCartDrawerProps {
   cart: CartItem[];
   onUpdateQuantity: (id: string, delta: number) => void;
   onRemoveItem: (id: string) => void;
+  onClearCart: () => void;
   onUpdateCustomName: (id: string, name: string) => void;
   customerNotes: string;
   onUpdateCustomerNotes: (notes: string) => void;
@@ -28,6 +40,7 @@ export function CatalogCartDrawer({
   cart,
   onUpdateQuantity,
   onRemoveItem,
+  onClearCart,
   onUpdateCustomName,
   customerNotes,
   onUpdateCustomerNotes,
@@ -36,6 +49,7 @@ export function CatalogCartDrawer({
   submittingOrder,
   onSendToWhatsApp,
 }: CatalogCartDrawerProps) {
+  const [isClearConfirmationOpen, setIsClearConfirmationOpen] = useState(false);
   if (!isOpen) return null;
 
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -78,6 +92,19 @@ export function CatalogCartDrawer({
 
         {/* Lista de Itens Adicionados */}
         <div className="p-4 sm:p-5 flex-1 min-h-0 overflow-y-auto space-y-3 overscroll-contain">
+          {cart.length > 0 && (
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsClearConfirmationOpen(true)}
+                className="min-h-11 text-destructive hover:text-destructive"
+              >
+                <Trash2 aria-hidden="true" />
+                Limpar sacola
+              </Button>
+            </div>
+          )}
           {cart.length === 0 ? (
             <div className="text-center py-16 text-stone-400 space-y-2">
               <ShoppingBag size={40} className="mx-auto opacity-30" />
@@ -234,6 +261,26 @@ export function CatalogCartDrawer({
         )}
 
       </div>
+      <AlertDialog open={isClearConfirmationOpen} onOpenChange={setIsClearConfirmationOpen}>
+        <AlertDialogContent className="w-[95vw] sm:max-w-md bg-background">
+          <AlertDialogHeader className="text-left">
+            <AlertDialogTitle>Limpar toda a sacola?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Todos os itens e as observações desta encomenda serão removidos. Essa ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11">Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={onClearCart}
+              className="min-h-11 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              <Trash2 aria-hidden="true" />
+              Limpar sacola
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
