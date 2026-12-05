@@ -51,10 +51,35 @@ test.describe('Agenda Semanal', () => {
     // 2. Validar botão de filtro "Todos"
     const allFilterBtn = page.getByRole('button', { name: /Todos/i }).first();
     await expect(allFilterBtn).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('combobox', { name: 'Filtrar agenda por tag' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Visualização da agenda' })).toBeVisible();
 
     // 3. Clicar no filtro
     await allFilterBtn.click();
     await page.waitForTimeout(300);
+  });
+
+  test('mantém cartões legíveis em janela desktop estreita do Chrome', async ({ page }) => {
+    await page.setViewportSize({ width: 1365, height: 900 });
+    await page.goto('/agenda');
+
+    await page.getByRole('heading', { name: /Agenda Semanal/i }).first().waitFor();
+    const board = page.locator('.calendar-horizontal-scrollbar').first();
+    await expect(board).toBeVisible();
+
+    const firstDayCard = board.locator(':scope > div > [data-slot="card"]').first();
+    const cardWidth = await firstDayCard.evaluate((element) => element.getBoundingClientRect().width);
+    const hasHorizontalOverflow = await board.evaluate((element) => element.scrollWidth > element.clientWidth);
+
+    expect(cardWidth).toBeGreaterThanOrEqual(280);
+    expect(hasHorizontalOverflow).toBe(true);
+
+    await page.getByRole('button', { name: 'Apenas o dia' }).click();
+    await expect(board).toBeHidden();
+    await expect(page.locator('[data-slot="card"]').filter({ has: page.getByText(/entrega agendada|entregas agendadas/) }).first()).toBeVisible();
+
+    await page.getByRole('button', { name: 'Semana', exact: true }).click();
+    await expect(board).toBeVisible();
   });
 
   test('não inicia arraste se o mouse foi liberado fora do quadro semanal', async ({ page }) => {
@@ -62,7 +87,7 @@ test.describe('Agenda Semanal', () => {
     await page.goto('/agenda');
 
     await page.getByRole('heading', { name: /Agenda Semanal/i }).first().waitFor();
-    await page.getByRole('button', { name: /Ver Semana Inteira/i }).click();
+    await page.getByRole('button', { name: 'Semana', exact: true }).click();
 
     const board = page.locator('.calendar-horizontal-scrollbar').first();
     await expect(board).toBeVisible();

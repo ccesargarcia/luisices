@@ -15,7 +15,6 @@ import {
   Users,
   UserCheck,
   Repeat2,
-  Columns,
   CalendarDays,
   Package,
   Tag as TagIcon,
@@ -389,7 +388,7 @@ export function WeeklyCalendar() {
       )}
 
       {/* Barra de Resumo e Filtro de Status */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-muted/30 border rounded-xl p-3">
+      <div className="flex flex-col gap-3 bg-muted/30 border rounded-xl p-3 xl:flex-row xl:items-center xl:justify-between">
         <div className="flex items-center gap-3 text-xs sm:text-sm text-muted-foreground flex-wrap">
           <span className="flex items-center gap-1.5">
             <TrendingUp className="size-4 text-primary" />
@@ -409,7 +408,7 @@ export function WeeklyCalendar() {
         </div>
 
         {/* Filtros de Status (Touch-friendly) */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-end min-w-0">
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
           <div className="flex min-w-0 items-center gap-1 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
             <Button
               size="sm"
@@ -442,30 +441,55 @@ export function WeeklyCalendar() {
             })}
           </div>
 
-          {weekTags.length > 0 && (
-            <Select value={tagFilter} onValueChange={setTagFilter}>
-              <SelectTrigger
-                aria-label="Filtrar agenda por tag"
-                className="h-9 w-full sm:w-44 shrink-0 bg-background/80 text-xs"
-              >
-                <TagIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <SelectValue placeholder="Todas as tags" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_ORDER_TAGS_FILTER_VALUE}>Todas as tags</SelectItem>
-                {weekTags.map((tag) => (
-                  <SelectItem key={getOrderTagFilterValue(tag.name)} value={getOrderTagFilterValue(tag.name)}>
-                    {tag.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
+          <Select
+            value={weekTags.length > 0 ? tagFilter : ''}
+            onValueChange={setTagFilter}
+            disabled={weekTags.length === 0}
+          >
+            <SelectTrigger
+              aria-label="Filtrar agenda por tag"
+              className="h-9 w-full shrink-0 bg-background/80 text-xs sm:w-44"
+            >
+              <TagIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <SelectValue placeholder={weekTags.length > 0 ? 'Todas as tags' : 'Sem tags nesta semana'} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_ORDER_TAGS_FILTER_VALUE}>Todas as tags</SelectItem>
+              {weekTags.map((tag) => (
+                <SelectItem key={getOrderTagFilterValue(tag.name)} value={getOrderTagFilterValue(tag.name)}>
+                  {tag.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <div className="inline-flex shrink-0 items-center gap-1 rounded-lg border bg-background/70 p-1" role="group" aria-label="Visualização da agenda">
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === 'board' ? 'secondary' : 'ghost'}
+              aria-pressed={viewMode === 'board'}
+              onClick={() => setViewMode('board')}
+              className="h-8 px-2.5 text-xs"
+            >
+              Semana
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === 'day' ? 'secondary' : 'ghost'}
+              aria-pressed={viewMode === 'day'}
+              onClick={() => setViewMode('day')}
+              className="h-8 px-2.5 text-xs"
+            >
+              Apenas o dia
+            </Button>
+          </div>
         </div>
       </div>
 
       {/* SELETOR DE DIAS DA SEMANA (Especialmente incrível no Celular e Tablet) */}
-      <div className="block lg:hidden space-y-3">
+      <div className={cn('space-y-3', viewMode === 'board' ? 'hidden' : viewMode === 'day' ? 'block' : 'block lg:hidden')}>
         {/* Barra Horizontal de Dias */}
         <div className="grid grid-cols-7 gap-1 bg-muted/40 p-1.5 rounded-xl border border-border/60">
           {weekDays.map((day, idx) => {
@@ -540,15 +564,6 @@ export function WeeklyCalendar() {
                   </p>
                 </div>
 
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setViewMode(viewMode === 'board' ? 'adaptive' : 'board')}
-                  className="h-8 text-xs gap-1.5"
-                >
-                  <Columns className="size-3.5" />
-                  {viewMode === 'board' ? 'Modo Dia' : 'Ver Semana Inteira'}
-                </Button>
               </CardHeader>
 
               {viewMode !== 'board' && (
@@ -639,7 +654,7 @@ export function WeeklyCalendar() {
       </div>
 
       {/* QUADRO SEMANAL COMPLETO (Sempre visível em Desktop e opcional no Mobile) */}
-      <div className={cn(viewMode === 'board' ? 'block' : 'hidden lg:block')}>
+      <div className={cn(viewMode === 'board' ? 'block' : viewMode === 'day' ? 'hidden' : 'hidden lg:block')}>
         <div
           ref={weeklyBoardViewportRef}
           onPointerDown={handleWeeklyBoardPointerDown}
@@ -656,7 +671,7 @@ export function WeeklyCalendar() {
           )}
         >
           {/* No celular, cada dia ocupa um cartão legível; no desktop, a semana fica em grade. */}
-          <div ref={weeklyBoardContentRef} className="flex w-max items-start gap-3 lg:grid lg:w-full lg:min-w-[1050px] lg:grid-cols-7">
+          <div ref={weeklyBoardContentRef} className="flex w-max items-start gap-3 min-[1920px]:grid min-[1920px]:w-full min-[1920px]:min-w-[1050px] min-[1920px]:grid-cols-7">
             {weekDays.map((day) => {
               const visibleOrders = filterDayOrders(day.orders);
               const isToday = day.date === todayStr;
@@ -665,7 +680,7 @@ export function WeeklyCalendar() {
                 <Card
                   key={day.date}
                   className={cn(
-                    'flex min-h-[420px] w-[min(82vw,20rem)] shrink-0 snap-start flex-col border shadow-xs transition-all lg:w-auto lg:min-w-0',
+                    'flex min-h-[420px] w-[min(82vw,20rem)] shrink-0 snap-start flex-col border shadow-xs transition-all min-[1920px]:w-auto min-[1920px]:min-w-0',
                     isToday
                       ? 'border-primary/60 ring-2 ring-primary/20 bg-primary/[0.02]'
                       : 'border-border/70 hover:border-border'

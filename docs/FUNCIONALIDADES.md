@@ -55,7 +55,7 @@ Fontes da importação: [modal](../src/app/components/orders/ImportOrdersDialog.
 
 A agenda organiza entregas. Não existe no Copiloto uma ferramenta dedicada para capacidade produtiva, dependências entre etapas ou alteração de responsável.
 
-Na agenda semanal, o filtro de tags combina com o filtro de status e os cartões mostram as tags cadastradas no pedido. Em telas estreitas, o quadro permite navegação horizontal por toque ou arraste; a barra aparece quando há conteúdo fora da área visível.
+Na agenda semanal, o filtro de tags combina com o filtro de status e permanece visível mesmo quando a semana não tem tags (nesse caso fica desativado e informa isso). Os cartões mostram as tags cadastradas no pedido. A visualização permite alternar entre semana inteira e apenas um dia em todos os tamanhos de tela. Em telas abaixo de 1920 px, o quadro usa cartões com largura legível e navegação horizontal por toque ou arraste; em telas mais amplas, organiza os sete dias em grade.
 
 O tema Pink Luisices (`rose-atelier`) está disponível como opção clara nas preferências visuais. Seus tokens ficam isolados do tema Warm Paper e dos demais temas; a vitrine pública restaura corretamente a preferência Pink ao retornar ao painel.
 
