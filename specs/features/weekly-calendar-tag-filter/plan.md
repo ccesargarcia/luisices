@@ -2,7 +2,7 @@
 
 ## Abordagem
 
-Usar `Order.tags` já carregado, derivar opções dos pedidos da semana, codificar os valores das tags separadamente do sentinel “Todas as tags”, filtrar em memória e reaproveitar `getTextColor` nos chips dos cartões. Reexecutar a medição de overflow após loading/error e quando o modo mudar. Não alterar backend nem schema.
+Usar `Order.tags` já carregado, derivar opções dos pedidos da semana, codificar os valores das tags separadamente do sentinel “Todas as tags”, filtrar em memória e reaproveitar `getTextColor` nos chips dos cartões. Reexecutar a medição de overflow após loading/error e quando o modo mudar; descartar gesto de arraste pendente quando `buttons` não indicar botão esquerdo pressionado. Não alterar backend nem schema.
 
 ## Componentes existentes
 

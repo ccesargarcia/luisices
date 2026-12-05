@@ -10,6 +10,8 @@
   - Evidência: o efeito de `ResizeObserver` é reexecutado quando `loading` ou `error` muda.
 - [x] **T7 — apontamentos da revisão Codex:** separar valores das tags do sentinel e cobrir `all` em teste.
   - Evidência: `getOrderTagFilterValue` codifica tags como `tag:<valor>` e o teste confirma que `all` continua filtrável.
+- [x] **T9 — novo apontamento Codex:** limpar gesto pendente se o botão esquerdo não estiver pressionado e cobrir a liberação fora do quadro em E2E.
+  - Evidência: `WeeklyCalendar.tsx` consulta `event.buttons`; `tests/e2e/weekly-calendar.spec.ts` verifica que o cursor não inicia arraste após soltar fora do quadro.
 - [x] **T4 — Revisão documental e impacto de IA:** atualizar guia e registrar não impacto no Copiloto/MCP.
   - Evidência: `docs/FUNCIONALIDADES.md` e esta spec.
 - [x] **T5 — Fechamento:** registrar validações e status.

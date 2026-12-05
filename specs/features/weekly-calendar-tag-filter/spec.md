@@ -28,6 +28,7 @@ A agenda semanal permite filtrar status, mas não localizar pedidos pela tag já
 - **RF-4:** manter a navegação horizontal do quadro semanal acessível por toque e permitir arraste com o mouse, sem transformar arraste em clique no pedido.
 - **RF-5:** recalcular overflow quando os pedidos terminarem de carregar ou falharem, mesmo que o modo de visualização não mude.
 - **RF-6:** manter cada tag selecionável, inclusive uma tag cujo nome normalizado seja `all`.
+- **RF-7:** descartar gestos de arraste pendentes quando o botão esquerdo do mouse não estiver pressionado.
 
 ## Critérios de aceitação
 
@@ -37,6 +38,7 @@ A agenda semanal permite filtrar status, mas não localizar pedidos pela tag já
 - **CA-4 (RF-4):** no overflow, o cursor vira mão aberta/fechada e o arraste move o quadro; um arraste não abre o pedido.
 - **CA-5 (RF-5):** quando o quadro é renderizado após o estado de carregamento, o observador mede o overflow sem exigir troca de modo.
 - **CA-6 (RF-6):** `Todas as tags` e uma tag chamada `all` têm valores distintos; selecionar a tag `all` filtra somente pedidos que a contenham.
+- **CA-7 (RF-7):** após soltar o mouse fora do quadro antes de começar o arraste, mover o cursor sobre o quadro não altera sua rolagem.
 
 ## Requisitos não funcionais e integridade
 

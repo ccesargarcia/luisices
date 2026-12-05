@@ -117,6 +117,10 @@ export function WeeklyCalendar() {
   };
 
   const handleWeeklyBoardPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if ((event.buttons & 1) === 0) {
+      weeklyBoardDragRef.current = null;
+      return;
+    }
     const drag = weeklyBoardDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const deltaX = event.clientX - drag.startX;
