@@ -3,6 +3,8 @@ import {
   normalizePhoneForWhatsApp,
   formatPhoneForDisplay,
   generateCatalogOrderWhatsAppMessage,
+  generateOrderMessage,
+  DEFAULT_ORDER_WHATSAPP_TEMPLATE,
   generateProductInquiryWhatsAppMessage,
   generateBespokeConsultationWhatsAppMessage,
   generateCustomerGreetingWhatsAppUrl,
@@ -10,6 +12,33 @@ import {
 } from '../../src/app/utils/whatsapp';
 
 describe('Utilitários de WhatsApp (whatsapp-utils)', () => {
+  describe('generateOrderMessage', () => {
+    const order = {
+      id: 'order-1', customerName: 'Mariana Silva', customerPhone: '11999998888',
+      productName: 'Agenda artesanal', quantity: 2, price: 135, status: 'pending' as const,
+      deliveryDate: '2026-12-20', createdAt: '2026-12-01T12:00:00.000Z', userId: 'user-1',
+      notes: 'Capa em tons de rosa',
+    };
+
+    it('permite definir a mensagem inteira com campos dinâmicos do pedido', () => {
+      const message = generateOrderMessage(order, 'Oi {nome}! {empresa}: {quantidade}x {produto} por {valor}. {observacoes}', 'Ateliê da Mari');
+      expect(message).toBe('Oi Mariana Silva! Ateliê da Mari: 2x Agenda artesanal por R$ 135,00. 📝 *Observações*\n━━━━━━━━━━━━━━━━━━━━\nCapa em tons de rosa');
+    });
+
+    it('mantém o modelo padrão e omite blocos opcionais sem informação', () => {
+      const message = generateOrderMessage(order);
+      expect(message).toContain('Olá, Mariana Silva!');
+      expect(message).toContain('Agenda artesanal');
+      expect(message).not.toContain('{pagamento}');
+      expect(message).not.toContain('{producao}');
+      expect(DEFAULT_ORDER_WHATSAPP_TEMPLATE).toContain('{observacoes}');
+    });
+
+    it('preserva campos não reconhecidos para que o usuário possa corrigir o modelo', () => {
+      expect(generateOrderMessage(order, 'Código {codigo}')).toBe('Código {codigo}');
+    });
+  });
+
   describe('normalizePhoneForWhatsApp', () => {
     it('deve adicionar o DDI 55 do Brasil para números com DDD de 11 dígitos', () => {
       expect(normalizePhoneForWhatsApp('11999998888')).toBe('5511999998888');
