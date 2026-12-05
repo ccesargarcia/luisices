@@ -28,7 +28,12 @@ import { toast } from 'sonner';
 import { cn } from '../components/ui/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { getTextColor } from '../utils/tagColors';
-import { getUniqueOrderTags, normalizeOrderTagName, orderMatchesTag } from '../utils/orderTagFilters';
+import {
+  ALL_ORDER_TAGS_FILTER_VALUE,
+  getOrderTagFilterValue,
+  getUniqueOrderTags,
+  orderMatchesTag,
+} from '../utils/orderTagFilters';
 import {
   Select,
   SelectContent,
@@ -92,7 +97,7 @@ export function WeeklyCalendar() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [currentWeekOffset, setCurrentWeekOffset] = useState(0);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
-  const [tagFilter, setTagFilter] = useState('all');
+  const [tagFilter, setTagFilter] = useState(ALL_ORDER_TAGS_FILTER_VALUE);
   const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<CalendarViewMode>('adaptive');
   const [hasWeeklyBoardOverflow, setHasWeeklyBoardOverflow] = useState(false);
@@ -161,7 +166,7 @@ export function WeeklyCalendar() {
     observer.observe(viewport);
     observer.observe(content);
     return () => observer.disconnect();
-  }, [viewMode]);
+  }, [viewMode, loading, error]);
 
   // Hoje no horário local
   const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
@@ -214,8 +219,8 @@ export function WeeklyCalendar() {
   );
 
   useEffect(() => {
-    if (tagFilter !== 'all' && !weekTags.some((tag) => normalizeOrderTagName(tag.name) === tagFilter)) {
-      setTagFilter('all');
+    if (tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE && !weekTags.some((tag) => getOrderTagFilterValue(tag.name) === tagFilter)) {
+      setTagFilter(ALL_ORDER_TAGS_FILTER_VALUE);
     }
   }, [weekTags, tagFilter]);
 
@@ -443,9 +448,9 @@ export function WeeklyCalendar() {
                 <SelectValue placeholder="Todas as tags" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Todas as tags</SelectItem>
+                <SelectItem value={ALL_ORDER_TAGS_FILTER_VALUE}>Todas as tags</SelectItem>
                 {weekTags.map((tag) => (
-                  <SelectItem key={normalizeOrderTagName(tag.name)} value={normalizeOrderTagName(tag.name)}>
+                  <SelectItem key={getOrderTagFilterValue(tag.name)} value={getOrderTagFilterValue(tag.name)}>
                     {tag.name}
                   </SelectItem>
                 ))}
@@ -547,7 +552,7 @@ export function WeeklyCalendar() {
                   {visibleOrders.length === 0 ? (
                     <div className="py-8 text-center text-xs text-muted-foreground">
                       <Package className="size-8 mx-auto mb-2 opacity-30" />
-                      {statusFilter || tagFilter !== 'all' ? 'Nenhum pedido encontrado com esses filtros neste dia.' : 'Nenhuma entrega agendada para este dia.'}
+                      {statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido encontrado com esses filtros neste dia.' : 'Nenhuma entrega agendada para este dia.'}
                     </div>
                   ) : (
                     visibleOrders.map((order) => (
@@ -684,7 +689,7 @@ export function WeeklyCalendar() {
                   <CardContent className="p-2 space-y-2 flex-1 overflow-y-auto max-h-[560px]">
                     {visibleOrders.length === 0 ? (
                       <div className="text-[11px] text-muted-foreground text-center py-8 opacity-60">
-                        {statusFilter || tagFilter !== 'all' ? 'Nenhum pedido' : 'Sem entregas'}
+                        {statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido' : 'Sem entregas'}
                       </div>
                     ) : (
                       visibleOrders.map((order) => (

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Order } from '@/app/types';
-import { getUniqueOrderTags, orderMatchesTag } from '@/app/utils/orderTagFilters';
+import {
+  ALL_ORDER_TAGS_FILTER_VALUE,
+  getOrderTagFilterValue,
+  getUniqueOrderTags,
+  orderMatchesTag,
+} from '@/app/utils/orderTagFilters';
 
 const makeOrder = (id: string, tags: Order['tags']): Order => ({
   id,
@@ -30,8 +35,20 @@ describe('filtro de tags da agenda', () => {
     const taggedOrder = makeOrder('1', [{ name: 'Produção', color: 'green' }]);
     const untaggedOrder = makeOrder('2', null);
 
-    expect(orderMatchesTag(taggedOrder, 'produção')).toBe(true);
-    expect(orderMatchesTag(untaggedOrder, 'produção')).toBe(false);
-    expect(orderMatchesTag(untaggedOrder, 'all')).toBe(true);
+    const productionFilter = getOrderTagFilterValue('produção');
+    expect(orderMatchesTag(taggedOrder, productionFilter)).toBe(true);
+    expect(orderMatchesTag(untaggedOrder, productionFilter)).toBe(false);
+    expect(orderMatchesTag(untaggedOrder, ALL_ORDER_TAGS_FILTER_VALUE)).toBe(true);
+  });
+
+  it('permite filtrar uma tag chamada "all" sem colidir com Todas as tags', () => {
+    const allNamedTagOrder = makeOrder('1', [{ name: 'all', color: 'green' }]);
+    const otherOrder = makeOrder('2', [{ name: 'Produção', color: 'blue' }]);
+    const allNamedTagFilter = getOrderTagFilterValue('all');
+
+    expect(allNamedTagFilter).not.toBe(ALL_ORDER_TAGS_FILTER_VALUE);
+    expect(orderMatchesTag(allNamedTagOrder, allNamedTagFilter)).toBe(true);
+    expect(orderMatchesTag(otherOrder, allNamedTagFilter)).toBe(false);
+    expect(orderMatchesTag(otherOrder, ALL_ORDER_TAGS_FILTER_VALUE)).toBe(true);
   });
 });

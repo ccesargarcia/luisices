@@ -1,6 +1,11 @@
 import type { Order, Tag } from '../types';
 
+export const ALL_ORDER_TAGS_FILTER_VALUE = 'all';
+
 export const normalizeOrderTagName = (name: string) => name.trim().toLocaleLowerCase('pt-BR');
+
+export const getOrderTagFilterValue = (name: string) =>
+  `tag:${encodeURIComponent(normalizeOrderTagName(name))}`;
 
 export function getUniqueOrderTags(orders: Order[]): Tag[] {
   const tagsByName = new Map<string, Tag>();
@@ -17,7 +22,7 @@ export function getUniqueOrderTags(orders: Order[]): Tag[] {
 }
 
 export function orderMatchesTag(order: Order, selectedTag: string): boolean {
-  return selectedTag === 'all' || order.tags?.some(
-    (tag) => normalizeOrderTagName(tag.name) === selectedTag
+  return selectedTag === ALL_ORDER_TAGS_FILTER_VALUE || order.tags?.some(
+    (tag) => getOrderTagFilterValue(tag.name) === selectedTag
   ) === true;
 }

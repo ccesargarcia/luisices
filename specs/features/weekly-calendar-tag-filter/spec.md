@@ -1,7 +1,7 @@
 # Filtro de tags na agenda semanal
 
 - **ID:** `weekly-calendar-tag-filter`
-- **Status:** Concluída localmente
+- **Status:** Correções Codex validadas localmente; publicação pendente
 - **Responsável:** Luisices
 - **Atualizado em:** 2026-12-04
 - **Referências:** `docs/FUNCIONALIDADES.md`; `src/app/pages/WeeklyCalendar.tsx`; `src/app/types.ts`; `src/app/utils/orderTagFilters.ts`.
@@ -26,6 +26,8 @@ A agenda semanal permite filtrar status, mas não localizar pedidos pela tag já
 - **RF-2:** filtrar os pedidos em ambos os modos da agenda pela tag selecionada, combinando-a ao status.
 - **RF-3:** mostrar tags nos cartões; limitar a quantidade exibida em cartões estreitos e indicar as restantes.
 - **RF-4:** manter a navegação horizontal do quadro semanal acessível por toque e permitir arraste com o mouse, sem transformar arraste em clique no pedido.
+- **RF-5:** recalcular overflow quando os pedidos terminarem de carregar ou falharem, mesmo que o modo de visualização não mude.
+- **RF-6:** manter cada tag selecionável, inclusive uma tag cujo nome normalizado seja `all`.
 
 ## Critérios de aceitação
 
@@ -33,6 +35,8 @@ A agenda semanal permite filtrar status, mas não localizar pedidos pela tag já
 - **CA-2 (RF-2):** selecionar uma tag mostra apenas pedidos que a contenham; “Todas as tags” restaura o resultado e o status continua combinável.
 - **CA-3 (RF-3):** tags e cores já registradas aparecem nos dois modos, com indicador `+N` quando excederem o limite visual.
 - **CA-4 (RF-4):** no overflow, o cursor vira mão aberta/fechada e o arraste move o quadro; um arraste não abre o pedido.
+- **CA-5 (RF-5):** quando o quadro é renderizado após o estado de carregamento, o observador mede o overflow sem exigir troca de modo.
+- **CA-6 (RF-6):** `Todas as tags` e uma tag chamada `all` têm valores distintos; selecionar a tag `all` filtra somente pedidos que a contenham.
 
 ## Requisitos não funcionais e integridade
 
