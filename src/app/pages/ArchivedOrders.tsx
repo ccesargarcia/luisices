@@ -5,6 +5,7 @@ import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseCustomerService } from '../../services/firebaseCustomerService';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserSettings } from '../../hooks/useUserSettings';
 import { formatCurrency } from '../utils/currency';
 import { exportOrdersToExcel } from '../utils/exportData';
 import { OrderDetailsDialog } from '../components/OrderDetailsDialog';
@@ -60,6 +61,7 @@ type SortOption =
 
 export function ArchivedOrders() {
   const { userProfile, isAdmin } = useAuth();
+  const { settings } = useUserSettings();
   const {
     orders,
     isFilterActive,
@@ -794,6 +796,8 @@ export function ArchivedOrders() {
           }}
           onToggleSelectAll={toggleSelectAllVisible}
           allSelected={allVisibleSelected}
+          whatsappOrderTemplate={settings?.whatsappOrderTemplate}
+          businessName={settings?.businessName}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

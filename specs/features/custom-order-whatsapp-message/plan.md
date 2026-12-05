@@ -10,7 +10,7 @@ Adicionar um campo opcional às configurações existentes da conta e usá-lo ap
 |---|---|---|
 | Configurações | `src/app/pages/Settings.tsx`, `src/app/components/settings/WhatsAppTemplateSection.tsx`, `src/services/firebaseSettingsService.ts` | Editar, pré-visualizar e persistir `whatsappOrderTemplate` |
 | Mensagem de pedido | `src/app/utils/whatsapp.ts` | Renderizar placeholders e blocos opcionais |
-| Botões do painel | `src/app/components/OrderCard.tsx`, `src/app/components/OrderTable.tsx` | Informar o modelo e nome do negócio ao gerador |
+| Botões do painel | `src/app/components/OrderCard.tsx`, `src/app/components/OrderTable.tsx`, `src/app/pages/Dashboard.tsx`, `src/app/pages/ArchivedOrders.tsx` | Informar o modelo e nome do negócio ao gerador sem adicionar contexto de autenticação ao componente de tabela |
 | Regressão | `tests/unit/whatsapp-utils.test.ts` | Cobrir modelo customizado, fallback e placeholder desconhecido |
 
 ## Contratos, dados e compatibilidade
