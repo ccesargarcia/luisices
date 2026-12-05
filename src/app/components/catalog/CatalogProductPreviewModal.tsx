@@ -38,16 +38,16 @@ export function CatalogProductPreviewModal({
   return (
     <div className="fixed inset-0 z-modal flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
       {/* Backdrop clicável para fechar no mobile e desktop */}
-      <div 
-        className="absolute inset-0" 
-        onClick={onClose} 
-        aria-hidden="true" 
+      <div
+        className="absolute inset-0"
+        onClick={onClose}
+        aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full sm:max-w-2xl md:max-w-3xl h-auto max-h-[90vh] sm:max-h-[85vh] flex flex-col md:flex-row rounded-t-3xl sm:rounded-3xl bg-[#fff8f7] dark:bg-[#1f191b] border border-white/45 dark:border-[#ebcdcd]/20 shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 sm:zoom-in-95">
-        
+      <div className="relative z-10 w-full sm:max-w-2xl md:max-w-3xl h-auto max-h-[90vh] sm:max-h-[85vh] flex flex-col md:flex-row rounded-t-3xl sm:rounded-3xl bg-background border border-glass-border shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 sm:zoom-in-95">
+
         {/* Coluna Esquerda (Desktop): Imagem */}
-        <div className="relative h-40 sm:h-auto md:w-1/2 bg-stone-100 dark:bg-stone-900 overflow-hidden shrink-0">
+        <div className="relative h-40 sm:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
           <img
             src={product.imageUrl}
             alt={product.name}
@@ -69,7 +69,7 @@ export function CatalogProductPreviewModal({
                   toast.error('Não foi possível copiar o link.');
                 }
               }}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-xs transition-colors hover:bg-black/80 cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-foreground/80 px-3 py-1.5 text-xs font-semibold text-background backdrop-blur-xs transition-colors hover:bg-foreground cursor-pointer"
               aria-label="Copiar link do produto"
               title="Copiar link do produto"
             >
@@ -90,13 +90,13 @@ export function CatalogProductPreviewModal({
           </div>
           <button
             onClick={onClose}
-            className="absolute top-3 right-3 p-2 rounded-full bg-black/50 text-white hover:bg-black/70 backdrop-blur-xs transition-colors cursor-pointer z-10"
+            className="absolute top-3 right-3 p-2 rounded-full bg-foreground/70 text-background hover:bg-foreground/90 backdrop-blur-xs transition-colors cursor-pointer z-10"
             aria-label="Fechar prévia"
           >
             <X size={18} />
           </button>
           {product.badge && (
-            <span className="absolute bottom-3 left-3 px-3 py-1 rounded-md text-xs font-bold bg-[var(--store-primary,#613d3e)]/90 text-white backdrop-blur-sm">
+            <span className="absolute bottom-3 left-3 px-3 py-1 rounded-md text-xs font-bold bg-primary/90 text-primary-foreground backdrop-blur-sm">
               {product.badge}
             </span>
           )}
@@ -107,20 +107,20 @@ export function CatalogProductPreviewModal({
           <div className="space-y-3 overflow-y-auto flex-1 min-h-0 pr-1 overscroll-contain">
             <div className="flex justify-between items-start gap-2">
               <div>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--store-primary,#613d3e)]/10 dark:bg-[#f4b7b9]/15 text-[var(--store-primary,#613d3e)] dark:text-[#f4b7b9] border border-[var(--store-primary,#613d3e)]/20 dark:border-[#f4b7b9]/20 mb-1">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20 mb-1">
                   <Tag size={11} className="shrink-0" />
                   <span>{product.category || 'Geral'}</span>
                 </span>
-                <h3 className="text-base sm:text-xl font-extrabold text-[#221a1a] dark:text-[#e8e0e3] leading-snug">
+                <h3 className="text-base sm:text-xl font-extrabold text-foreground leading-snug">
                   {product.name}
                 </h3>
               </div>
-              <span className="text-base sm:text-xl font-extrabold text-[var(--store-primary,#613d3e)] dark:text-[#f4b7b9] tabular-nums shrink-0">
+              <span className="text-base sm:text-xl font-extrabold text-primary tabular-nums shrink-0">
                 {formatCurrency(product.price)}
               </span>
             </div>
 
-            <div className="text-xs sm:text-sm text-[#504444] dark:text-[#c9c0b8] leading-relaxed">
+            <div className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
               <FormattedDescription text={product.description} />
             </div>
 
@@ -132,7 +132,7 @@ export function CatalogProductPreviewModal({
             {/* Campo de Personalização */}
             {product.isCustomizable && (
               <div className="space-y-1.5 pt-1">
-                <label className="block text-xs font-semibold text-[#221a1a] dark:text-[#e8e0e3]">
+                <label className="block text-xs font-semibold text-foreground">
                   Nome ou tema para personalização:
                 </label>
                 <input
@@ -140,9 +140,9 @@ export function CatalogProductPreviewModal({
                   placeholder="Ex: Nome da criança, idade ou tema desejado"
                   value={previewCustomName}
                   onChange={(e) => setPreviewCustomName(e.target.value)}
-                  className="w-full px-3.5 py-2 text-base sm:text-xs rounded-xl bg-white dark:bg-[#161214] border border-stone-300 dark:border-stone-700 text-[#221a1a] dark:text-[#e8e0e3] focus:outline-none focus:ring-2 focus:ring-[var(--store-primary,#613d3e)]/30"
+                  className="w-full px-3.5 py-2 text-base sm:text-xs rounded-xl bg-card border border-glass-border text-foreground focus:outline-none focus:ring-2 focus:ring-ring/30"
                 />
-                <p className="text-[10px] text-stone-400">
+                <p className="text-[10px] text-muted-foreground">
                   Você também poderá combinar mais detalhes da arte depois no WhatsApp.
                 </p>
               </div>
@@ -150,7 +150,7 @@ export function CatalogProductPreviewModal({
           </div>
 
           {/* Ação de Adicionar ou Consulta direta via WhatsApp */}
-          <div className="pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-0 border-t border-stone-200/50 dark:border-stone-800 shrink-0 bg-[#fff8f7] dark:bg-[#1f191b] space-y-2">
+          <div className="pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-0 border-t border-glass-border shrink-0 bg-background space-y-2">
             {enableOnlineOrders ? (
               <>
                 <button
@@ -196,7 +196,7 @@ export function CatalogProductPreviewModal({
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#20ba59] text-white transition-all shadow-md cursor-pointer"
+                className="w-full py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-md cursor-pointer"
               >
                 <MessageCircle size={16} />
                 <span>Consultar no WhatsApp</span>
