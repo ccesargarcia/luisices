@@ -345,7 +345,7 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
                 className="h-7 gap-1 text-green-600 hover:text-green-700 hover:bg-green-50 shrink-0 px-2"
                 onClick={(e) => {
                   e.stopPropagation();
-                  openWhatsAppForOrder(order);
+                  openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
                 }}
               >
                 <MessageCircle className="size-4" />

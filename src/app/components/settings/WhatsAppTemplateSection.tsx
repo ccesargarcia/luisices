@@ -11,6 +11,8 @@ interface WhatsAppTemplateSectionProps {
   onWhatsappGreetingChange: (greeting: string) => void;
   whatsappSignature: string;
   onWhatsappSignatureChange: (signature: string) => void;
+  whatsappOrderTemplate: string;
+  onWhatsappOrderTemplateChange: (template: string) => void;
   onSave: () => Promise<void>;
   saving: boolean;
 }
@@ -20,6 +22,8 @@ export function WhatsAppTemplateSection({
   onWhatsappGreetingChange,
   whatsappSignature,
   onWhatsappSignatureChange,
+  whatsappOrderTemplate,
+  onWhatsappOrderTemplateChange,
   onSave,
   saving,
 }: WhatsAppTemplateSectionProps) {
@@ -42,6 +46,20 @@ export function WhatsAppTemplateSection({
   const previewSignature = (whatsappSignature || 'Atenciosamente,\nAteliê Criativo')
     .replace('{nome}', 'Mariana Silva')
     .replace('{numero}', '#ORC-2026-089');
+
+  const orderPreview = whatsappOrderTemplate
+    .replaceAll('{empresa}', 'Ateliê Criativo')
+    .replaceAll('{nome}', 'Mariana Silva')
+    .replaceAll('{produto}', 'Agenda Personalizada 2026')
+    .replaceAll('{quantidade}', '2')
+    .replaceAll('{valor}', 'R$ 135,00')
+    .replaceAll('{entrega}', '20 de dezembro de 2026')
+    .replaceAll('{status}', '⏳ Pendente')
+    .replaceAll('{pagamento}', '💳 Pagamento\nTotal: R$ 135,00\nPago: R$ 50,00\nRestante: R$ 85,00')
+    .replaceAll('{producao}', '🏭 Progresso da Produção\n0/3 etapas concluídas')
+    .replaceAll('{observacoes}', '📝 Observações\nPresentear a professora');
+
+  const orderTags = ['{empresa}', '{nome}', '{produto}', '{quantidade}', '{valor}', '{entrega}', '{status}', '{pagamento}', '{producao}', '{observacoes}'];
 
   return (
     <Card>
@@ -150,6 +168,32 @@ export function WhatsAppTemplateSection({
               </div>
             </div>
           </div>
+        </div>
+
+        <div className="space-y-4 border-t border-glass-border pt-5">
+          <div className="space-y-1">
+            <h3 className="font-semibold text-foreground">Mensagem compartilhada a partir do pedido</h3>
+            <p className="text-sm text-muted-foreground">Edite o texto completo, organize as informações e use os campos abaixo para inserir os dados do pedido.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {orderTags.map((tag) => (
+              <Button key={tag} type="button" size="sm" variant="outline" className="min-h-9" onClick={() => onWhatsappOrderTemplateChange(`${whatsappOrderTemplate}${whatsappOrderTemplate.endsWith('\n') ? '' : ' '}${tag}`)}>
+                + {tag}
+              </Button>
+            ))}
+          </div>
+          <Textarea
+            aria-label="Modelo completo da mensagem do pedido no WhatsApp"
+            value={whatsappOrderTemplate}
+            onChange={(event) => onWhatsappOrderTemplateChange(event.target.value)}
+            rows={14}
+            className="font-mono text-xs sm:text-sm"
+          />
+          <div className="rounded-xl border border-glass-border bg-card/70 p-4">
+            <div className="mb-3 flex items-center gap-2 text-xs font-medium text-muted-foreground"><Eye className="size-3.5" />Pré-visualização com dados de exemplo</div>
+            <p className="whitespace-pre-wrap text-sm text-foreground">{orderPreview}</p>
+          </div>
+          <p className="text-xs text-muted-foreground">Se apagar um campo opcional, como {'{pagamento}'}, ele ficará vazio quando não houver essa informação no pedido. Os campos desconhecidos permanecem no texto para facilitar a correção.</p>
         </div>
 
         <div className="flex items-center gap-3 pt-2">

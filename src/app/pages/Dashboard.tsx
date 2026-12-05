@@ -703,6 +703,8 @@ export function Dashboard() {
           onOrderClick={handleOrderClick}
           onToggleSelectAll={toggleSelectAllVisibleOrders}
           allSelected={allVisibleOrdersSelected}
+          whatsappOrderTemplate={settings?.whatsappOrderTemplate}
+          businessName={settings?.businessName}
         />
       );
     }

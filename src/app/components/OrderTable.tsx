@@ -29,6 +29,8 @@ interface OrderTableProps {
   onOrderClick: (order: Order) => void;
   onToggleSelectAll?: () => void;
   allSelected?: boolean;
+  whatsappOrderTemplate?: string;
+  businessName?: string;
 }
 
 const statusColors: Record<string, string> = {
@@ -67,6 +69,8 @@ export function OrderTable({
   onOrderClick,
   onToggleSelectAll,
   allSelected = false,
+  whatsappOrderTemplate,
+  businessName,
 }: OrderTableProps) {
   const getPaymentIcon = (method?: string | null) => {
     switch (method) {
@@ -193,7 +197,7 @@ export function OrderTable({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            openWhatsAppForOrder(order);
+                            openWhatsAppForOrder(order, whatsappOrderTemplate, businessName);
                           }}
                           className="text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 p-0.5 rounded transition-colors"
                           title="Conversar no WhatsApp"
