@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { formatCurrency } from '../utils/currency';
 import { parseLocalDate, formatDateDayMonth } from '../utils/date';
 import { Order, OrderStatus, WeekDay } from '../types';
@@ -18,6 +18,7 @@ import {
   Columns,
   CalendarDays,
   Package,
+  Tag as TagIcon,
 } from 'lucide-react';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { AdminTeamFilter } from '../components/AdminTeamFilter';
@@ -26,6 +27,20 @@ import { firebaseCustomerService } from '../../services/firebaseCustomerService'
 import { toast } from 'sonner';
 import { cn } from '../components/ui/utils';
 import { useAuth } from '../../contexts/AuthContext';
+import { getTextColor } from '../utils/tagColors';
+import {
+  ALL_ORDER_TAGS_FILTER_VALUE,
+  getOrderTagFilterValue,
+  getUniqueOrderTags,
+  orderMatchesTag,
+} from '../utils/orderTagFilters';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
 
 function hexToRgba(hex: string, alpha: number) {
   const cleanHex = hex.replace('#', '');
@@ -59,6 +74,12 @@ const STATUS_BADGE_CLASSES: Record<OrderStatus, string> = {
 
 type StatusFilter = '' | OrderStatus;
 type CalendarViewMode = 'adaptive' | 'board' | 'day';
+interface WeeklyBoardDrag {
+  pointerId: number;
+  startX: number;
+  startScrollLeft: number;
+  dragging: boolean;
+}
 
 export function WeeklyCalendar() {
   const { user } = useAuth();
@@ -76,8 +97,80 @@ export function WeeklyCalendar() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [currentWeekOffset, setCurrentWeekOffset] = useState(0);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
+  const [tagFilter, setTagFilter] = useState(ALL_ORDER_TAGS_FILTER_VALUE);
   const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<CalendarViewMode>('adaptive');
+  const [hasWeeklyBoardOverflow, setHasWeeklyBoardOverflow] = useState(false);
+  const weeklyBoardViewportRef = useRef<HTMLDivElement>(null);
+  const weeklyBoardContentRef = useRef<HTMLDivElement>(null);
+  const weeklyBoardDragRef = useRef<WeeklyBoardDrag | null>(null);
+  const suppressBoardClickRef = useRef(false);
+
+  const handleWeeklyBoardPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 || !hasWeeklyBoardOverflow) return;
+    weeklyBoardDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startScrollLeft: event.currentTarget.scrollLeft,
+      dragging: false,
+    };
+  };
+
+  const handleWeeklyBoardPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if ((event.buttons & 1) === 0) {
+      weeklyBoardDragRef.current = null;
+      return;
+    }
+    const drag = weeklyBoardDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - drag.startX;
+    if (!drag.dragging && Math.abs(deltaX) > 5) {
+      drag.dragging = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    if (drag.dragging) {
+      event.currentTarget.scrollLeft = drag.startScrollLeft - deltaX;
+      event.preventDefault();
+    }
+  };
+
+  const handleWeeklyBoardPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = weeklyBoardDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.dragging) {
+      suppressBoardClickRef.current = true;
+      window.setTimeout(() => {
+        suppressBoardClickRef.current = false;
+      }, 0);
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    }
+    weeklyBoardDragRef.current = null;
+  };
+
+  const handleWeeklyBoardClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!suppressBoardClickRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    suppressBoardClickRef.current = false;
+  };
+
+  useEffect(() => {
+    const viewport = weeklyBoardViewportRef.current;
+    const content = weeklyBoardContentRef.current;
+    if (!viewport || !content) return;
+
+    const updateOverflow = () => {
+      setHasWeeklyBoardOverflow(viewport.scrollWidth > viewport.clientWidth + 1);
+    };
+    updateOverflow();
+
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(viewport);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [viewMode, loading, error]);
 
   // Hoje no horário local
   const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
@@ -123,6 +216,23 @@ export function WeeklyCalendar() {
     const value = all.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + (o.price ?? 0), 0);
     return { total, value };
   }, [weekDays]);
+
+  const weekTags = useMemo(
+    () => getUniqueOrderTags(weekDays.flatMap((day) => day.orders)),
+    [weekDays]
+  );
+
+  useEffect(() => {
+    if (tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE && !weekTags.some((tag) => getOrderTagFilterValue(tag.name) === tagFilter)) {
+      setTagFilter(ALL_ORDER_TAGS_FILTER_VALUE);
+    }
+  }, [weekTags, tagFilter]);
+
+  const matchesTagFilter = (order: Order) => orderMatchesTag(order, tagFilter);
+
+  const filterDayOrders = (dayOrders: Order[]) => dayOrders.filter(
+    (order) => matchesTagFilter(order) && (!statusFilter || order.status === statusFilter)
+  );
 
   const getWeekRange = () => {
     if (!weekDays.length) return '';
@@ -299,36 +409,58 @@ export function WeeklyCalendar() {
         </div>
 
         {/* Filtros de Status (Touch-friendly) */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
-          <Button
-            size="sm"
-            variant={statusFilter === '' ? 'secondary' : 'ghost'}
-            onClick={() => setStatusFilter('')}
-            className={cn(
-              'h-7 text-xs px-2.5 rounded-full shrink-0',
-              statusFilter === '' && 'bg-primary/10 text-primary font-medium'
-            )}
-          >
-            Todos ({weekStats.total})
-          </Button>
-          {(Object.keys(STATUS_LABELS) as OrderStatus[]).map((s) => {
-            const count = weekDays.flatMap((d) => d.orders).filter((o) => o.status === s).length;
-            if (count === 0 && statusFilter !== s) return null;
-            return (
-              <Button
-                key={s}
-                size="sm"
-                variant={statusFilter === s ? 'secondary' : 'ghost'}
-                onClick={() => setStatusFilter(statusFilter === s ? '' : s)}
-                className={cn(
-                  'h-7 text-xs px-2.5 rounded-full shrink-0',
-                  statusFilter === s && 'bg-primary/10 text-primary font-medium'
-                )}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-end min-w-0">
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+            <Button
+              size="sm"
+              variant={statusFilter === '' ? 'secondary' : 'ghost'}
+              onClick={() => setStatusFilter('')}
+              className={cn(
+                'h-7 text-xs px-2.5 rounded-full shrink-0',
+                statusFilter === '' && 'bg-primary/10 text-primary font-medium'
+              )}
+            >
+              Todos ({weekDays.flatMap((day) => day.orders).filter(matchesTagFilter).length})
+            </Button>
+            {(Object.keys(STATUS_LABELS) as OrderStatus[]).map((s) => {
+              const count = weekDays.flatMap((d) => d.orders).filter((o) => matchesTagFilter(o) && o.status === s).length;
+              if (count === 0 && statusFilter !== s) return null;
+              return (
+                <Button
+                  key={s}
+                  size="sm"
+                  variant={statusFilter === s ? 'secondary' : 'ghost'}
+                  onClick={() => setStatusFilter(statusFilter === s ? '' : s)}
+                  className={cn(
+                    'h-7 text-xs px-2.5 rounded-full shrink-0',
+                    statusFilter === s && 'bg-primary/10 text-primary font-medium'
+                  )}
+                >
+                  {STATUS_LABELS[s]} {count > 0 ? `(${count})` : ''}
+                </Button>
+              );
+            })}
+          </div>
+
+          {weekTags.length > 0 && (
+            <Select value={tagFilter} onValueChange={setTagFilter}>
+              <SelectTrigger
+                aria-label="Filtrar agenda por tag"
+                className="h-9 w-full sm:w-44 shrink-0 bg-background/80 text-xs"
               >
-                {STATUS_LABELS[s]} {count > 0 ? `(${count})` : ''}
-              </Button>
-            );
-          })}
+                <TagIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <SelectValue placeholder="Todas as tags" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_ORDER_TAGS_FILTER_VALUE}>Todas as tags</SelectItem>
+                {weekTags.map((tag) => (
+                  <SelectItem key={getOrderTagFilterValue(tag.name)} value={getOrderTagFilterValue(tag.name)}>
+                    {tag.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
         </div>
       </div>
 
@@ -341,7 +473,7 @@ export function WeeklyCalendar() {
             const isToday = day.date === todayStr;
             const dayNum = day.date.split('-')[2];
             const shortWeekday = day.dayName.slice(0, 3).toUpperCase();
-            const count = statusFilter ? day.orders.filter((o) => o.status === statusFilter).length : day.orders.length;
+            const count = filterDayOrders(day.orders).length;
 
             return (
               <button
@@ -385,9 +517,7 @@ export function WeeklyCalendar() {
         {(() => {
           const activeDay = weekDays[activeDayIndex];
           if (!activeDay) return null;
-          const visibleOrders = statusFilter
-            ? activeDay.orders.filter((o) => o.status === statusFilter)
-            : activeDay.orders;
+          const visibleOrders = filterDayOrders(activeDay.orders);
           const isToday = activeDay.date === todayStr;
 
           return (
@@ -426,7 +556,7 @@ export function WeeklyCalendar() {
                   {visibleOrders.length === 0 ? (
                     <div className="py-8 text-center text-xs text-muted-foreground">
                       <Package className="size-8 mx-auto mb-2 opacity-30" />
-                      {statusFilter ? 'Nenhum pedido com este status neste dia.' : 'Nenhuma entrega agendada para este dia.'}
+                      {statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido encontrado com esses filtros neste dia.' : 'Nenhuma entrega agendada para este dia.'}
                     </div>
                   ) : (
                     visibleOrders.map((order) => (
@@ -455,6 +585,24 @@ export function WeeklyCalendar() {
                             <p className="text-xs text-muted-foreground truncate mt-0.5">
                               {order.productName}
                             </p>
+                            {order.tags && order.tags.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1" aria-label="Tags do pedido">
+                                {order.tags.slice(0, 3).map((tag, index) => (
+                                  <span
+                                    key={`${tag.name}-${index}`}
+                                    className="max-w-full truncate rounded-full px-2 py-0.5 text-[10px] font-medium"
+                                    style={{ backgroundColor: tag.color, color: getTextColor(tag.color) }}
+                                  >
+                                    {tag.name}
+                                  </span>
+                                ))}
+                                {order.tags.length > 3 && (
+                                  <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                                    +{order.tags.length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                           {order.price != null && !order.isExchange && (
                             <span className="font-semibold text-sm text-foreground tabular-nums shrink-0">
@@ -492,20 +640,32 @@ export function WeeklyCalendar() {
 
       {/* QUADRO SEMANAL COMPLETO (Sempre visível em Desktop e opcional no Mobile) */}
       <div className={cn(viewMode === 'board' ? 'block' : 'hidden lg:block')}>
-        <div className="overflow-x-auto pb-4 pt-1 -mx-2 px-2 touch-pan-x">
-          {/* Garante largura mínima total de 1050px para NUNCA espremer colunas */}
-          <div className="min-w-[1050px] grid grid-cols-7 gap-3 items-start">
+        <div
+          ref={weeklyBoardViewportRef}
+          onPointerDown={handleWeeklyBoardPointerDown}
+          onPointerMove={handleWeeklyBoardPointerMove}
+          onPointerUp={handleWeeklyBoardPointerEnd}
+          onPointerCancel={handleWeeklyBoardPointerEnd}
+          onClickCapture={handleWeeklyBoardClickCapture}
+          onDragStart={(event) => event.preventDefault()}
+          className={cn(
+            'overflow-x-auto pb-4 pt-1 -mx-2 px-2 touch-pan-x snap-x snap-mandatory lg:snap-none',
+            hasWeeklyBoardOverflow
+              ? 'calendar-horizontal-scrollbar cursor-grab select-none active:cursor-grabbing'
+              : 'scrollbar-none'
+          )}
+        >
+          {/* No celular, cada dia ocupa um cartão legível; no desktop, a semana fica em grade. */}
+          <div ref={weeklyBoardContentRef} className="flex w-max items-start gap-3 lg:grid lg:w-full lg:min-w-[1050px] lg:grid-cols-7">
             {weekDays.map((day) => {
-              const visibleOrders = statusFilter
-                ? day.orders.filter((o) => o.status === statusFilter)
-                : day.orders;
+              const visibleOrders = filterDayOrders(day.orders);
               const isToday = day.date === todayStr;
 
               return (
                 <Card
                   key={day.date}
                   className={cn(
-                    'flex flex-col border transition-all shadow-xs min-h-[420px]',
+                    'flex min-h-[420px] w-[min(82vw,20rem)] shrink-0 snap-start flex-col border shadow-xs transition-all lg:w-auto lg:min-w-0',
                     isToday
                       ? 'border-primary/60 ring-2 ring-primary/20 bg-primary/[0.02]'
                       : 'border-border/70 hover:border-border'
@@ -533,7 +693,7 @@ export function WeeklyCalendar() {
                   <CardContent className="p-2 space-y-2 flex-1 overflow-y-auto max-h-[560px]">
                     {visibleOrders.length === 0 ? (
                       <div className="text-[11px] text-muted-foreground text-center py-8 opacity-60">
-                        {statusFilter ? 'Nenhum pedido' : 'Sem entregas'}
+                        {statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido' : 'Sem entregas'}
                       </div>
                     ) : (
                       visibleOrders.map((order) => (
@@ -570,6 +730,24 @@ export function WeeklyCalendar() {
                             >
                               {order.productName}
                             </div>
+                            {order.tags && order.tags.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Tags do pedido">
+                                {order.tags.slice(0, 2).map((tag, index) => (
+                                  <span
+                                    key={`${tag.name}-${index}`}
+                                    className="max-w-full truncate rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-tight"
+                                    style={{ backgroundColor: tag.color, color: getTextColor(tag.color) }}
+                                  >
+                                    {tag.name}
+                                  </span>
+                                ))}
+                                {order.tags.length > 2 && (
+                                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground">
+                                    +{order.tags.length - 2}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
 
                           <div className="flex items-center justify-between gap-1 pt-1 border-t border-border/40">

@@ -55,6 +55,10 @@ Fontes da importação: [modal](../src/app/components/orders/ImportOrdersDialog.
 
 A agenda organiza entregas. Não existe no Copiloto uma ferramenta dedicada para capacidade produtiva, dependências entre etapas ou alteração de responsável.
 
+Na agenda semanal, o filtro de tags combina com o filtro de status e os cartões mostram as tags cadastradas no pedido. Em telas estreitas, o quadro permite navegação horizontal por toque ou arraste; a barra aparece quando há conteúdo fora da área visível.
+
+O tema Pink Luisices (`rose-atelier`) está disponível como opção clara nas preferências visuais. Seus tokens ficam isolados do tema Warm Paper e dos demais temas; a vitrine pública restaura corretamente a preferência Pink ao retornar ao painel.
+
 O autoarquivamento atual é acionado pela interface do dashboard conforme dados carregados e preferências. Não deve ser apresentado como agendamento autônomo garantido no servidor quando ninguém abre o sistema.
 
 Fontes: [Dashboard](../src/app/pages/Dashboard.tsx), [serviço de pedidos](../src/services/firebaseOrderService.ts), [agenda](../src/app/pages/WeeklyCalendar.tsx).

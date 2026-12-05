@@ -114,6 +114,7 @@ export interface UserSettings {
   themeMode?:
     | 'light'
     | 'dark'
+    | 'rose-atelier'
     | 'deep-ocean'
     | 'forest-glow'
     | 'sunset-amber'

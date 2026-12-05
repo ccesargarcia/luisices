@@ -25,6 +25,8 @@ Revisão de diretrizes de UI: **11/10/2026**. Antes de alterar uma tela, consult
 
 A fonte executável dos tokens e temas é [`src/styles/theme.css`](src/styles/theme.css). Use classes semânticas como `bg-background`, `text-foreground`, `bg-primary` e `text-primary-foreground`, respeitando o tema e a personalização do usuário. Os exemplos abaixo representam a identidade padrão; não substitua temas alternativos nem copie valores hexadecimais para componentes de aplicação.
 
+O tema opcional **Pink Luisices** (`rose-atelier`) usa fundo blush visível, cartões em rosa suave, ações em rosa profundo e texto ameixa. Seus tokens e atmosfera ficam restritos ao seletor do próprio tema; a paleta padrão Warm Paper e os demais temas não devem ser alterados ao adicioná-lo.
+
 ### ☀️ Modo Claro (Light Theme) — *Tons de Papel Seda, Argila e Lavanda*
 | Token | Cor Hex / RGB | Uso / Significado |
 | :--- | :--- | :--- |
@@ -152,7 +154,7 @@ background-attachment: fixed;
 - **Superfície & Atmosfera:** Contêiner `rounded-3xl border-glass-border bg-card/80 backdrop-blur-xl shadow-[var(--glass-shadow)]` com orbes atmosféricos suaves usando `var(--atmospheric-blush)` e `var(--atmospheric-lavender)` (proibido hex bruto em `.tsx`).
 - **Cabeçalho Afetivo:** Medalhão circular do ateliê (`rounded-full`) ao lado do selo `Bancada Ativa` (indicador pulsante com token semântico `bg-primary`) e da data formatada em português.
 - **Saudação & Nota de Bancada:** Saudação personalizada (`Bom dia, {nome}!`) seguida de micro-nota afetiva com borda esquerda sutil (`border-l-2 border-primary/40`).
-- **Pulso Imediato (3 mini-cards internos):** Grade `grid-cols-3` responsiva com cartões translúcidos `rounded-2xl` para **Urgentes** (atrasados), **Para hoje** (entregas do dia) e **No ateliê** (em andamento), mantendo contraste legível nos temas Claro, Escuro, Deep Ocean, Forest Glow e Sunset Amber.
+- **Pulso Imediato (3 mini-cards internos):** Grade `grid-cols-3` responsiva com cartões translúcidos `rounded-2xl` para **Urgentes** (atrasados), **Para hoje** (entregas do dia) e **No ateliê** (em andamento), mantendo contraste legível nos temas Claro, Escuro, Pink Luisices, Deep Ocean, Forest Glow e Sunset Amber.
 - **Barra de Ações:** CTA principal `+ Novo Pedido` acompanhado das ações secundárias (`Exportar Excel`, `Importar`), todos com altura mínima de toque de `44px` no mobile.
 
 ### 7. Toasts & Notificações Contextuais (Beta)

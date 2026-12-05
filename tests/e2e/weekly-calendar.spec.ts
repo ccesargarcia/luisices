@@ -56,4 +56,30 @@ test.describe('Agenda Semanal', () => {
     await allFilterBtn.click();
     await page.waitForTimeout(300);
   });
+
+  test('não inicia arraste se o mouse foi liberado fora do quadro semanal', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/agenda');
+
+    await page.getByRole('heading', { name: /Agenda Semanal/i }).first().waitFor();
+    await page.getByRole('button', { name: /Ver Semana Inteira/i }).click();
+
+    const board = page.locator('.calendar-horizontal-scrollbar').first();
+    await expect(board).toBeVisible();
+    const bounds = await board.boundingBox();
+    expect(bounds).not.toBeNull();
+    if (!bounds) return;
+
+    const startX = bounds.x + 24;
+    const startY = bounds.y + 24;
+    const initialScrollLeft = await board.evaluate((element) => element.scrollLeft);
+
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 2, bounds.y + bounds.height + 24);
+    await page.mouse.up();
+    await page.mouse.move(startX + 32, startY);
+
+    await expect.poll(() => board.evaluate((element) => element.scrollLeft)).toBe(initialScrollLeft);
+  });
 });

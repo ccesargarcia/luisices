@@ -4,7 +4,7 @@ import { router, isStoreRoute } from './routes';
 import { ThemeProvider } from './components/common/ThemeProvider';
 import { Toaster } from './components/ui/sonner';
 
-const THEME_OPTIONS = ['light', 'dark', 'system', 'deep-ocean', 'forest-glow', 'sunset-amber'];
+const THEME_OPTIONS = ['light', 'dark', 'rose-atelier', 'system', 'deep-ocean', 'forest-glow', 'sunset-amber'];
 const AuthProvider = lazy(() => import('../contexts/AuthContext').then((module) => ({ default: module.AuthProvider })));
 const VercelBetaTelemetry = lazy(() => import('./VercelBetaTelemetry'));
 

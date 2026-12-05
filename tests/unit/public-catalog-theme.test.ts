@@ -21,6 +21,7 @@ describe('Desacoplamento e Isolamento de Tema da Loja Pública (PublicCatalog)',
   it('deve listar todas as classes de temas conhecidos da plataforma', () => {
     expect(ALL_THEME_CLASSES).toContain('light');
     expect(ALL_THEME_CLASSES).toContain('dark');
+    expect(ALL_THEME_CLASSES).toContain('rose-atelier');
     expect(ALL_THEME_CLASSES).toContain('deep-ocean');
     expect(ALL_THEME_CLASSES).toContain('forest-glow');
     expect(ALL_THEME_CLASSES).toContain('sunset-amber');
@@ -68,6 +69,19 @@ describe('Desacoplamento e Isolamento de Tema da Loja Pública (PublicCatalog)',
     expect(document.documentElement.classList.contains('light')).toBe(false);
     expect(document.documentElement.classList.contains('forest-glow')).toBe(true);
     expect(document.documentElement.getAttribute('data-theme')).toBe('forest-glow');
+  });
+
+  it('deve restaurar o tema Pink Luisices com color scheme claro', () => {
+    localStorage.setItem('theme', 'rose-atelier');
+
+    applyCatalogTheme(false);
+    expect(document.documentElement.classList.contains('rose-atelier')).toBe(false);
+
+    restoreAdminTheme();
+
+    expect(document.documentElement.classList.contains('rose-atelier')).toBe(true);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('rose-atelier');
+    expect(document.documentElement.style.colorScheme).toBe('light');
   });
 
   it('deve restaurar tema de sistema escuro quando admin usa system e sistema prefere escuro', () => {
