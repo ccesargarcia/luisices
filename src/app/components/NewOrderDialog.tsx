@@ -102,6 +102,7 @@ export function NewOrderDialog({
 
   const totalPrice = useMemo(() => {
     return products.reduce((sum, p) => {
+      if (p.isGift) return sum;
       const qty = parseFloat(p.quantity) || 0;
       const unit = p.unitPrice.trim() ? parseDecimalMoneyInput(p.unitPrice) : 0;
       if (unit === null) return Number.NaN;
@@ -330,9 +331,11 @@ export function NewOrderDialog({
     if (!formData.isExchange && !pendingCreation.current) {
       const productName = products
         .filter(product => product.name.trim())
-        .map(product => parseInt(product.quantity, 10) > 1
-          ? `${product.name.trim()} (${product.quantity}x)`
-          : product.name.trim())
+        .map(product => {
+          const giftSuffix = product.isGift ? ' (Brinde)' : '';
+          const qtySuffix = parseInt(product.quantity, 10) > 1 ? ` (${product.quantity}x)` : '';
+          return `${product.name.trim()}${giftSuffix}${qtySuffix}`;
+        })
         .join(', ');
       if (productName.length > 300) {
         toast.error('A descrição combinada dos produtos deve ter no máximo 300 caracteres.');
@@ -411,13 +414,34 @@ export function NewOrderDialog({
           toast.error('O pedido não pode ter mais de 10 produtos.');
           return;
         }
+        const hasGiftItem = validProducts.some(p => Boolean(p.isGift));
+        const hasChargedItem = validProducts.some(
+          p => !p.isGift && (parseDecimalMoneyInput(p.unitPrice) ?? 0) > 0
+        );
+        if (!formData.isExchange && hasGiftItem && !hasChargedItem) {
+          toast.error('Pedidos com brinde devem ter pelo menos um item cobrado.');
+          return;
+        }
         const productName = validProducts
-          .map(p => parseInt(p.quantity) > 1 ? `${p.name.trim()} (${p.quantity}x)` : p.name.trim())
+          .map(p => {
+            const giftSuffix = p.isGift ? ' (Brinde)' : '';
+            const qtySuffix = parseInt(p.quantity, 10) > 1 ? ` (${p.quantity}x)` : '';
+            return `${p.name.trim()}${giftSuffix}${qtySuffix}`;
+          })
           .join(', ');
         const totalQuantity = validProducts.reduce((sum, p) => sum + (parseInt(p.quantity) || 0), 0);
 
         const orderItems: OrderItem[] = validProducts.map(p => {
           const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
+          if (p.isGift) {
+            return {
+              name: p.name.trim(),
+              quantity: qty,
+              unitPrice: 0,
+              price: 0,
+              isGift: true,
+            };
+          }
           const parsedUnit = p.unitPrice.trim() ? parseDecimalMoneyInput(p.unitPrice) : null;
           const unitPrice = parsedUnit !== null ? parsedUnit : 0;
           return {

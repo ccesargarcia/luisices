@@ -4,7 +4,8 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
-import { Plus, Trash2, BookOpen } from 'lucide-react';
+import { Checkbox } from '../ui/checkbox';
+import { Plus, Trash2, BookOpen, Gift } from 'lucide-react';
 import { ProductItem } from './OrderEditForm';
 import { parseDecimalMoneyInput } from '../../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../../utils/formatDecimalMoneyInput';
@@ -163,7 +164,8 @@ export function NewOrderItemsSelect({
                       type="text"
                       inputMode="decimal"
                       placeholder="0,00"
-                      value={item.unitPrice}
+                      value={item.isGift ? '0,00' : item.unitPrice}
+                      disabled={Boolean(item.isGift)}
                       onChange={(e) => {
                         const value = e.target.value.replace(/[^0-9.,]/g, '');
                         onProductsChange((prev) =>
@@ -171,7 +173,7 @@ export function NewOrderItemsSelect({
                         );
                       }}
                       onBlur={() => {
-                        if (unitPrice !== null) {
+                        if (!item.isGift && unitPrice !== null) {
                           onProductsChange((prev) =>
                             prev.map((p, i) => (i === idx
                               ? { ...p, unitPrice: formatDecimalMoneyInput(unitPrice) }
@@ -180,7 +182,7 @@ export function NewOrderItemsSelect({
                         }
                       }}
                       className="text-right px-2"
-                      required={idx === 0}
+                      required={idx === 0 && !item.isGift}
                     />
                     <Button
                       type="button"
@@ -195,11 +197,40 @@ export function NewOrderItemsSelect({
                       <Trash2 className="size-4" />
                     </Button>
                   </div>
-                  {sub > 0 && (
-                    <p className="text-xs text-muted-foreground text-right pr-10">
-                      subtotal: {formatCurrency(sub)}
-                    </p>
-                  )}
+                  <div className="flex items-center justify-between gap-2 pl-1 pr-10">
+                    <label className="inline-flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                      <Checkbox
+                        checked={Boolean(item.isGift)}
+                        onCheckedChange={(checked) => {
+                          const isGift = checked === true;
+                          onProductsChange((prev) =>
+                            prev.map((p, i) =>
+                              i === idx
+                                ? {
+                                    ...p,
+                                    isGift,
+                                    unitPrice: isGift ? '0,00' : p.unitPrice === '0,00' ? '' : p.unitPrice,
+                                  }
+                                : p
+                            )
+                          );
+                        }}
+                      />
+                      <Gift className="size-3.5 text-primary" />
+                      <span>Brinde</span>
+                    </label>
+                    {item.isGift ? (
+                      <span className="text-xs font-medium text-primary">
+                        Sem valor monetário
+                      </span>
+                    ) : (
+                      sub > 0 && (
+                        <p className="text-xs text-muted-foreground text-right">
+                          subtotal: {formatCurrency(sub)}
+                        </p>
+                      )
+                    )}
+                  </div>
                 </div>
               );
             })}

@@ -124,11 +124,13 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
     const pricingUnchanged = editProducts.length === editProductsBaseline.length &&
       editProducts.every((product, index) =>
         product.quantity === editProductsBaseline[index]?.quantity &&
-        product.unitPrice === editProductsBaseline[index]?.unitPrice
+        product.unitPrice === editProductsBaseline[index]?.unitPrice &&
+        Boolean(product.isGift) === Boolean(editProductsBaseline[index]?.isGift)
       );
     if (pricingUnchanged && order) return order.price;
 
     return editProducts.reduce((sum, p) => {
+      if (p.isGift) return sum;
       const qty = parseFloat(p.quantity) || 0;
       const unit = parseDecimalMoneyInput(String(p.unitPrice || ''));
       if (unit === null) return Number.NaN;
@@ -139,7 +141,8 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   const editPricingChanged = editProducts.length !== editProductsBaseline.length ||
     editProducts.some((product, index) =>
       product.quantity !== editProductsBaseline[index]?.quantity ||
-      product.unitPrice !== editProductsBaseline[index]?.unitPrice
+      product.unitPrice !== editProductsBaseline[index]?.unitPrice ||
+      Boolean(product.isGift) !== Boolean(editProductsBaseline[index]?.isGift)
     );
 
   const matchedCustomer = useMemo(() => {
@@ -459,6 +462,14 @@ Equipe ${settings?.businessName || 'Luisices'}`;
         toast.error('O pedido não pode ter mais de 10 produtos.');
         return;
       }
+      const hasGiftItem = validProducts.some(p => Boolean(p.isGift));
+      const hasChargedItem = validProducts.some(
+        p => !p.isGift && (parseDecimalMoneyInput(p.unitPrice) ?? 0) > 0
+      );
+      if (!editData.isExchange && hasGiftItem && !hasChargedItem) {
+        toast.error('Pedidos com brinde devem ter pelo menos um item cobrado.');
+        return;
+      }
       const productQuantities = validProducts.map(p => Number(p.quantity));
       if (productQuantities.some(quantity => !Number.isInteger(quantity) || quantity < 1 || quantity > 10000)) {
         toast.error('A quantidade de cada produto deve ser um número inteiro entre 1 e 10.000.');
@@ -492,10 +503,15 @@ Equipe ${settings?.businessName || 'Luisices'}`;
       const remainingAmount = price - paidAmt;
 
       const productName = validProducts
-        .map(p => parseInt(p.quantity) > 1 ? `${p.name.trim()} (${p.quantity}x)` : p.name.trim())
+        .map(p => {
+          const giftSuffix = p.isGift ? ' (Brinde)' : '';
+          const qtySuffix = parseInt(p.quantity, 10) > 1 ? ` (${p.quantity}x)` : '';
+          return `${p.name.trim()}${giftSuffix}${qtySuffix}`;
+        })
         .join(', ');
 
       const allHaveExplicitUnitPrice = validProducts.length > 0 && validProducts.every(p => {
+        if (p.isGift) return true;
         return p.unitPrice.trim() !== '' && parseDecimalMoneyInput(p.unitPrice) !== null;
       });
 
@@ -516,6 +532,15 @@ Equipe ${settings?.businessName || 'Luisices'}`;
       } else if (allHaveExplicitUnitPrice) {
         updatedItems = validProducts.map(p => {
           const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
+          if (p.isGift) {
+            return {
+              name: p.name.trim(),
+              quantity: qty,
+              unitPrice: 0,
+              price: 0,
+              isGift: true,
+            };
+          }
           const unitPrice = parseDecimalMoneyInput(p.unitPrice)!;
           return {
             name: p.name.trim(),

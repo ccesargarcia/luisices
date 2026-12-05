@@ -8,6 +8,7 @@
 
 import { Quote, Order } from '../types';
 import { calculateQuoteTotals, lineSubtotal } from '../components/quotes/quoteHelpers';
+import { normalizeOrderItems } from './normalizeOrderItems';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -228,24 +229,54 @@ export async function exportOrderPDF(order: Order, businessName?: string) {
   y += 3;
 
   // ── Product table ──
-  const productRows = order.productName
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean)
-    .map(s => {
-      const match = s.match(/^(.+?)\s*\((\d+)x\)$/);
-      return match ? [match[1].trim(), match[2]] : [s, String(order.quantity)];
+  if (order.items && order.items.length > 0) {
+    const normalizedItems = normalizeOrderItems(order.items);
+    const productRows = normalizedItems.map((item) => {
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      const lineTotal = item.isGift
+        ? 0
+        : (typeof item.price === 'number' && Number.isFinite(item.price)
+            ? item.price
+            : qty * (Number(item.unitPrice) || 0));
+      return [
+        item.isGift ? `${item.name} (Brinde)` : item.name,
+        String(qty),
+        item.isGift ? 'Brinde' : formatCurrency(lineTotal),
+      ];
     });
 
-  autoTable(doc, {
-    startY: y,
-    head: [['Produto / Serviço', 'Qtd']],
-    body: productRows,
-    styles:     { fontSize: 8, cellPadding: 2.5 },
-    headStyles: { fillColor: [30, 30, 40], textColor: 255, fontStyle: 'bold' },
-    columnStyles: { 1: { halign: 'center', cellWidth: 20 } },
-    margin: { left: 10, right: 10 },
-  });
+    autoTable(doc, {
+      startY: y,
+      head: [['Produto / Serviço', 'Qtd', 'Valor']],
+      body: productRows,
+      styles:     { fontSize: 8, cellPadding: 2.5 },
+      headStyles: { fillColor: [30, 30, 40], textColor: 255, fontStyle: 'bold' },
+      columnStyles: {
+        1: { halign: 'center', cellWidth: 16 },
+        2: { halign: 'right', cellWidth: 28 },
+      },
+      margin: { left: 10, right: 10 },
+    });
+  } else {
+    const productRows = order.productName
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(s => {
+        const match = s.match(/^(.+?)\s*\((\d+)x\)$/);
+        return match ? [match[1].trim(), match[2]] : [s, String(order.quantity)];
+      });
+
+    autoTable(doc, {
+      startY: y,
+      head: [['Produto / Serviço', 'Qtd']],
+      body: productRows,
+      styles:     { fontSize: 8, cellPadding: 2.5 },
+      headStyles: { fillColor: [30, 30, 40], textColor: 255, fontStyle: 'bold' },
+      columnStyles: { 1: { halign: 'center', cellWidth: 20 } },
+      margin: { left: 10, right: 10 },
+    });
+  }
 
   y = (doc as any).lastAutoTable.finalY + 4;
 

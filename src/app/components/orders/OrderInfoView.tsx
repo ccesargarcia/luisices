@@ -63,19 +63,27 @@ export function OrderInfoView({ order, customer, onOrderUpdated }: OrderInfoView
               {order.items && order.items.length > 0 ? (
                 <div className="space-y-1.5 mt-1">
                   {normalizeOrderItems(order.items).map((item, idx) => {
-                    const unitPrice = typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice) && item.unitPrice > 0
-                      ? item.unitPrice
-                      : (Number(item.quantity) > 0 && typeof item.price === 'number' && item.price > 0
-                          ? item.price / Number(item.quantity)
-                          : (typeof item.unitPrice === 'number' ? item.unitPrice : 0));
+                    const unitPrice = item.isGift
+                      ? 0
+                      : typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice) && item.unitPrice > 0
+                        ? item.unitPrice
+                        : (Number(item.quantity) > 0 && typeof item.price === 'number' && item.price > 0
+                            ? item.price / Number(item.quantity)
+                            : (typeof item.unitPrice === 'number' ? item.unitPrice : 0));
                     return (
                       <div key={idx} className="flex justify-between items-baseline text-sm gap-2">
                         <span className="font-medium truncate">
                           {item.name} {item.quantity > 1 ? `(${item.quantity}x)` : ''}
                         </span>
-                        <span className="text-xs text-muted-foreground whitespace-nowrap">
-                          {formatCurrency(unitPrice)} / un
-                        </span>
+                        {item.isGift ? (
+                          <span className="text-xs font-medium text-primary bg-primary/10 px-2 py-0.5 rounded-full whitespace-nowrap">
+                            Brinde
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted-foreground whitespace-nowrap">
+                            {formatCurrency(unitPrice)} / un
+                          </span>
+                        )}
                       </div>
                     );
                   })}

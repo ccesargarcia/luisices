@@ -113,7 +113,13 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       return Array.from(document.querySelectorAll('.item-row')).map((row) => {
         const existingIndex = row.dataset.existingIndex === '' ? undefined : Number(row.dataset.existingIndex);
         const get = (field) => row.querySelector('[data-field="' + field + '"]').value;
-        return { existingIndex, name: get('name').trim(), quantity: Number(get('quantity')), unitPrice: parsePrice(get('unitPrice')) };
+        return {
+          existingIndex,
+          name: get('name').trim(),
+          quantity: Number(get('quantity')),
+          unitPrice: parsePrice(get('unitPrice')),
+          isGift: el.getAttribute('data-is-gift') === 'true',
+        };
       });
     }
     function sameItems(left, right) {
@@ -127,7 +133,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
     }
     function renderItems(items) {
       const list = document.getElementById('items-list');
-      list.innerHTML = items.map((item, index) => '<article class="item-row" data-existing-index="' + (item.existingIndex === undefined ? '' : escapeHtml(item.existingIndex)) + '">' +
+      list.innerHTML = items.map((item, index) => '<article class="item-row" data-existing-index="' + (item.existingIndex === undefined ? '' : escapeHtml(item.existingIndex)) + '" data-is-gift="' + (item.isGift ? 'true' : 'false') + '">' +
         '<div class="item-head"><strong>Item ' + (index + 1) + '</strong><button class="ghost remove-item" type="button" aria-label="Remover item ' + (index + 1) + '">Remover</button></div>' +
         '<div class="item-fields"><label>Produto<input data-field="name" maxlength="200" required value="' + escapeHtml(item.name) + '" placeholder="Ex.: Caixa personalizada"></label>' +
         '<label>Quantidade<input data-field="quantity" type="number" min="1" max="10000" step="1" required value="' + escapeHtml(item.quantity) + '"></label>' +
@@ -180,7 +186,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       subtitle.textContent = order.customerName ? 'Cliente: ' + order.customerName : 'Revise os dados do pedido.';
       const hasStructuredItems = Array.isArray(order.items) && order.items.length > 0;
       const initialItems = hasStructuredItems ? order.items.map((item) => ({
-        existingIndex: item.existingIndex, name: item.name, quantity: item.quantity, unitPrice: item.unitPrice,
+        existingIndex: item.existingIndex, name: item.name, quantity: item.quantity, unitPrice: item.unitPrice, isGift: item.isGift === true,
       })) : [{
         name: order.productName || '', quantity: Number(order.quantity) || 1,
         unitPrice: Math.round((Number(order.totalPrice || 0) / (Number(order.quantity) || 1)) * 100) / 100,
@@ -233,6 +239,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
           if (!itemSummary.valid) return showError(new Error('Corrija os itens destacados antes de continuar.'));
           args.items = itemSummary.rows.map((item) => ({
             name: item.name, quantity: item.quantity, unitPrice: item.unitPrice,
+            ...(item.isGift ? { isGift: true } : {}),
             ...(item.existingIndex !== undefined ? { existingIndex: item.existingIndex } : {}),
           }));
         }

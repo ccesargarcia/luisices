@@ -148,10 +148,12 @@ export function generateOrderMessage(
     productionMessage = productionLines.join('\n');
   }
 
+  const productSummary = formatOrderProductsForWhatsApp(order);
+
   const values: Record<string, string> = {
     empresa: businessName || 'Papelaria Personalizada',
     nome: order.customerName || '',
-    produto: order.productName || '',
+    produto: productSummary,
     quantidade: String(order.quantity ?? ''),
     valor: formatCurrency(order.price),
     entrega: order.deliveryDate ? formatDate(order.deliveryDate) : '',
@@ -191,6 +193,22 @@ export function openWhatsAppForOrder(order: Order, template?: string, businessNa
 }
 
 /**
+ * Formata o resumo de produtos de um pedido para WhatsApp, destacando brindes sem valor monetário.
+ */
+export function formatOrderProductsForWhatsApp(order: Pick<Order, 'productName' | 'items'>): string {
+  if (order.items && order.items.length > 0) {
+    return order.items
+      .map((item) => {
+        const giftSuffix = item.isGift ? ' (Brinde)' : '';
+        const qtySuffix = item.quantity > 1 ? ` (${item.quantity}x)` : '';
+        return `${item.name}${giftSuffix}${qtySuffix}`;
+      })
+      .join(', ');
+  }
+  return order.productName || '';
+}
+
+/**
  * Gerar mensagem de lembrete de pagamento
  */
 export function generatePaymentReminderMessage(order: Order): string {
@@ -209,7 +227,7 @@ export function generatePaymentReminderMessage(order: Order): string {
   message += `Olá, ${order.customerName}! 👋\n\n`;
   message += `📋 *Lembrete de Pagamento*\n`;
   message += `━━━━━━━━━━━━━━━━━━━━\n`;
-  message += `🏷️ Produto: ${order.productName}\n`;
+  message += `🏷️ Produto: ${formatOrderProductsForWhatsApp(order)}\n`;
   message += `💰 Valor total: ${formatCurrency(order.payment.totalAmount)}\n`;
   message += `✅ Já pago: ${formatCurrency(order.payment.paidAmount)}\n`;
   message += `⚠️ *Saldo restante: ${formatCurrency(order.payment.remainingAmount)}*\n\n`;
@@ -248,7 +266,7 @@ export function generateExchangeMessage(order: Order, businessName = 'Papelaria 
   msg += `Olá, ${order.customerName}! 👋\n\n`;
   msg += `🔄 *Detalhes da Permuta*\n`;
   msg += `━━━━━━━━━━━━━━━━━━━━\n`;
-  msg += `🏷️ Produto: ${order.productName}\n`;
+  msg += `🏷️ Produto: ${formatOrderProductsForWhatsApp(order)}\n`;
   msg += `💰 Custo: ${formatCurrency(order.price)}\n`;
   msg += `📅 Data de entrega: ${formatDate(order.deliveryDate)}\n`;
   msg += `📊 Status: ${statusLabels[order.status] || order.status}\n`;
@@ -371,7 +389,7 @@ export function generateStatusUpdateMessage(order: Order): string {
   message += `━━━━━━━━━━━━━━━━━━━━\n`;
   message += `${status.text}\n\n`;
   message += `📋 *Detalhes*\n`;
-  message += `🏷️ Produto: ${order.productName}\n`;
+  message += `🏷️ Produto: ${formatOrderProductsForWhatsApp(order)}\n`;
   message += `📦 Quantidade: ${order.quantity} unidades\n`;
   message += `📅 Entrega prevista: ${formatDate(order.deliveryDate)}\n\n`;
 

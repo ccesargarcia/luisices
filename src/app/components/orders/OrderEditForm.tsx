@@ -11,9 +11,10 @@ import {
   SelectValue,
 } from '../ui/select';
 import { Switch } from '../ui/switch';
+import { Checkbox } from '../ui/checkbox';
 import { TagInput } from '../TagInput';
 import { OrderStatus, PaymentStatus, PaymentMethod, Tag } from '../../types';
-import { Plus, Trash2, Repeat2, X, Save } from 'lucide-react';
+import { Plus, Trash2, Repeat2, X, Save, Gift } from 'lucide-react';
 import { parseDecimalMoneyInput } from '../../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../../utils/formatDecimalMoneyInput';
 import { MAX_ORDER_TAGS } from '../../utils/orderLimits';
@@ -22,6 +23,7 @@ export interface ProductItem {
   name: string;
   quantity: string;
   unitPrice: string;
+  isGift?: boolean;
 }
 
 export interface OrderEditState {
@@ -152,7 +154,8 @@ export function OrderEditForm({
                         type="text"
                         inputMode="decimal"
                         placeholder="0,00"
-                        value={item.unitPrice}
+                        value={item.isGift ? '0,00' : item.unitPrice}
+                        disabled={Boolean(item.isGift)}
                         onChange={(e) => {
                           const val = e.target.value.replace(/[^0-9.,]/g, '');
                           onEditProductsChange((prev) =>
@@ -174,11 +177,40 @@ export function OrderEditForm({
                         <Trash2 className="size-4" />
                       </Button>
                     </div>
-                    {sub > 0 && (
-                      <p className="text-xs text-muted-foreground text-right pr-10">
-                        subtotal: {formatCurrency(sub)}
-                      </p>
-                    )}
+                    <div className="flex items-center justify-between gap-2 pl-1 pr-10">
+                      <label className="inline-flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                        <Checkbox
+                          checked={Boolean(item.isGift)}
+                          onCheckedChange={(checked) => {
+                            const isGift = checked === true;
+                            onEditProductsChange((prev) =>
+                              prev.map((p, i) =>
+                                i === idx
+                                  ? {
+                                      ...p,
+                                      isGift,
+                                      unitPrice: isGift ? '0,00' : p.unitPrice === '0,00' ? '' : p.unitPrice,
+                                    }
+                                  : p
+                              )
+                            );
+                          }}
+                        />
+                        <Gift className="size-3.5 text-primary" />
+                        <span>Brinde</span>
+                      </label>
+                      {item.isGift ? (
+                        <span className="text-xs font-medium text-primary">
+                          Sem valor monetário
+                        </span>
+                      ) : (
+                        sub > 0 && (
+                          <p className="text-xs text-muted-foreground text-right">
+                            subtotal: {formatCurrency(sub)}
+                          </p>
+                        )
+                      )}
+                    </div>
                   </div>
                 );
               })}
