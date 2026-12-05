@@ -10,7 +10,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
 
   // Mapear temas personalizados (deep-ocean, forest-glow, sunset-amber, etc.) para 'dark' no Sonner
   const effectiveTheme: ToasterProps["theme"] =
-    theme === "light"
+    theme === "light" || theme === "rose-atelier"
       ? "light"
       : theme === "system"
       ? "system"

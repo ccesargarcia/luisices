@@ -1,4 +1,4 @@
-import { Moon, Sun, Waves, Trees, Flame, Monitor, Check, Palette } from 'lucide-react';
+import { Moon, Sun, Waves, Trees, Flame, Heart, Monitor, Check, Palette } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { Button } from '../ui/button';
 import {
@@ -26,6 +26,8 @@ export function ThemeToggle() {
         return <Trees className="size-4 text-emerald-400" />;
       case 'sunset-amber':
         return <Flame className="size-4 text-amber-400" />;
+      case 'rose-atelier':
+        return <Heart className="size-4 text-primary" />;
       default:
         return (
           <>
@@ -122,6 +124,19 @@ export function ThemeToggle() {
             <span className="font-medium">Sunset Amber</span>
           </div>
           {theme === 'sunset-amber' && <Check className="size-3.5 text-primary" />}
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          onClick={() => setTheme('rose-atelier')}
+          className="flex items-center justify-between px-2.5 py-2 cursor-pointer text-xs rounded-md"
+        >
+          <div className="flex items-center gap-2">
+            <span className="size-3.5 rounded-full bg-primary/15 text-primary flex items-center justify-center">
+              <Heart className="size-2.5" />
+            </span>
+            <span className="font-medium">Pink Luisices</span>
+          </div>
+          {theme === 'rose-atelier' && <Check className="size-3.5 text-primary" />}
         </DropdownMenuItem>
 
         <DropdownMenuSeparator className="my-1" />

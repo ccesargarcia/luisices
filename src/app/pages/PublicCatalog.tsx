@@ -135,7 +135,7 @@ export interface CartItem {
   customName?: string;
 }
 
-export const ALL_THEME_CLASSES = ['light', 'dark', 'deep-ocean', 'forest-glow', 'sunset-amber'] as const;
+export const ALL_THEME_CLASSES = ['light', 'dark', 'rose-atelier', 'deep-ocean', 'forest-glow', 'sunset-amber'] as const;
 
 export function applyCatalogTheme(isDark: boolean) {
   if (typeof document === 'undefined') return;
@@ -175,7 +175,7 @@ export function restoreAdminTheme() {
     } else {
       root.classList.add(adminTheme);
       root.setAttribute('data-theme', adminTheme);
-      root.style.colorScheme = adminTheme === 'light' ? 'light' : 'dark';
+      root.style.colorScheme = adminTheme === 'light' || adminTheme === 'rose-atelier' ? 'light' : 'dark';
     }
   } catch {
     root.classList.add('light');

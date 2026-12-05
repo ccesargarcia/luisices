@@ -1,6 +1,7 @@
 export type AppThemeId =
   | 'light'
   | 'dark'
+  | 'rose-atelier'
   | 'deep-ocean'
   | 'forest-glow'
   | 'sunset-amber'
@@ -26,7 +27,7 @@ export interface ThemePreset {
   borderColor: string;
   /** Ambient gradient for preview swatch */
   gradient: string;
-  iconName: 'sun' | 'moon' | 'waves' | 'trees' | 'flame' | 'monitor';
+  iconName: 'sun' | 'moon' | 'waves' | 'trees' | 'flame' | 'heart' | 'monitor';
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -61,6 +62,22 @@ export const THEME_PRESETS: ThemePreset[] = [
     borderColor: 'rgba(235, 205, 205, 0.16)',
     gradient: 'linear-gradient(135deg, #1f191b 0%, #161214 60%, #28192d 100%)',
     iconName: 'moon',
+  },
+  {
+    id: 'rose-atelier',
+    name: 'Pink Luisices',
+    subtitle: 'Blush, rosa profundo e ameixa',
+    description: 'Fundo rosado visível, superfícies delicadas e ações em rosa profundo, com contraste confortável para a rotina do ateliê.',
+    category: 'custom',
+    badge: 'Novo',
+    isDarkBase: false,
+    primaryColor: '#B8295E',
+    backgroundColor: '#FCEBF1',
+    cardColor: '#FFF2F6',
+    textColor: '#2E101D',
+    borderColor: '#E8B4C6',
+    gradient: 'linear-gradient(165deg, #FCEBF1 0%, #F9E0E9 100%)',
+    iconName: 'heart',
   },
   {
     id: 'deep-ocean',

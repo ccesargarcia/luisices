@@ -6,6 +6,7 @@ import {
   Waves,
   Trees,
   Flame,
+  Heart,
   Monitor,
   Check,
   Sparkles,
@@ -52,6 +53,8 @@ export function ThemeSelector({
         return <Trees className={className} />;
       case 'flame':
         return <Flame className={className} />;
+      case 'heart':
+        return <Heart className={className} />;
       case 'monitor':
         return <Monitor className={className} />;
       default:

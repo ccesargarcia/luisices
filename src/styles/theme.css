@@ -110,6 +110,59 @@
   --atmospheric-blue: rgb(18 28 32 / 30%);
 }
 
+/* ─── TEMA CLARO CUSTOMIZADO: PINK LUISICES ─────────────────────────── */
+.rose-atelier,
+[data-theme="rose-atelier"] {
+  color-scheme: light;
+  --background: #FCEBF1;
+  --foreground: #2E101D;
+  --card: rgb(255 242 246 / 78%);
+  --card-foreground: #2E101D;
+  --popover: rgb(255 242 246 / 94%);
+  --popover-foreground: #2E101D;
+  --primary: #B8295E;
+  --primary-foreground: #FFFFFF;
+  --secondary: rgb(250 218 229 / 65%);
+  --secondary-foreground: #2E101D;
+  --muted: #F9E0E9;
+  --muted-foreground: #784F60;
+  --accent: rgb(184 41 94 / 12%);
+  --accent-foreground: #8F1D48;
+  --destructive: #C81E4A;
+  --destructive-foreground: #FFFFFF;
+  --border: #E8B4C6;
+  --input: #E8B4C6;
+  --input-background: rgb(255 242 246 / 85%);
+  --switch-background: #E8B4C6;
+  --ring: rgb(184 41 94 / 45%);
+  --chart-1: #B8295E;
+  --chart-2: #D95B86;
+  --chart-3: #784F60;
+  --chart-4: #E893B0;
+  --chart-5: #5C2D40;
+  --sidebar: rgb(255 242 246 / 84%);
+  --sidebar-foreground: #2E101D;
+  --sidebar-primary: #B8295E;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: rgb(184 41 94 / 12%);
+  --sidebar-accent-foreground: #2E101D;
+  --sidebar-border: #E8B4C6;
+  --sidebar-ring: rgb(184 41 94 / 45%);
+  --glass-bg: rgb(255 242 246 / 78%);
+  --glass-border: rgb(232 180 198 / 85%);
+  --glass-shadow: 0 8px 32px rgb(184 41 94 / 8%);
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 72%);
+  --button-glass-bg: rgb(184 41 94 / 12%);
+  --button-glass-hover: rgb(184 41 94 / 20%);
+  --button-glass-text: #8F1D48;
+  --atmospheric-blush: rgb(184 41 94 / 10%);
+  --atmospheric-lavender: rgb(232 180 198 / 28%);
+  --atmospheric-blue: rgb(249 224 233 / 60%);
+  --atmosphere-bg: linear-gradient(180deg, #FCEBF1 0%, #F9E0E9 100%);
+  --atmosphere-glow-1: radial-gradient(circle at 15% 15%, rgb(184 41 94 / 10%), transparent 55%);
+  --atmosphere-glow-2: radial-gradient(circle at 85% 80%, rgb(232 180 198 / 28%), transparent 60%);
+}
+
 /* ─── TEMA CUSTOMIZADO 1: DEEP OCEAN ────────────────────────────────── */
 .deep-ocean,
 [data-theme="deep-ocean"] {
@@ -396,6 +449,16 @@
       radial-gradient(circle at 85% 25%, rgb(225 29 72 / 15%) 0, transparent 50%),
       radial-gradient(circle at 50% 80%, rgb(180 83 9 / 14%) 0, transparent 60%);
     color: #fef3c7;
+  }
+
+  html.rose-atelier body,
+  [data-theme="rose-atelier"] body,
+  body.rose-atelier,
+  body[data-theme="rose-atelier"] {
+    background-color: var(--background);
+    background-image: var(--atmosphere-glow-1), var(--atmosphere-glow-2), var(--atmosphere-bg);
+    background-attachment: fixed;
+    color: var(--foreground);
   }
 
   /**
