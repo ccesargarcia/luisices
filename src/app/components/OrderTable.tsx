@@ -21,6 +21,7 @@ import { formatCurrency } from '../utils/currency';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
 import { cn } from './ui/utils';
 import { getTextColor } from '../utils/tagColors';
+import { useUserSettings } from '../../hooks/useUserSettings';
 
 interface OrderTableProps {
   orders: Order[];
@@ -68,6 +69,7 @@ export function OrderTable({
   onToggleSelectAll,
   allSelected = false,
 }: OrderTableProps) {
+  const { settings } = useUserSettings();
   const getPaymentIcon = (method?: string | null) => {
     switch (method) {
       case 'pix':
@@ -193,7 +195,7 @@ export function OrderTable({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            openWhatsAppForOrder(order);
+                            openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
                           }}
                           className="text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 p-0.5 rounded transition-colors"
                           title="Conversar no WhatsApp"

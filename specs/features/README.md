@@ -47,6 +47,7 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [loja-links-individuais](loja-links-individuais/spec.md) | Links Individuais e Compartilhamento de Produtos | Em andamento | URLs individuais `/loja/<slug>-<id>`, deep-link, preview OG, sitemap dinâmico e novo compartilhamento via WhatsApp respeitando o ambiente atual. |
 | [rose-atelier-theme](rose-atelier-theme/spec.md) | Tema visual Pink Luisices | Concluída localmente | Tema claro opcional isolado nos tokens do Design System. |
 | [weekly-calendar-tag-filter](weekly-calendar-tag-filter/spec.md) | Filtro de tags na agenda semanal | Concluída localmente | Filtro combinável com status, tags nos cartões e arraste horizontal do quadro. |
+| [custom-order-whatsapp-message](custom-order-whatsapp-message/spec.md) | Personalização completa da mensagem de WhatsApp do pedido | Concluída localmente | Modelo editável por conta, placeholders dinâmicos e prévia; checkout e API inalterados. |
 | [storefront-worker-preview-promotion](storefront-worker-preview-promotion/spec.md) | Previews isolados do Worker da vitrine | Em andamento | Deploy automático Dev e promoção manual Beta em `workers.dev`, noindex e gate por SHA testado em Dev. |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
