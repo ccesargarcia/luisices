@@ -47,6 +47,8 @@ Esta spec consolida o fluxo da encomenda e registra a proteção de borda implem
 - **RF-10 — Firestore:** regras negam criação direta em `catalogOrders` para anônimos e usuários autenticados. Leitura, atualização e exclusão do histórico exigem perfil ativo e admin ou permissão da loja. A gravação pública passa pela callable com Admin SDK.
 - **RF-11 — Gestão e estados:** a tela interna lista/escuta o histórico, permite atualizar status (`received`, `in_contact`, `converted`, `cancelled`) e excluir o registro. A exclusão é definitiva no fluxo atual. A disponibilidade dos controles depende da autorização da tela e das Rules.
 - **RF-12 — Conversão em produção:** pessoa autorizada informa os dados de atendimento necessários (nome, telefone e entrega) e a equipe converte pelo caminho de `createOrder`, associando o `catalogOrderId`. A transação cria pedido/ledger e marca a encomenda como convertida com referência ao pedido. Pedidos legados sem `verifiedByServer` têm preço recalculado contra o catálogo antes da conversão; pedidos verificados usam os valores oficiais persistidos na submissão. Repetir conversão reconhece o vínculo existente em vez de criar outro pedido.
+- **RF-13 — Limpeza da sacola:** o visitante pode solicitar a remoção de todos os itens pela gaveta da sacola; a interface pede confirmação e, ao confirmar, remove itens persistidos no navegador, observações da encomenda e a chave de idempotência do checkout da sessão. O botão não aparece quando a sacola está vazia.
+- **RF-14 — Ações nos cards:** os cards da vitrine não oferecem compartilhamento direto pelo WhatsApp; a prévia do produto mantém suas ações de compartilhamento e cópia de link, e o checkout mantém o envio do pedido pelo WhatsApp.
 
 ## Critérios de aceitação do baseline
 
@@ -62,6 +64,7 @@ Esta spec consolida o fluxo da encomenda e registra a proteção de borda implem
 - **CA-10 (RF-4, RF-12):** dados de contato inseridos durante a conversão passam a compor o pedido interno, mas a submissão pública inicial não afirma armazenar o nome ou telefone do visitante.
 - **CA-11 (RF-1, RF-9):** no host Beta, a leitura pública do catálogo passa pelo Worker `functions-beta`, mantém o mesmo payload e fallback GCP e retorna os dados sem cache. A Vercel recusa chamada direta sem `x-beta-edge-secret`; a rota do Worker permite apenas GET/HEAD, aplica limite por caminho/IP e não encaminha a rota para outras origens/hosts.
 - **CA-12 (interface mobile):** quando a barra fixa da sacola estiver visível, o atalho flutuante do WhatsApp fica acima dela em telas estreitas; sem a barra, e em telas `sm` ou maiores, mantém o posicionamento habitual. Ambos continuam acessíveis.
+- **CA-13 (RF-13, RF-14):** limpar a sacola exige confirmação; ao confirmar, a lista fica vazia, as observações e a chave de idempotência anterior são apagadas e a persistência local é atualizada. Cancelar preserva os dados. Os cards não mostram o botão de compartilhar no WhatsApp, e as demais ações da prévia e do checkout continuam disponíveis.
 
 ## Requisitos não funcionais e integridade
 
@@ -104,6 +107,7 @@ Esta spec consolida o fluxo da encomenda e registra a proteção de borda implem
 
 - Revisão documental e das fontes de código listadas acima.
 - `npm run typecheck`, testes dedicados `tests/unit/api-beta-worker.test.ts` e `git diff --check`.
+- Para a limpeza da sacola e remoção do compartilhamento nos cards: validar confirmação/cancelamento, persistência e fluxo do checkout em viewport mobile; Copiloto (Gemini) e MCP/ChatGPT não têm impacto porque endpoints, dados e contratos permanecem inalterados.
 - Para mudanças futuras do checkout: `tests/unit/public-checkout-callable.test.ts`, `tests/unit/security-hardening.test.ts`, `tests/unit/security-attack-simulations.test.ts`, `tests/e2e/store-checkout.spec.ts` e validação no emulador/ambiente compatível conforme o domínio alterado.
 
 ## Evidências de conclusão

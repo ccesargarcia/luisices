@@ -12,6 +12,10 @@
   - Evidência: `getOrderTagFilterValue` codifica tags como `tag:<valor>` e o teste confirma que `all` continua filtrável.
 - [x] **T9 — novo apontamento Codex:** limpar gesto pendente se o botão esquerdo não estiver pressionado e cobrir a liberação fora do quadro em E2E.
   - Evidência: `WeeklyCalendar.tsx` consulta `event.buttons`; `tests/e2e/weekly-calendar.spec.ts` verifica que o cursor não inicia arraste após soltar fora do quadro.
+- [x] **T10 — visualização desktop e filtro sempre identificável:** manter o seletor visível em semanas sem tags, permitir alternar entre dia/semana no desktop e evitar sete colunas comprimidas em larguras intermediárias do Chrome.
+  - Evidência: filtro com estado desabilitado e aviso quando não há tags; grupo de visualização agora renderiza em todos os tamanhos; Chromium com CSS compilado mediu cards de 320 px e overflow horizontal a 1365 px, grade sem overflow e cards de 242 px a 2048 px.
+- [ ] **T11 — E2E autenticado da correção responsiva:** executar o teste Playwright completo no navegador Termux/CI.
+  - Evidência pendente: o ambiente local não tem `TEST_USER_EMAIL`/`TEST_USER_PASSWORD`; teste E2E foi atualizado para CI.
 - [x] **T4 — Revisão documental e impacto de IA:** atualizar guia e registrar não impacto no Copiloto/MCP.
   - Evidência: `docs/FUNCIONALIDADES.md` e esta spec.
 - [x] **T5 — Fechamento:** registrar validações e status.

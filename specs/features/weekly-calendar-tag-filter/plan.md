@@ -2,7 +2,7 @@
 
 ## Abordagem
 
-Usar `Order.tags` já carregado, derivar opções dos pedidos da semana, codificar os valores das tags separadamente do sentinel “Todas as tags”, filtrar em memória e reaproveitar `getTextColor` nos chips dos cartões. Reexecutar a medição de overflow após loading/error e quando o modo mudar; descartar gesto de arraste pendente quando `buttons` não indicar botão esquerdo pressionado. Não alterar backend nem schema.
+Usar `Order.tags` já carregado, derivar opções dos pedidos da semana, codificar os valores das tags separadamente do sentinel “Todas as tags”, filtrar em memória e reaproveitar `getTextColor` nos chips dos cartões. Manter o seletor visível e desativado quando não houver tags. Expor alternância entre semana e dia em todos os tamanhos de tela. Em viewports intermediários, preferir cartões com largura legível e rolagem horizontal; reservar a grade de sete dias para telas a partir de 1920 px. Reexecutar a medição de overflow após loading/error e quando o modo mudar; descartar gesto de arraste pendente quando `buttons` não indicar botão esquerdo pressionado. Não alterar backend nem schema.
 
 ## Componentes existentes
 

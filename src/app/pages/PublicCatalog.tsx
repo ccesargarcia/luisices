@@ -31,7 +31,6 @@ import { toast } from 'sonner';
 import { formatCurrency } from '../utils/currency';
 import { applyStoreSeoMetadata, resetStoreSeoMetadata } from '../utils/storeSeo';
 import { buildProductSlug, findProductBySlug } from '../utils/productSlug';
-import { buildWhatsAppProductShareUrl } from '../utils/productSharing';
 import {
   normalizePhoneForWhatsApp,
   formatPhoneForDisplay,
@@ -2218,19 +2217,6 @@ export function PublicCatalog() {
                         <span>Ver Detalhes</span>
                       </button>
                     )}
-                    {prod.status !== 'paused' && (
-                      <a
-                        href={buildWhatsAppProductShareUrl(prod.id, prod.name)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Compartilhar ${prod.name} no WhatsApp`}
-                        onClick={(event) => event.stopPropagation()}
-                        className="w-full min-h-11 mt-1 py-2 px-3 rounded-xl font-semibold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 border border-emerald-600/30 bg-emerald-600 text-white hover:bg-emerald-700 active:scale-[0.98] transition-all cursor-pointer"
-                      >
-                        <MessageCircle size={13} className="shrink-0" />
-                        <span>Compartilhar no WhatsApp</span>
-                      </a>
-                    )}
                   </div>
                 </article>
               ))
@@ -2872,6 +2858,11 @@ export function PublicCatalog() {
             cart={cart}
             onUpdateQuantity={updateQuantity}
             onRemoveItem={removeFromCart}
+            onClearCart={() => {
+              setCart([]);
+              setCustomerNotes('');
+              try { sessionStorage.removeItem('luisices_catalog_checkout_attempt'); } catch {}
+            }}
             onUpdateCustomName={(id, val) => {
               setCart((prev) =>
                 prev.map((ci) => (ci.id === id ? { ...ci, customName: val } : ci))
