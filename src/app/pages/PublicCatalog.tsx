@@ -2861,6 +2861,7 @@ export function PublicCatalog() {
             onClearCart={() => {
               setCart([]);
               setCustomerNotes('');
+              try { sessionStorage.removeItem('luisices_catalog_checkout_attempt'); } catch {}
             }}
             onUpdateCustomName={(id, val) => {
               setCart((prev) =>
