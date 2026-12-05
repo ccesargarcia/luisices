@@ -118,7 +118,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
           name: get('name').trim(),
           quantity: Number(get('quantity')),
           unitPrice: parsePrice(get('unitPrice')),
-          isGift: el.getAttribute('data-is-gift') === 'true',
+          isGift: row.getAttribute('data-is-gift') === 'true',
         };
       });
     }

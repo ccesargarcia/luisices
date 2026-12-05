@@ -42,6 +42,7 @@ import {
   formatOrderProductsForWhatsApp,
   generateOrderMessage,
 } from '../../src/app/utils/whatsapp';
+import { ORDER_EDIT_WIDGET_HTML } from '../../functions/mcp/orderEditWidget.js';
 
 const ownerProfile = {
   role: 'user',
@@ -333,6 +334,11 @@ describe('Itens de brinde em pedidos (order-gift-items)', () => {
       const msg = generateOrderMessage(order);
       expect(msg).toContain('Caderno A5 (2x), Marca-página (Brinde)');
       expect(msg).toContain(formatBrl(50));
+    });
+
+    it('widget MCP de edição lê data-is-gift a partir de row sem ReferenceError', () => {
+      expect(ORDER_EDIT_WIDGET_HTML).toContain("row.getAttribute('data-is-gift') === 'true'");
+      expect(ORDER_EDIT_WIDGET_HTML).not.toContain('el.getAttribute');
     });
   });
 });
