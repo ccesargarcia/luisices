@@ -12,6 +12,6 @@
 - [x] **T7 — Atualizar documentação e validar (`CA-5`):** atualizar este spec, plano, índice de specs e guia de funcionalidades; executar `npm run typecheck` e registrar evidências.
   - Evidência: spec, plano, índice e `docs/FUNCIONALIDADES.md` atualizados; links locais conferidos; `npm run typecheck` e `git diff --check` passaram.
 - [ ] **T8 — Validar em Dev/Beta e preparar promoção (`CA-5`):** revisar os botões em viewport móvel e confirmar URLs geradas em Dev/Beta antes de preparar entrega em Produção.
-  - Evidência pendente: deploy e validação nos ambientes Dev/Beta.
+  - Evidência: deploys Dev/Beta concluídos no SHA `667f001d3e3f694e7021e299a709dbe6ec4eeb36`; `dev.luisices.com.br`, `beta.luisices.com.br` e `loja.beta.luisices.com.br` responderam HTTP 200. Revisão visual mobile dos botões ainda pendente.
 
 - [x] **T13 — Reverter prévia mobile e corrigir apontamento Codex:** restaurar o modal anterior a pedido da pessoa usuária e substituir as cores hexadecimais reintroduzidas pela reversão por tokens semânticos do Design System. Sem impacto em API, Copiloto Gemini ou MCP/ChatGPT.
