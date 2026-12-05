@@ -139,6 +139,7 @@ export interface OrderItem {
   quantity: number;
   unitPrice: number;
   price?: number;
+  isGift?: boolean;
 }
 
 export interface ExchangeItem {

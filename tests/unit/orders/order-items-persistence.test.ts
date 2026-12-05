@@ -447,6 +447,42 @@ describe('Persistência e recuperação de itens e preços unitários dos pedido
       expect(mockTransactionUpdate).not.toHaveBeenCalled();
     });
 
+    it('preserva isGift=true nos itens ao atualizar pedido e bloqueia pedido normal só com brindes', async () => {
+      const giftItems = [
+        { name: 'Teste 1', quantity: 1, unitPrice: 23, price: 23 },
+        { name: 'Teste 2', quantity: 1, unitPrice: 0, price: 0, isGift: true },
+      ];
+
+      await firebaseOrderService.updateOrder('order-with-gift', {
+        productName: 'Teste 1, Teste 2 (Brinde)',
+        quantity: 2,
+        price: 23,
+        items: giftItems,
+        pricingMode: 'items',
+        unitPrice: null,
+      }, 1);
+
+      expect(mockCallable).toHaveBeenCalledWith(expect.objectContaining({
+        orderId: 'order-with-gift',
+        updates: expect.objectContaining({
+          items: giftItems,
+          price: 23,
+          quantity: 2,
+        }),
+      }));
+
+      await expect(
+        firebaseOrderService.updateOrder('order-only-gift', {
+          productName: 'Teste 2 (Brinde)',
+          quantity: 1,
+          price: 0,
+          items: [{ name: 'Teste 2', quantity: 1, unitPrice: 0, price: 0, isGift: true }],
+          pricingMode: 'unit',
+          unitPrice: 0,
+        }, 1),
+      ).rejects.toThrow(/pelo menos um item cobrado/i);
+    });
+
     it('rejeita quantidade fracionária ao editar antes de iniciar a transação', async () => {
       await expect(firebaseOrderService.updateOrder('order-invalid-items', {
         quantity: 1.5,

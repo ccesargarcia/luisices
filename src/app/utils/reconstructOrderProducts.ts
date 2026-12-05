@@ -7,6 +7,7 @@ export interface EditableOrderProduct {
   name: string;
   quantity: string;
   unitPrice: string;
+  isGift?: boolean;
 }
 
 /** Rebuild editable rows from stored items or legacy order fields while preserving totals. */
@@ -15,22 +16,26 @@ export function reconstructOrderProducts(
   orderQuantity: number,
   orderPrice: number,
   knownUnitPrice?: number | null,
-  storedItems?: OrderItem[] | Array<{ name: string; quantity: number | string; unitPrice?: number | string | null }> | null,
+  storedItems?: OrderItem[] | Array<{ name: string; quantity: number | string; unitPrice?: number | string | null; isGift?: boolean }> | null,
 ): EditableOrderProduct[] {
   // If structured items exist in storage, use them directly with exact unit prices
   if (storedItems && Array.isArray(storedItems) && storedItems.length > 0) {
     return normalizeOrderItems(storedItems).map(item => {
-      let unitPriceStr = '';
-      if (typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)) {
-        unitPriceStr = formatDecimalMoneyInput(item.unitPrice);
-      } else if (typeof item.unitPrice === 'string' && item.unitPrice.trim()) {
-        const parsed = parseDecimalMoneyInput(item.unitPrice);
-        unitPriceStr = parsed !== null ? formatDecimalMoneyInput(parsed) : item.unitPrice.trim();
+      const isGift = item.isGift === true;
+      let unitPriceStr = isGift ? '0,00' : '';
+      if (!isGift) {
+        if (typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)) {
+          unitPriceStr = formatDecimalMoneyInput(item.unitPrice);
+        } else if (typeof item.unitPrice === 'string' && item.unitPrice.trim()) {
+          const parsed = parseDecimalMoneyInput(item.unitPrice);
+          unitPriceStr = parsed !== null ? formatDecimalMoneyInput(parsed) : item.unitPrice.trim();
+        }
       }
       return {
         name: item.name || '',
         quantity: String(item.quantity ?? '1'),
         unitPrice: unitPriceStr,
+        ...(isGift ? { isGift: true } : {}),
       };
     });
   }

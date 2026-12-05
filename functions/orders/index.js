@@ -213,7 +213,7 @@ function normalizeComplexOrderPayment(paymentUpdate, previousPayment, price, isE
   };
 }
 
-function assertComplexOrderItems(items, quantity, price) {
+function assertComplexOrderItems(items, quantity, price, options = {}) {
   if (!Array.isArray(items) || items.length < 1 || items.length > 10) {
     throw new HttpsError('invalid-argument', 'O pedido deve ter de 1 a 10 itens.');
   }
@@ -222,8 +222,9 @@ function assertComplexOrderItems(items, quantity, price) {
   const normalizedItems = [];
   for (const item of items) {
     if (!item || typeof item !== 'object' || Array.isArray(item)
-      || Object.keys(item).some((key) => !['id', 'name', 'quantity', 'unitPrice', 'price'].includes(key))
+      || Object.keys(item).some((key) => !['id', 'name', 'quantity', 'unitPrice', 'price', 'isGift'].includes(key))
       || (item.id !== undefined && (typeof item.id !== 'string' || item.id.length > 100))
+      || (item.isGift !== undefined && typeof item.isGift !== 'boolean')
       || typeof item.name !== 'string' || !item.name.trim() || item.name.trim().length > 300
       || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 10000
       || typeof item.unitPrice !== 'number' || !Number.isFinite(item.unitPrice)
@@ -247,15 +248,28 @@ function assertComplexOrderItems(items, quantity, price) {
         throw new HttpsError('invalid-argument', 'O preço unitário deve corresponder ao subtotal do item, arredondado para centavos.');
       }
     }
+    if (item.isGift === true && (unitPriceCents !== 0 || lineTotalCents !== 0)) {
+      throw new HttpsError('invalid-argument', 'Itens marcados como brinde não podem ter valor monetário.');
+    }
     itemQuantity += item.quantity;
     totalItemsCents += lineTotalCents;
-    const itemWithoutId = Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'id'));
+    const itemWithoutTransient = Object.fromEntries(
+      Object.entries(item).filter(([key]) => key !== 'id' && key !== 'isGift'),
+    );
     normalizedItems.push({
-      ...itemWithoutId,
+      ...itemWithoutTransient,
       name: item.name.trim(),
       unitPrice: unitPriceCents / 100,
       price: lineTotalCents / 100,
+      ...(item.isGift === true ? { isGift: true } : {}),
     });
+  }
+  if (
+    options.allowAllGifts !== true
+    && normalizedItems.some((item) => item.isGift === true)
+    && !normalizedItems.some((item) => !item.isGift && item.unitPrice > 0)
+  ) {
+    throw new HttpsError('invalid-argument', 'Pedidos com brinde devem ter pelo menos um item cobrado.');
   }
   if (!Number.isSafeInteger(quantity) || quantity !== itemQuantity
     || typeof price !== 'number' || !Number.isFinite(price)
@@ -495,7 +509,7 @@ function validateComplexOrderUpdate(updates, order, uid, profile) {
   const changesItemTotals = ['items', 'price', 'quantity', 'pricingMode', 'unitPrice']
     .some((key) => Object.prototype.hasOwnProperty.call(updates, key));
   if (changesItemTotals && Array.isArray(next.items)) {
-    next.items = assertComplexOrderItems(next.items, next.quantity, next.price);
+    next.items = assertComplexOrderItems(next.items, next.quantity, next.price, { allowAllGifts: next.isExchange === true });
   } else if (changesItemTotals && updates.items === null && Array.isArray(order.items)) {
     throw new HttpsError('invalid-argument', 'Não é permitido remover os itens estruturados do pedido.');
   }
@@ -844,7 +858,7 @@ async function handleCreateOrder(request, firestore = getFirestore()) {
     throw new HttpsError('invalid-argument', 'A lista de itens deve ser um array válido.');
   }
   let items = quoteId ? null : (Array.isArray(orderData.items)
-    ? assertComplexOrderItems(orderData.items, quantity, price)
+    ? assertComplexOrderItems(orderData.items, quantity, price, { allowAllGifts: isExchange })
     : null);
 
   if (!quoteId && orderData.pricingMode !== undefined && orderData.pricingMode !== null) {
@@ -1046,7 +1060,7 @@ async function handleCreateOrder(request, firestore = getFirestore()) {
       };
       // Quote values become authoritative only after projection matching. Run the same
       // server-side validation used by ordinary orders against the final normalized data.
-      items = assertComplexOrderItems(items, quantity, price);
+      items = assertComplexOrderItems(items, quantity, price, { allowAllGifts: projection.isExchange === true });
       assertComplexOrderData({
         ...conversionData,
         isExchange: projection.isExchange === true,
@@ -1345,4 +1359,5 @@ module.exports = {
   handleUpdateComplexOrder,
   createOrder,
   handleCreateOrder,
+  assertComplexOrderItems,
 };

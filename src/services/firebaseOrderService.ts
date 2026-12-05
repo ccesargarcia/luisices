@@ -307,6 +307,9 @@ export class FirebaseOrderService {
         const name = String(item?.name || '').trim();
         const rawQuantity = typeof item?.quantity === 'number' ? item.quantity : parseInt(String(item?.quantity || '1'), 10);
         const quantity = Math.max(1, Number.isFinite(rawQuantity) ? Math.round(rawQuantity) : 1);
+        if (item?.isGift === true) {
+          return { name, quantity, unitPrice: 0, price: 0, isGift: true };
+        }
         let unitPrice = 0;
         if (typeof item?.unitPrice === 'number' && Number.isFinite(item.unitPrice)) {
           unitPrice = this.ensurePositive(item.unitPrice);
@@ -369,14 +372,25 @@ export class FirebaseOrderService {
       }
       let itemsQuantity = 0;
       let itemsPrice = 0;
+      let hasGiftItem = false;
+      let hasChargedItem = false;
       for (const item of items) {
         const name = String(item?.name || '').trim();
+        if (item?.isGift !== undefined && typeof item.isGift !== 'boolean') {
+          throw new Error('O marcador de brinde do item precisa ser booleano.');
+        }
+        const isGift = item?.isGift === true;
         const quantity = typeof item?.quantity === 'number' ? item.quantity : Number(item?.quantity);
-        const rawUnitPrice = typeof item?.unitPrice === 'number'
-          ? item.unitPrice
-          : typeof item?.unitPrice === 'string'
-            ? parseDecimalMoneyInput(item.unitPrice)
-            : null;
+        const rawUnitPrice = isGift
+          ? 0
+          : typeof item?.unitPrice === 'number'
+            ? item.unitPrice
+            : typeof item?.unitPrice === 'string'
+              ? parseDecimalMoneyInput(item.unitPrice)
+              : null;
+        if (isGift && typeof item?.unitPrice === 'number' && item.unitPrice > 0) {
+          throw new Error(`O item de brinde "${name}" não pode ter valor monetário.`);
+        }
         if (!name || name.length > 300 || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000 ||
             rawUnitPrice === null || !Number.isFinite(rawUnitPrice) || rawUnitPrice < 0 || rawUnitPrice > 1000000) {
           throw new Error('Confira cada produto: nome, quantidade inteira e valor unitário precisam ser válidos.');
@@ -386,8 +400,16 @@ export class FirebaseOrderService {
         if (linePrice > 1000000) {
           throw new Error(`O subtotal do produto "${name}" não pode ultrapassar R$ 1.000.000,00.`);
         }
+        if (isGift) {
+          hasGiftItem = true;
+        } else if (unitPrice > 0) {
+          hasChargedItem = true;
+        }
         itemsQuantity += quantity;
         itemsPrice = Math.round((itemsPrice + linePrice) * 100) / 100;
+      }
+      if (data.isExchange !== true && hasGiftItem && !hasChargedItem) {
+        throw new Error('Pedidos com brinde devem ter pelo menos um item cobrado.');
       }
       if (items.length > 0 && data.quantity !== undefined && itemsQuantity !== data.quantity) {
         throw new Error('A quantidade total não corresponde à soma das quantidades dos produtos.');

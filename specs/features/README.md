@@ -49,6 +49,7 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [weekly-calendar-tag-filter](weekly-calendar-tag-filter/spec.md) | Filtro de tags na agenda semanal | Concluída localmente | Filtro combinável com status, tags nos cartões e arraste horizontal do quadro. |
 | [custom-order-whatsapp-message](custom-order-whatsapp-message/spec.md) | Personalização completa da mensagem de WhatsApp do pedido | Concluída localmente | Modelo editável por conta, placeholders dinâmicos e prévia; checkout e API inalterados. |
 | [storefront-worker-preview-promotion](storefront-worker-preview-promotion/spec.md) | Previews isolados do Worker da vitrine | Em andamento | Deploy automático Dev e promoção manual Beta em `workers.dev`, noindex e gate por SHA testado em Dev. |
+| [order-gift-items](order-gift-items/spec.md) | Item como Brinde em Pedidos | Concluída localmente | Checkbox de brinde por item (sem valor monetário), exigência de >= 1 item cobrado fora de permuta, nota PDF, detalhes e WhatsApp validados com typecheck e Vitest; falta deploy do backend. |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
 ## Baseline do sistema existente

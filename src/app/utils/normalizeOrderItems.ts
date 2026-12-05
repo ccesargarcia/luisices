@@ -2,6 +2,7 @@ type OrderItemLike = {
   quantity?: number | string;
   unitPrice?: number | string | null;
   price?: number | string | null;
+  isGift?: boolean;
 };
 
 /**
@@ -11,6 +12,9 @@ type OrderItemLike = {
  */
 export function normalizeOrderItems<T extends OrderItemLike>(items: T[]): T[] {
   return items.map((item) => {
+    if (item.isGift === true) {
+      return { ...item, unitPrice: 0, price: 0, isGift: true } as T;
+    }
     const unitPrice = Number(item.unitPrice);
     const quantity = Number(item.quantity);
     const subtotal = Number(item.price);
