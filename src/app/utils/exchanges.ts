@@ -40,13 +40,13 @@ export function getExchangeOrderCompensationStatus(
   if (order.status === 'cancelled') return 'settled';
   if (isExchangeManuallySettled(order)) return 'settled';
 
-  const delivered = Math.max(0, Number(order.price) || 0);
-  const received = getExchangeItemsValue(order.exchangeItems);
+  const deliveredCents = Math.round(Math.max(0, Number(order.price) || 0) * 100);
+  const receivedCents = Math.round(getExchangeItemsValue(order.exchangeItems) * 100);
 
-  if (received >= delivered && (received > 0 || (order.exchangeItems?.length ?? 0) > 0)) {
+  if (receivedCents >= deliveredCents && (receivedCents > 0 || (order.exchangeItems?.length ?? 0) > 0)) {
     return 'settled';
   }
-  if (received > 0 && received < delivered) {
+  if (receivedCents > 0 && receivedCents < deliveredCents) {
     return 'partial';
   }
   return 'awaiting_return';
@@ -121,11 +121,12 @@ export function csvCell(value: unknown): string {
 }
 
 export function getExchangeItemsValue(items?: ExchangeItem[] | null): number {
-  return (items || []).reduce((sum, item) => {
+  const totalCents = (items || []).reduce((sum, item) => {
     const quantity = Number.isFinite(item.quantity) ? Math.max(0, item.quantity) : 0;
     const value = Number.isFinite(item.value) ? Math.max(0, item.value || 0) : 0;
-    return sum + Math.round(quantity * value * 100) / 100;
+    return sum + Math.round(quantity * value * 100);
   }, 0);
+  return totalCents / 100;
 }
 
 export function isExchangeDateInRange(dateStr: string, start: Date, end: Date = new Date()): boolean {

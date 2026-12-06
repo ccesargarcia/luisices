@@ -79,6 +79,19 @@ describe('utilitários de permutas', () => {
     ).toBe('settled');
 
     expect(setExchangeSettledMarker(withMarker, false)).toBe('3 stories publicados');
+
+    // Precisão em centavos inteiros (10.10 + 10.70 === 20.80 sem erro de ponto flutuante)
+    expect(
+      getExchangeOrderCompensationStatus({
+        price: 20.8,
+        status: 'completed',
+        exchangeItems: [
+          { name: 'Item A', quantity: 1, value: 10.1 },
+          { name: 'Item B', quantity: 1, value: 10.7 },
+        ],
+        exchangeNotes: '',
+      }),
+    ).toBe('settled');
   });
 
   it('consolida conta-corrente por parceiro ignorando pedidos cancelados no saldo', () => {

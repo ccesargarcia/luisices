@@ -103,10 +103,11 @@ export function ExchangeReturnDialog({
     () =>
       items.reduce((sum, item) => {
         if (!item.name.trim()) return sum;
-        const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+        const parsedQty = Number(item.quantity.trim());
+        const qty = Number.isInteger(parsedQty) && parsedQty > 0 ? parsedQty : 0;
         const unit = item.value.trim() ? parseDecimalMoneyInput(item.value) ?? 0 : 0;
-        return sum + Math.round(qty * unit * 100) / 100;
-      }, 0),
+        return sum + Math.round(qty * unit * 100);
+      }, 0) / 100,
     [items],
   );
 
@@ -117,7 +118,8 @@ export function ExchangeReturnDialog({
     for (const item of items) {
       const name = item.name.trim();
       if (!name) continue;
-      const qty = parseInt(item.quantity, 10);
+      const trimmedQty = item.quantity.trim();
+      const qty = trimmedQty ? Number(trimmedQty) : Number.NaN;
       if (!Number.isInteger(qty) || qty < 1 || qty > 10000) {
         toast.error(`Informe uma quantidade inteira válida para "${name}".`);
         return;
@@ -164,7 +166,9 @@ export function ExchangeReturnDialog({
   if (!selectedOrder) return null;
 
   const deliveredValue = Math.max(0, Number(selectedOrder.price) || 0);
-  const autoSettledByValue = estimatedTotal >= deliveredValue && (estimatedTotal > 0 || items.some((i) => i.name.trim()));
+  const estimatedCents = Math.round(estimatedTotal * 100);
+  const deliveredCents = Math.round(deliveredValue * 100);
+  const autoSettledByValue = estimatedCents >= deliveredCents && (estimatedCents > 0 || items.some((i) => i.name.trim()));
   const currentRecorded = getExchangeItemsValue(selectedOrder.exchangeItems);
 
   return (
