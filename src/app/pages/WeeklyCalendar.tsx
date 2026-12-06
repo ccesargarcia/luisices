@@ -506,7 +506,10 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
                 if (viewMode === 'upcoming') params.set('horizon', String(upcomingHorizon));
                 const query = params.toString();
                 const targetUrl = `/agenda/janela${query ? `?${query}` : ''}`;
-                const popup = window.open(targetUrl, 'luisices-agenda', 'popup=yes,width=1360,height=860');
+                const availW = window.screen?.availWidth || window.innerWidth;
+                const availH = window.screen?.availHeight || window.innerHeight;
+                const features = `popup=yes,width=${availW},height=${availH},left=0,top=0,resizable=yes,scrollbars=yes`;
+                const popup = window.open(targetUrl, 'luisices-agenda', features);
                 if (!popup) {
                   navigate(targetUrl);
                 } else {
