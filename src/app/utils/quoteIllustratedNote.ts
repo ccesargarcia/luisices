@@ -160,15 +160,14 @@ export function buildIllustratedNoteWhatsAppMessage(
   if (cleanPixKey) {
     lines.push(
       '',
-      `💳 *Nossa Chave Pix é* ${cleanPixKey}`,
-      'Caso precise de outra forma de pagamento nos avise por aqui.'
+      `💳 *Nossa Chave Pix é:* ${cleanPixKey}`,
+      'Caso precise de outra forma de pagamento, nos avise por aqui.'
     );
   }
 
   const cleanBusiness = options?.businessName?.trim();
   if (cleanBusiness) {
-    if (!cleanPixKey) lines.push('');
-    lines.push(`Atenciosamente,\n${cleanBusiness}`);
+    lines.push('', `Atenciosamente,\n${cleanBusiness}`);
   }
 
   return lines.join('\n');

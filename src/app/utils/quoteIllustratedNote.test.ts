@@ -178,9 +178,9 @@ describe('quoteIllustratedNote', () => {
     );
     expect(withPix).toContain('Olá, Mariana! Segue a notinha para pagamento *#2026-0099* no valor total de');
     expect(withPix).toContain('135,00');
-    expect(withPix).toContain('💳 *Nossa Chave Pix é* pix@luisices.com.br');
-    expect(withPix).toContain('Caso precise de outra forma de pagamento nos avise por aqui.');
-    expect(withPix).toContain('Atenciosamente,\nLuisices Ateliê');
+    expect(withPix).toContain('💳 *Nossa Chave Pix é:* pix@luisices.com.br');
+    expect(withPix).toContain('Caso precise de outra forma de pagamento, nos avise por aqui.');
+    expect(withPix).toContain('\n\nAtenciosamente,\nLuisices Ateliê');
 
     const withoutPix = buildIllustratedNoteWhatsAppMessage(
       { customerName: 'Carlos', quoteNumber: 'NOVO PEDIDO', totalPrice: 50 },
