@@ -149,21 +149,26 @@ export function buildIllustratedNoteWhatsAppMessage(
     ? 'do seu pedido'
     : isQuoteRef
     ? `do orçamento *${ref}*`
-    : `do pedido *${ref}*`;
+    : `*${ref}*`;
   const totalFormatted = formatCurrency(Number.isFinite(quote.totalPrice) ? quote.totalPrice : 0);
 
   const lines: string[] = [
-    `Olá, ${firstName}! Segue a nota ilustrada ${label} no valor total de *${totalFormatted}*.`,
+    `Olá, ${firstName}! Segue a notinha para pagamento ${label} no valor total de *${totalFormatted}*.`,
   ];
 
   const cleanPixKey = options?.pixKey?.trim();
   if (cleanPixKey) {
-    lines.push('', `💳 *Chave Pix para pagamento:* ${cleanPixKey}`);
+    lines.push(
+      '',
+      `💳 *Nossa Chave Pix é* ${cleanPixKey}`,
+      'Caso precise de outra forma de pagamento nos avise por aqui.'
+    );
   }
 
   const cleanBusiness = options?.businessName?.trim();
   if (cleanBusiness) {
-    lines.push('', `Atenciosamente,\n${cleanBusiness}`);
+    if (!cleanPixKey) lines.push('');
+    lines.push(`Atenciosamente,\n${cleanBusiness}`);
   }
 
   return lines.join('\n');
