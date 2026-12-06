@@ -88,6 +88,21 @@ describe('quoteIllustratedNote', () => {
     expect(layout.footerY).toBeGreaterThan(layout.discountSummaryY!);
   });
 
+  it('assume percent como padrão quando discountType não é informado', () => {
+    const layout = computeIllustratedNoteLayout(
+      makeQuote({
+        items: [{ name: 'Kit festa', quantity: 1, unitPrice: 200 }],
+        discount: 10,
+        discountType: undefined,
+        totalPrice: 180,
+      }),
+      fixedWidthMeasure
+    );
+
+    expect(layout.hasDiscount).toBe(true);
+    expect(layout.discountAmount).toBe(20);
+  });
+
   it('sanitiza o nome do arquivo exportado removendo acentos e caracteres inválidos', () => {
     const filename = buildIllustratedNoteFilenameBase({
       quoteNumber: 'ORC #2026/01',

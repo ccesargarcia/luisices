@@ -171,6 +171,7 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
     });
     await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/existing'), { status: 'sent' }));
     await assertFails(updateDoc(doc(dbFor(), 'quotes/existing'), { totalPrice: 314 }));
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/existing'), { totalPrice: '315' }));
     await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/legacy'), { status: 'sent' }));
     await assertFails(updateDoc(doc(dbFor(), 'quotes/legacy'), { totalPrice: 1 }));
 

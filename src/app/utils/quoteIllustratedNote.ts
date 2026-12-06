@@ -168,7 +168,7 @@ export function computeIllustratedNoteLayout(
   const totals = calculateQuoteTotals(
     safeItems,
     quote.discount ?? 0,
-    quote.discountType || 'fixed'
+    quote.discountType || 'percent'
   );
   const hasDiscount = totals.discountAmount > 0;
   const finalTotal = Number.isFinite(quote.totalPrice) ? quote.totalPrice : totals.total;

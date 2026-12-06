@@ -491,6 +491,8 @@ service cloud.firestore {
       let items = data.items;
       let count = items.size();
       return 'items' in data
+        && 'totalPrice' in data
+        && data.totalPrice is number
         && items is list
         && count >= 1
         && count <= 10
