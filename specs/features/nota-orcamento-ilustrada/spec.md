@@ -18,6 +18,8 @@ A usuária deseja gerar dinamicamente a **Nota de Orçamento Ilustrada** no esti
 
 ## Objetivos
 
+- Com poucos itens, reservar ao menos cinco linhas na tabela para manter a proporção próxima da referência; com mais itens ou textos longos, a nota cresce conforme o conteúdo.
+
 - Gerar dinamicamente uma Nota de Orçamento Ilustrada a partir de qualquer `Quote` (1 ou mais itens), sem edição manual de imagem.
 - Preservar a identidade visual aprovada (cabeçalho "Luisices Papelaria criativa" com caderninho ilustrado, balões de coração, fita washi, banner `NOTA DE ORÇAMENTO`, campo `Cliente:`, tabela pastel com numeração por item, quantidade, valor unitário, valor total, bloco `TOTAL A PAGAR` e rodapé afetivo com laço).
 - Permitir pré-visualização da nota dentro do detalhe do orçamento e download em **PNG**, **PDF** ou **PNG + PDF**.

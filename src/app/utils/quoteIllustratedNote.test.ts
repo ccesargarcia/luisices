@@ -29,6 +29,16 @@ function makeQuote(overrides: Partial<Quote> = {}): Quote {
 }
 
 describe('quoteIllustratedNote', () => {
+  it('preserva espaço para cinco linhas quando há poucos itens', () => {
+    const items = Array.from({ length: 5 }, (_, i) => ({ name: `Item ${i}`, quantity: 1, unitPrice: 1 }));
+    const three = computeIllustratedNoteLayout(makeQuote({ items: items.slice(0, 3), deliveryDate: undefined }), fixedWidthMeasure);
+    const five = computeIllustratedNoteLayout(makeQuote({ items, deliveryDate: undefined }), fixedWidthMeasure);
+    const six = computeIllustratedNoteLayout(makeQuote({ items: [...items, items[0]], deliveryDate: undefined }), fixedWidthMeasure);
+    expect(three.rows).toHaveLength(3);
+    expect(three.tableH).toBe(five.tableH);
+    expect(three.height).toBeGreaterThanOrEqual(NOTE_LOGICAL_WIDTH * 4 / 3);
+    expect(six.height).toBeGreaterThan(five.height);
+  });
   it('quebra textos longos em múltiplas linhas sem perder palavras', () => {
     const lines = wrapTextLines(
       'Plaquinha de mesa personalizada com acabamento em papel fotográfico brilhante 240g',
