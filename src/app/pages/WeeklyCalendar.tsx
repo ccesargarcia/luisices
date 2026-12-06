@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { formatCurrency } from '../utils/currency';
+import { useNavigate, useSearchParams } from 'react-router';
 import { parseLocalDate, formatDateDayMonth } from '../utils/date';
 import { Order, OrderStatus, WeekDay } from '../types';
 import { OrderDetailsDialog } from '../components/OrderDetailsDialog';
@@ -19,10 +19,16 @@ import {
   Package,
   Tag as TagIcon,
   MessageCircle,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  ArrowLeft,
 } from 'lucide-react';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { useUserSettings } from '../../hooks/useUserSettings';
+import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { applyColorTheme, type ColorThemeKey } from '../utils/colorThemes';
 import { AdminTeamFilter } from '../components/AdminTeamFilter';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseCustomerService } from '../../services/firebaseCustomerService';
@@ -88,9 +94,12 @@ interface WeeklyBoardDrag {
   dragging: boolean;
 }
 
-export function WeeklyCalendar() {
+export function WeeklyCalendar({ standalone = false }: { standalone?: boolean }) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const { settings } = useUserSettings();
+  const { hideValues, toggleHideValues, maskCurrency } = useHideFinancialValues();
   const {
     orders,
     loading,
@@ -106,9 +115,22 @@ export function WeeklyCalendar() {
   const [currentWeekOffset, setCurrentWeekOffset] = useState(0);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
   const [tagFilter, setTagFilter] = useState(ALL_ORDER_TAGS_FILTER_VALUE);
+  const initialViewParam = searchParams.get('view');
+  const initialHorizonParam = searchParams.get('horizon');
   const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(null);
-  const [viewMode, setViewMode] = useState<CalendarViewMode>('adaptive');
-  const [upcomingHorizon, setUpcomingHorizon] = useState<UpcomingHorizonDays>(14);
+  const [viewMode, setViewMode] = useState<CalendarViewMode>(
+    initialViewParam === 'board' || initialViewParam === 'day' || initialViewParam === 'upcoming'
+      ? initialViewParam
+      : 'adaptive'
+  );
+  const [upcomingHorizon, setUpcomingHorizon] = useState<UpcomingHorizonDays>(
+    initialHorizonParam === '30' ? 30 : 14
+  );
+
+  useEffect(() => {
+    if (!standalone) return;
+    applyColorTheme((settings?.colorTheme as ColorThemeKey) ?? 'default', settings?.customColorHex);
+  }, [standalone, settings?.colorTheme, settings?.customColorHex]);
   const [hasWeeklyBoardOverflow, setHasWeeklyBoardOverflow] = useState(false);
   const weeklyBoardViewportRef = useRef<HTMLDivElement>(null);
   const weeklyBoardContentRef = useRef<HTMLDivElement>(null);
@@ -446,6 +468,61 @@ export function WeeklyCalendar() {
               {nextWeekDeliveriesCount === 1 ? 'entrega' : 'entregas'}
             </Button>
           )}
+
+          <Button
+            type="button"
+            variant={hideValues ? 'secondary' : 'outline'}
+            size="sm"
+            aria-pressed={hideValues}
+            onClick={toggleHideValues}
+            className={cn(
+              'h-9 gap-1.5 px-3 text-xs font-medium',
+              hideValues && 'bg-primary/15 text-primary border-primary/30'
+            )}
+          >
+            {hideValues ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+            <span>{hideValues ? 'Mostrar valores' : 'Ocultar valores'}</span>
+          </Button>
+
+          {standalone ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/agenda')}
+              className="h-9 gap-1.5 px-3 text-xs font-medium"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Abrir painel</span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const params = new URLSearchParams();
+                if (viewMode !== 'adaptive') params.set('view', viewMode);
+                if (viewMode === 'upcoming') params.set('horizon', String(upcomingHorizon));
+                const query = params.toString();
+                const targetUrl = `/agenda/janela${query ? `?${query}` : ''}`;
+                const availW = window.screen?.availWidth || window.innerWidth;
+                const availH = window.screen?.availHeight || window.innerHeight;
+                const features = `popup=yes,width=${availW},height=${availH},left=0,top=0,resizable=yes,scrollbars=yes`;
+                const popup = window.open(targetUrl, 'luisices-agenda', features);
+                if (!popup) {
+                  navigate(targetUrl);
+                } else {
+                  popup.focus();
+                }
+              }}
+              className="h-9 gap-1.5 px-3 text-xs font-medium"
+              title="Abrir agenda em uma nova janela separada"
+            >
+              <ExternalLink className="size-3.5" />
+              <span>Nova janela</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -484,7 +561,7 @@ export function WeeklyCalendar() {
           )}
           {weekStats.value > 0 && (
             <span>
-              <strong className="text-foreground">{formatCurrency(weekStats.value)}</strong> em produção
+              <strong className="text-foreground">{maskCurrency(weekStats.value)}</strong> em produção
             </span>
           )}
         </div>
@@ -726,7 +803,7 @@ export function WeeklyCalendar() {
 
                           {order.price != null && !order.isExchange && (
                             <span className="text-xs font-semibold text-foreground tabular-nums shrink-0">
-                              {formatCurrency(order.price)}
+                              {maskCurrency(order.price)}
                             </span>
                           )}
                           {order.isExchange && (
@@ -885,7 +962,7 @@ export function WeeklyCalendar() {
                           </div>
                           {order.price != null && !order.isExchange && (
                             <span className="font-semibold text-sm text-foreground tabular-nums shrink-0">
-                              {formatCurrency(order.price)}
+                              {maskCurrency(order.price)}
                             </span>
                           )}
                           {order.isExchange && (
@@ -937,8 +1014,8 @@ export function WeeklyCalendar() {
               : 'scrollbar-none'
           )}
         >
-          {/* No celular, cada dia ocupa um cartão legível; no desktop, a semana fica em grade. */}
-          <div ref={weeklyBoardContentRef} className="flex w-max items-start gap-3 min-[1920px]:grid min-[1920px]:w-full min-[1920px]:min-w-[1050px] min-[1920px]:grid-cols-7">
+          {/* No celular/tablet, cada dia ocupa um cartão legível; no desktop (xl+), os 7 dias preenchem a tela. */}
+          <div ref={weeklyBoardContentRef} className="flex w-max items-start gap-3 xl:grid xl:w-full xl:grid-cols-7 xl:gap-2.5">
             {weekDays.map((day) => {
               const visibleOrders = filterDayOrders(day.orders);
               const isToday = day.date === todayStr;
@@ -947,17 +1024,18 @@ export function WeeklyCalendar() {
                 <Card
                   key={day.date}
                   className={cn(
-                    'flex min-h-[420px] w-[min(82vw,20rem)] shrink-0 snap-start flex-col border shadow-xs transition-all min-[1920px]:w-auto min-[1920px]:min-w-0',
+                    'flex w-[min(82vw,20rem)] shrink-0 snap-start flex-col border shadow-xs transition-all xl:w-auto xl:min-w-0',
+                    standalone ? 'min-h-[calc(100vh-14rem)]' : 'min-h-[480px]',
                     isToday
                       ? 'border-primary/60 ring-2 ring-primary/20 bg-primary/[0.02]'
                       : 'border-border/70 hover:border-border'
                   )}
                 >
-                  <CardHeader className="p-3 pb-2 border-b bg-muted/20">
-                    <CardTitle className="text-xs font-semibold flex items-center justify-between">
+                  <CardHeader className="p-3.5 pb-2.5 border-b bg-muted/20">
+                    <CardTitle className="text-sm font-semibold flex items-center justify-between gap-1">
                       <span className="capitalize truncate text-foreground">{day.dayName.split('-')[0]}</span>
                       {isToday && (
-                        <Badge variant="default" className="text-[9px] px-1.5 py-0 bg-primary font-bold">
+                        <Badge variant="default" className="text-[10px] px-1.5 py-0 bg-primary font-bold shrink-0">
                           Hoje
                         </Badge>
                       )}
@@ -966,15 +1044,15 @@ export function WeeklyCalendar() {
                       <span className="text-xs font-medium text-foreground">
                         {formatDateDayMonth(day.date)}
                       </span>
-                      <span className="text-[11px]">
-                        {visibleOrders.length} {visibleOrders.length === 1 ? 'ped.' : 'ped.'}
+                      <span className="text-xs">
+                        {visibleOrders.length} ped.
                       </span>
                     </div>
                   </CardHeader>
 
-                  <CardContent className="p-2 space-y-2 flex-1 overflow-y-auto max-h-[560px]">
+                  <CardContent className={cn('p-2.5 space-y-2.5 flex-1 overflow-y-auto', standalone ? 'max-h-[calc(100vh-19rem)]' : 'max-h-[560px]')}>
                     {visibleOrders.length === 0 ? (
-                      <div className="text-[11px] text-muted-foreground text-center py-8 opacity-60">
+                      <div className="text-xs text-muted-foreground text-center py-8 opacity-60">
                         {statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido' : 'Sem entregas'}
                       </div>
                     ) : (
@@ -982,7 +1060,7 @@ export function WeeklyCalendar() {
                         <div
                           key={order.id}
                           className={cn(
-                            'p-2.5 rounded-lg border bg-card hover:bg-muted/50 cursor-pointer transition-all shadow-2xs space-y-1.5',
+                            'p-3 rounded-lg border bg-card hover:bg-muted/50 cursor-pointer transition-all shadow-2xs space-y-2',
                             order.status === 'cancelled' && 'opacity-60'
                           )}
                           style={
@@ -999,7 +1077,7 @@ export function WeeklyCalendar() {
                           <div className="min-w-0">
                             <div
                               className={cn(
-                                'font-semibold text-xs leading-tight truncate text-foreground',
+                                'font-semibold text-sm leading-snug truncate text-foreground',
                                 order.status === 'cancelled' && 'line-through'
                               )}
                               title={order.customerName}
@@ -1007,24 +1085,24 @@ export function WeeklyCalendar() {
                               {order.customerName}
                             </div>
                             <div
-                              className="text-[11px] text-muted-foreground truncate mt-0.5 leading-snug"
+                              className="text-xs text-muted-foreground line-clamp-2 mt-0.5 leading-snug"
                               title={order.productName}
                             >
                               {order.productName}
                             </div>
                             {order.tags && order.tags.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Tags do pedido">
+                              <div className="mt-2 flex flex-wrap gap-1" aria-label="Tags do pedido">
                                 {order.tags.slice(0, 2).map((tag, index) => (
                                   <span
                                     key={`${tag.name}-${index}`}
-                                    className="max-w-full truncate rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-tight"
+                                    className="max-w-full truncate rounded-full px-2 py-0.5 text-[10px] font-medium leading-tight"
                                     style={{ backgroundColor: tag.color, color: getTextColor(tag.color) }}
                                   >
                                     {tag.name}
                                   </span>
                                 ))}
                                 {order.tags.length > 2 && (
-                                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground">
+                                  <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
                                     +{order.tags.length - 2}
                                   </span>
                                 )}
@@ -1032,10 +1110,10 @@ export function WeeklyCalendar() {
                             )}
                           </div>
 
-                          <div className="flex items-center justify-between gap-1 pt-1 border-t border-border/40">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-border/40">
                             <Badge
                               className={cn(
-                                'text-[10px] px-1.5 py-0 border font-medium truncate max-w-[85px]',
+                                'text-[11px] px-2 py-0.5 border font-medium truncate max-w-[100px]',
                                 STATUS_BADGE_CLASSES[order.status]
                               )}
                             >
@@ -1044,12 +1122,12 @@ export function WeeklyCalendar() {
 
                             <div className="flex items-center gap-1 shrink-0">
                               {order.price != null && !order.isExchange && (
-                                <span className="text-[11px] font-semibold text-foreground tabular-nums shrink-0">
-                                  {formatCurrency(order.price)}
+                                <span className="text-xs font-semibold text-foreground tabular-nums shrink-0">
+                                  {maskCurrency(order.price)}
                                 </span>
                               )}
                               {order.isExchange && (
-                                <span className="text-[10px] text-purple-600 dark:text-purple-300 font-medium shrink-0">
+                                <span className="text-[11px] text-purple-600 dark:text-purple-300 font-medium shrink-0">
                                   Permuta
                                 </span>
                               )}
@@ -1058,8 +1136,8 @@ export function WeeklyCalendar() {
                           </div>
 
                           {order.assignedToName && (
-                            <div className="flex items-center gap-1 text-[10px] text-muted-foreground pt-0.5 truncate">
-                              <UserCheck className="size-2.5 text-primary shrink-0" />
+                            <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-0.5 truncate">
+                              <UserCheck className="size-3 text-primary shrink-0" />
                               <span className="truncate">{order.assignedToName}</span>
                             </div>
                           )}

@@ -19,6 +19,7 @@ import {
 import { formatDateShort, parseLocalDate } from '../utils/date';
 import { formatCurrency } from '../utils/currency';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { cn } from './ui/utils';
 import { getTextColor } from '../utils/tagColors';
 
@@ -72,6 +73,7 @@ export function OrderTable({
   whatsappOrderTemplate,
   businessName,
 }: OrderTableProps) {
+  const { maskCurrency } = useHideFinancialValues();
   const getPaymentIcon = (method?: string | null) => {
     switch (method) {
       case 'pix':
@@ -270,10 +272,10 @@ export function OrderTable({
                       </span>
                     ) : (
                       <div>
-                        <span>{formatCurrency(order.price)}</span>
+                        <span>{maskCurrency(order.price)}</span>
                         {order.payment && order.payment.paidAmount > 0 && order.payment.remainingAmount > 0 && (
                           <div className="text-[10px] text-amber-600 dark:text-amber-400 font-normal">
-                            Resta: {formatCurrency(order.payment.remainingAmount)}
+                            Resta: {maskCurrency(order.payment.remainingAmount)}
                           </div>
                         )}
                       </div>

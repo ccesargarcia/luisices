@@ -282,6 +282,27 @@ export const router = isCatalogSubdomain
         element: <Navigate to="/loja" replace />,
       },
       {
+        path: '/agenda/janela',
+        element: (
+          <ProtectedRoute>
+            <Lazy>
+              <UserSettingsProvider>
+                <OrdersProvider>
+                  <CustomersProvider>
+                    <PermissionRoute check={(p: UserProfile['permissions']) => p.orders?.view ?? false}>
+                      <div className="min-h-screen bg-background text-foreground p-3 sm:p-5">
+                        <WeeklyCalendar standalone />
+                      </div>
+                    </PermissionRoute>
+                  </CustomersProvider>
+                </OrdersProvider>
+              </UserSettingsProvider>
+            </Lazy>
+          </ProtectedRoute>
+        ),
+        errorElement: <LazyRouteErrorBoundary />,
+      },
+      {
         path: '/',
         element: (
           <ProtectedRoute>
