@@ -44,6 +44,7 @@ describe('Área de Arquivamento e Ciclo de Vida de Pedidos Concluídos', () => {
       data: () => ({
         userId: 'user-archive-123',
         status: 'completed',
+        payment: { status: 'paid' },
         version: 1,
       }),
     });
@@ -110,10 +111,21 @@ describe('Área de Arquivamento e Ciclo de Vida de Pedidos Concluídos', () => {
       );
     });
 
+    it('recusa arquivar pedido concluído quando pagamento não está quitado', async () => {
+      mockGetDoc.mockResolvedValue({
+        exists: () => true,
+        data: () => ({ userId: 'user-archive-123', status: 'completed', payment: { status: 'pending' }, version: 1 }),
+      });
+
+      await expect(firebaseOrderService.archiveOrder('unpaid-completed'))
+        .rejects.toThrow('Apenas pedidos concluídos e pagos podem ser arquivados.');
+      expect(mockTransactionUpdate).not.toHaveBeenCalled();
+    });
+
     it('normaliza pedido legado sem versão para a próxima versão 2', async () => {
       mockGetDoc.mockResolvedValue({
         exists: () => true,
-        data: () => ({ userId: 'user-archive-123', status: 'completed' }),
+        data: () => ({ userId: 'user-archive-123', status: 'completed', payment: { status: 'paid' } }),
       });
 
       await firebaseOrderService.archiveOrder('legacy-order');
@@ -127,7 +139,7 @@ describe('Área de Arquivamento e Ciclo de Vida de Pedidos Concluídos', () => {
     it('recusa editar um pedido com versão fracionária inválida', async () => {
       mockGetDoc.mockResolvedValue({
         exists: () => true,
-        data: () => ({ userId: 'user-archive-123', status: 'completed', version: 1.5 }),
+        data: () => ({ userId: 'user-archive-123', status: 'completed', payment: { status: 'paid' }, version: 1.5 }),
       });
 
       await expect(firebaseOrderService.archiveOrder('invalid-version-order'))
