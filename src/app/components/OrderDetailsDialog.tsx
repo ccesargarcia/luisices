@@ -796,15 +796,17 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     <Download className="size-4" />
                     PDF
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setIllustratedNoteOpen(true)}
-                    className="hidden shrink-0 gap-2 sm:inline-flex"
-                  >
-                    <Sparkles className="size-4 text-primary" />
-                    Nota Ilustrada
-                  </Button>
+                  {!(effectiveOrder || order).isExchange && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setIllustratedNoteOpen(true)}
+                      className="hidden shrink-0 gap-2 sm:inline-flex"
+                    >
+                      <Sparkles className="size-4 text-primary" />
+                      Nota Ilustrada
+                    </Button>
+                  )}
                   {hasPermission(p => canAccessEmails(p, 'create')) && (
                     <Button
                       size="sm"
@@ -898,9 +900,11 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     <DropdownMenuItem onSelect={() => exportOrderPDF(effectiveOrder || order, settings?.businessName)}>
                       <Download className="size-4" /> Exportar PDF
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setIllustratedNoteOpen(true)}>
-                      <Sparkles className="size-4 text-primary" /> Nota Ilustrada
-                    </DropdownMenuItem>
+                    {!(effectiveOrder || order).isExchange && (
+                      <DropdownMenuItem onSelect={() => setIllustratedNoteOpen(true)}>
+                        <Sparkles className="size-4 text-primary" /> Nota Ilustrada
+                      </DropdownMenuItem>
+                    )}
                     {hasPermission(p => canAccessEmails(p, 'create')) && (
                       <DropdownMenuItem onSelect={() => setEmailDialogOpen(true)}>
                         <Mail className="size-4" /> Enviar por e-mail

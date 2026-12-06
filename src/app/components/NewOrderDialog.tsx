@@ -149,18 +149,20 @@ export function NewOrderDialog({
       items: validItems,
       status: formData.status,
       deliveryDate: formData.deliveryDate,
+      isExchange: formData.isExchange,
       notes: formData.notes.trim() || undefined,
     };
   }, [products, totalPrice, selectedCustomer, customers, formData]);
 
   const canPreviewIllustratedNote = useMemo(() => {
+    if (formData.isExchange) return false;
     const hasName = Boolean(
       formData.customerName.trim() ||
       (selectedCustomer && selectedCustomer !== 'new' && customers.some((c) => c.id === selectedCustomer))
     );
     const hasProduct = products.some((p) => p.name.trim().length > 0);
     return hasName && hasProduct && Number.isFinite(totalPrice);
-  }, [formData.customerName, selectedCustomer, customers, products, totalPrice]);
+  }, [formData.isExchange, formData.customerName, selectedCustomer, customers, products, totalPrice]);
 
   const resetForm = () => {
     localAttachments.forEach(attachment => {
@@ -972,7 +974,9 @@ export function NewOrderDialog({
               onClick={() => setIllustratedNoteOpen(true)}
               disabled={loading || !canPreviewIllustratedNote}
               title={
-                canPreviewIllustratedNote
+                formData.isExchange
+                  ? 'Nota Ilustrada com cobrança indisponível para pedidos de permuta'
+                  : canPreviewIllustratedNote
                   ? 'Gerar prévia da Nota Ilustrada e enviar no WhatsApp'
                   : 'Preencha cliente e ao menos 1 produto para gerar a Nota Ilustrada'
               }

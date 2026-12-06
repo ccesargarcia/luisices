@@ -148,5 +148,25 @@ describe('quoteIllustratedNote', () => {
       price: 90,
     });
     expect(legacy.items).toEqual([{ name: 'Kit festa', quantity: 2, unitPrice: 45 }]);
+
+    const indivisibleLegacy = orderToIllustratedNoteQuote({
+      customerName: 'Ana',
+      productName: 'Caneca',
+      quantity: 3,
+      price: 100,
+    });
+    expect(indivisibleLegacy.items).toEqual([{ name: 'Caneca (3 un.)', quantity: 1, unitPrice: 100 }]);
+    expect(indivisibleLegacy.totalPrice).toBe(100);
+
+    const barter = orderToIllustratedNoteQuote({
+      customerName: 'Parceiro',
+      productName: 'Caderno',
+      quantity: 2,
+      price: 150,
+      isExchange: true,
+    });
+    expect(barter.totalPrice).toBe(0);
+    expect(barter.items).toEqual([{ name: 'Caderno', quantity: 2, unitPrice: 0 }]);
+    expect(barter.paymentCondition).toBe('Permuta (sem cobrança)');
   });
 });

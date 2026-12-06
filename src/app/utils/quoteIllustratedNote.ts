@@ -138,22 +138,35 @@ export function buildIllustratedNoteFilenameBase(quote: Pick<Quote, 'quoteNumber
 }
 
 export function orderToIllustratedNoteQuote(order: Partial<Order>): Quote {
-  const safePrice = Number.isFinite(order.price) ? Number(order.price) : 0;
+  const isExchange = Boolean(order.isExchange);
+  const safePrice = isExchange ? 0 : (Number.isFinite(order.price) ? Number(order.price) : 0);
+  const legacyQty = Number.isFinite(order.quantity) && (order.quantity ?? 0) > 0 ? Math.round(Number(order.quantity)) : 1;
+  const legacyBaseName = order.productName?.trim() || 'Itens do pedido';
+  const safePriceCents = Math.round(safePrice * 100);
+  const hasExactLegacyUnit = legacyQty === 1 || safePriceCents % legacyQty === 0;
+
   const rawItems = Array.isArray(order.items) && order.items.length > 0
     ? order.items
-    : [{
-        name: order.productName?.trim() || 'Itens do pedido',
-        quantity: Number.isFinite(order.quantity) && (order.quantity ?? 0) > 0 ? Number(order.quantity) : 1,
-        unitPrice: (Number.isFinite(order.quantity) && (order.quantity ?? 0) > 0)
-          ? Math.round((safePrice / Number(order.quantity)) * 100) / 100
-          : safePrice,
-        isGift: false,
-      }];
+    : [
+        hasExactLegacyUnit
+          ? {
+              name: legacyBaseName,
+              quantity: legacyQty,
+              unitPrice: isExchange ? 0 : (legacyQty === 1 ? safePrice : (safePriceCents / legacyQty) / 100),
+              isGift: false,
+            }
+          : {
+              name: `${legacyBaseName} (${legacyQty} un.)`,
+              quantity: 1,
+              unitPrice: safePrice,
+              isGift: false,
+            },
+      ];
 
   const mappedItems: QuoteItem[] = rawItems.map((item) => {
     const qty = Number.isFinite(item.quantity) && item.quantity > 0 ? Math.round(item.quantity) : 1;
     const isGift = Boolean(item.isGift);
-    const unit = isGift ? 0 : (Number.isFinite(item.unitPrice) ? Number(item.unitPrice) : 0);
+    const unit = isGift || isExchange ? 0 : (Number.isFinite(item.unitPrice) ? Number(item.unitPrice) : 0);
     return {
       name: isGift ? `${item.name} (Brinde)` : item.name,
       quantity: qty,
@@ -172,6 +185,7 @@ export function orderToIllustratedNoteQuote(order: Partial<Order>): Quote {
     totalPrice: safePrice,
     status: 'approved',
     deliveryDate: order.deliveryDate || '',
+    paymentCondition: isExchange ? 'Permuta (sem cobrança)' : undefined,
     notes: order.notes || undefined,
     createdAt: order.createdAt || new Date().toISOString(),
   };
