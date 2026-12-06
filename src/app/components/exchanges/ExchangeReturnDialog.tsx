@@ -9,7 +9,6 @@ import {
   getExchangeOrderCompensationStatus,
 } from '../../utils/exchanges';
 import { parseDecimalMoneyInput } from '../../utils/parseDecimalMoneyInput';
-import { formatDecimalMoneyInput } from '../../utils/formatDecimalMoneyInput';
 import { formatCurrency } from '../../utils/currency';
 import {
   Dialog,
@@ -92,7 +91,7 @@ export function ExchangeReturnDialog({
         ? selectedOrder.exchangeItems.map((item) => ({
             name: item.name,
             quantity: String(item.quantity || 1),
-            value: item.value != null ? formatDecimalMoneyInput(item.value) : '',
+            value: item.value != null ? Number(item.value).toFixed(2).replace('.', ',') : '',
           }))
         : [{ name: '', quantity: '1', value: '' }];
     setItems(loadedItems);

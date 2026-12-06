@@ -534,7 +534,8 @@ export function Exchanges() {
             ${exchangeOrders.map(o => {
               const statusClass = { pending: 'pending', 'in-progress': 'progress', completed: 'completed', cancelled: 'cancelled' }[o.status];
               const items = o.exchangeItems?.length ? `<div class="items-list">Recebido: ${escapeHtml(formatExchangeItems(o.exchangeItems, formatCurrency)).replace(/\n/g, '<br>')}</div>` : '';
-              const notes = o.exchangeNotes ? `<div class="items-list" style="margin-top:4px;font-style:italic">${escapeHtml(o.exchangeNotes)}</div>` : '';
+              const cleanNotes = stripExchangeSettledMarker(o.exchangeNotes);
+              const notes = cleanNotes ? `<div class="items-list" style="margin-top:4px;font-style:italic">${escapeHtml(cleanNotes)}</div>` : '';
               const receivedValue = getExchangeItemsValue(o.exchangeItems);
               const balance = receivedValue - (o.price || 0);
               return `
@@ -1143,7 +1144,7 @@ export function Exchanges() {
                               </Badge>
                             </div>
                           </td>
-                          <td className="px-4 py-2 text-right text-sm font-semibold">{formatCurrency(groupTotal)}</td>
+                          <td className="px-4 py-2 text-right text-sm font-semibold">{maskCurrency(groupTotal)}</td>
                           <td className="px-4 py-2"></td>
                           <td className="px-4 py-2"></td>
                           <td className="px-4 py-2" onClick={e => e.stopPropagation()}>
@@ -1178,13 +1179,13 @@ export function Exchanges() {
                               </td>
                               <td className="px-4 py-3 max-w-[200px]">
                                 <div className="truncate">{order.productName}</div>
-                                {order.exchangeNotes && (
-                                  <div className="text-xs text-muted-foreground italic truncate mt-0.5">{order.exchangeNotes}</div>
+                                {stripExchangeSettledMarker(order.exchangeNotes) && (
+                                  <div className="text-xs text-muted-foreground italic truncate mt-0.5">{stripExchangeSettledMarker(order.exchangeNotes)}</div>
                                 )}
                               </td>
-                              <td className="px-4 py-3 text-right font-medium">{formatCurrency(order.price || 0)}</td>
+                              <td className="px-4 py-3 text-right font-medium">{maskCurrency(order.price || 0)}</td>
                               <td className={`px-4 py-3 text-right font-bold ${balance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                {balance >= 0 ? '+' : ''}{formatCurrency(balance)}
+                                {balance >= 0 ? '+' : ''}{maskCurrency(balance)}
                               </td>
                               <td className="px-4 py-3">
                                 <Badge className={`text-xs ${STATUS_COLORS[order.status]}`}>
@@ -1225,9 +1226,9 @@ export function Exchanges() {
                 <tfoot className="bg-muted/50 border-t font-semibold">
                   <tr>
                     <td colSpan={3} className="px-4 py-3 text-sm">Total ({stats.count} permutas)</td>
-                    <td className="px-4 py-3 text-right text-sm">{formatCurrency(stats.totalDelivered)}</td>
+                    <td className="px-4 py-3 text-right text-sm">{maskCurrency(stats.totalDelivered)}</td>
                     <td className={`px-4 py-3 text-right text-sm ${stats.balance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                      {stats.balance >= 0 ? '+' : ''}{formatCurrency(stats.balance)}
+                      {stats.balance >= 0 ? '+' : ''}{maskCurrency(stats.balance)}
                     </td>
                     <td></td>
                     <td></td>
@@ -1246,7 +1247,7 @@ export function Exchanges() {
                     <div className="flex items-center justify-between gap-2 px-4 py-2 bg-purple-50/60 dark:bg-purple-950/20 border-b">
                       <div className="min-w-0">
                         <span className="font-semibold text-sm">{group.customerName}</span>
-                        <span className="text-xs text-muted-foreground ml-2">{group.orders.length} permuta{group.orders.length !== 1 ? 's' : ''} • {formatCurrency(groupTotal)}</span>
+                        <span className="text-xs text-muted-foreground ml-2">{group.orders.length} permuta{group.orders.length !== 1 ? 's' : ''} • {maskCurrency(groupTotal)}</span>
                       </div>
                       <Button
                         size="sm"
@@ -1271,7 +1272,7 @@ export function Exchanges() {
                           >
                             <div className="min-w-0">
                               <div className="font-medium truncate text-sm">{order.productName}</div>
-                              <div className="text-xs text-muted-foreground">{formatDateBR(order.deliveryDate)} • {formatCurrency(order.price || 0)}</div>
+                              <div className="text-xs text-muted-foreground">{formatDateBR(order.deliveryDate)} • {maskCurrency(order.price || 0)}</div>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               <Badge className={`text-xs ${STATUS_COLORS[order.status]}`}>
@@ -1289,16 +1290,16 @@ export function Exchanges() {
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">Custo</span>
-                                <span className="font-medium">{formatCurrency(order.price || 0)}</span>
+                                <span className="font-medium">{maskCurrency(order.price || 0)}</span>
                               </div>
                               <div className="flex justify-between border-t pt-2 font-semibold">
                                 <span>Saldo</span>
                                 <span className={balance >= 0 ? 'text-green-600' : 'text-red-600'}>
-                                  {balance >= 0 ? '+' : ''}{formatCurrency(balance)}
+                                  {balance >= 0 ? '+' : ''}{maskCurrency(balance)}
                                 </span>
                               </div>
-                              {order.exchangeNotes && (
-                                <p className="text-xs text-muted-foreground italic border-l-2 pl-2">{order.exchangeNotes}</p>
+                              {stripExchangeSettledMarker(order.exchangeNotes) && (
+                                <p className="text-xs text-muted-foreground italic border-l-2 pl-2">{stripExchangeSettledMarker(order.exchangeNotes)}</p>
                               )}
                               <div className="flex gap-2 mt-1">
                                 <Button
