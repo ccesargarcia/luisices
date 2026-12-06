@@ -97,10 +97,11 @@ export function QuoteDetailsDialog({
   const customerEmail = useMemo(() => {
     if (!quote) return '';
     if (quote.customerEmail) return quote.customerEmail;
+    if (quote.customerId) {
+      return customers.find((c) => c.id === quote.customerId)?.email || '';
+    }
     const match = customers.find(
-      (c) =>
-        (quote.customerId && c.id === quote.customerId) ||
-        (c.name && quote.customerName && c.name.toLowerCase() === quote.customerName.toLowerCase())
+      (c) => c.name && quote.customerName && c.name.toLowerCase() === quote.customerName.toLowerCase()
     );
     return match?.email || '';
   }, [quote, customers]);
@@ -108,10 +109,11 @@ export function QuoteDetailsDialog({
   const customerPhone = useMemo(() => {
     if (!quote) return '';
     if (quote.customerPhone?.trim()) return quote.customerPhone.trim();
+    if (quote.customerId) {
+      return customers.find((c) => c.id === quote.customerId)?.phone?.trim() || '';
+    }
     const match = customers.find(
-      (c) =>
-        (quote.customerId && c.id === quote.customerId) ||
-        (c.name && quote.customerName && c.name.toLowerCase() === quote.customerName.toLowerCase())
+      (c) => c.name && quote.customerName && c.name.toLowerCase() === quote.customerName.toLowerCase()
     );
     return match?.phone?.trim() || '';
   }, [quote, customers]);
