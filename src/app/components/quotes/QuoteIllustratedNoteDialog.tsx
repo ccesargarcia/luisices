@@ -6,6 +6,8 @@ import {
   GeneratedIllustratedNote,
   generateIllustratedQuoteNote,
 } from '../../utils/quoteIllustratedNote';
+import { normalizePhoneForWhatsApp, openWhatsApp } from '../../utils/whatsapp';
+import { buildWhatsAppMessage } from './quoteHelpers';
 import {
   Dialog,
   DialogBody,
@@ -17,25 +19,32 @@ import {
 } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Alert, AlertDescription } from '../ui/alert';
-import { Download, FileImage, FileText, Loader2, Sparkles } from 'lucide-react';
+import { Download, FileImage, FileText, Loader2, MessageCircle, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface QuoteIllustratedNoteDialogProps {
   quote: Quote | null;
+  customerPhone?: string;
   businessName?: string;
+  whatsappGreeting?: string;
+  whatsappSignature?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
 export function QuoteIllustratedNoteDialog({
   quote,
+  customerPhone,
   businessName,
+  whatsappGreeting,
+  whatsappSignature,
   open,
   onOpenChange,
 }: QuoteIllustratedNoteDialogProps) {
   const [note, setNote] = useState<GeneratedIllustratedNote | null>(null);
   const [loading, setLoading] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [sendingWhatsApp, setSendingWhatsApp] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -74,6 +83,9 @@ export function QuoteIllustratedNoteDialog({
 
   if (!quote) return null;
 
+  const resolvedPhone = (customerPhone || quote.customerPhone || '').trim();
+  const normalizedWhatsAppPhone = resolvedPhone ? normalizePhoneForWhatsApp(resolvedPhone) : '';
+
   function handleDownloadPng() {
     if (!note) return;
     downloadIllustratedQuotePNG(note);
@@ -104,6 +116,57 @@ export function QuoteIllustratedNoteDialog({
       toast.error('Erro ao baixar os arquivos da nota ilustrada.');
     } finally {
       setExportingPdf(false);
+    }
+  }
+
+  async function handleSendWhatsApp() {
+    if (!note || !quote) return;
+    if (!normalizedWhatsAppPhone) {
+      toast.error('Cadastre um telefone válido para o cliente enviar pelo WhatsApp.');
+      return;
+    }
+
+    setSendingWhatsApp(true);
+    try {
+      const message = buildWhatsAppMessage(quote, { whatsappGreeting, whatsappSignature });
+      const pngFile = new File([note.pngBlob], `${note.filenameBase}.png`, { type: 'image/png' });
+
+      if (typeof navigator !== 'undefined' && navigator.canShare?.({ files: [pngFile] })) {
+        try {
+          await navigator.share({
+            files: [pngFile],
+            title: `Nota de Orçamento ${quote.quoteNumber}`,
+            text: message,
+          });
+          return;
+        } catch (shareErr) {
+          if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+            return;
+          }
+          // Se o compartilhamento nativo falhar, segue para o fallback desktop/WhatsApp Web
+        }
+      }
+
+      downloadIllustratedQuotePNG(note);
+      openWhatsApp(resolvedPhone, message);
+
+      let copiedToClipboard = false;
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': note.pngBlob })]);
+          copiedToClipboard = true;
+        } catch {
+          // Segue com o PNG já baixado caso a área de transferência não aceite imagem
+        }
+      }
+
+      toast.success(
+        copiedToClipboard
+          ? 'WhatsApp aberto! Imagem copiada e baixada em PNG para colar na conversa.'
+          : 'WhatsApp aberto! Nota em PNG baixada para anexar na conversa.'
+      );
+    } finally {
+      setSendingWhatsApp(false);
     }
   }
 
@@ -151,7 +214,7 @@ export function QuoteIllustratedNoteDialog({
             <Button
               variant="outline"
               onClick={handleDownloadPng}
-              disabled={!note || loading || exportingPdf}
+              disabled={!note || loading || exportingPdf || sendingWhatsApp}
             >
               <FileImage className="size-4 mr-2" />
               Baixar PNG
@@ -159,7 +222,7 @@ export function QuoteIllustratedNoteDialog({
             <Button
               variant="outline"
               onClick={handleDownloadPdf}
-              disabled={!note || loading || exportingPdf}
+              disabled={!note || loading || exportingPdf || sendingWhatsApp}
             >
               {exportingPdf ? (
                 <Loader2 className="size-4 mr-2 animate-spin" />
@@ -170,7 +233,7 @@ export function QuoteIllustratedNoteDialog({
             </Button>
             <Button
               onClick={handleDownloadBoth}
-              disabled={!note || loading || exportingPdf}
+              disabled={!note || loading || exportingPdf || sendingWhatsApp}
             >
               {exportingPdf ? (
                 <Loader2 className="size-4 mr-2 animate-spin" />
@@ -178,6 +241,24 @@ export function QuoteIllustratedNoteDialog({
                 <Download className="size-4 mr-2" />
               )}
               Baixar PNG + PDF
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSendWhatsApp}
+              disabled={!note || loading || exportingPdf || sendingWhatsApp || !normalizedWhatsAppPhone}
+              title={
+                normalizedWhatsAppPhone
+                  ? `Enviar nota para ${resolvedPhone} pelo WhatsApp`
+                  : 'Cadastre um telefone válido para o cliente para enviar pelo WhatsApp'
+              }
+              className="bg-green-600 hover:bg-green-700 text-white"
+            >
+              {sendingWhatsApp ? (
+                <Loader2 className="size-4 mr-2 animate-spin" />
+              ) : (
+                <MessageCircle className="size-4 mr-2" />
+              )}
+              WhatsApp
             </Button>
           </div>
         </DialogFooter>
