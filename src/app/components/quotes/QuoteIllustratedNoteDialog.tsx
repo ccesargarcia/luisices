@@ -147,18 +147,19 @@ export function QuoteIllustratedNoteDialog({
         }
       }
 
+      downloadIllustratedQuotePNG(note);
+      openWhatsApp(resolvedPhone, message);
+
       let copiedToClipboard = false;
       if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
         try {
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': note.pngBlob })]);
           copiedToClipboard = true;
         } catch {
-          // Segue baixando o PNG caso a área de transferência não aceite imagem
+          // Segue com o PNG já baixado caso a área de transferência não aceite imagem
         }
       }
 
-      downloadIllustratedQuotePNG(note);
-      openWhatsApp(resolvedPhone, message);
       toast.success(
         copiedToClipboard
           ? 'WhatsApp aberto! Imagem copiada e baixada em PNG para colar na conversa.'
