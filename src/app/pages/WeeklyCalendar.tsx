@@ -29,7 +29,9 @@ import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
-import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { openWhatsAppForOrder, generateOrderMessage } from '../utils/whatsapp';
+import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { QuoteIllustratedNoteDialog } from '../components/quotes/QuoteIllustratedNoteDialog';
 import { applyColorTheme, type ColorThemeKey } from '../utils/colorThemes';
 import { AdminTeamFilter } from '../components/AdminTeamFilter';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
@@ -101,6 +103,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const { settings } = useUserSettings();
+  const [noteOrder, setNoteOrder] = useState<Order | null>(null);
   const { hideValues, toggleHideValues, maskCurrency } = useHideFinancialValues();
   const {
     orders,
@@ -357,7 +360,11 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
-          openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
+          if (settings?.whatsappOrderAction === 'illustrated_note' && !order.isExchange) {
+            setNoteOrder(order);
+          } else {
+            openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
+          }
         }}
         className="size-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400 shrink-0"
       >
@@ -1225,6 +1232,19 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
         onDeleteOrder={handleDeleteOrder}
         onOrderUpdated={(updatedOrder) => setSelectedOrder((current) => current?.id === updatedOrder.id ? updatedOrder : current)}
       />
+
+      {noteOrder && (
+        <QuoteIllustratedNoteDialog
+          quote={orderToIllustratedNoteQuote(noteOrder)}
+          customerPhone={noteOrder.customerPhone}
+          businessName={settings?.businessName}
+          customWhatsAppMessage={generateOrderMessage(noteOrder, settings?.whatsappOrderTemplate, settings?.businessName)}
+          open={Boolean(noteOrder)}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setNoteOrder(null);
+          }}
+        />
+      )}
     </div>
   );
 }

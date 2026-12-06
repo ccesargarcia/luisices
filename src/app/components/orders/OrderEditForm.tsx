@@ -14,7 +14,7 @@ import { Switch } from '../ui/switch';
 import { Checkbox } from '../ui/checkbox';
 import { TagInput } from '../TagInput';
 import { OrderStatus, PaymentStatus, PaymentMethod, Tag } from '../../types';
-import { Plus, Trash2, Repeat2, X, Save, Gift } from 'lucide-react';
+import { Plus, Trash2, Repeat2, X, Save, Gift, Sparkles } from 'lucide-react';
 import { parseDecimalMoneyInput } from '../../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../../utils/formatDecimalMoneyInput';
 import { MAX_ORDER_TAGS } from '../../utils/orderLimits';
@@ -59,6 +59,8 @@ interface OrderEditFormProps {
   onCancel: () => void;
   onSave: () => Promise<void>;
   isSaving: boolean;
+  onPreviewIllustratedNote?: () => void;
+  canPreviewIllustratedNote?: boolean;
 }
 
 export function OrderEditForm({
@@ -76,6 +78,8 @@ export function OrderEditForm({
   onCancel,
   onSave,
   isSaving,
+  onPreviewIllustratedNote,
+  canPreviewIllustratedNote = true,
 }: OrderEditFormProps) {
   const currentPrice = totalPrice > 0 ? totalPrice : originalPrice;
   const paidAmount = parseDecimalMoneyInput(String(editData.paidAmount ?? '')) ?? 0;
@@ -630,15 +634,36 @@ export function OrderEditForm({
         </div>
       </div>
 
-      <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t border-border">
-        <Button variant="outline" className="w-full sm:w-auto" onClick={onCancel} disabled={isSaving}>
-          <X className="size-4 mr-2" />
-          Cancelar
-        </Button>
-        <Button className="w-full sm:w-auto" onClick={onSave} disabled={isSaving}>
-          <Save className="size-4 mr-2" />
-          {isSaving ? 'Salvando...' : 'Salvar Alterações'}
-        </Button>
+      <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2 pt-3 border-t border-border">
+        {onPreviewIllustratedNote ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full sm:w-auto gap-2"
+            onClick={onPreviewIllustratedNote}
+            disabled={isSaving || !canPreviewIllustratedNote}
+            title={
+              editData.isExchange
+                ? 'Nota Ilustrada com cobrança indisponível para pedidos de permuta'
+                : canPreviewIllustratedNote
+                ? 'Gerar prévia da Nota Ilustrada e enviar no WhatsApp'
+                : 'Preencha cliente e ao menos 1 produto para gerar a Nota Ilustrada'
+            }
+          >
+            <Sparkles className="size-4 text-primary" />
+            Nota Ilustrada
+          </Button>
+        ) : <div />}
+        <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+          <Button variant="outline" className="w-full sm:w-auto" onClick={onCancel} disabled={isSaving}>
+            <X className="size-4 mr-2" />
+            Cancelar
+          </Button>
+          <Button className="w-full sm:w-auto" onClick={onSave} disabled={isSaving}>
+            <Save className="size-4 mr-2" />
+            {isSaving ? 'Salvando...' : 'Salvar Alterações'}
+          </Button>
+        </div>
       </div>
     </div>
   );

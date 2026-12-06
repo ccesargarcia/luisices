@@ -49,6 +49,8 @@ A usuária deseja gerar dinamicamente a **Nota de Orçamento Ilustrada** no esti
 - **RF-6:** Disponibilizar na tela `/orcamentos` (`Quotes.tsx`) um drop-down para seleção/filtragem por cliente cadastrado (além do seletor `NewOrderCustomerSelect` já existente no formulário de criação/edição).
 - **RF-7:** Disponibilizar no modal `QuoteIllustratedNoteDialog` o botão **WhatsApp** quando o cliente possuir telefone válido cadastrado (enviando o PNG via compartilhamento nativo no celular ou copiando/baixando o PNG e abrindo o WhatsApp Web no desktop).
 - **RF-8:** Disponibilizar a **Nota Ilustrada** (com prévia, PNG, PDF e botão **WhatsApp** quando houver telefone cadastrado) também nos modais de **Novo Pedido** (`NewOrderDialog.tsx`) e **Detalhes do Pedido** (`OrderDetailsDialog.tsx`), reaproveitando o mesmo renderizador via `orderToIllustratedNoteQuote`.
+- **RF-9:** Disponibilizar a **Nota Ilustrada** também no modo de edição de pedidos existentes (`OrderEditForm.tsx` dentro de `OrderDetailsDialog.tsx`), refletindo em tempo real os dados e itens editados (exceto em pedidos de permuta `isExchange`).
+- **RF-10:** Adicionar a preferência `whatsappOrderAction?: 'message' | 'illustrated_note'` em `UserSettings` (configurável em **Configurações > WhatsApp**, com padrão `'message'`) para definir se o botão de WhatsApp nos pedidos (`OrderCard`, `OrderTable`, `WeeklyCalendar`) envia a mensagem de texto padrão ou abre a arte da **Nota Ilustrada** pronta para envio no WhatsApp.
 
 ## Critérios de aceitação
 

@@ -7,7 +7,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Phone, Calendar, Package, DollarSign, Tag, MessageCircle, Smartphone, Banknote, CreditCard, ArrowLeftRight, Repeat2, Users, Mic, Bot, AlertCircle, AlertTriangle, Link2, Loader2, Copy } from 'lucide-react';
 import { getTextColor } from '../utils/tagColors';
 import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
-import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { openWhatsAppForOrder, generateOrderMessage } from '../utils/whatsapp';
+import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { formatDateShort } from '../utils/date';
@@ -48,6 +50,7 @@ const statusLabels = {
 
 export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSelected = false, onToggleSelect }: OrderCardProps) {
   const { settings } = useUserSettings();
+  const [illustratedNoteOpen, setIllustratedNoteOpen] = useState(false);
   const { maskCurrency } = useHideFinancialValues();
   const { user, isAdmin, hasPermission } = useAuth();
   const [creatingTrackingLink, setCreatingTrackingLink] = useState(false);
@@ -199,6 +202,7 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
   ) : null;
 
   return (
+    <>
     <Card
       data-testid="order-card"
       className="glass-panel cursor-pointer overflow-hidden relative transition-all hover:-translate-y-0.5 hover:border-primary/40"
@@ -373,7 +377,11 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
                 className="h-7 gap-1 text-green-600 hover:text-green-700 hover:bg-green-50 shrink-0 px-2"
                 onClick={(e) => {
                   e.stopPropagation();
-                  openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
+                  if (settings?.whatsappOrderAction === 'illustrated_note' && !order.isExchange) {
+                    setIllustratedNoteOpen(true);
+                  } else {
+                    openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
+                  }
                 }}
               >
                 <MessageCircle className="size-4" />
@@ -426,5 +434,16 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
         </>
       )}
     </Card>
+    {illustratedNoteOpen && (
+      <QuoteIllustratedNoteDialog
+        quote={orderToIllustratedNoteQuote(order)}
+        customerPhone={order.customerPhone}
+        businessName={settings?.businessName}
+        customWhatsAppMessage={generateOrderMessage(order, settings?.whatsappOrderTemplate, settings?.businessName)}
+        open={illustratedNoteOpen}
+        onOpenChange={setIllustratedNoteOpen}
+      />
+    )}
+    </>
   );
 }
