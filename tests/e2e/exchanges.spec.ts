@@ -41,11 +41,11 @@ test.describe('Permutas', () => {
     await expect(dialog).not.toBeVisible({ timeout: 20000 });
 
     await page.goto('/permutas');
-    const searchInput = page.getByPlaceholder(/Buscar por produto ou observação/i).first();
+    const searchInput = page.getByPlaceholder(/Buscar parceiro, produto ou observação/i).first();
     await searchInput.fill(productName);
-    const orderRow = page.locator('tr').filter({ hasText: productName }).first();
-    await expect(orderRow).toBeVisible({ timeout: 15000 });
-    await orderRow.click();
+    const orderCard = page.getByText(productName).first();
+    await expect(orderCard).toBeVisible({ timeout: 15000 });
+    await orderCard.click();
     const details = page.getByRole('dialog').first();
     await expect(details.getByText(receivedName)).toBeVisible();
     await expect(details.getByText('R$ 50,00').first()).toBeVisible();
@@ -59,17 +59,18 @@ test.describe('Permutas', () => {
     const main = page.locator('main').first();
     await expect(main).toBeVisible({ timeout: 10000 });
 
-    const heading = page.getByRole('heading', { name: /Permutas/i }).first();
+    const heading = page.getByRole('heading', { name: /Permutas & Parcerias/i }).first();
     await expect(heading).toBeVisible({ timeout: 5000 });
-    await expect(page.getByText('Controle de trocas e parcerias').first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Controle de trocas, contrapartidas e saldo por parceiro').first()).toBeVisible({ timeout: 5000 });
 
     // 2. Validar cards de resumo financeiro
-    await expect(page.getByText('Total de Permutas').first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Em aberto').first()).toBeVisible({ timeout: 5000 });
     await expect(page.getByText('Entregamos').first()).toBeVisible({ timeout: 5000 });
     await expect(page.getByText('Recebemos').first()).toBeVisible({ timeout: 5000 });
-    await expect(page.getByText('Saldo').first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Saldo das parcerias').first()).toBeVisible({ timeout: 5000 });
 
-    // 3. Validar botões de exportação e impressão
+    // 3. Validar botões de criação, exportação e impressão
+    await expect(page.getByRole('button', { name: /Nova Permuta/i }).first()).toBeVisible({ timeout: 5000 });
     const csvBtn = page.getByRole('button', { name: /CSV/i }).first();
     await expect(csvBtn).toBeVisible({ timeout: 5000 });
 
@@ -82,7 +83,7 @@ test.describe('Permutas', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // 1. Campo de busca
-    const searchInput = page.getByPlaceholder(/Buscar por produto ou observação/i).first();
+    const searchInput = page.getByPlaceholder(/Buscar parceiro, produto ou observação/i).first();
     await expect(searchInput).toBeVisible({ timeout: 5000 });
 
     // Digitar termo de busca
