@@ -40,6 +40,7 @@ interface NewOrderDialogProps {
   initialDraft?: AiOrderDraft | null;
   hideTrigger?: boolean;
   initialCustomerId?: string | null;
+  initialIsExchange?: boolean;
 }
 
 export function NewOrderDialog({
@@ -48,6 +49,7 @@ export function NewOrderDialog({
   initialDraft,
   hideTrigger = false,
   initialCustomerId,
+  initialIsExchange = false,
 }: NewOrderDialogProps = {}) {
   const { user, userProfile, hasPermission } = useAuth();
   const { teamMembers } = useOrders();
@@ -79,7 +81,7 @@ export function NewOrderDialog({
     paymentStatus: 'pending' as PaymentStatus,
     paymentMethod: '' as PaymentMethod | '',
     paidAmount: '',
-    isExchange: false,
+    isExchange: Boolean(initialIsExchange),
     exchangeNotes: '',
     cardColor: '',
   });
@@ -130,7 +132,7 @@ export function NewOrderDialog({
       paymentStatus: 'pending',
       paymentMethod: '',
       paidAmount: '',
-      isExchange: false,
+      isExchange: Boolean(initialIsExchange),
       exchangeNotes: '',
       cardColor: '',
     });

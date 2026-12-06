@@ -114,6 +114,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [currentWeekOffset, setCurrentWeekOffset] = useState(0);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
+  const [onlyExchanges, setOnlyExchanges] = useState(false);
   const [tagFilter, setTagFilter] = useState(ALL_ORDER_TAGS_FILTER_VALUE);
   const initialViewParam = searchParams.get('view');
   const initialHorizonParam = searchParams.get('horizon');
@@ -277,9 +278,10 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
   }, [weekTags, tagFilter]);
 
   const matchesTagFilter = (order: Order) => orderMatchesTag(order, tagFilter);
+  const matchesScopeFilters = (order: Order) => matchesTagFilter(order) && (!onlyExchanges || Boolean(order.isExchange));
 
   const filterDayOrders = (dayOrders: Order[]) => dayOrders.filter(
-    (order) => matchesTagFilter(order) && (!statusFilter || order.status === statusFilter)
+    (order) => matchesScopeFilters(order) && (!statusFilter || order.status === statusFilter)
   );
 
   const getWeekRange = () => {
@@ -578,10 +580,10 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
                 statusFilter === '' && 'bg-primary/10 text-primary font-medium'
               )}
             >
-              Todos ({activeScopeOrders.filter(matchesTagFilter).length})
+              Todos ({activeScopeOrders.filter(matchesScopeFilters).length})
             </Button>
             {(Object.keys(STATUS_LABELS) as OrderStatus[]).map((s) => {
-              const count = activeScopeOrders.filter((o) => matchesTagFilter(o) && o.status === s).length;
+              const count = activeScopeOrders.filter((o) => matchesScopeFilters(o) && o.status === s).length;
               if (count === 0 && statusFilter !== s) return null;
               return (
                 <Button
@@ -598,6 +600,28 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
                 </Button>
               );
             })}
+            {(() => {
+              const exchangeCount = activeScopeOrders.filter(
+                (o) => matchesTagFilter(o) && (!statusFilter || o.status === statusFilter) && Boolean(o.isExchange),
+              ).length;
+              if (exchangeCount === 0 && !onlyExchanges) return null;
+              return (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={onlyExchanges ? 'secondary' : 'ghost'}
+                  aria-pressed={onlyExchanges}
+                  onClick={() => setOnlyExchanges((prev) => !prev)}
+                  className={cn(
+                    'h-7 text-xs px-2.5 rounded-full shrink-0 gap-1',
+                    onlyExchanges && 'bg-primary/15 text-primary font-medium'
+                  )}
+                >
+                  <Repeat2 className="size-3" />
+                  Permutas {exchangeCount > 0 ? `(${exchangeCount})` : ''}
+                </Button>
+              );
+            })()}
           </div>
 
           <Select
@@ -680,7 +704,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
               <CardContent className="py-12 text-center text-sm text-muted-foreground">
                 <CalendarDays className="size-8 mx-auto mb-2 opacity-30" />
                 Nenhuma entrega prevista para os próximos {upcomingHorizon} dias
-                {(statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE) ? ' com os filtros atuais' : ''}.
+                {(statusFilter || onlyExchanges || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE) ? ' com os filtros atuais' : ''}.
               </CardContent>
             </Card>
           );
@@ -912,7 +936,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
                   {visibleOrders.length === 0 ? (
                     <div className="py-8 text-center text-xs text-muted-foreground">
                       <Package className="size-8 mx-auto mb-2 opacity-30" />
-                      {statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido encontrado com esses filtros neste dia.' : 'Nenhuma entrega agendada para este dia.'}
+                      {statusFilter || onlyExchanges || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido encontrado com esses filtros neste dia.' : 'Nenhuma entrega agendada para este dia.'}
                     </div>
                   ) : (
                     visibleOrders.map((order) => (
@@ -1053,7 +1077,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
                   <CardContent className={cn('p-2.5 space-y-2.5 flex-1 overflow-y-auto', standalone ? 'max-h-[calc(100vh-19rem)]' : 'max-h-[560px]')}>
                     {visibleOrders.length === 0 ? (
                       <div className="text-xs text-muted-foreground text-center py-8 opacity-60">
-                        {statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido' : 'Sem entregas'}
+                        {statusFilter || onlyExchanges || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE ? 'Nenhum pedido' : 'Sem entregas'}
                       </div>
                     ) : (
                       visibleOrders.map((order) => (
