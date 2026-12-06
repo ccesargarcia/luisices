@@ -18,8 +18,11 @@ import {
   CalendarDays,
   Package,
   Tag as TagIcon,
+  MessageCircle,
 } from 'lucide-react';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
+import { useUserSettings } from '../../hooks/useUserSettings';
+import { openWhatsAppForOrder } from '../utils/whatsapp';
 import { AdminTeamFilter } from '../components/AdminTeamFilter';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseCustomerService } from '../../services/firebaseCustomerService';
@@ -33,6 +36,11 @@ import {
   getUniqueOrderTags,
   orderMatchesTag,
 } from '../utils/orderTagFilters';
+import {
+  buildUpcomingOrderGroups,
+  countNextWeekDeliveries,
+  UpcomingHorizonDays,
+} from '../utils/weeklyCalendarUpcoming';
 import {
   Select,
   SelectContent,
@@ -72,7 +80,7 @@ const STATUS_BADGE_CLASSES: Record<OrderStatus, string> = {
 };
 
 type StatusFilter = '' | OrderStatus;
-type CalendarViewMode = 'adaptive' | 'board' | 'day';
+type CalendarViewMode = 'adaptive' | 'board' | 'day' | 'upcoming';
 interface WeeklyBoardDrag {
   pointerId: number;
   startX: number;
@@ -82,6 +90,7 @@ interface WeeklyBoardDrag {
 
 export function WeeklyCalendar() {
   const { user } = useAuth();
+  const { settings } = useUserSettings();
   const {
     orders,
     loading,
@@ -99,6 +108,7 @@ export function WeeklyCalendar() {
   const [tagFilter, setTagFilter] = useState(ALL_ORDER_TAGS_FILTER_VALUE);
   const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<CalendarViewMode>('adaptive');
+  const [upcomingHorizon, setUpcomingHorizon] = useState<UpcomingHorizonDays>(14);
   const [hasWeeklyBoardOverflow, setHasWeeklyBoardOverflow] = useState(false);
   const weeklyBoardViewportRef = useRef<HTMLDivElement>(null);
   const weeklyBoardContentRef = useRef<HTMLDivElement>(null);
@@ -209,16 +219,33 @@ export function WeeklyCalendar() {
     return firstWithOrders !== -1 ? firstWithOrders : 0;
   }, [weekDays, todayStr, selectedDayIndex]);
 
+  const upcomingGroups = useMemo(
+    () => buildUpcomingOrderGroups(orders, todayStr, upcomingHorizon),
+    [orders, todayStr, upcomingHorizon],
+  );
+
+  const nextWeekDeliveriesCount = useMemo(
+    () => countNextWeekDeliveries(orders, todayStr),
+    [orders, todayStr],
+  );
+
+  const activeScopeOrders = useMemo(
+    () =>
+      viewMode === 'upcoming'
+        ? upcomingGroups.flatMap((group) => group.orders)
+        : weekDays.flatMap((day) => day.orders),
+    [viewMode, upcomingGroups, weekDays],
+  );
+
   const weekStats = useMemo(() => {
-    const all = weekDays.flatMap((d) => d.orders);
-    const total = all.length;
-    const value = all.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + (o.price ?? 0), 0);
+    const total = activeScopeOrders.length;
+    const value = activeScopeOrders.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + (o.price ?? 0), 0);
     return { total, value };
-  }, [weekDays]);
+  }, [activeScopeOrders]);
 
   const weekTags = useMemo(
-    () => getUniqueOrderTags(weekDays.flatMap((day) => day.orders)),
-    [weekDays]
+    () => getUniqueOrderTags(activeScopeOrders),
+    [activeScopeOrders],
   );
 
   useEffect(() => {
@@ -292,6 +319,27 @@ export function WeeklyCalendar() {
     setDetailsOpen(true);
   };
 
+  const renderWhatsAppButton = (order: Order) => {
+    if (!order.customerPhone?.trim()) return null;
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={`Enviar WhatsApp para ${order.customerName}`}
+        title="Enviar mensagem no WhatsApp"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
+        }}
+        className="size-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400 shrink-0"
+      >
+        <MessageCircle className="size-3.5" />
+      </Button>
+    );
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-96">
@@ -326,44 +374,78 @@ export function WeeklyCalendar() {
         <div className="flex flex-wrap items-center gap-2">
           <AdminTeamFilter variant="inline" />
 
-          {/* Navegador de Semanas */}
-          <div className="flex items-center gap-1 sm:gap-1.5 bg-card/80 border rounded-lg p-1 shadow-xs">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Semana anterior"
-              onClick={() => setCurrentWeekOffset((o) => o - 1)}
-              className="size-8"
-            >
-              <ChevronLeft className="size-4" />
-            </Button>
-
-            <div className="flex items-center gap-1.5 px-2.5 py-1 text-xs sm:text-sm font-medium">
-              <CalendarIcon className="size-3.5 text-primary" />
-              <span className="truncate whitespace-nowrap">{getWeekRange()}</span>
+          {/* Navegador de Semanas ou Horizonte Próximos */}
+          {viewMode === 'upcoming' ? (
+            <div className="inline-flex items-center gap-1 rounded-lg border bg-card/80 p-1 shadow-xs" role="group" aria-label="Horizonte de dias">
+              {([14, 30] as UpcomingHorizonDays[]).map((days) => (
+                <Button
+                  key={days}
+                  type="button"
+                  size="sm"
+                  variant={upcomingHorizon === days ? 'secondary' : 'ghost'}
+                  aria-pressed={upcomingHorizon === days}
+                  onClick={() => setUpcomingHorizon(days)}
+                  className={cn(
+                    'h-8 px-2.5 text-xs',
+                    upcomingHorizon === days && 'bg-primary/15 text-primary font-semibold'
+                  )}
+                >
+                  {days} dias
+                </Button>
+              ))}
             </div>
-
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Próxima semana"
-              onClick={() => setCurrentWeekOffset((o) => o + 1)}
-              className="size-8"
-            >
-              <ChevronRight className="size-4" />
-            </Button>
-
-            {currentWeekOffset !== 0 && (
+          ) : (
+            <div className="flex items-center gap-1 sm:gap-1.5 bg-card/80 border rounded-lg p-1 shadow-xs">
               <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentWeekOffset(0)}
-                className="h-7 px-2 text-xs font-medium ml-1"
+                variant="ghost"
+                size="icon"
+                aria-label="Semana anterior"
+                onClick={() => setCurrentWeekOffset((o) => o - 1)}
+                className="size-8"
               >
-                Hoje
+                <ChevronLeft className="size-4" />
               </Button>
-            )}
-          </div>
+
+              <div className="flex items-center gap-1.5 px-2.5 py-1 text-xs sm:text-sm font-medium">
+                <CalendarIcon className="size-3.5 text-primary" />
+                <span className="truncate whitespace-nowrap">{getWeekRange()}</span>
+              </div>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Próxima semana"
+                onClick={() => setCurrentWeekOffset((o) => o + 1)}
+                className="size-8"
+              >
+                <ChevronRight className="size-4" />
+              </Button>
+
+              {currentWeekOffset !== 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCurrentWeekOffset(0)}
+                  className="h-7 px-2 text-xs font-medium ml-1"
+                >
+                  Hoje
+                </Button>
+              )}
+            </div>
+          )}
+
+          {nextWeekDeliveriesCount > 0 && viewMode !== 'upcoming' && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setViewMode('upcoming')}
+              className="h-9 rounded-lg border-primary/30 bg-primary/5 px-3 text-xs font-medium text-primary hover:bg-primary/10"
+            >
+              Próx. semana: {nextWeekDeliveriesCount}{' '}
+              {nextWeekDeliveriesCount === 1 ? 'entrega' : 'entregas'}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -419,10 +501,10 @@ export function WeeklyCalendar() {
                 statusFilter === '' && 'bg-primary/10 text-primary font-medium'
               )}
             >
-              Todos ({weekDays.flatMap((day) => day.orders).filter(matchesTagFilter).length})
+              Todos ({activeScopeOrders.filter(matchesTagFilter).length})
             </Button>
             {(Object.keys(STATUS_LABELS) as OrderStatus[]).map((s) => {
-              const count = weekDays.flatMap((d) => d.orders).filter((o) => matchesTagFilter(o) && o.status === s).length;
+              const count = activeScopeOrders.filter((o) => matchesTagFilter(o) && o.status === s).length;
               if (count === 0 && statusFilter !== s) return null;
               return (
                 <Button
@@ -451,7 +533,15 @@ export function WeeklyCalendar() {
               className="h-9 w-full shrink-0 bg-background/80 text-xs sm:w-44"
             >
               <TagIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <SelectValue placeholder={weekTags.length > 0 ? 'Todas as tags' : 'Sem tags nesta semana'} />
+              <SelectValue
+                placeholder={
+                  weekTags.length > 0
+                    ? 'Todas as tags'
+                    : viewMode === 'upcoming'
+                      ? 'Sem tags no período'
+                      : 'Sem tags nesta semana'
+                }
+              />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL_ORDER_TAGS_FILTER_VALUE}>Todas as tags</SelectItem>
@@ -484,12 +574,186 @@ export function WeeklyCalendar() {
             >
               Apenas o dia
             </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === 'upcoming' ? 'secondary' : 'ghost'}
+              aria-pressed={viewMode === 'upcoming'}
+              onClick={() => setViewMode('upcoming')}
+              className="h-8 px-2.5 text-xs"
+            >
+              Próximos
+            </Button>
           </div>
         </div>
       </div>
 
+      {/* VISÃO CONTÍNUA DE PRÓXIMOS PEDIDOS (14 ou 30 dias) */}
+      {viewMode === 'upcoming' && (() => {
+        const visibleGroups = upcomingGroups
+          .map((group) => ({
+            ...group,
+            visibleOrders: filterDayOrders(group.orders),
+          }))
+          .filter((group) => group.visibleOrders.length > 0);
+
+        if (visibleGroups.length === 0) {
+          return (
+            <Card className="border-dashed bg-card/60">
+              <CardContent className="py-12 text-center text-sm text-muted-foreground">
+                <CalendarDays className="size-8 mx-auto mb-2 opacity-30" />
+                Nenhuma entrega prevista para os próximos {upcomingHorizon} dias
+                {(statusFilter || tagFilter !== ALL_ORDER_TAGS_FILTER_VALUE) ? ' com os filtros atuais' : ''}.
+              </CardContent>
+            </Card>
+          );
+        }
+
+        return (
+          <div className="space-y-5">
+            {visibleGroups.map((group, index) => {
+              const showSectionHeader =
+                index === 0 || visibleGroups[index - 1].section !== group.section;
+              const shortWeekday = group.dayName.split('-')[0];
+              const dayPrefix = group.isToday
+                ? 'Hoje · '
+                : group.isTomorrow
+                  ? 'Amanhã · '
+                  : '';
+
+              return (
+                <section key={group.date} className="space-y-2.5">
+                  {showSectionHeader && (
+                    <div className="flex items-center gap-3 pt-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        {group.sectionLabel}
+                      </span>
+                      <div className="h-px flex-1 bg-border/60" />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={cn(
+                          'size-2 rounded-full shrink-0',
+                          group.isToday ? 'bg-primary' : 'bg-muted-foreground/50'
+                        )}
+                      />
+                      <h2 className="text-sm sm:text-base font-semibold text-foreground capitalize truncate">
+                        {dayPrefix}
+                        {shortWeekday}, {formatDateDayMonth(group.date)}
+                      </h2>
+                    </div>
+                    <Badge variant="outline" className="text-xs font-medium shrink-0">
+                      {group.visibleOrders.length}{' '}
+                      {group.visibleOrders.length === 1 ? 'entrega' : 'entregas'}
+                    </Badge>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {group.visibleOrders.map((order) => (
+                      <div
+                        key={order.id}
+                        onClick={() => handleOrderClick(order)}
+                        className={cn(
+                          'p-3.5 rounded-xl border bg-card hover:bg-muted/40 hover:border-primary/40 cursor-pointer transition-all shadow-xs space-y-2',
+                          order.status === 'cancelled' && 'opacity-60'
+                        )}
+                        style={
+                          order.cardColor
+                            ? {
+                                backgroundColor: hexToRgba(order.cardColor, 0.12),
+                                borderColor: order.cardColor,
+                                borderWidth: 1.5,
+                              }
+                            : undefined
+                        }
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            {order.orderNumber && (
+                              <div className="text-[11px] font-mono text-muted-foreground">
+                                {order.orderNumber}
+                              </div>
+                            )}
+                            <div
+                              className={cn(
+                                'font-semibold text-sm leading-tight truncate text-foreground',
+                                order.status === 'cancelled' && 'line-through'
+                              )}
+                            >
+                              {order.customerName}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {renderWhatsAppButton(order)}
+                            <Badge
+                              className={cn(
+                                'text-[10px] px-2 py-0.5 border font-medium shrink-0',
+                                STATUS_BADGE_CLASSES[order.status]
+                              )}
+                            >
+                              {STATUS_LABELS[order.status]}
+                            </Badge>
+                          </div>
+                        </div>
+
+                        <div className="text-xs text-muted-foreground line-clamp-2">
+                          {order.productName}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/40">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="text-[11px] text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-full">
+                              {order.quantity} un.
+                            </span>
+                            {order.tags?.slice(0, 2).map((tag, tagIdx) => (
+                              <span
+                                key={`${tag.name}-${tagIdx}`}
+                                className="max-w-full truncate rounded-full px-2 py-0.5 text-[10px] font-medium leading-tight"
+                                style={{ backgroundColor: tag.color, color: getTextColor(tag.color) }}
+                              >
+                                {tag.name}
+                              </span>
+                            ))}
+                            {order.tags && order.tags.length > 2 && (
+                              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                +{order.tags.length - 2}
+                              </span>
+                            )}
+                          </div>
+
+                          {order.price != null && !order.isExchange && (
+                            <span className="text-xs font-semibold text-foreground tabular-nums shrink-0">
+                              {formatCurrency(order.price)}
+                            </span>
+                          )}
+                          {order.isExchange && (
+                            <span className="text-[11px] text-purple-600 dark:text-purple-300 font-medium shrink-0">
+                              Permuta
+                            </span>
+                          )}
+                        </div>
+
+                        {order.assignedToName && (
+                          <div className="flex items-center gap-1 text-[11px] text-muted-foreground truncate">
+                            <UserCheck className="size-3 text-primary shrink-0" />
+                            <span className="truncate">{order.assignedToName}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        );
+      })()}
+
       {/* SELETOR DE DIAS DA SEMANA (Especialmente incrível no Celular e Tablet) */}
-      <div className={cn('space-y-3', viewMode === 'board' ? 'hidden' : viewMode === 'day' ? 'block' : 'block lg:hidden')}>
+      <div className={cn('space-y-3', (viewMode === 'board' || viewMode === 'upcoming') ? 'hidden' : viewMode === 'day' ? 'block' : 'block lg:hidden')}>
         {/* Barra Horizontal de Dias */}
         <div className="grid grid-cols-7 gap-1 bg-muted/40 p-1.5 rounded-xl border border-border/60">
           {weekDays.map((day, idx) => {
@@ -636,12 +900,15 @@ export function WeeklyCalendar() {
                             {STATUS_LABELS[order.status]}
                           </Badge>
 
-                          {order.assignedToName && (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate">
-                              <UserCheck className="size-3 text-primary shrink-0" />
-                              <span className="truncate">{order.assignedToName}</span>
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {order.assignedToName && (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate">
+                                <UserCheck className="size-3 text-primary shrink-0" />
+                                <span className="truncate">{order.assignedToName}</span>
+                              </span>
+                            )}
+                            {renderWhatsAppButton(order)}
+                          </div>
                         </div>
                       </div>
                     ))
@@ -654,7 +921,7 @@ export function WeeklyCalendar() {
       </div>
 
       {/* QUADRO SEMANAL COMPLETO (Sempre visível em Desktop e opcional no Mobile) */}
-      <div className={cn(viewMode === 'board' ? 'block' : viewMode === 'day' ? 'hidden' : 'hidden lg:block')}>
+      <div className={cn(viewMode === 'board' ? 'block' : (viewMode === 'day' || viewMode === 'upcoming') ? 'hidden' : 'hidden lg:block')}>
         <div
           ref={weeklyBoardViewportRef}
           onPointerDown={handleWeeklyBoardPointerDown}
@@ -775,16 +1042,19 @@ export function WeeklyCalendar() {
                               {STATUS_LABELS[order.status]}
                             </Badge>
 
-                            {order.price != null && !order.isExchange && (
-                              <span className="text-[11px] font-semibold text-foreground tabular-nums shrink-0">
-                                {formatCurrency(order.price)}
-                              </span>
-                            )}
-                            {order.isExchange && (
-                              <span className="text-[10px] text-purple-600 dark:text-purple-300 font-medium shrink-0">
-                                Permuta
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              {order.price != null && !order.isExchange && (
+                                <span className="text-[11px] font-semibold text-foreground tabular-nums shrink-0">
+                                  {formatCurrency(order.price)}
+                                </span>
+                              )}
+                              {order.isExchange && (
+                                <span className="text-[10px] text-purple-600 dark:text-purple-300 font-medium shrink-0">
+                                  Permuta
+                                </span>
+                              )}
+                              {renderWhatsAppButton(order)}
+                            </div>
                           </div>
 
                           {order.assignedToName && (
