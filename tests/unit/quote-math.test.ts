@@ -21,13 +21,13 @@ describe('Cálculos e validações de orçamento', () => {
       .toEqual({ subtotal: 250, discountAmount: 0.73, total: 249.27 });
   });
 
-  it('rejeita desconto fixo maior que o subtotal, quantidade fracionária e mais de 20 itens', () => {
+  it('rejeita desconto fixo maior que o subtotal, quantidade fracionária e mais de 10 itens', () => {
     expect(() => validateQuoteMath(items, 351, 'fixed')).toThrow(/maior que o subtotal/i);
     expect(() => validateQuoteMath([{ name: 'A', quantity: 1.5, unitPrice: 5 }])).toThrow(/itens/i);
-    expect(() => validateQuoteMath(Array.from({ length: 21 }, (_, i) => ({ name: `I${i}`, quantity: 1, unitPrice: 1 }))))
-      .toThrow(/entre 1 e 20/i);
-    expect(validateQuoteMath(Array.from({ length: 20 }, (_, i) => ({ name: `I${i}`, quantity: 1, unitPrice: 1 }))))
-      .toEqual({ subtotal: 20, discountAmount: 0, total: 20 });
+    expect(() => validateQuoteMath(Array.from({ length: 11 }, (_, i) => ({ name: `I${i}`, quantity: 1, unitPrice: 1 }))))
+      .toThrow(/entre 1 e 10/i);
+    expect(validateQuoteMath(Array.from({ length: 10 }, (_, i) => ({ name: `I${i}`, quantity: 1, unitPrice: 1 }))))
+      .toEqual({ subtotal: 10, discountAmount: 0, total: 10 });
   });
 
   it('aceita os limites válidos de quantidade e preço e desconto de 100%', () => {

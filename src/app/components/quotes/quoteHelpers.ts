@@ -141,8 +141,8 @@ export function buildQuoteOrderPricing(
 }
 
 export function validateQuoteMath(items: QuoteItem[], discount = 0, discountType: 'percent' | 'fixed' = 'percent') {
-  if (!Array.isArray(items) || items.length < 1 || items.length > 20) {
-    throw new Error('O orçamento deve ter entre 1 e 20 itens.');
+  if (!Array.isArray(items) || items.length < 1 || items.length > 10) {
+    throw new Error('O orçamento deve ter entre 1 e 10 itens.');
   }
   for (const item of items) {
     if (!item || typeof item.name !== 'string' || !item.name.trim() || item.name.trim().length > 300

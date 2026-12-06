@@ -53,7 +53,7 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [agenda-upcoming-view](agenda-upcoming-view/spec.md) | Visão Próximos na Agenda Semanal | Concluída | Novo modo contínuo `Próximos` (14/30 dias) agrupado por dias com entrega e chip de prévia da próxima semana publicado em produção (`#269`). |
 | [agenda-popout-window](agenda-popout-window/spec.md) | Agenda em Nova Janela e Ocultar Valores | Concluída | Rota destacada `/agenda/janela` sem sidebar e toggle sincronizado de ocultação de valores (`R$ •••••`) publicados em produção (`#272`). |
 | [permutas-redesign](permutas-redesign/spec.md) | Reformulação de Permutas & Parcerias | Concluída | Conta-corrente por parceiro, criação direta (`+ Nova Permuta`), modal `Registrar retorno`, status `Aguardando retorno`/`Compensada` e PDF por parceiro publicados em produção (`#274`). |
-| [nota-orcamento-ilustrada](nota-orcamento-ilustrada/spec.md) | Nota de Orçamento Ilustrada (PNG + PDF) | Concluída localmente | Renderizador Canvas 2D elástico fiel ao modelo aprovado (`quoteIllustratedNote.ts`), anexo no pedido aprovado, filtro de clientes em `/orcamentos` e suporte a até 20 itens em `firestore.rules`. |
+| [nota-orcamento-ilustrada](nota-orcamento-ilustrada/spec.md) | Nota de Orçamento Ilustrada (PNG + PDF) | Concluída localmente | Renderizador Canvas 2D elástico fiel ao modelo aprovado (`quoteIllustratedNote.ts`), anexo no pedido aprovado, filtro de clientes em `/orcamentos` e correção CEL em `firestore.rules` (9–10 itens). |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
 ## Baseline do sistema existente

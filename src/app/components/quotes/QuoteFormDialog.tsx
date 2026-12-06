@@ -179,8 +179,8 @@ export function QuoteFormDialog({
 
   function addItem() {
     setForm((f) => {
-      if (f.items.length >= 20) {
-        toast.error('Um orçamento pode ter no máximo 20 itens.');
+      if (f.items.length >= 10) {
+        toast.error('Um orçamento pode ter no máximo 10 itens.');
         return f;
       }
       return { ...f, items: [...f.items, { ...EMPTY_ITEM }] };
@@ -341,7 +341,18 @@ export function QuoteFormDialog({
 
           {/* Itens */}
           <div className="space-y-2">
-            <Label>Itens / Produtos *</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label>Itens / Produtos *</Label>
+              <span
+                className={
+                  form.items.length >= 10
+                    ? 'text-xs font-medium text-amber-600 dark:text-amber-400'
+                    : 'text-xs text-muted-foreground'
+                }
+              >
+                {form.items.length}/10 itens (máx. 10)
+              </span>
+            </div>
 
             <div className="min-w-0 overflow-hidden rounded-md border">
               <div className="min-w-0">

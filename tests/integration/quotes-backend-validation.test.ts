@@ -93,7 +93,7 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
     }));
   });
 
-  it('rejeita quantidade fracionária, preço com fração de centavo e mais de 20 itens', async () => {
+  it('rejeita quantidade fracionária, preço com fração de centavo e mais de 10 itens', async () => {
     await assertFails(setDoc(doc(dbFor(), 'quotes/fractional-quantity'), {
       ...baseQuote, items: [{ name: 'Produto A', quantity: 1.5, unitPrice: 100 }], discount: null, discountType: null, totalPrice: 150,
     }));
@@ -104,8 +104,8 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
     }));
     await assertFails(setDoc(doc(dbFor(), 'quotes/too-many'), {
       ...baseQuote,
-      items: Array.from({ length: 21 }, (_, i) => ({ name: `Item ${i}`, quantity: 1, unitPrice: 1 })),
-      discount: null, discountType: null, totalPrice: 21,
+      items: Array.from({ length: 11 }, (_, i) => ({ name: `Item ${i}`, quantity: 1, unitPrice: 1 })),
+      discount: null, discountType: null, totalPrice: 11,
     }));
   });
 
@@ -213,7 +213,7 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
     }));
   });
 
-  it('aceita criação e atualização de orçamentos com 9, 10 e 20 itens e rejeita 21 itens ou total incorreto', async () => {
+  it('aceita criação e atualização de orçamentos com 9 e 10 itens e rejeita 11 itens ou total incorreto', async () => {
     const buildItems = (count: number) =>
       Array.from({ length: count }, (_, i) => ({
         name: `Produto Personalizado ${i + 1} - Papelaria de Afeto`,
@@ -221,7 +221,7 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
         unitPrice: 12.5,
       }));
 
-    for (const count of [9, 10, 20]) {
+    for (const count of [9, 10]) {
       const items = buildItems(count);
       const subtotal = count * 2 * 12.5;
       const totalPrice = Number((subtotal * 0.9).toFixed(2));
@@ -250,20 +250,20 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
       }));
     }
 
-    const items21 = buildItems(21);
-    await assertFails(setDoc(doc(dbFor(), 'quotes/regression-21-items'), {
+    const items11 = buildItems(11);
+    await assertFails(setDoc(doc(dbFor(), 'quotes/regression-11-items'), {
       ...baseQuote,
-      items: items21,
+      items: items11,
       discount: 0,
       discountType: 'fixed',
-      totalPrice: 21 * 2 * 12.5,
+      totalPrice: 11 * 2 * 12.5,
     }));
 
-    await assertFails(updateDoc(doc(dbFor(), 'quotes/regression-20-items'), {
-      items: items21,
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/regression-10-items'), {
+      items: items11,
       discount: 0,
       discountType: 'fixed',
-      totalPrice: 21 * 2 * 12.5,
+      totalPrice: 11 * 2 * 12.5,
     }));
   });
 });
