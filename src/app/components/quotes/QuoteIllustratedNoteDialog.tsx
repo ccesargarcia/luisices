@@ -28,6 +28,7 @@ interface QuoteIllustratedNoteDialogProps {
   businessName?: string;
   whatsappGreeting?: string;
   whatsappSignature?: string;
+  customWhatsAppMessage?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -38,6 +39,7 @@ export function QuoteIllustratedNoteDialog({
   businessName,
   whatsappGreeting,
   whatsappSignature,
+  customWhatsAppMessage,
   open,
   onOpenChange,
 }: QuoteIllustratedNoteDialogProps) {
@@ -128,7 +130,9 @@ export function QuoteIllustratedNoteDialog({
 
     setSendingWhatsApp(true);
     try {
-      const message = buildWhatsAppMessage(quote, { whatsappGreeting, whatsappSignature });
+      const message = customWhatsAppMessage?.trim()
+        ? customWhatsAppMessage
+        : buildWhatsAppMessage(quote, { whatsappGreeting, whatsappSignature });
       const pngFile = new File([note.pngBlob], `${note.filenameBase}.png`, { type: 'image/png' });
 
       if (typeof navigator !== 'undefined' && navigator.canShare?.({ files: [pngFile] })) {

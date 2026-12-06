@@ -1,4 +1,4 @@
-import { Quote, QuoteItem } from '../types';
+import { Order, Quote, QuoteItem } from '../types';
 import { formatCurrency } from './currency';
 import {
   calculateQuoteTotals,
@@ -135,6 +135,46 @@ export function buildIllustratedNoteFilenameBase(quote: Pick<Quote, 'quoteNumber
   const numPart = sanitizeNoteFilenamePart(quote.quoteNumber, 'ORC');
   const clientPart = sanitizeNoteFilenamePart(quote.customerName, 'Cliente');
   return `Nota_Orcamento_${numPart}_${clientPart}`;
+}
+
+export function orderToIllustratedNoteQuote(order: Partial<Order>): Quote {
+  const safePrice = Number.isFinite(order.price) ? Number(order.price) : 0;
+  const rawItems = Array.isArray(order.items) && order.items.length > 0
+    ? order.items
+    : [{
+        name: order.productName?.trim() || 'Itens do pedido',
+        quantity: Number.isFinite(order.quantity) && (order.quantity ?? 0) > 0 ? Number(order.quantity) : 1,
+        unitPrice: (Number.isFinite(order.quantity) && (order.quantity ?? 0) > 0)
+          ? Math.round((safePrice / Number(order.quantity)) * 100) / 100
+          : safePrice,
+        isGift: false,
+      }];
+
+  const mappedItems: QuoteItem[] = rawItems.map((item) => {
+    const qty = Number.isFinite(item.quantity) && item.quantity > 0 ? Math.round(item.quantity) : 1;
+    const isGift = Boolean(item.isGift);
+    const unit = isGift ? 0 : (Number.isFinite(item.unitPrice) ? Number(item.unitPrice) : 0);
+    return {
+      name: isGift ? `${item.name} (Brinde)` : item.name,
+      quantity: qty,
+      unitPrice: unit,
+    };
+  });
+
+  return {
+    id: order.id || 'order-note',
+    quoteNumber: order.orderNumber?.trim() || 'PEDIDO',
+    userId: order.userId || '',
+    customerName: order.customerName?.trim() || 'Cliente',
+    customerPhone: order.customerPhone?.trim() || '',
+    customerId: order.customerId,
+    items: mappedItems,
+    totalPrice: safePrice,
+    status: 'approved',
+    deliveryDate: order.deliveryDate || '',
+    notes: order.notes || undefined,
+    createdAt: order.createdAt || new Date().toISOString(),
+  };
 }
 
 export function computeIllustratedNoteLayout(

@@ -48,6 +48,7 @@ A usuária deseja gerar dinamicamente a **Nota de Orçamento Ilustrada** no esti
 - **RF-5:** Ao aprovar um orçamento em `QuoteDetailsDialog` (`handleApprove`), gerar a Nota Ilustrada em PNG e anexá-la automaticamente ao pedido criado (`firebaseStorageService.uploadOrderAttachment` + `firebaseOrderService.addAttachment`) de forma não-bloqueante.
 - **RF-6:** Disponibilizar na tela `/orcamentos` (`Quotes.tsx`) um drop-down para seleção/filtragem por cliente cadastrado (além do seletor `NewOrderCustomerSelect` já existente no formulário de criação/edição).
 - **RF-7:** Disponibilizar no modal `QuoteIllustratedNoteDialog` o botão **WhatsApp** quando o cliente possuir telefone válido cadastrado (enviando o PNG via compartilhamento nativo no celular ou copiando/baixando o PNG e abrindo o WhatsApp Web no desktop).
+- **RF-8:** Disponibilizar a **Nota Ilustrada** (com prévia, PNG, PDF e botão **WhatsApp** quando houver telefone cadastrado) também nos modais de **Novo Pedido** (`NewOrderDialog.tsx`) e **Detalhes do Pedido** (`OrderDetailsDialog.tsx`), reaproveitando o mesmo renderizador via `orderToIllustratedNoteQuote`.
 
 ## Critérios de aceitação
 

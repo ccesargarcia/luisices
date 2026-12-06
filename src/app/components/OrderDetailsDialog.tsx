@@ -5,8 +5,11 @@ import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, ExchangeItem, GalleryItem, UserProfile, canAccessArchivedOrders, canAccessEmails } from '../types';
 import { canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
-import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle } from 'lucide-react';
+import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle, Sparkles } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
+import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { generateOrderMessage } from '../utils/whatsapp';
+import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { canArchiveOrder, getArchiveIneligibleReason } from '../utils/orderArchiveGate';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
@@ -84,6 +87,7 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   const [isSaving, setIsSaving] = useState(false);
   const [isDuplicating, setIsDuplicating] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
+  const [illustratedNoteOpen, setIllustratedNoteOpen] = useState(false);
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [attachmentUploadProgress, setAttachmentUploadProgress] = useState(0);
@@ -792,6 +796,15 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     <Download className="size-4" />
                     PDF
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setIllustratedNoteOpen(true)}
+                    className="hidden shrink-0 gap-2 sm:inline-flex"
+                  >
+                    <Sparkles className="size-4 text-primary" />
+                    Nota Ilustrada
+                  </Button>
                   {hasPermission(p => canAccessEmails(p, 'create')) && (
                     <Button
                       size="sm"
@@ -884,6 +897,9 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                   <DropdownMenuContent align="end" className="w-56">
                     <DropdownMenuItem onSelect={() => exportOrderPDF(effectiveOrder || order, settings?.businessName)}>
                       <Download className="size-4" /> Exportar PDF
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setIllustratedNoteOpen(true)}>
+                      <Sparkles className="size-4 text-primary" /> Nota Ilustrada
                     </DropdownMenuItem>
                     {hasPermission(p => canAccessEmails(p, 'create')) && (
                       <DropdownMenuItem onSelect={() => setEmailDialogOpen(true)}>
@@ -1151,6 +1167,15 @@ Equipe ${settings?.businessName || 'Luisices'}`;
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <QuoteIllustratedNoteDialog
+        quote={orderToIllustratedNoteQuote(effectiveOrder || order)}
+        customerPhone={(effectiveOrder || order).customerPhone}
+        businessName={settings?.businessName}
+        customWhatsAppMessage={generateOrderMessage(effectiveOrder || order, settings?.whatsappOrderTemplate, settings?.businessName)}
+        open={illustratedNoteOpen}
+        onOpenChange={setIllustratedNoteOpen}
+      />
     </Dialog>
   );
 }

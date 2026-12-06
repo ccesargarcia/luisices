@@ -4,6 +4,7 @@ import {
   buildIllustratedNoteFilenameBase,
   computeIllustratedNoteLayout,
   NOTE_LOGICAL_WIDTH,
+  orderToIllustratedNoteQuote,
   wrapTextLines,
 } from './quoteIllustratedNote';
 
@@ -120,5 +121,32 @@ describe('quoteIllustratedNote', () => {
     });
 
     expect(filename).toBe('Nota_Orcamento_ORC_2026_01_Veronica_Araujo_Festa');
+  });
+
+  it('converte pedido estruturado (incluindo brinde) e legado para Nota Ilustrada', () => {
+    const structured = orderToIllustratedNoteQuote({
+      id: 'ord-1',
+      orderNumber: '#2026-0099',
+      customerName: 'Maria',
+      customerPhone: '11999998888',
+      price: 50,
+      items: [
+        { name: 'Topo de bolo', quantity: 1, unitPrice: 50, isGift: false },
+        { name: 'Tag mimo', quantity: 2, unitPrice: 0, isGift: true },
+      ],
+    });
+    expect(structured.quoteNumber).toBe('#2026-0099');
+    expect(structured.items).toEqual([
+      { name: 'Topo de bolo', quantity: 1, unitPrice: 50 },
+      { name: 'Tag mimo (Brinde)', quantity: 2, unitPrice: 0 },
+    ]);
+
+    const legacy = orderToIllustratedNoteQuote({
+      customerName: 'João',
+      productName: 'Kit festa',
+      quantity: 2,
+      price: 90,
+    });
+    expect(legacy.items).toEqual([{ name: 'Kit festa', quantity: 2, unitPrice: 45 }]);
   });
 });
