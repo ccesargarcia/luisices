@@ -18,6 +18,7 @@ const COL_WIDTHS = [269, 128, 160, 154] as const; // sum = 711
 const ITEM_TEXT_MAX_W = COL_WIDTHS[0] - 66;
 const ITEM_LINE_HEIGHT = 23;
 const MIN_ROW_HEIGHT = 68;
+const MIN_VISIBLE_ROWS = 5;
 const TABLE_HEADER_H = 44;
 
 const DISPLAY_FONT = '"Patrick Hand", "Manrope", system-ui, sans-serif';
@@ -175,7 +176,7 @@ export function computeIllustratedNoteLayout(
 
   const tableY = HEADER_HEIGHT + 6;
   const rowsTotalH = rows.reduce((sum, r) => sum + r.rowHeight, 0);
-  const tableH = TABLE_HEADER_H + rowsTotalH;
+  const tableH = TABLE_HEADER_H + rowsTotalH + Math.max(0, MIN_VISIBLE_ROWS - rows.length) * MIN_ROW_HEIGHT;
 
   let cursorY = tableY + tableH + 10;
 
@@ -458,6 +459,17 @@ export async function renderIllustratedNoteToCanvas(
 
     rowY += row.rowHeight;
   });
+
+  // Mantém a proporção da nota com poucos itens e permite crescimento para descrições longas.
+  for (let i = layout.rows.length; i < MIN_VISIBLE_ROWS; i++) {
+    ctx.strokeStyle = COLORS.borderPink;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(layout.tableX, rowY);
+    ctx.lineTo(layout.tableX + layout.tableW, rowY);
+    ctx.stroke();
+    rowY += MIN_ROW_HEIGHT;
+  }
 
   // Divisores verticais
   ctx.strokeStyle = COLORS.borderPink;
