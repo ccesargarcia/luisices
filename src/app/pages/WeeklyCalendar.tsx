@@ -23,7 +23,9 @@ import {
   Eye,
   EyeOff,
   ArrowLeft,
+  AlertTriangle,
 } from 'lucide-react';
+import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
@@ -797,6 +799,16 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
                             >
                               {STATUS_LABELS[order.status]}
                             </Badge>
+                            {isOrderCompletedUnpaid(order) && (
+                              <Badge
+                                variant="outline"
+                                title="Pedido concluído, mas o pagamento ainda não foi quitado"
+                                className="text-[10px] px-1.5 py-0.5 bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700 gap-0.5 shrink-0"
+                              >
+                                <AlertTriangle className="size-2.5" />
+                                {order.payment?.status === 'partial' ? 'Pgto parcial' : 'Não pago'}
+                              </Badge>
+                            )}
                           </div>
                         </div>
 
@@ -997,9 +1009,21 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/40 text-xs">
-                          <Badge className={cn('text-[11px] px-2 py-0.5 border font-medium', STATUS_BADGE_CLASSES[order.status])}>
-                            {STATUS_LABELS[order.status]}
-                          </Badge>
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <Badge className={cn('text-[11px] px-2 py-0.5 border font-medium', STATUS_BADGE_CLASSES[order.status])}>
+                              {STATUS_LABELS[order.status]}
+                            </Badge>
+                            {isOrderCompletedUnpaid(order) && (
+                              <Badge
+                                variant="outline"
+                                title="Pedido concluído, mas o pagamento ainda não foi quitado"
+                                className="text-[10px] px-1.5 py-0.5 bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700 gap-0.5"
+                              >
+                                <AlertTriangle className="size-2.5" />
+                                {order.payment?.status === 'partial' ? 'Pgto parcial' : 'Não pago'}
+                              </Badge>
+                            )}
+                          </div>
 
                           <div className="flex items-center gap-1.5 min-w-0">
                             {order.assignedToName && (
@@ -1135,14 +1159,26 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-border/40">
-                            <Badge
-                              className={cn(
-                                'text-[11px] px-2 py-0.5 border font-medium truncate max-w-[100px]',
-                                STATUS_BADGE_CLASSES[order.status]
+                            <div className="flex items-center gap-1 flex-wrap">
+                              <Badge
+                                className={cn(
+                                  'text-[11px] px-2 py-0.5 border font-medium truncate max-w-[100px]',
+                                  STATUS_BADGE_CLASSES[order.status]
+                                )}
+                              >
+                                {STATUS_LABELS[order.status]}
+                              </Badge>
+                              {isOrderCompletedUnpaid(order) && (
+                                <Badge
+                                  variant="outline"
+                                  title="Pedido concluído, mas o pagamento ainda não foi quitado"
+                                  className="text-[10px] px-1.5 py-0.5 bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700 gap-0.5"
+                                >
+                                  <AlertTriangle className="size-2.5" />
+                                  {order.payment?.status === 'partial' ? 'Pgto parcial' : 'Não pago'}
+                                </Badge>
                               )}
-                            >
-                              {STATUS_LABELS[order.status]}
-                            </Badge>
+                            </div>
 
                             <div className="flex items-center gap-1 shrink-0">
                               {order.price != null && !order.isExchange && (

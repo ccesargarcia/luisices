@@ -632,15 +632,30 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
     });
 
     it('rejeita arquivamento que não incrementa version', async () => {
+      const orderId = 'order-archive-version-check';
+      await env.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().doc(`orders/${orderId}`).set({
+          ...baseOrder,
+          status: 'completed',
+          payment: {
+            ...baseOrder.payment,
+            status: 'paid',
+            paidAmount: 200,
+            remainingAmount: 0,
+          },
+          version: 1,
+        });
+      });
+
       const ownerDb = dbFor('owner');
       await assertFails(
-        updateDoc(doc(ownerDb, 'orders/order-1'), {
+        updateDoc(doc(ownerDb, `orders/${orderId}`), {
           isArchived: true,
           archivedAt: new Date().toISOString(),
           archivedBy: 'owner',
         })
       );
-      await assertSucceeds(updateOrder(ownerDb, 'orders/order-1', {
+      await assertSucceeds(updateOrder(ownerDb, `orders/${orderId}`, {
         isArchived: true,
         archivedAt: new Date().toISOString(),
         archivedBy: 'owner',
@@ -1243,6 +1258,12 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
           ...baseOrder,
           assignedTo: 'emp-archived-creator',
           status: 'completed',
+          payment: {
+            ...baseOrder.payment,
+            status: 'paid',
+            paidAmount: 200,
+            remainingAmount: 0,
+          },
           version: 1,
         });
       });
@@ -1252,6 +1273,127 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
         isArchived: true,
         archivedAt: '2026-10-25T14:00:00.000Z',
         archivedBy: 'emp-archived-creator',
+      }));
+    });
+
+    it('permite arquivar pedido completed com payment.status == paid', async () => {
+      const orderId = 'order-archive-completed-paid';
+      await env.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().doc(`orders/${orderId}`).set({
+          ...baseOrder,
+          status: 'completed',
+          payment: {
+            ...baseOrder.payment,
+            status: 'paid',
+            paidAmount: 200,
+            remainingAmount: 0,
+          },
+          version: 1,
+        });
+      });
+
+      const ownerDb = dbFor('owner');
+      await assertSucceeds(updateOrder(ownerDb, `orders/${orderId}`, {
+        isArchived: true,
+        archivedAt: '2026-10-25T14:00:00.000Z',
+        archivedBy: 'owner',
+      }));
+    });
+
+    it('bloqueia arquivar pedido completed com payment.status == pending', async () => {
+      const orderId = 'order-archive-completed-pending';
+      await env.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().doc(`orders/${orderId}`).set({
+          ...baseOrder,
+          status: 'completed',
+          payment: {
+            ...baseOrder.payment,
+            status: 'pending',
+            paidAmount: 0,
+            remainingAmount: 200,
+          },
+          version: 1,
+        });
+      });
+
+      const ownerDb = dbFor('owner');
+      await assertFails(updateOrder(ownerDb, `orders/${orderId}`, {
+        isArchived: true,
+        archivedAt: '2026-10-25T14:00:00.000Z',
+        archivedBy: 'owner',
+      }));
+    });
+
+    it('bloqueia arquivar pedido completed com payment.status == partial', async () => {
+      const orderId = 'order-archive-completed-partial';
+      await env.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().doc(`orders/${orderId}`).set({
+          ...baseOrder,
+          status: 'completed',
+          payment: {
+            ...baseOrder.payment,
+            status: 'partial',
+            paidAmount: 50,
+            remainingAmount: 150,
+          },
+          version: 1,
+        });
+      });
+
+      const ownerDb = dbFor('owner');
+      await assertFails(updateOrder(ownerDb, `orders/${orderId}`, {
+        isArchived: true,
+        archivedAt: '2026-10-25T14:00:00.000Z',
+        archivedBy: 'owner',
+      }));
+    });
+
+    it('bloqueia arquivar pedido in-progress mesmo com payment.status == paid', async () => {
+      const orderId = 'order-archive-in-progress-paid';
+      await env.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().doc(`orders/${orderId}`).set({
+          ...baseOrder,
+          status: 'in-progress',
+          payment: {
+            ...baseOrder.payment,
+            status: 'paid',
+            paidAmount: 200,
+            remainingAmount: 0,
+          },
+          version: 1,
+        });
+      });
+
+      const ownerDb = dbFor('owner');
+      await assertFails(updateOrder(ownerDb, `orders/${orderId}`, {
+        isArchived: true,
+        archivedAt: '2026-10-25T14:00:00.000Z',
+        archivedBy: 'owner',
+      }));
+    });
+
+    it('permite desarquivar pedido já arquivado mesmo sem payment.status == paid', async () => {
+      const orderId = 'order-unarchive-legacy-unpaid';
+      await env.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().doc(`orders/${orderId}`).set({
+          ...baseOrder,
+          isArchived: true,
+          status: 'completed',
+          payment: {
+            ...baseOrder.payment,
+            status: 'pending',
+            paidAmount: 0,
+            remainingAmount: 200,
+          },
+          version: 1,
+        });
+      });
+
+      const ownerDb = dbFor('owner');
+      await assertSucceeds(updateOrder(ownerDb, `orders/${orderId}`, {
+        isArchived: false,
+        archivedAt: null,
+        archivedBy: null,
       }));
     });
 

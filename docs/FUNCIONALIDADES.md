@@ -41,7 +41,7 @@ A separação entre `products` (catálogo interno), `storeProducts` (vitrine), `
 
 ## Pedidos, produção e agenda
 
-Pedidos reúnem cliente, produto, quantidade, preço, pagamentos, entrega e status. O workflow inclui Design, Aprovação, Impressão, Corte, Montagem, Qualidade e Embalagem. Há atribuição de pedidos a colaboradores, filtros de equipe e consulta de arquivados.
+Pedidos reúnem cliente, produto, quantidade, preço, pagamentos, entrega e status. O workflow inclui Design, Aprovação, Impressão, Corte, Montagem, Qualidade e Embalagem. Há atribuição de pedidos a colaboradores, filtros de equipe e consulta de arquivados. Pedidos marcados como **Concluído** indicam produção/arte pronta, mas não implicam pagamento quitado: cards concluídos e não pagos exibem um aviso visual (`warning`), e o arquivamento (individual, em lote ou automático) só é permitido quando o pedido está simultaneamente **concluído e pago** (`payment.status === 'paid'`), regra garantida na UI, no `firebaseOrderService` e em `firestore.rules`.
 
 Em **Configurações > Operação & Prazos > Template de Mensagens do WhatsApp**, o usuário pode editar o texto completo aberto pelo botão de WhatsApp no pedido. O modelo aceita os campos `{empresa}`, `{nome}`, `{produto}`, `{quantidade}`, `{valor}`, `{entrega}`, `{status}`, `{pagamento}`, `{producao}` e `{observacoes}`; os três últimos podem ficar vazios quando não houver esses dados. Saudação e assinatura configuradas continuam sendo usadas no fluxo de orçamentos. Fontes: [configurações](../src/app/components/settings/WhatsAppTemplateSection.tsx), [geração da mensagem](../src/app/utils/whatsapp.ts).
 

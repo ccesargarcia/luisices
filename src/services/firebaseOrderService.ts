@@ -23,6 +23,7 @@ import { Order, OrderItem, OrderStatus, ProductionStep, ProductionWorkflow } fro
 import { parseDecimalMoneyInput } from '../app/utils/parseDecimalMoneyInput';
 import { normalizeOrderItems } from '../app/utils/normalizeOrderItems';
 import { MAX_ORDER_TAGS } from '../app/utils/orderLimits';
+import { canArchiveOrder } from '../app/utils/orderArchiveGate';
 import { firebaseLedgerService } from './firebaseLedgerService';
 import { firebaseCustomerService } from './firebaseCustomerService';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation } from './pendingOrderOperations';
@@ -1078,7 +1079,7 @@ export class FirebaseOrderService {
         updatedAt: now,
       };
 
-      if (archive === true && status === 'completed') {
+      if (archive === true && status === 'completed' && orderData.payment?.status === 'paid') {
         orderUpdates.isArchived = true;
         orderUpdates.archivedAt = now;
         orderUpdates.archivedBy = userId;
@@ -1797,12 +1798,17 @@ export class FirebaseOrderService {
       throw new Error('Pedido não encontrado ou sem permissão');
     }
     const now = new Date().toISOString();
-    await this.updateOrderWithVersion(orderRef, () => ({
-      isArchived: true,
-      archivedAt: now,
-      archivedBy: userId,
-      updatedAt: now,
-    }));
+    await this.updateOrderWithVersion(orderRef, (orderData) => {
+      if (!canArchiveOrder({ status: orderData.status, payment: orderData.payment })) {
+        throw new Error('Apenas pedidos concluídos e pagos podem ser arquivados.');
+      }
+      return {
+        isArchived: true,
+        archivedAt: now,
+        archivedBy: userId,
+        updatedAt: now,
+      };
+    });
   }
 
   /**
@@ -1830,12 +1836,17 @@ export class FirebaseOrderService {
   async archiveOrdersBulk(orderIds: string[]): Promise<void> {
     const userId = this.getCurrentUserId();
     const now = new Date().toISOString();
-    await this.updateOrdersWithVersion(orderIds, () => ({
+    await this.updateOrdersWithVersion(orderIds, (orderData) => {
+      if (!canArchiveOrder({ status: orderData.status, payment: orderData.payment })) {
+        throw new Error('Apenas pedidos concluídos e pagos podem ser arquivados.');
+      }
+      return {
         isArchived: true,
         archivedAt: now,
         archivedBy: userId,
         updatedAt: now,
-    }));
+      };
+    });
   }
 
   /**
@@ -1863,8 +1874,8 @@ export class FirebaseOrderService {
     const maxAgeMs = Math.max(0, autoArchiveDays) * 24 * 60 * 60 * 1000;
 
     const eligible = orders.filter((order) => {
-      // Somente pedidos concluídos e que ainda não estão arquivados
-      if (order.status !== 'completed' || order.isArchived) return false;
+      // Somente pedidos concluídos, pagos e que ainda não estão arquivados
+      if (!canArchiveOrder(order) || order.isArchived) return false;
 
       // Se prazo for 0, arquiva imediatamente
       if (autoArchiveDays === 0) return true;

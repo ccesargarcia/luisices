@@ -7,6 +7,7 @@ import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, Excha
 import { canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
 import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
+import { canArchiveOrder, getArchiveIneligibleReason } from '../utils/orderArchiveGate';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
 import { SendEmailDialog } from './emails/SendEmailDialog';
@@ -688,6 +689,10 @@ Equipe ${settings?.businessName || 'Luisices'}`;
 
   const handleToggleArchive = async () => {
     if (!order) return;
+    if (!order.isArchived && !canArchiveOrder(order)) {
+      toast.error(getArchiveIneligibleReason(order) || 'Só é possível arquivar pedidos concluídos e pagos.');
+      return;
+    }
     setIsArchiving(true);
     try {
       if (order.isArchived) {
@@ -839,9 +844,13 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                       size="sm"
                       variant="outline"
                       onClick={handleToggleArchive}
-                      disabled={isArchiving}
+                      disabled={isArchiving || (!order.isArchived && !canArchiveOrder(order))}
                       className="hidden shrink-0 gap-1.5 sm:inline-flex"
-                      title={order.isArchived ? 'Desarquivar este pedido' : 'Arquivar este pedido'}
+                      title={
+                        order.isArchived
+                          ? 'Desarquivar este pedido'
+                          : (getArchiveIneligibleReason(order) || 'Arquivar este pedido')
+                      }
                     >
                       {order.isArchived ? (
                         <>
@@ -889,7 +898,10 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     {((order.isArchived && canUnarchive) || (!order.isArchived && canArchive)) && (
                       <>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem disabled={isArchiving} onSelect={handleToggleArchive}>
+                        <DropdownMenuItem
+                          disabled={isArchiving || (!order.isArchived && !canArchiveOrder(order))}
+                          onSelect={handleToggleArchive}
+                        >
                           {order.isArchived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
                           {isArchiving ? 'Atualizando...' : order.isArchived ? 'Desarquivar pedido' : 'Arquivar pedido'}
                         </DropdownMenuItem>
