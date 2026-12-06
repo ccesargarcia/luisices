@@ -59,8 +59,8 @@ test.describe('Agenda Semanal', () => {
     await page.waitForTimeout(300);
   });
 
-  test('mantém cartões legíveis em janela desktop estreita do Chrome', async ({ page }) => {
-    await page.setViewportSize({ width: 1365, height: 900 });
+  test('mantém cartões legíveis abaixo de 1280px e exibe grade semanal completa acima de 1280px', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
     await page.goto('/agenda');
 
     await page.getByRole('heading', { name: /Agenda Semanal/i }).first().waitFor();
@@ -80,6 +80,14 @@ test.describe('Agenda Semanal', () => {
 
     await page.getByRole('button', { name: 'Semana', exact: true }).click();
     await expect(board).toBeVisible();
+
+    await page.setViewportSize({ width: 1365, height: 900 });
+    const fullWidthGrid = page.locator('div.xl\\:grid-cols-7').first();
+    await expect(fullWidthGrid).toBeVisible();
+    const dayCardsCount = await fullWidthGrid.locator(':scope > [data-slot="card"]').count();
+    const hasOverflowOnDesktop = await fullWidthGrid.evaluate((element) => element.scrollWidth > element.clientWidth);
+    expect(dayCardsCount).toBe(7);
+    expect(hasOverflowOnDesktop).toBe(false);
   });
 
   test('não inicia arraste se o mouse foi liberado fora do quadro semanal', async ({ page }) => {
