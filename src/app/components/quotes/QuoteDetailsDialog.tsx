@@ -105,6 +105,17 @@ export function QuoteDetailsDialog({
     return match?.email || '';
   }, [quote, customers]);
 
+  const customerPhone = useMemo(() => {
+    if (!quote) return '';
+    if (quote.customerPhone?.trim()) return quote.customerPhone.trim();
+    const match = customers.find(
+      (c) =>
+        (quote.customerId && c.id === quote.customerId) ||
+        (c.name && quote.customerName && c.name.toLowerCase() === quote.customerName.toLowerCase())
+    );
+    return match?.phone?.trim() || '';
+  }, [quote, customers]);
+
   const quoteEmailBody = useMemo(() => {
     if (!quote) return '';
     const firstName = (quote.customerName || 'Cliente').split(' ')[0];
@@ -632,7 +643,10 @@ Equipe ${settings?.businessName || 'Luisices'}`;
       {quote && (
         <QuoteIllustratedNoteDialog
           quote={quote}
+          customerPhone={customerPhone}
           businessName={settings?.businessName}
+          whatsappGreeting={settings?.whatsappGreeting}
+          whatsappSignature={settings?.whatsappSignature}
           open={illustratedNoteOpen}
           onOpenChange={setIllustratedNoteOpen}
         />
