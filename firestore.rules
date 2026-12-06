@@ -393,7 +393,7 @@ service cloud.firestore {
     function itemNumValid(q, p) {
       return q is int && q >= 1 && q <= 10000
         && p >= 0 && p <= 1000000
-        && int(p * 1000.0 + 0.5) % 10 == 0;
+        && math.abs(p * 100.0 - math.round(p * 100.0)) < 0.001;
     }
 
     function are5ItemsValid(i0, i1, i2, i3, i4) {
@@ -500,9 +500,15 @@ service cloud.firestore {
             && are5ItemsValid(items[0], items[1], items[2], items[3], items[4])
             && are5ItemsValid(items[5], items[6], items[7], items[8], items[9])
             && checkQuoteWithSubtotal(data, math.round(float(sum5(items[0], items[1], items[2], items[3], items[4]) + sum5(items[5], items[6], items[7], items[8], items[9])) * 100.0)))
-          : (areQuoteItemNamesValid(items, count)
-            && areQuoteItemsValid(items, count)
-            && checkQuoteWithSubtotal(data, math.round(float(quoteSubtotalSum(items, count)) * 100.0))));
+          : (count == 9
+            ? (are5ItemNamesValid(items[0], items[1], items[2], items[3], items[4])
+              && are4ItemNamesValid(items[5], items[6], items[7], items[8])
+              && are5ItemsValid(items[0], items[1], items[2], items[3], items[4])
+              && are4ItemsValid(items[5], items[6], items[7], items[8])
+              && checkQuoteWithSubtotal(data, math.round(float(sum5(items[0], items[1], items[2], items[3], items[4]) + sum4(items[5], items[6], items[7], items[8])) * 100.0)))
+            : (areQuoteItemNamesValid(items, count)
+              && areQuoteItemsValid(items, count)
+              && checkQuoteWithSubtotal(data, math.round(float(quoteSubtotalSum(items, count)) * 100.0)))));
     }
 
     function isValidQuote(data) {
@@ -513,11 +519,11 @@ service cloud.firestore {
     }
 
     function isValidQuoteUpdate(data, previous) {
-      return (!('totalPrice' in data) || (data.totalPrice is number && data.totalPrice >= 0))
-        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 200))
+      return (!('customerName' in data) || (data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 200))
         && (!('status' in data) || data.status in ['draft', 'sent', 'approved', 'rejected', 'expired'])
-        && (!data.diff(previous).affectedKeys().hasAny(['items', 'totalPrice', 'discount', 'discountType'])
-          || isValidQuoteMath(data));
+        && (data.diff(previous).affectedKeys().hasAny(['items', 'totalPrice', 'discount', 'discountType'])
+          ? isValidQuoteMath(data)
+          : (!('totalPrice' in data) || (data.totalPrice is number && data.totalPrice >= 0)));
     }
 
     function isValidProduct(data) {

@@ -102,6 +102,11 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
       items: [{ name: 'Produto A', quantity: 1, unitPrice: 0.051 }],
       discount: null, discountType: null, totalPrice: 0.05,
     }));
+    await assertFails(setDoc(doc(dbFor(), 'quotes/fractional-cent-sub-half-mill'), {
+      ...baseQuote,
+      items: [{ name: 'Produto A', quantity: 1000, unitPrice: 0.0104 }],
+      discount: null, discountType: null, totalPrice: 10.4,
+    }));
     await assertFails(setDoc(doc(dbFor(), 'quotes/too-many'), {
       ...baseQuote,
       items: Array.from({ length: 11 }, (_, i) => ({ name: `Item ${i}`, quantity: 1, unitPrice: 1 })),
