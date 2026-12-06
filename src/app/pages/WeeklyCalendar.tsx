@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { formatCurrency } from '../utils/currency';
+import { useNavigate, useSearchParams } from 'react-router';
 import { parseLocalDate, formatDateDayMonth } from '../utils/date';
 import { Order, OrderStatus, WeekDay } from '../types';
 import { OrderDetailsDialog } from '../components/OrderDetailsDialog';
@@ -19,10 +19,16 @@ import {
   Package,
   Tag as TagIcon,
   MessageCircle,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  ArrowLeft,
 } from 'lucide-react';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { useUserSettings } from '../../hooks/useUserSettings';
+import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { applyColorTheme, type ColorThemeKey } from '../utils/colorThemes';
 import { AdminTeamFilter } from '../components/AdminTeamFilter';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseCustomerService } from '../../services/firebaseCustomerService';
@@ -88,9 +94,12 @@ interface WeeklyBoardDrag {
   dragging: boolean;
 }
 
-export function WeeklyCalendar() {
+export function WeeklyCalendar({ standalone = false }: { standalone?: boolean }) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const { settings } = useUserSettings();
+  const { hideValues, toggleHideValues, maskCurrency } = useHideFinancialValues();
   const {
     orders,
     loading,
@@ -106,9 +115,22 @@ export function WeeklyCalendar() {
   const [currentWeekOffset, setCurrentWeekOffset] = useState(0);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
   const [tagFilter, setTagFilter] = useState(ALL_ORDER_TAGS_FILTER_VALUE);
+  const initialViewParam = searchParams.get('view');
+  const initialHorizonParam = searchParams.get('horizon');
   const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(null);
-  const [viewMode, setViewMode] = useState<CalendarViewMode>('adaptive');
-  const [upcomingHorizon, setUpcomingHorizon] = useState<UpcomingHorizonDays>(14);
+  const [viewMode, setViewMode] = useState<CalendarViewMode>(
+    initialViewParam === 'board' || initialViewParam === 'day' || initialViewParam === 'upcoming'
+      ? initialViewParam
+      : 'adaptive'
+  );
+  const [upcomingHorizon, setUpcomingHorizon] = useState<UpcomingHorizonDays>(
+    initialHorizonParam === '30' ? 30 : 14
+  );
+
+  useEffect(() => {
+    if (!standalone) return;
+    applyColorTheme((settings?.colorTheme as ColorThemeKey) ?? 'default', settings?.customColorHex);
+  }, [standalone, settings?.colorTheme, settings?.customColorHex]);
   const [hasWeeklyBoardOverflow, setHasWeeklyBoardOverflow] = useState(false);
   const weeklyBoardViewportRef = useRef<HTMLDivElement>(null);
   const weeklyBoardContentRef = useRef<HTMLDivElement>(null);
@@ -446,6 +468,58 @@ export function WeeklyCalendar() {
               {nextWeekDeliveriesCount === 1 ? 'entrega' : 'entregas'}
             </Button>
           )}
+
+          <Button
+            type="button"
+            variant={hideValues ? 'secondary' : 'outline'}
+            size="sm"
+            aria-pressed={hideValues}
+            onClick={toggleHideValues}
+            className={cn(
+              'h-9 gap-1.5 px-3 text-xs font-medium',
+              hideValues && 'bg-primary/15 text-primary border-primary/30'
+            )}
+          >
+            {hideValues ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+            <span>{hideValues ? 'Mostrar valores' : 'Ocultar valores'}</span>
+          </Button>
+
+          {standalone ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/agenda')}
+              className="h-9 gap-1.5 px-3 text-xs font-medium"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Abrir painel</span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const params = new URLSearchParams();
+                if (viewMode !== 'adaptive') params.set('view', viewMode);
+                if (viewMode === 'upcoming') params.set('horizon', String(upcomingHorizon));
+                const query = params.toString();
+                const targetUrl = `/agenda/janela${query ? `?${query}` : ''}`;
+                const popup = window.open(targetUrl, 'luisices-agenda', 'popup=yes,width=1360,height=860');
+                if (!popup) {
+                  navigate(targetUrl);
+                } else {
+                  popup.focus();
+                }
+              }}
+              className="h-9 gap-1.5 px-3 text-xs font-medium"
+              title="Abrir agenda em uma nova janela separada"
+            >
+              <ExternalLink className="size-3.5" />
+              <span>Nova janela</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -484,7 +558,7 @@ export function WeeklyCalendar() {
           )}
           {weekStats.value > 0 && (
             <span>
-              <strong className="text-foreground">{formatCurrency(weekStats.value)}</strong> em produção
+              <strong className="text-foreground">{maskCurrency(weekStats.value)}</strong> em produção
             </span>
           )}
         </div>
@@ -726,7 +800,7 @@ export function WeeklyCalendar() {
 
                           {order.price != null && !order.isExchange && (
                             <span className="text-xs font-semibold text-foreground tabular-nums shrink-0">
-                              {formatCurrency(order.price)}
+                              {maskCurrency(order.price)}
                             </span>
                           )}
                           {order.isExchange && (
@@ -885,7 +959,7 @@ export function WeeklyCalendar() {
                           </div>
                           {order.price != null && !order.isExchange && (
                             <span className="font-semibold text-sm text-foreground tabular-nums shrink-0">
-                              {formatCurrency(order.price)}
+                              {maskCurrency(order.price)}
                             </span>
                           )}
                           {order.isExchange && (
@@ -1045,7 +1119,7 @@ export function WeeklyCalendar() {
                             <div className="flex items-center gap-1 shrink-0">
                               {order.price != null && !order.isExchange && (
                                 <span className="text-[11px] font-semibold text-foreground tabular-nums shrink-0">
-                                  {formatCurrency(order.price)}
+                                  {maskCurrency(order.price)}
                                 </span>
                               )}
                               {order.isExchange && (

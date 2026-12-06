@@ -8,8 +8,8 @@ import { Phone, Calendar, Package, DollarSign, Tag, MessageCircle, Smartphone, B
 import { getTextColor } from '../utils/tagColors';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
 import { useUserSettings } from '../../hooks/useUserSettings';
+import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { formatDateShort } from '../utils/date';
-import { formatCurrency } from '../utils/currency';
 import { useAuth } from '../../contexts/AuthContext';
 import { orderTrackingService } from '../../services/orderTrackingService';
 import { toast } from 'sonner';
@@ -47,6 +47,7 @@ const statusLabels = {
 
 export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSelected = false, onToggleSelect }: OrderCardProps) {
   const { settings } = useUserSettings();
+  const { maskCurrency } = useHideFinancialValues();
   const { user, isAdmin, hasPermission } = useAuth();
   const [creatingTrackingLink, setCreatingTrackingLink] = useState(false);
   const [loadingTrackingUrl, setLoadingTrackingUrl] = useState(false);
@@ -259,7 +260,7 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
               <Package className="size-3 shrink-0" />
               <span className="truncate">{order.productName}</span>
             </div>
-            <span className="font-medium text-foreground shrink-0">{formatCurrency(order.price)}</span>
+            <span className="font-medium text-foreground shrink-0">{maskCurrency(order.price)}</span>
           </div>
           {/* Row 3: date + remaining */}
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -269,7 +270,7 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
             </div>
             {order.payment && order.payment.remainingAmount > 0 && order.payment.paidAmount > 0 && (
               <span className="rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-amber-700 dark:border-amber-300/25 dark:bg-amber-300/10 dark:text-amber-200">
-                Resta {formatCurrency(order.payment.remainingAmount)}
+                Resta {maskCurrency(order.payment.remainingAmount)}
               </span>
             )}
           </div>
@@ -359,12 +360,12 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-medium min-w-0">
                 <DollarSign className="size-4 text-muted-foreground shrink-0" />
-                <span className="truncate">{formatCurrency(order.price)} ({order.quantity} un.)</span>
+                <span className="truncate">{maskCurrency(order.price)} ({order.quantity} un.)</span>
               </div>
               {order.payment && order.payment.paidAmount > 0 && order.payment.remainingAmount > 0 && (
                 <div className="flex shrink-0 items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:border-amber-300/25 dark:bg-amber-300/10 dark:text-amber-200">
                   <DollarSign className="size-3" />
-                  <span>Resta: {formatCurrency(order.payment.remainingAmount)}</span>
+                  <span>Resta: {maskCurrency(order.payment.remainingAmount)}</span>
                 </div>
               )}
             </div>
