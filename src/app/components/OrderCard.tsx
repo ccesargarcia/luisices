@@ -4,8 +4,9 @@ import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
-import { Phone, Calendar, Package, DollarSign, Tag, MessageCircle, Smartphone, Banknote, CreditCard, ArrowLeftRight, Repeat2, Users, Mic, Bot, AlertCircle, Link2, Loader2, Copy } from 'lucide-react';
+import { Phone, Calendar, Package, DollarSign, Tag, MessageCircle, Smartphone, Banknote, CreditCard, ArrowLeftRight, Repeat2, Users, Mic, Bot, AlertCircle, AlertTriangle, Link2, Loader2, Copy } from 'lucide-react';
 import { getTextColor } from '../utils/tagColors';
+import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
@@ -60,6 +61,8 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
     && (order.userId === user?.uid || order.assignedTo === user?.uid)
   );
   const currentTrackingUrl = generatedTrackingUrl || trackingUrl || '';
+  const completedUnpaid = isOrderCompletedUnpaid(order);
+  const unpaidWarningLabel = order.payment?.status === 'partial' ? 'Pgto parcial' : 'Não pago';
 
   useEffect(() => {
     if (!order.hasPublicTracking) setGeneratedTrackingUrl('');
@@ -252,6 +255,17 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
               <Badge className={`text-[10px] py-0 px-1.5 leading-4 ${statusColors[order.status]}`}>
                 {statusLabels[order.status]}
               </Badge>
+              {completedUnpaid && (
+                <Badge
+                  data-testid="order-completed-unpaid-warning"
+                  variant="outline"
+                  title="Pedido concluído, mas o pagamento ainda não foi quitado"
+                  className="text-[10px] py-0 px-1.5 leading-4 bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700 gap-0.5"
+                >
+                  <AlertTriangle className="size-2.5" />
+                  {unpaidWarningLabel}
+                </Badge>
+              )}
             </div>
           </div>
           {/* Row 2: product + price */}
@@ -325,9 +339,22 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
                   )}
                 </div>
               </div>
-              <Badge className={`shrink-0 text-xs ${statusColors[order.status]}`}>
-                {statusLabels[order.status]}
-              </Badge>
+              <div className="flex flex-col items-end gap-1 shrink-0">
+                <Badge className={`text-xs ${statusColors[order.status]}`}>
+                  {statusLabels[order.status]}
+                </Badge>
+                {completedUnpaid && (
+                  <Badge
+                    data-testid="order-completed-unpaid-warning"
+                    variant="outline"
+                    title="Pedido concluído, mas o pagamento ainda não foi quitado"
+                    className="text-[11px] py-0 px-1.5 bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700 gap-1"
+                  >
+                    <AlertTriangle className="size-3" />
+                    {unpaidWarningLabel}
+                  </Badge>
+                )}
+              </div>
             </div>
           </CardHeader>
           <CardContent className="space-y-2">

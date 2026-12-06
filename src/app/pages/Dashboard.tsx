@@ -8,6 +8,7 @@ import { ImportOrdersDialog } from '../components/orders/ImportOrdersDialog';
 import { DashboardHeaderMetrics } from '../components/dashboard/DashboardHeaderMetrics';
 import { BetaDashboardView } from '../components/dashboard/BetaDashboardView';
 import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
+import { canArchiveOrder } from '../utils/orderArchiveGate';
 import { DashboardBulkBar } from '../components/dashboard/DashboardBulkBar';
 import { DashboardCardSkeleton, OrderCardSkeleton } from '../components/SkeletonLoaders';
 import { SectionErrorBoundary } from '../components/common/SectionErrorBoundary';
@@ -299,8 +300,12 @@ export function Dashboard() {
 
       // Se foi marcado como concluído:
       if (status === 'completed') {
+        const target = order || (selectedOrder?.id === orderId ? selectedOrder : null);
+        const targetCompleted = target ? { ...target, status: 'completed' as OrderStatus } : null;
         const autoArchiveDays = settings?.autoArchiveDays ?? 30;
-        if (settings?.autoArchiveCompletedOrders && autoArchiveDays === 0 && canArchive) {
+        if (!canArchiveOrder(targetCompleted)) {
+          toast.info('Pedido concluído! Quite o pagamento para poder arquivá-lo.');
+        } else if (settings?.autoArchiveCompletedOrders && autoArchiveDays === 0 && canArchive) {
           await firebaseOrderService.archiveOrder(orderId);
           if (selectedOrder && selectedOrder.id === orderId) {
             setSelectedOrder({ ...selectedOrder, status: 'completed', isArchived: true, version: (selectedOrder.version || 1) + 1 });
@@ -308,11 +313,8 @@ export function Dashboard() {
           toast.success('Pedido marcado como concluído e arquivado imediatamente!');
         } else if (settings?.autoArchiveCompletedOrders && autoArchiveDays > 0) {
           toast.success(`Pedido concluído! Será arquivado automaticamente após ${autoArchiveDays} dias.`);
-        } else if (canArchive) {
-          const target = order || (selectedOrder?.id === orderId ? selectedOrder : null);
-          if (target) {
-            setOrderToPromptArchive({ ...target, status: 'completed' });
-          }
+        } else if (canArchive && targetCompleted) {
+          setOrderToPromptArchive(targetCompleted);
         }
       } else if (order?.isArchived && canUnarchive) {
         await firebaseOrderService.unarchiveOrder(orderId);
@@ -754,10 +756,21 @@ export function Dashboard() {
 
   const handleBulkArchiveOrders = async () => {
     if (selectedOrderIds.length === 0) return;
+    const selectedOrders = orders.filter((o) => selectedOrderIds.includes(o.id));
+    const eligibleIds = selectedOrders.filter((o) => canArchiveOrder(o)).map((o) => o.id);
+    if (eligibleIds.length === 0) {
+      toast.error('Apenas pedidos concluídos e pagos podem ser arquivados.');
+      return;
+    }
+    if (eligibleIds.length < selectedOrderIds.length) {
+      toast.warning(
+        `Apenas ${eligibleIds.length} de ${selectedOrderIds.length} pedidos estão concluídos e pagos. Pedidos pendentes de pagamento não podem ser arquivados.`
+      );
+    }
     setBulkArchiving(true);
     try {
-      await firebaseOrderService.archiveOrdersBulk(selectedOrderIds);
-      toast.success(`${selectedOrderIds.length} pedido${selectedOrderIds.length === 1 ? '' : 's'} arquivado${selectedOrderIds.length === 1 ? '' : 's'} com sucesso!`);
+      await firebaseOrderService.archiveOrdersBulk(eligibleIds);
+      toast.success(`${eligibleIds.length} pedido${eligibleIds.length === 1 ? '' : 's'} arquivado${eligibleIds.length === 1 ? '' : 's'} com sucesso!`);
       setSelectedOrderIds([]);
     } catch (err) {
       console.error('Erro ao arquivar pedidos em lote:', err);
