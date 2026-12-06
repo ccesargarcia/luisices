@@ -83,7 +83,7 @@ Excluir/alterar um cadastro não deve ser interpretado como remoção automátic
 
 ## Orçamentos, produtos e precificação
 
-Orçamentos têm itens, descontos, status, exportação e conversão em pedido. Produtos internos e itens da loja são cadastros distintos. A precificação trabalha com insumos, compras, receitas, perdas, mão de obra, setup, despesas e margem.
+Orçamentos têm itens, descontos, status, filtro por cliente cadastrado na listagem, exportação (PDF simples e Nota de Orçamento Ilustrada dinâmica em PNG + PDF no detalhe do orçamento) e conversão em pedido (que também anexa automaticamente a Nota Ilustrada ao pedido aprovado de forma não-bloqueante). Produtos internos e itens da loja são cadastros distintos. A precificação trabalha com insumos, compras, receitas, perdas, mão de obra, setup, despesas e margem.
 
 A estimativa do Copiloto reutiliza o motor de regras com setup rateado pela quantidade. O texto e o card identificam argumentos recebidos, configurações cadastradas e padrões assumidos; um argumento da ferramenta não comprova que foi informado pelo usuário. Zeros explícitos são preservados e argumentos inválidos são recusados. Os detalhes distinguem materiais, personalização, perdas, montagem e setup sem duplicar despesas fixas. Históricos antigos continuam visíveis com adaptação explícita. Não equivale a preço aprovado nem orçamento salvo; o atendente precisa revisar as premissas.
 

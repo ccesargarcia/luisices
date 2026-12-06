@@ -102,6 +102,11 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
       items: [{ name: 'Produto A', quantity: 1, unitPrice: 0.051 }],
       discount: null, discountType: null, totalPrice: 0.05,
     }));
+    await assertFails(setDoc(doc(dbFor(), 'quotes/fractional-cent-sub-half-mill'), {
+      ...baseQuote,
+      items: [{ name: 'Produto A', quantity: 1000, unitPrice: 0.0104 }],
+      discount: null, discountType: null, totalPrice: 10.4,
+    }));
     await assertFails(setDoc(doc(dbFor(), 'quotes/too-many'), {
       ...baseQuote,
       items: Array.from({ length: 11 }, (_, i) => ({ name: `Item ${i}`, quantity: 1, unitPrice: 1 })),
@@ -166,6 +171,7 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
     });
     await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/existing'), { status: 'sent' }));
     await assertFails(updateDoc(doc(dbFor(), 'quotes/existing'), { totalPrice: 314 }));
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/existing'), { totalPrice: '315' }));
     await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/legacy'), { status: 'sent' }));
     await assertFails(updateDoc(doc(dbFor(), 'quotes/legacy'), { totalPrice: 1 }));
 
@@ -210,6 +216,60 @@ describe('Validação matemática de orçamentos nas regras do Firestore', () =>
     await assertSucceeds(updateDoc(doc(dbFor('owner'), 'quotes/mcp-quote-3-for-100'), {
       notes: 'Editado pelo app após criação via MCP',
       status: 'sent',
+    }));
+  });
+
+  it('aceita criação e atualização de orçamentos com 9 e 10 itens e rejeita 11 itens ou total incorreto', async () => {
+    const buildItems = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        name: `Produto Personalizado ${i + 1} - Papelaria de Afeto`,
+        quantity: 2,
+        unitPrice: 12.5,
+      }));
+
+    for (const count of [9, 10]) {
+      const items = buildItems(count);
+      const subtotal = count * 2 * 12.5;
+      const totalPrice = Number((subtotal * 0.9).toFixed(2));
+      const ref = doc(dbFor(), `quotes/regression-${count}-items`);
+
+      await assertSucceeds(setDoc(ref, {
+        ...baseQuote,
+        items,
+        discount: 10,
+        discountType: 'percent',
+        totalPrice,
+      }));
+
+      await assertSucceeds(updateDoc(ref, {
+        items,
+        discount: 5,
+        discountType: 'fixed',
+        totalPrice: subtotal - 5,
+      }));
+
+      await assertFails(updateDoc(ref, {
+        items,
+        discount: 5,
+        discountType: 'fixed',
+        totalPrice: subtotal - 4,
+      }));
+    }
+
+    const items11 = buildItems(11);
+    await assertFails(setDoc(doc(dbFor(), 'quotes/regression-11-items'), {
+      ...baseQuote,
+      items: items11,
+      discount: 0,
+      discountType: 'fixed',
+      totalPrice: 11 * 2 * 12.5,
+    }));
+
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/regression-10-items'), {
+      items: items11,
+      discount: 0,
+      discountType: 'fixed',
+      totalPrice: 11 * 2 * 12.5,
     }));
   });
 });

@@ -38,13 +38,17 @@ export function NewOrderItemsSelect({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2 w-full">
           <Label>Produtos *</Label>
-          {products.length >= 10 && (
-            <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">
-              (Máximo de 10 itens)
-            </span>
-          )}
+          <span
+            className={
+              products.length >= 10
+                ? 'text-xs text-amber-600 dark:text-amber-400 font-medium'
+                : 'text-xs text-muted-foreground'
+            }
+          >
+            {products.length}/10 itens (máx. 10)
+          </span>
         </div>
       </div>
 

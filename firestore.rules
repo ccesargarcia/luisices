@@ -357,54 +357,160 @@ service cloud.firestore {
         && (!('quantity' in data) || (data.quantity is number && data.quantity > 0));
     }
 
-    function itemValidTotal(item) {
-      return (item.quantity is int && item.quantity >= 1 && item.quantity <= 10000
-        && item.unitPrice >= 0 && item.unitPrice <= 1000000
-        && math.abs(item.unitPrice * 100 - math.round(item.unitPrice * 100)) < 0.001
-        && item.name.size() <= 300 && item.name.matches('[\\s\\S]*[^\\s][\\s\\S]*'))
-        ? item.quantity * item.unitPrice
-        : -1000000000000000;
+    function isValidItemName(item) {
+      let n = item.name;
+      return n is string && n.size() <= 300 && n.trim().size() >= 1;
     }
 
-    function quoteSubtotal(items) {
-      let c = items.size();
-      let s1 = itemValidTotal(items[0])
-        + (c > 1 ? itemValidTotal(items[1]) : 0)
-        + (c > 2 ? itemValidTotal(items[2]) : 0)
-        + (c > 3 ? itemValidTotal(items[3]) : 0)
-        + (c > 4 ? itemValidTotal(items[4]) : 0);
-      return c <= 5 ? s1 : s1
-        + (c > 5 ? itemValidTotal(items[5]) : 0)
-        + (c > 6 ? itemValidTotal(items[6]) : 0)
-        + (c > 7 ? itemValidTotal(items[7]) : 0)
-        + (c > 8 ? itemValidTotal(items[8]) : 0)
-        + (c > 9 ? itemValidTotal(items[9]) : 0);
+    function are5ItemNamesValid(i0, i1, i2, i3, i4) {
+      let joined = i0.name + '\u0000' + i1.name + '\u0000' + i2.name + '\u0000' + i3.name + '\u0000' + i4.name;
+      return joined.matches('^([^\u0000]{1,300}\u0000){4}[^\u0000]{1,300}$')
+        && joined.matches('^([ \\t\\n\\r]*[^ \\t\\n\\r\u0000][^\u0000]*\u0000){4}[ \\t\\n\\r]*[^ \\t\\n\\r\u0000][^\u0000]*$');
     }
 
-    function isValidQuoteMath(data) {
-      let items = data.get('items', []);
-      let count = items.size();
+    function are4ItemNamesValid(i0, i1, i2, i3) {
+      let joined = i0.name + '\u0000' + i1.name + '\u0000' + i2.name + '\u0000' + i3.name;
+      return joined.matches('^([^\u0000]{1,300}\u0000){3}[^\u0000]{1,300}$')
+        && joined.matches('^([ \\t\\n\\r]*[^ \\t\\n\\r\u0000][^\u0000]*\u0000){3}[ \\t\\n\\r]*[^ \\t\\n\\r\u0000][^\u0000]*$');
+    }
+
+    function areQuoteItemNamesValid(items, c) {
+      return (c >= 5
+        ? are5ItemNamesValid(items[0], items[1], items[2], items[3], items[4])
+        : (isValidItemName(items[0])
+          && (c <= 1 || isValidItemName(items[1]))
+          && (c <= 2 || isValidItemName(items[2]))
+          && (c <= 3 || isValidItemName(items[3]))))
+        && (c <= 5 || (c == 10
+          ? are5ItemNamesValid(items[5], items[6], items[7], items[8], items[9])
+          : (c == 9
+            ? are4ItemNamesValid(items[5], items[6], items[7], items[8])
+            : (isValidItemName(items[5])
+              && (c <= 6 || isValidItemName(items[6]))
+              && (c <= 7 || isValidItemName(items[7]))))));
+    }
+
+    function itemNumValid(q, p) {
+      return q is int && q >= 1 && q <= 10000
+        && p >= 0 && p <= 1000000
+        && math.abs(p * 100.0 - math.round(p * 100.0)) < 0.001;
+    }
+
+    function are5ItemsValid(i0, i1, i2, i3, i4) {
+      return itemNumValid(i0.quantity, i0.unitPrice)
+        && itemNumValid(i1.quantity, i1.unitPrice)
+        && itemNumValid(i2.quantity, i2.unitPrice)
+        && itemNumValid(i3.quantity, i3.unitPrice)
+        && itemNumValid(i4.quantity, i4.unitPrice);
+    }
+
+    function are4ItemsValid(i0, i1, i2, i3) {
+      return itemNumValid(i0.quantity, i0.unitPrice)
+        && itemNumValid(i1.quantity, i1.unitPrice)
+        && itemNumValid(i2.quantity, i2.unitPrice)
+        && itemNumValid(i3.quantity, i3.unitPrice);
+    }
+
+    function areQuoteItemsValid(items, c) {
+      return (c >= 5
+        ? are5ItemsValid(items[0], items[1], items[2], items[3], items[4])
+        : (itemNumValid(items[0].quantity, items[0].unitPrice)
+          && (c <= 1 || itemNumValid(items[1].quantity, items[1].unitPrice))
+          && (c <= 2 || itemNumValid(items[2].quantity, items[2].unitPrice))
+          && (c <= 3 || itemNumValid(items[3].quantity, items[3].unitPrice))))
+        && (c <= 5 || (c == 10
+          ? are5ItemsValid(items[5], items[6], items[7], items[8], items[9])
+          : (c == 9
+            ? are4ItemsValid(items[5], items[6], items[7], items[8])
+            : (itemNumValid(items[5].quantity, items[5].unitPrice)
+              && (c <= 6 || itemNumValid(items[6].quantity, items[6].unitPrice))
+              && (c <= 7 || itemNumValid(items[7].quantity, items[7].unitPrice))))));
+    }
+
+    function sum4(i0, i1, i2, i3) {
+      return i0.quantity * i0.unitPrice
+        + i1.quantity * i1.unitPrice
+        + i2.quantity * i2.unitPrice
+        + i3.quantity * i3.unitPrice;
+    }
+
+    function sum5(i0, i1, i2, i3, i4) {
+      return i0.quantity * i0.unitPrice
+        + i1.quantity * i1.unitPrice
+        + i2.quantity * i2.unitPrice
+        + i3.quantity * i3.unitPrice
+        + i4.quantity * i4.unitPrice;
+    }
+
+    function quoteSubtotalSum(items, c) {
+      return (c >= 5
+        ? sum5(items[0], items[1], items[2], items[3], items[4])
+        : (items[0].quantity * items[0].unitPrice
+          + (c > 1 ? items[1].quantity * items[1].unitPrice : 0)
+          + (c > 2 ? items[2].quantity * items[2].unitPrice : 0)
+          + (c > 3 ? items[3].quantity * items[3].unitPrice : 0)))
+        + (c <= 5 ? 0 : (c == 10
+          ? sum5(items[5], items[6], items[7], items[8], items[9])
+          : (c == 9
+            ? sum4(items[5], items[6], items[7], items[8])
+            : (items[5].quantity * items[5].unitPrice
+              + (c > 6 ? items[6].quantity * items[6].unitPrice : 0)
+              + (c > 7 ? items[7].quantity * items[7].unitPrice : 0)))));
+    }
+
+    function checkQuoteTotals(subtotalCents, discountType, dCents, totalCents, discountCents) {
+      return dCents >= 0.0
+        && math.abs(math.round(dCents) - dCents) < 0.001
+        && math.abs(math.round(totalCents) - totalCents) < 0.001
+        && (discountType in ['percent', 'fixed'])
+        && (discountType != 'percent' || dCents <= 10000.0)
+        && (discountType != 'percent' || dCents < 10000.0 || subtotalCents >= 0.0)
+        && totalCents >= 0.0
+        && math.round(totalCents) == subtotalCents - discountCents;
+    }
+
+    function checkQuoteWithSubtotal(data, subtotalCents) {
       let disc = data.get('discount', 0);
       let discount = float(disc == null ? 0 : disc);
       let dt = data.get('discountType', 'percent');
       let discountType = dt == null ? 'percent' : dt;
-      let subtotalCents = math.round(float((items is list && count >= 1 && count <= 10) ? quoteSubtotal(items) : -1) * 100.0);
+      let d = math.round(discount * 100.0);
       let discountCents = discountType == 'percent'
-        ? math.floor(subtotalCents / 10000.0) * math.round(discount * 100.0)
-          + math.round((subtotalCents - math.floor(subtotalCents / 10000.0) * 10000.0)
-            * math.round(discount * 100.0) / 10000.0)
-        : math.round(discount * 100.0);
-      let dCents = discount * 100.0;
-      let totalCents = float(data.get('totalPrice', -1)) * 100.0;
-      return subtotalCents >= 0.0
-        && discount >= 0.0
-        && math.abs(math.round(dCents) - dCents) < 0.001
-        && math.abs(math.round(totalCents) - totalCents) < 0.001
-        && (discountType in ['percent', 'fixed'])
-        && (discountType != 'percent' || discount <= 100.0)
-        && discountCents <= subtotalCents
-        && totalCents >= 0.0
-        && math.round(totalCents) == subtotalCents - discountCents;
+        ? math.round(subtotalCents * d / 10000.0)
+        : d;
+      return checkQuoteTotals(
+        subtotalCents,
+        discountType,
+        discount * 100.0,
+        float(data.get('totalPrice', -1)) * 100.0,
+        discountCents
+      );
+    }
+
+    function isValidQuoteMath(data) {
+      let items = data.items;
+      let count = items.size();
+      return 'items' in data
+        && 'totalPrice' in data
+        && data.totalPrice is number
+        && items is list
+        && count >= 1
+        && count <= 10
+        && (count == 10
+          ? (are5ItemNamesValid(items[0], items[1], items[2], items[3], items[4])
+            && are5ItemNamesValid(items[5], items[6], items[7], items[8], items[9])
+            && are5ItemsValid(items[0], items[1], items[2], items[3], items[4])
+            && are5ItemsValid(items[5], items[6], items[7], items[8], items[9])
+            && checkQuoteWithSubtotal(data, math.round(float(sum5(items[0], items[1], items[2], items[3], items[4]) + sum5(items[5], items[6], items[7], items[8], items[9])) * 100.0)))
+          : (count == 9
+            ? (are5ItemNamesValid(items[0], items[1], items[2], items[3], items[4])
+              && are4ItemNamesValid(items[5], items[6], items[7], items[8])
+              && are5ItemsValid(items[0], items[1], items[2], items[3], items[4])
+              && are4ItemsValid(items[5], items[6], items[7], items[8])
+              && checkQuoteWithSubtotal(data, math.round(float(sum5(items[0], items[1], items[2], items[3], items[4]) + sum4(items[5], items[6], items[7], items[8])) * 100.0)))
+            : (areQuoteItemNamesValid(items, count)
+              && areQuoteItemsValid(items, count)
+              && checkQuoteWithSubtotal(data, math.round(float(quoteSubtotalSum(items, count)) * 100.0)))));
     }
 
     function isValidQuote(data) {
@@ -415,12 +521,11 @@ service cloud.firestore {
     }
 
     function isValidQuoteUpdate(data, previous) {
-      let name = data.get('customerName', '');
-      return (!('totalPrice' in data) || (data.totalPrice is number && data.totalPrice >= 0))
-        && (!('customerName' in data) || (name is string && name.size() >= 1 && name.size() <= 200))
+      return (!('customerName' in data) || (data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 200))
         && (!('status' in data) || data.status in ['draft', 'sent', 'approved', 'rejected', 'expired'])
-        && (!data.diff(previous).affectedKeys().hasAny(['items', 'totalPrice', 'discount', 'discountType'])
-          || isValidQuoteMath(data));
+        && (data.diff(previous).affectedKeys().hasAny(['items', 'totalPrice', 'discount', 'discountType'])
+          ? isValidQuoteMath(data)
+          : (!('totalPrice' in data) || (data.totalPrice is number && data.totalPrice >= 0)));
     }
 
     function isValidProduct(data) {

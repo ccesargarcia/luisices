@@ -4,12 +4,20 @@ import { exportQuotesToExcel } from '../utils/exportData';
 import { Quote, Tag } from '../types';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useFirebaseQuotes } from '../../hooks/useFirebaseQuotes';
+import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOrders } from '../../contexts/OrdersContext';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
 import {
   FileText,
   Plus,
@@ -30,8 +38,10 @@ export function Quotes() {
   const { hasPermission } = useAuth();
   const { isFilterActive, selectedFilterLabel, clearUserFilter } = useOrders();
   const { quotes, loading, error } = useFirebaseQuotes();
+  const { customers } = useFirebaseCustomers();
   const { settings } = useUserSettings();
   const [search, setSearch] = useState('');
+  const [filterCustomerId, setFilterCustomerId] = useState<string>('all');
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
   const [filterTags, setFilterTags] = useState<string[]>([]);
@@ -71,6 +81,10 @@ export function Quotes() {
     }
     return Array.from(set.values());
   }, [quotes]);
+
+  const sortedCustomers = useMemo(() => {
+    return [...customers].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
+  }, [customers]);
 
   const activeFiltersCount =
     [filterDateFrom, filterDateTo, filterDelivery].filter(Boolean).length + filterTags.length;
@@ -117,14 +131,26 @@ export function Quotes() {
     if (filterDelivery) {
       result = result.filter((o) => o.deliveryType === filterDelivery);
     }
+    if (filterCustomerId !== 'all') {
+      const selectedCustomer = customers.find((c) => c.id === filterCustomerId);
+      const selectedName = selectedCustomer?.name?.trim().toLowerCase() ?? '';
+      const selectedPhoneDigits = (selectedCustomer?.phone ?? '').replace(/\D/g, '');
+      result = result.filter((o) => {
+        if (o.customerId) return o.customerId === filterCustomerId;
+        if (selectedName && o.customerName?.trim().toLowerCase() === selectedName) return true;
+        const quotePhoneDigits = (o.customerPhone ?? '').replace(/\D/g, '');
+        return Boolean(selectedPhoneDigits && quotePhoneDigits && quotePhoneDigits === selectedPhoneDigits);
+      });
+    }
     return result;
-  }, [quotes, search, filterDateFrom, filterDateTo, filterTags, filterDelivery]);
+  }, [quotes, customers, search, filterDateFrom, filterDateTo, filterTags, filterDelivery, filterCustomerId]);
 
   function clearFilters() {
     setFilterDateFrom('');
     setFilterDateTo('');
     setFilterTags([]);
     setFilterDelivery('');
+    setFilterCustomerId('all');
   }
 
   function openEdit(q: Quote) {
@@ -225,7 +251,7 @@ export function Quotes() {
 
       {/* Search + Filters */}
       <div className="glass-chip space-y-3 rounded-lg p-3">
-        <div className="flex gap-2">
+        <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
@@ -245,19 +271,37 @@ export function Quotes() {
               </button>
             )}
           </div>
-          <Button
-            variant={showFilters ? 'default' : 'outline'}
-            size="icon"
-            onClick={() => setShowFilters((v) => !v)}
-            className="shrink-0 relative"
-          >
-            <Filter className="size-4" />
-            {activeFiltersCount > 0 && (
-              <span className="absolute -top-1 -right-1 size-4 rounded-full bg-destructive text-destructive-foreground text-[10px] flex items-center justify-center font-bold">
-                {activeFiltersCount}
-              </span>
-            )}
-          </Button>
+          <div className="flex gap-2">
+            <Select value={filterCustomerId} onValueChange={setFilterCustomerId}>
+              <SelectTrigger
+                data-testid="quotes-customer-filter"
+                className="w-full sm:w-[220px] bg-background"
+              >
+                <SelectValue placeholder="Filtrar por cliente" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos os clientes</SelectItem>
+                {sortedCustomers.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              variant={showFilters ? 'default' : 'outline'}
+              size="icon"
+              onClick={() => setShowFilters((v) => !v)}
+              className="shrink-0 relative"
+            >
+              <Filter className="size-4" />
+              {activeFiltersCount > 0 && (
+                <span className="absolute -top-1 -right-1 size-4 rounded-full bg-destructive text-destructive-foreground text-[10px] flex items-center justify-center font-bold">
+                  {activeFiltersCount}
+                </span>
+              )}
+            </Button>
+          </div>
         </div>
 
         {showFilters && (

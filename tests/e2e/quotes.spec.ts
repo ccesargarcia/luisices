@@ -51,8 +51,14 @@ test.describe('Orçamentos - CRUD', () => {
     const details = page.locator('[role="dialog"]').first();
     await expect(details.getByText('R$ 270,00')).toBeVisible();
     const pdfDownload = page.waitForEvent('download');
-    await details.getByRole('button', { name: /Exportar PDF/i }).click();
+    await details.getByRole('button', { name: /PDF Simples|Exportar PDF/i }).click();
     expect((await pdfDownload).suggestedFilename()).toMatch(/^orcamento-.*\.pdf$/);
+    await expect(page.getByTestId('quotes-customer-filter')).toBeVisible();
+    await details.getByRole('button', { name: /Nota Ilustrada/i }).click();
+    const noteDialog = page.locator('[role="dialog"]').filter({ hasText: /Nota de Orçamento Ilustrada/i });
+    await expect(noteDialog).toBeVisible({ timeout: 10000 });
+    await expect(noteDialog.locator('img[alt*="Nota de Orçamento Ilustrada"]')).toBeVisible({ timeout: 10000 });
+    await noteDialog.getByRole('button', { name: /^Fechar$/i }).first().click();
     await details.getByRole('button', { name: /^Excluir$/i }).click();
     const alert = page.locator('[role="alertdialog"]');
     await expect(alert).toBeVisible();
