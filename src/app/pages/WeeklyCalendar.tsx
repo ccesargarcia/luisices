@@ -937,8 +937,8 @@ export function WeeklyCalendar() {
               : 'scrollbar-none'
           )}
         >
-          {/* No celular, cada dia ocupa um cartão legível; no desktop, a semana fica em grade. */}
-          <div ref={weeklyBoardContentRef} className="flex w-max items-start gap-3 min-[1920px]:grid min-[1920px]:w-full min-[1920px]:min-w-[1050px] min-[1920px]:grid-cols-7">
+          {/* No celular/tablet, cada dia ocupa um cartão legível; no desktop (xl+), os 7 dias preenchem a tela. */}
+          <div ref={weeklyBoardContentRef} className="flex w-max items-start gap-3 xl:grid xl:w-full xl:grid-cols-7 xl:gap-2.5">
             {weekDays.map((day) => {
               const visibleOrders = filterDayOrders(day.orders);
               const isToday = day.date === todayStr;
@@ -947,7 +947,7 @@ export function WeeklyCalendar() {
                 <Card
                   key={day.date}
                   className={cn(
-                    'flex min-h-[420px] w-[min(82vw,20rem)] shrink-0 snap-start flex-col border shadow-xs transition-all min-[1920px]:w-auto min-[1920px]:min-w-0',
+                    'flex min-h-[420px] w-[min(82vw,20rem)] shrink-0 snap-start flex-col border shadow-xs transition-all xl:w-auto xl:min-w-0',
                     isToday
                       ? 'border-primary/60 ring-2 ring-primary/20 bg-primary/[0.02]'
                       : 'border-border/70 hover:border-border'
@@ -1032,7 +1032,7 @@ export function WeeklyCalendar() {
                             )}
                           </div>
 
-                          <div className="flex items-center justify-between gap-1 pt-1 border-t border-border/40">
+                          <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-border/40">
                             <Badge
                               className={cn(
                                 'text-[10px] px-1.5 py-0 border font-medium truncate max-w-[85px]',
