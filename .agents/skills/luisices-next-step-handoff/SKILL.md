@@ -41,6 +41,14 @@ clearly preferable.
 - Ask about the next step only at a boundary the user has not already authorized.
   If the user has directed the release goal, continue that workflow and ask only
   before a distinct optional action or when a real blocker requires a choice.
+- **Always promote `develop` merges to Beta:** Whenever a PR is merged into
+  `develop` (or a release change lands on `develop`), wait for the Dev workflows
+  for that exact commit SHA (`Deploy to Vercel (Dev Isolado)`, `Deploy
+  storefront Worker preview (Dev)`, and `Deploy to Firebase (Dev)` when
+  applicable) to finish with `success`, then automatically trigger Beta
+  promotion via `gh workflow run deploy-vercel-beta.yml --ref develop -f
+  source_sha=<SHA> -f confirm_beta_environment=true` and watch it to
+  completion, unless the user explicitly asks to keep the change Dev-only.
 
 ## Pull Request Lifecycle
 
