@@ -97,25 +97,31 @@ export function QuoteDetailsDialog({
   const customerEmail = useMemo(() => {
     if (!quote) return '';
     if (quote.customerEmail) return quote.customerEmail;
+    const tenantCustomers = quote.userId
+      ? customers.filter((c) => c.userId === quote.userId)
+      : customers;
     if (quote.customerId) {
-      return customers.find((c) => c.id === quote.customerId)?.email || '';
+      return tenantCustomers.find((c) => c.id === quote.customerId)?.email || '';
     }
-    const match = customers.find(
-      (c) => c.name && quote.customerName && c.name.toLowerCase() === quote.customerName.toLowerCase()
-    );
-    return match?.email || '';
+    const normalizedName = quote.customerName?.trim().toLowerCase();
+    if (!normalizedName) return '';
+    const matches = tenantCustomers.filter((c) => c.name?.trim().toLowerCase() === normalizedName);
+    return matches.length === 1 ? (matches[0].email || '') : '';
   }, [quote, customers]);
 
   const customerPhone = useMemo(() => {
     if (!quote) return '';
     if (quote.customerPhone?.trim()) return quote.customerPhone.trim();
+    const tenantCustomers = quote.userId
+      ? customers.filter((c) => c.userId === quote.userId)
+      : customers;
     if (quote.customerId) {
-      return customers.find((c) => c.id === quote.customerId)?.phone?.trim() || '';
+      return tenantCustomers.find((c) => c.id === quote.customerId)?.phone?.trim() || '';
     }
-    const match = customers.find(
-      (c) => c.name && quote.customerName && c.name.toLowerCase() === quote.customerName.toLowerCase()
-    );
-    return match?.phone?.trim() || '';
+    const normalizedName = quote.customerName?.trim().toLowerCase();
+    if (!normalizedName) return '';
+    const matches = tenantCustomers.filter((c) => c.name?.trim().toLowerCase() === normalizedName);
+    return matches.length === 1 ? (matches[0].phone?.trim() || '') : '';
   }, [quote, customers]);
 
   const quoteEmailBody = useMemo(() => {
