@@ -18,8 +18,11 @@ import {
   CalendarDays,
   Package,
   Tag as TagIcon,
+  MessageCircle,
 } from 'lucide-react';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
+import { useUserSettings } from '../../hooks/useUserSettings';
+import { openWhatsAppForOrder } from '../utils/whatsapp';
 import { AdminTeamFilter } from '../components/AdminTeamFilter';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseCustomerService } from '../../services/firebaseCustomerService';
@@ -87,6 +90,7 @@ interface WeeklyBoardDrag {
 
 export function WeeklyCalendar() {
   const { user } = useAuth();
+  const { settings } = useUserSettings();
   const {
     orders,
     loading,
@@ -313,6 +317,27 @@ export function WeeklyCalendar() {
       createdByName: creatorName,
     });
     setDetailsOpen(true);
+  };
+
+  const renderWhatsAppButton = (order: Order) => {
+    if (!order.customerPhone?.trim()) return null;
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={`Enviar WhatsApp para ${order.customerName}`}
+        title="Enviar mensagem no WhatsApp"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
+        }}
+        className="size-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400 shrink-0"
+      >
+        <MessageCircle className="size-3.5" />
+      </Button>
+    );
   };
 
   if (loading) {
@@ -661,14 +686,17 @@ export function WeeklyCalendar() {
                               {order.customerName}
                             </div>
                           </div>
-                          <Badge
-                            className={cn(
-                              'text-[10px] px-2 py-0.5 border font-medium shrink-0',
-                              STATUS_BADGE_CLASSES[order.status]
-                            )}
-                          >
-                            {STATUS_LABELS[order.status]}
-                          </Badge>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {renderWhatsAppButton(order)}
+                            <Badge
+                              className={cn(
+                                'text-[10px] px-2 py-0.5 border font-medium shrink-0',
+                                STATUS_BADGE_CLASSES[order.status]
+                              )}
+                            >
+                              {STATUS_LABELS[order.status]}
+                            </Badge>
+                          </div>
                         </div>
 
                         <div className="text-xs text-muted-foreground line-clamp-2">
@@ -872,12 +900,15 @@ export function WeeklyCalendar() {
                             {STATUS_LABELS[order.status]}
                           </Badge>
 
-                          {order.assignedToName && (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate">
-                              <UserCheck className="size-3 text-primary shrink-0" />
-                              <span className="truncate">{order.assignedToName}</span>
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {order.assignedToName && (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate">
+                                <UserCheck className="size-3 text-primary shrink-0" />
+                                <span className="truncate">{order.assignedToName}</span>
+                              </span>
+                            )}
+                            {renderWhatsAppButton(order)}
+                          </div>
                         </div>
                       </div>
                     ))
@@ -1011,16 +1042,19 @@ export function WeeklyCalendar() {
                               {STATUS_LABELS[order.status]}
                             </Badge>
 
-                            {order.price != null && !order.isExchange && (
-                              <span className="text-[11px] font-semibold text-foreground tabular-nums shrink-0">
-                                {formatCurrency(order.price)}
-                              </span>
-                            )}
-                            {order.isExchange && (
-                              <span className="text-[10px] text-purple-600 dark:text-purple-300 font-medium shrink-0">
-                                Permuta
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              {order.price != null && !order.isExchange && (
+                                <span className="text-[11px] font-semibold text-foreground tabular-nums shrink-0">
+                                  {formatCurrency(order.price)}
+                                </span>
+                              )}
+                              {order.isExchange && (
+                                <span className="text-[10px] text-purple-600 dark:text-purple-300 font-medium shrink-0">
+                                  Permuta
+                                </span>
+                              )}
+                              {renderWhatsAppButton(order)}
+                            </div>
                           </div>
 
                           {order.assignedToName && (

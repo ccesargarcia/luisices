@@ -8,6 +8,7 @@ A [Agenda Semanal](../../../src/app/pages/WeeklyCalendar.tsx) exibe apenas 1 sem
 - No modo **Próximos**, exibir entregas futuras dentro de um horizonte selecionável (**14 dias** ou **30 dias** a partir de hoje), agrupadas por dia somente para dias com pedidos (sem dias vazios).
 - Dividir a linha do tempo com marcadores de seção (`Esta semana`, `Próxima semana`, `Mais adiante`), destacando `Hoje` e `Amanhã`.
 - Exibir um chip resumo clicável (`Próx. semana: X entregas`) no cabeçalho quando houver entregas na próxima semana, permitindo abrir rapidamente a visão **Próximos** ou navegar até ela.
+- Exibir um botão de atalho com ícone do WhatsApp nos cartões da agenda (nos modos `Semana`, `Apenas o dia` e `Próximos`) quando `order.customerPhone` estiver preenchido, usando o template configurado do usuário (`openWhatsAppForOrder`).
 - Aplicar os filtros existentes (equipe, status e tags) considerando todas as tags presentes no horizonte visível quando o modo **Próximos** estiver ativo.
 
 ## Critérios de Aceitação
