@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Quote } from '../types';
 import {
   buildIllustratedNoteFilenameBase,
+  buildIllustratedNoteWhatsAppMessage,
   computeIllustratedNoteLayout,
   NOTE_LOGICAL_WIDTH,
   orderToIllustratedNoteQuote,
@@ -168,5 +169,25 @@ describe('quoteIllustratedNote', () => {
     expect(barter.totalPrice).toBe(0);
     expect(barter.items).toEqual([{ name: 'Caderno', quantity: 2, unitPrice: 0 }]);
     expect(barter.paymentCondition).toBe('Permuta (sem cobrança)');
+  });
+
+  it('gera mensagem breve com chave Pix para compartilhamento da Nota Ilustrada', () => {
+    const withPix = buildIllustratedNoteWhatsAppMessage(
+      { customerName: 'Mariana Silva', quoteNumber: '#2026-0099', totalPrice: 135 },
+      { pixKey: 'pix@luisices.com.br', businessName: 'Luisices Ateliê' }
+    );
+    expect(withPix).toContain('Olá, Mariana!');
+    expect(withPix).toContain('#2026-0099');
+    expect(withPix).toContain('135,00');
+    expect(withPix).toContain('Chave Pix para pagamento:');
+    expect(withPix).toContain('pix@luisices.com.br');
+    expect(withPix).toContain('Luisices Ateliê');
+
+    const withoutPix = buildIllustratedNoteWhatsAppMessage(
+      { customerName: 'Carlos', quoteNumber: 'NOVO PEDIDO', totalPrice: 50 },
+      {}
+    );
+    expect(withoutPix).toContain('Olá, Carlos! Segue a nota ilustrada do seu pedido');
+    expect(withoutPix).not.toContain('Chave Pix');
   });
 });

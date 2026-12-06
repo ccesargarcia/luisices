@@ -707,6 +707,7 @@ export function Dashboard() {
           allSelected={allVisibleOrdersSelected}
           whatsappOrderTemplate={settings?.whatsappOrderTemplate}
           whatsappOrderAction={settings?.whatsappOrderAction}
+          pixKey={settings?.pixKey}
           businessName={settings?.businessName}
         />
       );

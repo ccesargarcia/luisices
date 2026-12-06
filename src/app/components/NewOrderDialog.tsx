@@ -33,7 +33,6 @@ import { parseDecimalMoneyInput } from '../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
 import { MAX_ORDER_TAGS } from '../utils/orderLimits';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
-import { generateOrderMessage } from '../utils/whatsapp';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection } from '../../services/pendingOrderOperations';
 
@@ -1005,7 +1004,7 @@ export function NewOrderDialog({
         quote={orderToIllustratedNoteQuote(draftOrderForNote)}
         customerPhone={draftOrderForNote.customerPhone}
         businessName={settings?.businessName}
-        customWhatsAppMessage={generateOrderMessage(draftOrderForNote as Order, settings?.whatsappOrderTemplate, settings?.businessName)}
+        pixKey={settings?.pixKey}
         open={illustratedNoteOpen}
         onOpenChange={setIllustratedNoteOpen}
       />

@@ -2,6 +2,7 @@ import React from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Label } from '../ui/label';
+import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Badge } from '../ui/badge';
 import { MessageSquare, Loader2, Sparkles, Eye, CheckCheck } from 'lucide-react';
@@ -15,6 +16,8 @@ interface WhatsAppTemplateSectionProps {
   onWhatsappOrderTemplateChange: (template: string) => void;
   whatsappOrderAction: 'message' | 'illustrated_note';
   onWhatsappOrderActionChange: (action: 'message' | 'illustrated_note') => void;
+  pixKey: string;
+  onPixKeyChange: (pixKey: string) => void;
   onSave: () => Promise<void>;
   saving: boolean;
 }
@@ -28,6 +31,8 @@ export function WhatsAppTemplateSection({
   onWhatsappOrderTemplateChange,
   whatsappOrderAction,
   onWhatsappOrderActionChange,
+  pixKey,
+  onPixKeyChange,
   onSave,
   saving,
 }: WhatsAppTemplateSectionProps) {
@@ -222,6 +227,19 @@ export function WhatsAppTemplateSection({
                 Abre a Nota Ilustrada do pedido pronta para enviar a arte PNG + mensagem no WhatsApp.
               </p>
             </button>
+          </div>
+          <div className="space-y-2 pt-2">
+            <Label htmlFor="pix-key-input">Chave Pix para pagamento (Nota Ilustrada)</Label>
+            <Input
+              id="pix-key-input"
+              type="text"
+              value={pixKey}
+              onChange={(event) => onPixKeyChange(event.target.value)}
+              placeholder="Ex: seuemail@dominio.com, CPF/CNPJ, telefone ou chave aleatória"
+            />
+            <p className="text-xs text-muted-foreground">
+              Enviada automaticamente na mensagem breve que acompanha a arte da Nota Ilustrada no WhatsApp.
+            </p>
           </div>
         </div>
 

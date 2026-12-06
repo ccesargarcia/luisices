@@ -7,7 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Phone, Calendar, Package, DollarSign, Tag, MessageCircle, Smartphone, Banknote, CreditCard, ArrowLeftRight, Repeat2, Users, Mic, Bot, AlertCircle, AlertTriangle, Link2, Loader2, Copy } from 'lucide-react';
 import { getTextColor } from '../utils/tagColors';
 import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
-import { openWhatsAppForOrder, generateOrderMessage } from '../utils/whatsapp';
+import { openWhatsAppForOrder } from '../utils/whatsapp';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { useUserSettings } from '../../hooks/useUserSettings';
@@ -439,7 +439,7 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
         quote={orderToIllustratedNoteQuote(order)}
         customerPhone={order.customerPhone}
         businessName={settings?.businessName}
-        customWhatsAppMessage={generateOrderMessage(order, settings?.whatsappOrderTemplate, settings?.businessName)}
+        pixKey={settings?.pixKey}
         open={illustratedNoteOpen}
         onOpenChange={setIllustratedNoteOpen}
       />

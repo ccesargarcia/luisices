@@ -137,6 +137,38 @@ export function buildIllustratedNoteFilenameBase(quote: Pick<Quote, 'quoteNumber
   return `Nota_Orcamento_${numPart}_${clientPart}`;
 }
 
+export function buildIllustratedNoteWhatsAppMessage(
+  quote: Pick<Quote, 'customerName' | 'quoteNumber' | 'totalPrice'>,
+  options?: { pixKey?: string; businessName?: string }
+): string {
+  const firstName = (quote.customerName || 'Cliente').trim().split(/\s+/)[0] || 'Cliente';
+  const ref = (quote.quoteNumber || '').trim();
+  const isGenericOrderRef = !ref || ref === 'NOVO PEDIDO' || ref === 'PEDIDO';
+  const isQuoteRef = ref.toUpperCase().startsWith('ORC');
+  const label = isGenericOrderRef
+    ? 'do seu pedido'
+    : isQuoteRef
+    ? `do orçamento *${ref}*`
+    : `do pedido *${ref}*`;
+  const totalFormatted = formatCurrency(Number.isFinite(quote.totalPrice) ? quote.totalPrice : 0);
+
+  const lines: string[] = [
+    `Olá, ${firstName}! Segue a nota ilustrada ${label} no valor total de *${totalFormatted}*.`,
+  ];
+
+  const cleanPixKey = options?.pixKey?.trim();
+  if (cleanPixKey) {
+    lines.push('', `💳 *Chave Pix para pagamento:* ${cleanPixKey}`);
+  }
+
+  const cleanBusiness = options?.businessName?.trim();
+  if (cleanBusiness) {
+    lines.push('', `Atenciosamente,\n${cleanBusiness}`);
+  }
+
+  return lines.join('\n');
+}
+
 export function orderToIllustratedNoteQuote(order: Partial<Order>): Quote {
   const isExchange = Boolean(order.isExchange);
   const safePrice = isExchange ? 0 : (Number.isFinite(order.price) ? Number(order.price) : 0);

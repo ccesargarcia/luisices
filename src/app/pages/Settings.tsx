@@ -141,6 +141,7 @@ export function Settings() {
   const [whatsappSignature, setWhatsappSignature] = useState('');
   const [whatsappOrderTemplate, setWhatsappOrderTemplate] = useState(DEFAULT_ORDER_WHATSAPP_TEMPLATE);
   const [whatsappOrderAction, setWhatsappOrderAction] = useState<'message' | 'illustrated_note'>('message');
+  const [pixKey, setPixKey] = useState('');
   const [savingWhatsappTemplate, setSavingWhatsappTemplate] = useState(false);
   const [savingSuperfrete, setSavingSuperfrete] = useState(false);
   const [sessionIdleTimeoutMinutes, setSessionIdleTimeoutMinutes] = useState<0 | 15 | 30 | 60>(DEFAULT_SESSION_IDLE_TIMEOUT_MINUTES);
@@ -198,6 +199,7 @@ export function Settings() {
       setWhatsappSignature(settings.whatsappSignature ?? '');
       setWhatsappOrderTemplate(settings.whatsappOrderTemplate ?? DEFAULT_ORDER_WHATSAPP_TEMPLATE);
       setWhatsappOrderAction(settings.whatsappOrderAction ?? 'message');
+      setPixKey(settings.pixKey ?? '');
       setDeliveryAlertDays(settings.deliveryAlertDays ?? 3);
       setDefaultDeliveryDays(settings.defaultDeliveryDays ?? 0);
       setDefaultPaymentMethod(settings.defaultPaymentMethod ?? '');
@@ -367,7 +369,7 @@ export function Settings() {
   const handleWhatsappSave = async () => {
     setSavingWhatsappTemplate(true);
     try {
-      await updateSettings({ whatsappGreeting, whatsappSignature, whatsappOrderTemplate, whatsappOrderAction });
+      await updateSettings({ whatsappGreeting, whatsappSignature, whatsappOrderTemplate, whatsappOrderAction, pixKey: pixKey.trim() });
       toast.success('Template do WhatsApp salvo!');
     } catch {
       toast.error('Erro ao salvar template');
@@ -634,6 +636,8 @@ export function Settings() {
             onWhatsappOrderTemplateChange={setWhatsappOrderTemplate}
             whatsappOrderAction={whatsappOrderAction}
             onWhatsappOrderActionChange={setWhatsappOrderAction}
+            pixKey={pixKey}
+            onPixKeyChange={setPixKey}
             onSave={handleWhatsappSave}
             saving={savingWhatsappTemplate}
           />

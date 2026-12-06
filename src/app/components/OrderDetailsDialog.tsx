@@ -8,7 +8,6 @@ import { canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissio
 import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle, Sparkles } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
-import { generateOrderMessage } from '../utils/whatsapp';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { canArchiveOrder, getArchiveIneligibleReason } from '../utils/orderArchiveGate';
 import { useUserSettings } from '../../hooks/useUserSettings';
@@ -1220,7 +1219,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
         quote={orderToIllustratedNoteQuote(isEditing ? draftEditOrderForNote : (effectiveOrder || order))}
         customerPhone={(isEditing ? draftEditOrderForNote.customerPhone : (effectiveOrder || order).customerPhone) || ''}
         businessName={settings?.businessName}
-        customWhatsAppMessage={generateOrderMessage((isEditing ? draftEditOrderForNote : (effectiveOrder || order)) as Order, settings?.whatsappOrderTemplate, settings?.businessName)}
+        pixKey={settings?.pixKey}
         open={illustratedNoteOpen}
         onOpenChange={setIllustratedNoteOpen}
       />

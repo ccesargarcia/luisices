@@ -29,7 +29,7 @@ import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
-import { openWhatsAppForOrder, generateOrderMessage } from '../utils/whatsapp';
+import { openWhatsAppForOrder } from '../utils/whatsapp';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { QuoteIllustratedNoteDialog } from '../components/quotes/QuoteIllustratedNoteDialog';
 import { applyColorTheme, type ColorThemeKey } from '../utils/colorThemes';
@@ -1238,7 +1238,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
           quote={orderToIllustratedNoteQuote(noteOrder)}
           customerPhone={noteOrder.customerPhone}
           businessName={settings?.businessName}
-          customWhatsAppMessage={generateOrderMessage(noteOrder, settings?.whatsappOrderTemplate, settings?.businessName)}
+          pixKey={settings?.pixKey}
           open={Boolean(noteOrder)}
           onOpenChange={(isOpen) => {
             if (!isOpen) setNoteOrder(null);

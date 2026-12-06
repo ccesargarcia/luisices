@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { formatDateShort, parseLocalDate } from '../utils/date';
 import { formatCurrency } from '../utils/currency';
-import { openWhatsAppForOrder, generateOrderMessage } from '../utils/whatsapp';
+import { openWhatsAppForOrder } from '../utils/whatsapp';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
@@ -34,6 +34,7 @@ interface OrderTableProps {
   allSelected?: boolean;
   whatsappOrderTemplate?: string;
   whatsappOrderAction?: 'message' | 'illustrated_note';
+  pixKey?: string;
   businessName?: string;
 }
 
@@ -75,6 +76,7 @@ export function OrderTable({
   allSelected = false,
   whatsappOrderTemplate,
   whatsappOrderAction = 'message',
+  pixKey,
   businessName,
 }: OrderTableProps) {
   const { maskCurrency } = useHideFinancialValues();
@@ -350,7 +352,7 @@ export function OrderTable({
           quote={orderToIllustratedNoteQuote(noteOrder)}
           customerPhone={noteOrder.customerPhone}
           businessName={businessName}
-          customWhatsAppMessage={generateOrderMessage(noteOrder, whatsappOrderTemplate, businessName)}
+          pixKey={pixKey}
           open={Boolean(noteOrder)}
           onOpenChange={(isOpen) => {
             if (!isOpen) setNoteOrder(null);

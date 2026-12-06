@@ -798,6 +798,7 @@ export function ArchivedOrders() {
           allSelected={allVisibleSelected}
           whatsappOrderTemplate={settings?.whatsappOrderTemplate}
           whatsappOrderAction={settings?.whatsappOrderAction}
+          pixKey={settings?.pixKey}
           businessName={settings?.businessName}
         />
       ) : (
