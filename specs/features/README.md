@@ -50,7 +50,8 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 | [custom-order-whatsapp-message](custom-order-whatsapp-message/spec.md) | Personalização completa da mensagem de WhatsApp do pedido | Concluída localmente | Modelo editável por conta, placeholders dinâmicos e prévia; checkout e API inalterados. |
 | [storefront-worker-preview-promotion](storefront-worker-preview-promotion/spec.md) | Previews isolados do Worker da vitrine | Em andamento | Deploy automático Dev e promoção manual Beta em `workers.dev`, noindex e gate por SHA testado em Dev. |
 | [order-gift-items](order-gift-items/spec.md) | Item como Brinde em Pedidos | Concluída | Checkbox de brinde por item (sem valor monetário), exigência de >= 1 item cobrado fora de permuta, nota PDF, detalhes e WhatsApp publicados em produção (`#265`). |
-| [agenda-upcoming-view](agenda-upcoming-view/spec.md) | Visão Próximos na Agenda Semanal | Concluída localmente | Novo modo contínuo `Próximos` (14/30 dias) agrupado por dias com entrega e chip de prévia da próxima semana, validado com typecheck e Vitest. |
+| [agenda-upcoming-view](agenda-upcoming-view/spec.md) | Visão Próximos na Agenda Semanal | Concluída | Novo modo contínuo `Próximos` (14/30 dias) agrupado por dias com entrega e chip de prévia da próxima semana publicado em produção (`#269`). |
+| [agenda-popout-window](agenda-popout-window/spec.md) | Agenda em Nova Janela e Ocultar Valores | Concluída localmente | Rota destacada `/agenda/janela` sem sidebar e toggle sincronizado de ocultação de valores (`R$ •••••`) nos cartões, validado com typecheck e Vitest. |
 | `<id-curto>` | Nova mudança | Rascunho | Crie uma pasta usando os modelos em `../templates/`. |
 
 ## Baseline do sistema existente
