@@ -150,6 +150,16 @@ service cloud.firestore {
         && (!isUnarchiving || hasPerm(archivePerm, 'edit') || (archivedPermission == null && hasPerm(ordersPermission, 'edit')));
     }
 
+    function isValidArchiveTransition(previous, next) {
+      let isArchiving = next.get('isArchived', false) == true && previous.get('isArchived', false) != true;
+      let nextPayment = next.get('payment', previous.get('payment', {}));
+      return !isArchiving || (
+        next.get('status', previous.get('status', '')) == 'completed'
+        && nextPayment is map
+        && nextPayment.get('status', 'pending') == 'paid'
+      );
+    }
+
     function canUpdateOrder(previous, next, changed) {
       let profile = get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data;
       let role = profile.get('role', '');
@@ -165,6 +175,7 @@ service cloud.firestore {
           ? (canArchive && (onlyArchiveFields || hasEditPerm))
           : hasEditPerm);
       return isActiveProfile(profile)
+        && isValidArchiveTransition(previous, next)
         && (
           role == 'admin'
           || (
