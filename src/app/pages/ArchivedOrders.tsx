@@ -797,6 +797,7 @@ export function ArchivedOrders() {
           onToggleSelectAll={toggleSelectAllVisible}
           allSelected={allVisibleSelected}
           whatsappOrderTemplate={settings?.whatsappOrderTemplate}
+          whatsappOrderAction={settings?.whatsappOrderAction}
           businessName={settings?.businessName}
         />
       ) : (

@@ -21,7 +21,6 @@ import { formatCurrency } from '../utils/currency';
 import { openWhatsAppForOrder, generateOrderMessage } from '../utils/whatsapp';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
-import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { cn } from './ui/utils';
 import { getTextColor } from '../utils/tagColors';
@@ -34,6 +33,7 @@ interface OrderTableProps {
   onToggleSelectAll?: () => void;
   allSelected?: boolean;
   whatsappOrderTemplate?: string;
+  whatsappOrderAction?: 'message' | 'illustrated_note';
   businessName?: string;
 }
 
@@ -74,10 +74,10 @@ export function OrderTable({
   onToggleSelectAll,
   allSelected = false,
   whatsappOrderTemplate,
+  whatsappOrderAction = 'message',
   businessName,
 }: OrderTableProps) {
   const { maskCurrency } = useHideFinancialValues();
-  const { settings } = useUserSettings();
   const [noteOrder, setNoteOrder] = useState<Order | null>(null);
   const getPaymentIcon = (method?: string | null) => {
     switch (method) {
@@ -204,7 +204,7 @@ export function OrderTable({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (settings?.whatsappOrderAction === 'illustrated_note' && !order.isExchange) {
+                            if (whatsappOrderAction === 'illustrated_note' && !order.isExchange) {
                               setNoteOrder(order);
                             } else {
                               openWhatsAppForOrder(order, whatsappOrderTemplate, businessName);
@@ -349,8 +349,8 @@ export function OrderTable({
         <QuoteIllustratedNoteDialog
           quote={orderToIllustratedNoteQuote(noteOrder)}
           customerPhone={noteOrder.customerPhone}
-          businessName={businessName || settings?.businessName}
-          customWhatsAppMessage={generateOrderMessage(noteOrder, whatsappOrderTemplate || settings?.whatsappOrderTemplate, businessName || settings?.businessName)}
+          businessName={businessName}
+          customWhatsAppMessage={generateOrderMessage(noteOrder, whatsappOrderTemplate, businessName)}
           open={Boolean(noteOrder)}
           onOpenChange={(isOpen) => {
             if (!isOpen) setNoteOrder(null);
