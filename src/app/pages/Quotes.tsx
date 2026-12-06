@@ -136,7 +136,7 @@ export function Quotes() {
       const selectedName = selectedCustomer?.name?.trim().toLowerCase() ?? '';
       const selectedPhoneDigits = (selectedCustomer?.phone ?? '').replace(/\D/g, '');
       result = result.filter((o) => {
-        if (o.customerId && o.customerId === filterCustomerId) return true;
+        if (o.customerId) return o.customerId === filterCustomerId;
         if (selectedName && o.customerName?.trim().toLowerCase() === selectedName) return true;
         const quotePhoneDigits = (o.customerPhone ?? '').replace(/\D/g, '');
         return Boolean(selectedPhoneDigits && quotePhoneDigits && quotePhoneDigits === selectedPhoneDigits);

@@ -536,9 +536,13 @@ export async function generateIllustratedQuoteNote(
   quote: Quote,
   businessName?: string
 ): Promise<GeneratedIllustratedNote> {
-  if (typeof FontFace !== 'undefined' && document.fonts) {
-    const font = new FontFace('Patrick Hand', 'url(/images/nota-orcamento-patrick-hand.ttf)');
-    document.fonts.add(await font.load());
+  if (typeof FontFace !== 'undefined' && typeof document !== 'undefined' && document.fonts) {
+    try {
+      const font = new FontFace('Patrick Hand', 'url(/images/nota-orcamento-patrick-hand.ttf)');
+      document.fonts.add(await font.load());
+    } catch {
+      // Segue com fallback de fonte caso FontFace falhe ao carregar
+    }
   }
   if (typeof document !== 'undefined' && document.fonts) {
     try {
