@@ -10,8 +10,11 @@ import { useAuth } from '../../../contexts/AuthContext';
 import { firebaseQuoteService } from '../../../services/firebaseQuoteService';
 import { firebaseOrderService } from '../../../services/firebaseOrderService';
 import { firebaseCustomerService } from '../../../services/firebaseCustomerService';
+import { firebaseStorageService } from '../../../services/firebaseStorageService';
 import { trackEvent } from '../../../services/analyticsService';
 import { exportQuotePDF } from '../../utils/exportPdf';
+import { generateIllustratedQuoteNote } from '../../utils/quoteIllustratedNote';
+import { QuoteIllustratedNoteDialog } from './QuoteIllustratedNoteDialog';
 import { SendEmailDialog } from '../emails/SendEmailDialog';
 import {
   Dialog,
@@ -52,6 +55,7 @@ import {
   CheckCircle,
   Loader2,
   Mail,
+  Sparkles,
 } from 'lucide-react';
 import {
   STATUS_LABELS,
@@ -79,7 +83,7 @@ export function QuoteDetailsDialog({
 }: QuoteDetailsDialogProps) {
   const { settings } = useUserSettings();
   const { customers } = useFirebaseCustomers();
-  const { isAdmin, hasPermission } = useAuth();
+  const { isAdmin, hasPermission, user } = useAuth();
   const [approving, setApproving] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -88,6 +92,7 @@ export function QuoteDetailsDialog({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+  const [illustratedNoteOpen, setIllustratedNoteOpen] = useState(false);
 
   const customerEmail = useMemo(() => {
     if (!quote) return '';
@@ -206,6 +211,21 @@ Equipe ${settings?.businessName || 'Luisices'}`;
       );
 
       toast.success(`Pedido ${order.orderNumber} criado com sucesso!`);
+
+      // Anexar automaticamente a Nota de Orçamento Ilustrada (PNG) ao pedido aprovado (não-bloqueante)
+      try {
+        const note = await generateIllustratedQuoteNote(quote, settings?.businessName);
+        const noteFile = new File([note.pngBlob], `${note.filenameBase}.png`, { type: 'image/png' });
+        const ownerUid = quote.userId || user?.uid || '';
+        if (ownerUid) {
+          const attachment = await firebaseStorageService.uploadOrderAttachment(noteFile, ownerUid, order.id);
+          await firebaseOrderService.addAttachment(order.id, attachment);
+        }
+      } catch (attachErr) {
+        console.warn('[QuoteDetailsDialog] Não foi possível anexar a Nota Ilustrada ao pedido aprovado:', attachErr);
+        toast.warning('Pedido criado, mas não foi possível anexar a Nota Ilustrada automaticamente.');
+      }
+
       onRefresh();
     } catch (e) {
       const error = e as { code?: string; details?: { reason?: string }; message?: string };
@@ -532,9 +552,13 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 Duplicar
               </Button>
             )}
+            <Button variant="outline" onClick={() => setIllustratedNoteOpen(true)}>
+              <Sparkles className="size-4 mr-2 text-primary" />
+              Nota Ilustrada
+            </Button>
             <Button variant="outline" onClick={handleExportPdf} disabled={exportingPdf}>
               <Download className="size-4 mr-2" />
-              {exportingPdf ? 'Gerando...' : 'Exportar PDF'}
+              {exportingPdf ? 'Gerando...' : 'PDF Simples'}
             </Button>
             {hasPermission((p) => canAccessEmails(p, 'create')) && (
               <Button
@@ -604,6 +628,15 @@ Equipe ${settings?.businessName || 'Luisices'}`;
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {quote && (
+        <QuoteIllustratedNoteDialog
+          quote={quote}
+          businessName={settings?.businessName}
+          open={illustratedNoteOpen}
+          onOpenChange={setIllustratedNoteOpen}
+        />
+      )}
 
       {quote && (
         <SendEmailDialog

@@ -51,8 +51,14 @@ test.describe('Orçamentos - CRUD', () => {
     const details = page.locator('[role="dialog"]').first();
     await expect(details.getByText('R$ 270,00')).toBeVisible();
     const pdfDownload = page.waitForEvent('download');
-    await details.getByRole('button', { name: /Exportar PDF/i }).click();
+    await details.getByRole('button', { name: /PDF Simples|Exportar PDF/i }).click();
     expect((await pdfDownload).suggestedFilename()).toMatch(/^orcamento-.*\.pdf$/);
+    await expect(page.getByTestId('quotes-customer-filter')).toBeVisible();
+    await details.getByRole('button', { name: /Nota Ilustrada/i }).click();
+    const noteDialog = page.locator('[role="dialog"]').filter({ hasText: /Nota de Orçamento Ilustrada/i });
+    await expect(noteDialog).toBeVisible({ timeout: 10000 });
+    await expect(noteDialog.locator('img[alt*="Nota de Orçamento Ilustrada"]')).toBeVisible({ timeout: 10000 });
+    await noteDialog.getByRole('button', { name: /^Fechar$/i }).click();
     await details.getByRole('button', { name: /^Excluir$/i }).click();
     const alert = page.locator('[role="alertdialog"]');
     await expect(alert).toBeVisible();
@@ -134,15 +140,15 @@ test.describe('Orçamentos - CRUD', () => {
     await expect(alert).not.toBeVisible();
   });
 
-  test('limita a interface aos 10 itens aceitos pelo backend', async ({ page }) => {
+  test('limita a interface aos 20 itens aceitos pelo backend', async ({ page }) => {
     await page.getByRole('button', { name: /Novo Orçamento/i }).click();
     const dialog = page.locator('[role="dialog"]').first();
     const addItem = dialog.getByRole('button', { name: /Adicionar item/i });
-    for (let i = 0; i < 9; i += 1) await addItem.click();
-    await expect(dialog.getByPlaceholder(/Ex: Camiseta personalizada/i)).toHaveCount(10);
+    for (let i = 0; i < 19; i += 1) await addItem.click();
+    await expect(dialog.getByPlaceholder(/Ex: Camiseta personalizada/i)).toHaveCount(20);
     await addItem.click();
-    await expect(page.getByText(/máximo 10 itens/i)).toBeVisible();
-    await expect(dialog.getByPlaceholder(/Ex: Camiseta personalizada/i)).toHaveCount(10);
+    await expect(page.getByText(/máximo 20 itens/i)).toBeVisible();
+    await expect(dialog.getByPlaceholder(/Ex: Camiseta personalizada/i)).toHaveCount(20);
   });
 
   test('deve criar um novo orçamento', async ({ page }) => {

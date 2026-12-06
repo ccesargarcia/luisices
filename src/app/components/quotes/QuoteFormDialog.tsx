@@ -179,8 +179,8 @@ export function QuoteFormDialog({
 
   function addItem() {
     setForm((f) => {
-      if (f.items.length >= 10) {
-        toast.error('Um orçamento pode ter no máximo 10 itens.');
+      if (f.items.length >= 20) {
+        toast.error('Um orçamento pode ter no máximo 20 itens.');
         return f;
       }
       return { ...f, items: [...f.items, { ...EMPTY_ITEM }] };

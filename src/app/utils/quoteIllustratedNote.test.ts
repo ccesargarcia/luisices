@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { Quote } from '../types';
+import {
+  buildIllustratedNoteFilenameBase,
+  computeIllustratedNoteLayout,
+  NOTE_LOGICAL_WIDTH,
+  wrapTextLines,
+} from './quoteIllustratedNote';
+
+const fixedWidthMeasure = (text: string) => text.length * 9;
+
+function makeQuote(overrides: Partial<Quote> = {}): Quote {
+  return {
+    id: 'q-1',
+    quoteNumber: 'ORC-2026-001',
+    userId: 'u-1',
+    customerName: 'Veronica',
+    customerPhone: '11999999999',
+    items: [
+      { name: 'Lembrancinhas (personalizadas)', quantity: 50, unitPrice: 3.5 },
+      { name: 'Plaquinha de mesa com Cristo — "Bem vindos a bordo" (impressão A4)', quantity: 1, unitPrice: 5.0 },
+    ],
+    totalPrice: 180,
+    status: 'sent',
+    deliveryDate: '2026-12-20',
+    createdAt: '2026-12-06T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('quoteIllustratedNote', () => {
+  it('quebra textos longos em múltiplas linhas sem perder palavras', () => {
+    const lines = wrapTextLines(
+      'Plaquinha de mesa personalizada com acabamento em papel fotográfico brilhante 240g',
+      220,
+      fixedWidthMeasure,
+      '600 17px Manrope'
+    );
+
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join(' ')).toBe(
+      'Plaquinha de mesa personalizada com acabamento em papel fotográfico brilhante 240g'
+    );
+  });
+
+  it('calcula altura elástica conforme a quantidade de itens', () => {
+    const small = computeIllustratedNoteLayout(
+      makeQuote({ items: [{ name: 'Topo de bolo', quantity: 1, unitPrice: 25 }], totalPrice: 25 }),
+      fixedWidthMeasure,
+      'Luisices'
+    );
+
+    const manyItems = Array.from({ length: 10 }, (_, idx) => ({
+      name: `Item personalizado número ${idx + 1} com descrição estendida para testar altura`,
+      quantity: idx + 1,
+      unitPrice: 12.5,
+    }));
+    const large = computeIllustratedNoteLayout(
+      makeQuote({ items: manyItems, totalPrice: 687.5 }),
+      fixedWidthMeasure,
+      'Luisices'
+    );
+
+    expect(small.width).toBe(NOTE_LOGICAL_WIDTH);
+    expect(large.height).toBeGreaterThan(small.height + 500);
+    expect(large.footerY).toBeGreaterThan(large.tableY + large.tableH);
+  });
+
+  it('formata singular/plural de quantidade e exibe resumo de desconto quando aplicável', () => {
+    const layout = computeIllustratedNoteLayout(
+      makeQuote({
+        items: [
+          { name: 'Caixa milk', quantity: 1, unitPrice: 10 },
+          { name: 'Forminha brigadeiro', quantity: 52, unitPrice: 0.7 },
+        ],
+        discount: 6.4,
+        discountType: 'fixed',
+        totalPrice: 40,
+      }),
+      fixedWidthMeasure
+    );
+
+    expect(layout.rows[0].unitLabel).toBe('unidade');
+    expect(layout.rows[1].unitLabel).toBe('unidades');
+    expect(layout.hasDiscount).toBe(true);
+    expect(layout.discountAmount).toBe(6.4);
+    expect(layout.discountSummaryY).not.toBeNull();
+    expect(layout.footerY).toBeGreaterThan(layout.discountSummaryY!);
+  });
+
+  it('sanitiza o nome do arquivo exportado removendo acentos e caracteres inválidos', () => {
+    const filename = buildIllustratedNoteFilenameBase({
+      quoteNumber: 'ORC #2026/01',
+      customerName: 'Verônica Araújo / Festa',
+    });
+
+    expect(filename).toBe('Nota_Orcamento_ORC_2026_01_Veronica_Araujo_Festa');
+  });
+});
