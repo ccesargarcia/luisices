@@ -297,7 +297,7 @@ export function SuperfreteGenerateLabelDialog({
       city: settings?.businessCity || 'São Paulo',
       state_abbr: (settings?.businessState || 'SP').toUpperCase().slice(0, 2),
       postal_code: (settings?.businessZipCode || '01153000').replace(/\D/g, ''),
-      document: settings?.superfreteSenderDocument?.replace(/\D/g, '') || undefined,
+      document: normalizeCpfCnpj(settings?.superfreteSenderDocument || '') || undefined,
     };
 
     const toData = {

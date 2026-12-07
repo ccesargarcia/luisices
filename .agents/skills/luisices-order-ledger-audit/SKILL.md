@@ -80,3 +80,5 @@ When editing code in `functions/orders/`, `functions/ai/tools.js` (MCP `create_o
    Persist only `PaymentMethod` values (`pix | cash | credit | debit | transfer`). Normalize MCP/pt-BR aliases (`cartao`, `dinheiro`, `outro`, …) with `normalizePaymentMethod` from `functions/ai/financialMath.js` before writing orders, ledger entries or quotes.
 6. **Timestamps:**
    `createdAt`/`updatedAt` on orders, salesLedger and quotes are stored as Firestore Timestamps (`FieldValue.serverTimestamp()` or `Date`) and serialized to ISO strings only in responses, so `orderBy('createdAt')` stays chronological across dashboard and MCP records.
+7. **Audit & Sync Scripts (`isExchange` and `isGift` Invariants):**
+   Audit and reconciliation scripts (`scripts/order-integrity-audit-core.mjs`, `scripts/sync-sales-ledger.mjs`) must respect `isExchange === true` (persisting `amount = 0` in `salesLedger` and expecting `payment.totalAmount = 0`, `paidAmount = 0`, `remainingAmount = 0` without false positives when `price > 0`) and enforce `isGift` invariants (`isGift` must be boolean, gift items cannot have positive price, and gift-only orders without `isExchange === true` must be flagged).
