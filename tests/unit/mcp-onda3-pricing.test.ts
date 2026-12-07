@@ -38,7 +38,7 @@ it('preserva modelo parcial e lê configuração dentro da transação', async (
   const transaction = {
     get: vi.fn(async (ref) => ref === settingsRef
       ? { exists: true, data: () => ({ defaultPaymentFeePercent: 4.5 }) }
-      : { exists: true, data: () => ({ userId: 'u', productName: 'Original', pricingMethod: 'markup_on_cost', profitMarginPercent: 0, items: [{ name: 'Papel', unit: 'folha', unitCost: 2, quantityUsed: 2, totalCost: 4 }] }) }),
+      : { exists: true, data: () => ({ userId: 'u', productName: 'Original', pricingMethod: 'markup_on_cost', profitMarginPercent: 0, wasteMarginPercent: 0, paymentFeePercent: 0, items: [{ name: 'Papel', unit: 'folha', unitCost: 2, quantityUsed: 2, totalCost: 4 }] }) }),
     set: vi.fn(),
   };
   const db = { collection: () => ({ doc: () => modelRef }), doc: () => settingsRef };
@@ -56,7 +56,8 @@ it('preserva percentual proporcional e custos ao atualizar parcialmente uma rece
       ? { exists: true, data: () => ({}) }
       : { exists: true, data: () => ({
           userId: 'u', productName: 'Convite', pricingMethod: 'markup_on_cost', profitMarginPercent: 0,
-          laborMode: 'proportional', proportionalPercent: 25, items: [{ name: 'Papel', unit: 'folha', unitCost: 10, quantityUsed: 1, totalCost: 10 }],
+          laborMode: 'proportional', proportionalPercent: 25, wasteMarginPercent: 0, paymentFeePercent: 0,
+          items: [{ name: 'Papel', unit: 'folha', unitCost: 10, quantityUsed: 1, totalCost: 10 }],
         }) }),
     set: vi.fn(),
   };
@@ -66,6 +67,20 @@ it('preserva percentual proporcional e custos ao atualizar parcialmente uma rece
   expect(transaction.set).toHaveBeenCalledWith(modelRef, expect.objectContaining({
     laborMode: 'proportional', proportionalPercent: 25, laborCost: 2.5, totalUnitCost: 12.5,
   }), { merge: true });
+});
+
+it('usa e persiste perdas e taxa padrão quando os percentuais são omitidos', async () => {
+  let saved: any;
+  const db = {
+    collection: () => ({ add: async (data) => { saved = data; return { id: 'r-defaults' }; } }),
+    doc: () => ({ get: async () => ({ exists: true, data: () => ({ defaultWasteMarginPercent: 10, defaultPaymentFeePercent: 5 }) }) }),
+  };
+  const repos = new AiDataRepositories(db);
+  await repos.savePricingRecipe({ uid: 'u' }, {
+    productName: 'Papel', pricingMethod: 'markup_on_cost', profitMarginPercent: 0,
+    items: [{ supplyName: 'Folha', quantity: 1, unitCost: 10 }], laborMode: 'time', productionTimeMinutes: 0, setupTimeMinutes: 0,
+  });
+  expect(saved).toMatchObject({ wasteMarginPercent: 10, paymentFeePercent: 5, materialsCostWithWaste: 11, suggestedUnitPrice: 11.58 });
 });
 
 it('mantém custo fracionário de insumo sem arredondar cada linha para centavos', async () => {

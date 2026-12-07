@@ -65,6 +65,31 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     expect(records.get('orders/order1').notes).toContain('Personalização: Ana');
     expect(writes.filter((entry) => entry.ref.path === 'orders/order1')).toHaveLength(1);
   });
+
+  it('recusa converter mais de 10 itens antes de gravar ou vincular o pedido', async () => {
+    const records = new Map([['catalogOrders/c1', {
+      status: 'received', verifiedByServer: true, subtotal: 11,
+      items: Array.from({ length: 11 }, (_, index) => ({ productId: `p${index}`, productName: `Item ${index}`, quantity: 1, price: 1 })),
+    }]]);
+    const writes = [];
+    const ref = (path) => ({ path, id: path.split('/').pop() });
+    const db = {
+      doc: ref,
+      collection: (name) => ({ doc: (id) => ref(`${name}/${id}`) }),
+      runTransaction: async (fn) => fn({
+        get: async (r) => ({ exists: records.has(r.path), data: () => records.get(r.path) }),
+        set: (...args) => writes.push(args),
+        update: (...args) => writes.push(args),
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
+    const scope = { uid: 'u1', active: true, mcpScopes: ['store:write', 'orders:create'], permissions: { store: true, orders: { create: true } } };
+    await expect(executor.executeConvertCatalogOrderToOrder({
+      catalogOrderId: 'c1', customerName: 'Cliente', deliveryDate: '2099-01-01', idempotencyKey: 'catalog-convert-many', confirmed: true,
+    }, scope)).rejects.toMatchObject({ code: 'failed-precondition' });
+    expect(writes).toHaveLength(0);
+  });
+
   it('cria produto interno com proprietário e recibo idempotente', async () => {
     const writes = [];
     const db = { collection: (name) => ({ doc: (id) => ({ name, id: id || 'p1' }) }), runTransaction: async (fn) => fn({ get: async () => ({ exists: false }), set: (ref, data) => writes.push({ ref, data }) }) };

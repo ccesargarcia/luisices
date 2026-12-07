@@ -988,17 +988,17 @@ class AiDataRepositories {
       }
       const calc = calculateRecipePricing({
         items: recipeData.items,
-        wasteMarginPercent: recipeData.wasteMarginPercent ?? previous.wasteMarginPercent ?? 0,
+        ...(recipeData.wasteMarginPercent !== undefined ? { wasteMarginPercent: recipeData.wasteMarginPercent } : {}),
         laborMode: recipeData.laborMode ?? previous.laborMode ?? 'time',
         proportionalPercent: recipeData.proportionalPercent ?? previous.proportionalPercent ?? 100,
         productionTimeMinutes: recipeData.productionTimeMinutes ?? previous.productionTimeMinutes ?? 0,
         setupTimeMinutes: recipeData.setupTimeMinutes ?? previous.setupTimeMinutes ?? 0,
-        paymentFeePercent: recipeData.paymentFeePercent ?? previous.paymentFeePercent ?? 0,
+        ...(recipeData.paymentFeePercent !== undefined ? { paymentFeePercent: recipeData.paymentFeePercent } : {}),
         profitMarginPercent: recipeData.profitMarginPercent,
         pricingMethod: recipeData.pricingMethod,
         settings: settings || {},
       });
-      for (const field of ['materialsCost', 'materialsCostWithWaste', 'hourlyRateApplied', 'proportionalPercent', 'laborCost', 'fixedCostsShare', 'totalUnitCost', 'breakevenPrice', 'suggestedUnitPrice', 'batchTiers']) {
+      for (const field of ['materialsCost', 'wasteMarginPercent', 'materialsCostWithWaste', 'hourlyRateApplied', 'proportionalPercent', 'laborCost', 'fixedCostsShare', 'totalUnitCost', 'paymentFeePercent', 'breakevenPrice', 'suggestedUnitPrice', 'batchTiers']) {
         if (calc[field] !== undefined) recipeData[field] = calc[field];
       }
     };

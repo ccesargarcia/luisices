@@ -355,7 +355,8 @@ async function convertCatalogOrder(repos, args, scope) {
       tx.set(idempotency.ref, { completed: true, payloadHash: idempotency.payloadHash, result, createdAt: now });
       return result;
     }
-    if (catalog.status === 'cancelled' || catalog.status === 'converted' || !Array.isArray(catalog.items) || !catalog.items.length || catalog.items.length > 50) fail('failed-precondition', 'Este pedido não pode ser convertido.');
+    if (catalog.status === 'cancelled' || catalog.status === 'converted' || !Array.isArray(catalog.items) || !catalog.items.length) fail('failed-precondition', 'Este pedido não pode ser convertido.');
+    if (catalog.items.length > 10) fail('failed-precondition', 'O pedido excede o limite de 10 itens por pedido de produção. Divida os itens em pedidos menores antes de converter.');
     const verified = catalog.verifiedByServer === true;
     const productRefs = verified ? [] : [...new Set(catalog.items.map((item) => idFrom(item.productId, 'ID do produto')))].map((id) => db.collection('storeProducts').doc(id));
     let customerRef = null;
