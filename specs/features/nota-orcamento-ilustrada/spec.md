@@ -1,13 +1,24 @@
 # Nota de Orçamento Ilustrada (PNG + PDF)
 
 - **ID:** `nota-orcamento-ilustrada`
-- **Status:** Em andamento localmente
+- **Status:** Concluída
 - **Responsável:** Equipe Luisices
 - **Atualizado em:** 2026-12-06
 - **Referências:**
+  - `src/app/utils/quoteIllustratedNote.ts`
+  - `src/app/utils/quoteIllustratedNote.test.ts`
   - `src/app/utils/exportPdf.ts`
+  - `src/app/components/quotes/QuoteIllustratedNoteDialog.tsx`
   - `src/app/components/quotes/QuoteDetailsDialog.tsx`
   - `src/app/components/quotes/quoteHelpers.ts`
+  - `src/app/components/NewOrderDialog.tsx`
+  - `src/app/components/OrderDetailsDialog.tsx`
+  - `src/app/components/orders/OrderEditForm.tsx`
+  - `src/app/components/OrderCard.tsx`
+  - `src/app/components/OrderTable.tsx`
+  - `src/app/pages/WeeklyCalendar.tsx`
+  - `src/app/components/settings/WhatsAppTemplateSection.tsx`
+  - `src/services/firebaseSettingsService.ts`
   - `src/app/types.ts`
 
 ## Problema e contexto
@@ -57,43 +68,53 @@ A usuária deseja gerar dinamicamente a **Nota de Orçamento Ilustrada** no esti
 - **CA-1 (RF-1, RF-2):** Dado um orçamento com 1 item ou com 12+ itens e descrições longas, quando a Nota Ilustrada for gerada, então todas as linhas quebram corretamente sem sobreposição e o bloco `TOTAL A PAGAR` e o rodapé acompanham a altura total dinamicamente.
 - **CA-2 (RF-1, RF-3):** Dado um orçamento com desconto (`fixed` ou `percentage`), quando a nota for renderizada, então o subtotal/desconto é exibido de forma clara junto ao total final (`quote.totalPrice`), mantendo a matemática de `calculateQuoteTotals`.
 - **CA-3 (RF-3, RF-4):** Dado o diálogo de detalhes de um orçamento em `/orcamentos`, quando o usuário abrir a Nota Ilustrada, então verá a prévia fiel e poderá baixar o `.png` e o `.pdf` localmente sem erros de console.
+- **CA-4 (RF-5, RF-6):** Ao aprovar um orçamento em `QuoteDetailsDialog`, a Nota Ilustrada em PNG é anexada automaticamente ao pedido criado sem bloquear a conversão caso o upload falhe; na listagem `/orcamentos`, é possível filtrar orçamentos por cliente cadastrado.
+- **CA-5 (RF-7):** Quando o cliente possuir telefone válido, `QuoteIllustratedNoteDialog` exibe o botão **WhatsApp**, enviando mensagem breve com o valor total e a `pixKey` configurada (quando preenchida).
+- **CA-6 (RF-8, RF-9):** Nos modais **Novo Pedido** (`NewOrderDialog`) e **Detalhes do Pedido** (`OrderDetailsDialog`, inclusive no modo de edição via `OrderEditForm`), pedidos normais exibem a **Nota Ilustrada** com prévia fiel aos itens atuais (preservando preços autoritativos na edição quando não há alteração financeira e mantendo totais legados indivisíveis sem erro de arredondamento), enquanto pedidos de permuta (`isExchange`) ficam bloqueados de gerar Nota Ilustrada.
+- **CA-7 (RF-10):** Em **Configurações > Template de Mensagens do WhatsApp** (`WhatsAppTemplateSection`), o usuário pode escolher `whatsappOrderAction` (`'message'` ou `'illustrated_note'`) e definir `pixKey`; cards, tabela e agenda respeitam a ação padrão configurada, mantendo pedidos de permuta na mensagem de texto.
 
 ## Requisitos não funcionais e integridade
 
 - **Segurança/privacidade:** Renderização 100% client-side; nenhum dado de cliente sai do navegador nem é enviado a serviços externos. Sanitização de nome de arquivo na exportação.
-- **Integridade/matemática:** Subtotais por item e descontos reutilizam `lineSubtotal` e `calculateQuoteTotals` de `src/app/components/quotes/quoteHelpers.ts`.
+- **Integridade/matemática:** Subtotais por item e descontos reutilizam `lineSubtotal` e `calculateQuoteTotals` de `src/app/components/quotes/quoteHelpers.ts`. Na conversão de pedidos legados sem `items`, `orderToIllustratedNoteQuote` verifica divisibilidade exata em centavos (`safePriceCents % legacyQty === 0`) para evitar distorção de arredondamento.
 - **Desempenho:** Carregamento sob demanda (`import('jspdf')` dinâmico) para não aumentar o bundle inicial; Canvas gerado apenas ao abrir a prévia ou exportar.
 - **Design System / UI:** O modal de pré-visualização no app respeita tokens semânticos do Tailwind (`bg-background`, `text-foreground`, `bg-card`, `border-border`) para os controles de UI, enquanto a arte da nota imprimível/compartilhável segue a paleta e a composição da referência aprovada para o documento.
 
 ## Erros e casos-limite
 
-- Orçamento sem `customerName`, sem `deliveryDate`, ou com `items` vazio: usar fallbacks seguros (`Cliente`, omitir campos opcionais).
+- Orçamento/pedido sem `customerName`, sem `deliveryDate`, ou com `items` vazio: usar fallbacks seguros (`Cliente`, omitir campos opcionais).
 - Nomes de item muito longos: quebra automática por largura máxima da coluna `ITEM` com aumento proporcional da altura da linha.
 - Fontes ainda carregando: aguardar `document.fonts?.ready` quando disponível no navegador.
+- Pedidos de permuta (`isExchange`): não exibem botão/prévia da Nota Ilustrada e continuam usando mensagem de texto no atalho WhatsApp mesmo com `whatsappOrderAction === 'illustrated_note'`.
+- Pedidos legados com total indivisível pela quantidade (ex.: `R$ 100,00` para `3` unidades): agrupar em 1 linha (`1 x "<produto> (3 un.)"`) preservando o total exato.
+- Edição de pedido sem alteração de preços/quantidades/brindes: preservar preços autoritativos originais na prévia da Nota Ilustrada.
 
 ## Dados e contratos afetados
 
-- Nenhum schema Firestore, Cloud Function ou contrato MCP/Copiloto alterado.
+- Adição dos campos opcionais `whatsappOrderAction?: 'message' | 'illustrated_note'` e `pixKey?: string` em `UserSettings` (`users/{uid}/settings/profile`, via `firebaseSettingsService.ts`).
+- Nenhuma Cloud Function, Firestore Rules de pedidos/orçamentos ou contrato MCP/Copiloto alterado.
 
 ## Impacto na documentação
 
-- **Guias/specs existentes revisados:** `specs/features/README.md`, `specs/features/quote-to-order/spec.md`, `docs/FUNCIONALIDADES.md`.
-- **Documentação que precisará ser atualizada:** `specs/features/README.md` (incluir `nota-orcamento-ilustrada`) e `docs/FUNCIONALIDADES.md` (registrar exportação ilustrada PNG/PDF em Orçamentos).
-- **Impacto no Copiloto (Gemini):** Não impactado (recurso exclusivamente visual/exportação client-side em `/orcamentos`).
-- **Impacto no MCP/ChatGPT:** Não impactado (ferramentas e escopos `quotes:read`/`quotes:write` permanecem inalterados).
+- **Guias/specs existentes revisados:** `specs/features/README.md`, `specs/features/quote-to-order/spec.md`, `specs/features/custom-order-whatsapp-message/spec.md`, `docs/FUNCIONALIDADES.md`, `docs/COPILOTO_IA.md`, `docs/INTEGRACAO_CHATGPT_MCP.md`.
+- **Documentação atualizada:** `specs/features/README.md`, `specs/features/nota-orcamento-ilustrada/{spec.md,plan.md,tasks.md}` e `docs/FUNCIONALIDADES.md` (incluindo Nota Ilustrada em Pedidos, envio WhatsApp com `pixKey` e preferência `whatsappOrderAction`).
+- **Impacto no Copiloto (Gemini):** Não impactado (recurso exclusivamente visual/exportação e preferência de interface client-side em `/orcamentos`, `/dashboard`, `/agenda` e `/configuracoes`; sem alteração de prompts, ferramentas em `functions/ai/` ou permissões).
+- **Impacto no MCP/ChatGPT:** Não impactado (ferramentas em `functions/mcp/`, schema OpenAPI e escopos `quotes:read`/`quotes:write`/`orders:read`/`orders:write` permanecem inalterados).
 
 ## Decisões e dúvidas
 
-- **Confirmado:** Entregar **PNG + PDF** primeiro localmente (`QuoteDetailsDialog` + gerador Canvas 2D + `jsPDF`).
+- **Confirmado:** Entregar **PNG + PDF** primeiro localmente (`QuoteDetailsDialog` + gerador Canvas 2D + `jsPDF`) e expandir para Pedidos (`NewOrderDialog`, `OrderDetailsDialog` e `OrderEditForm`) e Configurações (`WhatsAppTemplateSection`).
 - **Confirmado:** Layout visual baseado nas imagens de referência e na proposta visual apresentada pelo Codex e aprovada pelo usuário. A proposta é uma imagem de referência, não uma fonte de valores para a nota.
 
 ## Validação
 
 - `npm run typecheck`
-- Testes unitários de layout/cálculo da Nota Ilustrada com Vitest
-- Verificação visual no navegador local (ou render de prova) com orçamento de exemplo
+- `npx vitest run src/app/utils/quoteIllustratedNote.test.ts` e suíte unitária de pedidos/configurações
+- Verificação visual no navegador local (ou render de prova) com orçamento/pedido de exemplo
 
 ## Evidências de conclusão
 
-- Implementação local em revisão; executar novamente as verificações após as alterações e registrar os resultados observados.
+- PRs `#275`, `#277`, `#281`, `#282` e `#283` integrados na branch `develop`.
+- `npm run typecheck` aprovado após os últimos merges.
+- Suíte Vitest focada (16 arquivos, incluindo `src/app/utils/quoteIllustratedNote.test.ts`, `tests/unit/settings-and-dashboard-cards.test.ts`, `tests/unit/order-table-view.test.tsx` e `tests/unit/orders/`): 187 testes aprovados.
 - A aprovação visual da proposta não constitui validação da saída gerada, da impressão ou dos cálculos.

@@ -67,6 +67,138 @@ const statusLabels = {
   cancelled: 'Cancelado',
 };
 
+export interface BuildDraftEditOrderForNoteParams {
+  order: Order | null;
+  editProducts: ProductItem[];
+  editPricingChanged: boolean;
+  totalPrice: number;
+  editData: Pick<OrderEditState, 'customerName' | 'customerPhone' | 'status' | 'deliveryDate' | 'isExchange' | 'notes'>;
+  matchedCustomerId?: string;
+}
+
+export function buildDraftEditOrderForNote({
+  order,
+  editProducts,
+  editPricingChanged,
+  totalPrice,
+  editData,
+  matchedCustomerId,
+}: BuildDraftEditOrderForNoteParams): Partial<Order> {
+  const validItems: OrderItem[] = editProducts
+    .filter((p) => p.name.trim())
+    .map((p) => {
+      const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
+      const unit = p.isGift ? 0 : (parseDecimalMoneyInput(String(p.unitPrice || '')) ?? 0);
+      return {
+        name: p.name.trim(),
+        quantity: qty,
+        unitPrice: unit,
+        isGift: Boolean(p.isGift),
+      };
+    });
+
+  const totalQty = validItems.reduce((sum, item) => sum + item.quantity, 0) || 1;
+  const hasOrderItems = Boolean(order?.items && order.items.length > 0);
+  const sameItemCountAsOrder = hasOrderItems && validItems.length === order!.items!.length;
+  const itemCountChangedInOrderItems = hasOrderItems && validItems.length !== order!.items!.length;
+  const useOriginalPricing = !editPricingChanged && Boolean(order) && !itemCountChangedInOrderItems;
+
+  const validItemsTotal = Number(
+    validItems
+      .reduce((sum, item) => sum + (item.isGift ? 0 : item.quantity * item.unitPrice), 0)
+      .toFixed(2)
+  );
+  const resolvedPrice = itemCountChangedInOrderItems && !editPricingChanged
+    ? validItemsTotal
+    : (Number.isFinite(totalPrice) ? totalPrice : (order?.price ?? 0));
+
+  const resolvedItems: OrderItem[] | null | undefined = useOriginalPricing
+    ? (sameItemCountAsOrder
+        ? order!.items!.map((item, index) => ({
+            ...item,
+            name: validItems[index].name,
+          }))
+        : order!.items)
+    : validItems;
+
+  return {
+    id: order?.id,
+    orderNumber: order?.orderNumber?.trim() || 'PEDIDO',
+    userId: order?.userId,
+    customerId: order?.customerId || matchedCustomerId,
+    customerName: editData.customerName.trim() || order?.customerName || 'Cliente',
+    customerPhone: editData.customerPhone.trim() || order?.customerPhone || '',
+    productName: validItems.map((i) => i.name).join(', ') || order?.productName || 'Itens do pedido',
+    quantity: useOriginalPricing ? order!.quantity : totalQty,
+    price: useOriginalPricing ? order!.price : resolvedPrice,
+    items: resolvedItems,
+    status: editData.status,
+    deliveryDate: editData.deliveryDate,
+    isExchange: editData.isExchange,
+    notes: editData.notes.trim() || undefined,
+    createdAt: order?.createdAt,
+  };
+}
+
+export interface EditPricingState {
+  validProducts: ProductItem[];
+  editPricingChanged: boolean;
+  totalPrice: number;
+}
+
+export function computeEditPricingState({
+  order,
+  editProducts,
+  editProductsBaseline,
+}: {
+  order: Pick<Order, 'price' | 'items'> | null | undefined;
+  editProducts: ProductItem[];
+  editProductsBaseline: ProductItem[];
+}): EditPricingState {
+  const validProducts = editProducts.filter((p) => p.name.trim());
+  const baselineValidCount = editProductsBaseline.filter((p) => p.name.trim()).length;
+  const orderItemsCount = order?.items?.length ?? 0;
+
+  const structuralItemsChanged =
+    editProducts.length !== editProductsBaseline.length ||
+    validProducts.length !== baselineValidCount ||
+    (orderItemsCount > 0 && validProducts.length !== orderItemsCount);
+
+  const editPricingChanged =
+    structuralItemsChanged ||
+    editProducts.some((product, index) =>
+      product.quantity !== editProductsBaseline[index]?.quantity ||
+      product.unitPrice !== editProductsBaseline[index]?.unitPrice ||
+      Boolean(product.isGift) !== Boolean(editProductsBaseline[index]?.isGift)
+    );
+
+  if (!editPricingChanged && order) {
+    return {
+      validProducts,
+      editPricingChanged: false,
+      totalPrice: order.price,
+    };
+  }
+
+  const totalPrice = Number(
+    validProducts
+      .reduce((sum, p) => {
+        if (p.isGift) return sum;
+        const qty = parseFloat(p.quantity) || 0;
+        const unit = parseDecimalMoneyInput(String(p.unitPrice || ''));
+        if (unit === null) return Number.NaN;
+        return sum + qty * unit;
+      }, 0)
+      .toFixed(2)
+  );
+
+  return {
+    validProducts,
+    editPricingChanged: true,
+    totalPrice,
+  };
+}
+
 export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, onDeleteOrder, onToggleArchive, onOrderUpdated, trackingUrl, onTrackingLinkChanged }: OrderDetailsDialogProps) {
   const { user, userProfile, isAdmin, hasPermission } = useAuth();
   const { settings } = useUserSettings();
@@ -121,33 +253,13 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
     cardColor: '',
   });
 
-  const totalPrice = useMemo(() => {
-    // Pedidos antigos guardam somente o total. Os preços unitários reconstruídos
-    // são arredondados para centavos; enquanto o usuário não altera preço ou
-    // quantidade, mantenha o total histórico exato.
-    const pricingUnchanged = editProducts.length === editProductsBaseline.length &&
-      editProducts.every((product, index) =>
-        product.quantity === editProductsBaseline[index]?.quantity &&
-        product.unitPrice === editProductsBaseline[index]?.unitPrice &&
-        Boolean(product.isGift) === Boolean(editProductsBaseline[index]?.isGift)
-      );
-    if (pricingUnchanged && order) return order.price;
-
-    return editProducts.reduce((sum, p) => {
-      if (p.isGift) return sum;
-      const qty = parseFloat(p.quantity) || 0;
-      const unit = parseDecimalMoneyInput(String(p.unitPrice || ''));
-      if (unit === null) return Number.NaN;
-      return sum + qty * unit;
-    }, 0);
-  }, [editProducts, editProductsBaseline, order?.id, order?.price]);
-
-  const editPricingChanged = editProducts.length !== editProductsBaseline.length ||
-    editProducts.some((product, index) =>
-      product.quantity !== editProductsBaseline[index]?.quantity ||
-      product.unitPrice !== editProductsBaseline[index]?.unitPrice ||
-      Boolean(product.isGift) !== Boolean(editProductsBaseline[index]?.isGift)
-    );
+  // Pedidos antigos guardam somente o total. Os preços unitários reconstruídos
+  // são arredondados para centavos; enquanto o usuário não altera preço,
+  // quantidade, brinde ou a estrutura dos itens válidos, mantemos o total histórico exato.
+  const { editPricingChanged, totalPrice } = useMemo(
+    () => computeEditPricingState({ order, editProducts, editProductsBaseline }),
+    [order, editProducts, editProductsBaseline]
+  );
 
   const matchedCustomer = useMemo(() => {
     if (!order) return null;
@@ -160,41 +272,14 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
 
   const customerEmail = matchedCustomer?.email || '';
 
-  const draftEditOrderForNote = useMemo<Partial<Order>>(() => {
-    const validItems: OrderItem[] = editProducts
-      .filter((p) => p.name.trim())
-      .map((p) => {
-        const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
-        const unit = p.isGift ? 0 : (parseDecimalMoneyInput(String(p.unitPrice || '')) ?? 0);
-        return {
-          name: p.name.trim(),
-          quantity: qty,
-          unitPrice: unit,
-          isGift: Boolean(p.isGift),
-        };
-      });
-    const totalQty = validItems.reduce((sum, item) => sum + item.quantity, 0) || 1;
-    const resolvedPrice = Number.isFinite(totalPrice) ? totalPrice : (order?.price ?? 0);
-    const useOriginalPricing = !editPricingChanged && Boolean(order);
-
-    return {
-      id: order?.id,
-      orderNumber: order?.orderNumber || (order?.id ? `#${order.id}` : 'PEDIDO'),
-      userId: order?.userId,
-      customerId: order?.customerId || matchedCustomer?.id,
-      customerName: editData.customerName.trim() || order?.customerName || 'Cliente',
-      customerPhone: editData.customerPhone.trim() || order?.customerPhone || '',
-      productName: validItems.map((i) => i.name).join(', ') || order?.productName || 'Itens do pedido',
-      quantity: useOriginalPricing ? order!.quantity : totalQty,
-      price: useOriginalPricing ? order!.price : resolvedPrice,
-      items: useOriginalPricing ? order!.items : validItems,
-      status: editData.status,
-      deliveryDate: editData.deliveryDate,
-      isExchange: editData.isExchange,
-      notes: editData.notes.trim() || undefined,
-      createdAt: order?.createdAt,
-    };
-  }, [editProducts, editPricingChanged, totalPrice, order, matchedCustomer?.id, editData]);
+  const draftEditOrderForNote = useMemo<Partial<Order>>(() => buildDraftEditOrderForNote({
+    order,
+    editProducts,
+    editPricingChanged,
+    totalPrice,
+    editData,
+    matchedCustomerId: matchedCustomer?.id,
+  }), [editProducts, editPricingChanged, totalPrice, order, matchedCustomer?.id, editData]);
 
   const canPreviewEditIllustratedNote = useMemo(() => {
     if (editData.isExchange) return false;
