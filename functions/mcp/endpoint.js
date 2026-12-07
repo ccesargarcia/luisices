@@ -637,7 +637,7 @@ const chatGptToolsEndpoint = onRequest(
         auth: {
           type: 'oauth',
           client_url: `${oauthApiOrigin}/oauth/authorize`,
-          scope: 'orders:read orders:draft orders:create orders:update customers:read customers:create customers:update payments:read payments:write financial:read team:read pricing:estimate whatsapp:compose gallery:read',
+          scope: Object.values(MCP_SCOPES).map((s) => s.id).join(' '),
           authorization_url: `${oauthApiOrigin}/oauth/token`,
           authorization_content_type: 'application/x-www-form-urlencoded',
           verification_tokens: {},

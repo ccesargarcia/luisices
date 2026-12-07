@@ -26,10 +26,15 @@ function sameMoney(left, right) {
 export function auditOrderData(order = {}) {
   const issues = [];
   const add = (code, severity, detail) => issues.push({ code, severity, detail });
+  const isExchange = order.isExchange === true;
   const priceValid = isValidMoney(order.price);
   const quantityValid = Number.isSafeInteger(order.quantity)
     && order.quantity >= 1
     && order.quantity <= MAX_ORDER_QUANTITY;
+
+  if (order.isExchange != null && typeof order.isExchange !== 'boolean') {
+    add('invalid_is_exchange', 'error', 'isExchange precisa ser booleano quando informado.');
+  }
 
   if (!priceValid) {
     add('invalid_order_price', 'error', 'O total do pedido não é um valor válido em reais.');
@@ -72,6 +77,8 @@ export function auditOrderData(order = {}) {
     let allItemsValid = structuredItems.length > 0 && structuredItems.length <= MAX_STRUCTURED_ITEMS;
     let itemsQuantity = 0;
     let itemsTotal = 0;
+    let hasGiftItem = false;
+    let hasChargedItem = false;
     structuredItems.forEach((item, index) => {
       const itemIsValid = item
         && typeof item === 'object'
@@ -82,7 +89,8 @@ export function auditOrderData(order = {}) {
         && item.quantity >= 1
         && item.quantity <= MAX_ORDER_QUANTITY
         && isValidMoney(item.unitPrice)
-        && (item.price === undefined || isValidMoney(item.price));
+        && (item.price === undefined || isValidMoney(item.price))
+        && (item.isGift === undefined || typeof item.isGift === 'boolean');
       if (!itemIsValid) {
         allItemsValid = false;
         add('invalid_order_item', 'error', `O produto estruturado ${index + 1} contém campos inválidos.`);
@@ -94,9 +102,21 @@ export function auditOrderData(order = {}) {
         allItemsValid = false;
         add('item_subtotal_mismatch', 'error', `O subtotal do produto estruturado ${index + 1} difere de quantidade × valor unitário.`);
       }
+      if (item.isGift === true) {
+        hasGiftItem = true;
+        if (item.unitPrice > 0 || subtotal > 0) {
+          add('gift_item_with_positive_price', 'error', `O produto estruturado ${index + 1} está marcado como brinde, mas possui valor monetário.`);
+        }
+      } else if (item.unitPrice > 0) {
+        hasChargedItem = true;
+      }
       itemsQuantity += item.quantity;
       itemsTotal += subtotal;
     });
+
+    if (!isExchange && hasGiftItem && !hasChargedItem) {
+      add('gift_only_non_exchange_order', 'error', 'Pedidos com brinde que não são permuta devem ter pelo menos um item cobrado.');
+    }
 
     if (allItemsValid) {
       if (quantityValid && itemsQuantity !== order.quantity) {
@@ -144,27 +164,29 @@ export function auditOrderData(order = {}) {
     if (!payment || typeof payment !== 'object' || Array.isArray(payment)) {
       add('invalid_payment_shape', 'error', 'payment não é um objeto válido.');
     } else {
+      const expectedPaymentTotal = isExchange ? 0 : order.price;
+      const paymentTotalValid = isExchange ? true : priceValid;
       const paidValid = isValidMoney(payment.paidAmount);
       const remainingValid = isValidMoney(payment.remainingAmount);
-      if (!priceValid || !isValidMoney(payment.totalAmount) || !sameMoney(payment.totalAmount, order.price)) {
-        add('payment_total_mismatch', 'error', 'O total do pagamento difere do total do pedido ou é inválido.');
+      if (!paymentTotalValid || !isValidMoney(payment.totalAmount) || !sameMoney(payment.totalAmount, expectedPaymentTotal)) {
+        add('payment_total_mismatch', 'error', 'O total do pagamento difere do total esperado do pedido ou é inválido.');
       }
-      if (!paidValid || (priceValid && payment.paidAmount > order.price)) {
-        add('invalid_paid_amount', 'error', 'O valor recebido é inválido ou supera o total do pedido.');
+      if (!paidValid || (paymentTotalValid && payment.paidAmount > expectedPaymentTotal)) {
+        add('invalid_paid_amount', 'error', 'O valor recebido é inválido ou supera o total esperado do pedido.');
       } else if (hasSubcentPrecision(payment.paidAmount)) {
         add('paid_amount_has_subcent_precision', 'warning', 'O valor recebido contém precisão menor que um centavo.');
       }
-      if (!remainingValid || !priceValid || !paidValid
-        || !sameMoney(payment.remainingAmount, order.price - payment.paidAmount)) {
-        add('invalid_remaining_amount', 'error', 'O saldo restante não corresponde ao total menos o valor recebido.');
+      if (!remainingValid || !paymentTotalValid || !paidValid
+        || !sameMoney(payment.remainingAmount, expectedPaymentTotal - payment.paidAmount)) {
+        add('invalid_remaining_amount', 'error', 'O saldo restante não corresponde ao total esperado menos o valor recebido.');
       }
       if (payment.status != null && !VALID_PAYMENT_STATUSES.has(payment.status)) {
         add('invalid_payment_status', 'error', 'O status financeiro não é aceito.');
-      } else if (paidValid && priceValid) {
+      } else if (paidValid && paymentTotalValid) {
         const statusMatches = payment.status === 'paid'
-          ? payment.paidAmount === order.price
+          ? sameMoney(payment.paidAmount, expectedPaymentTotal)
           : payment.status === 'partial'
-            ? payment.paidAmount > 0 && payment.paidAmount < order.price
+            ? expectedPaymentTotal > 0 && payment.paidAmount > 0 && payment.paidAmount < expectedPaymentTotal
             : payment.status === 'pending' && payment.paidAmount === 0;
         if (!statusMatches) {
           add('payment_status_mismatch', 'error', 'O status financeiro não corresponde ao valor recebido.');
