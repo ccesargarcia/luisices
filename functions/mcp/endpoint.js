@@ -157,6 +157,10 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
       return await toolsExecutor.executeAddOrderItem(args, scope);
     case 'update_order_status':
       return await toolsExecutor.executeUpdateOrderStatus(args, scope);
+    case 'archive_order':
+      return await toolsExecutor.executeArchiveOrder(args, scope);
+    case 'unarchive_order':
+      return await toolsExecutor.executeUnarchiveOrder(args, scope);
     case 'update_delivery_details':
       return await toolsExecutor.executeUpdateDeliveryDetails(args, scope);
     case 'query_order_payments':
@@ -805,23 +809,39 @@ const chatGptToolsEndpoint = onRequest(
                   ui: { resourceUri: 'ui://luisices/order-edit/v2.html' },
                   'openai/outputTemplate': 'ui://luisices/order-edit/v2.html',
                 },
+              } : t.name === 'get_order_form' ? {
+                _meta: {
+                  ui: { resourceUri: 'ui://luisices/order-create/v1.html' },
+                  'openai/outputTemplate': 'ui://luisices/order-create/v1.html',
+                },
               } : {}),
             })),
           },
         });
       }
 
-      // MCP Apps: widget de formulário do pedido, disponível apenas com orders:update.
+      // MCP Apps: widgets de formulário de criação e edição de pedido.
       if (method === 'resources/list') {
         const authResult = await validateMcpRequest(req, db);
         if (!authResult.success) return respondMcpAuthFailure(authResult);
         const scopes = authResult.keyData.scopes || [];
-        const resources = scopes.includes('*') || scopes.includes('orders:update') ? [{
-          uri: 'ui://luisices/order-edit/v2.html',
-          name: 'Formulário de edição de pedido',
-          description: 'Formulário interativo para revisar o pedido, editar produtos, quantidades e preços unitários e conferir o total antes de salvar.',
-          mimeType: 'text/html;profile=mcp-app',
-        }] : [];
+        const resources = [];
+        if (scopes.includes('*') || scopes.includes('orders:update')) {
+          resources.push({
+            uri: 'ui://luisices/order-edit/v2.html',
+            name: 'Formulário de edição de pedido',
+            description: 'Formulário interativo para revisar o pedido, editar produtos, quantidades e preços unitários e conferir o total antes de salvar.',
+            mimeType: 'text/html;profile=mcp-app',
+          });
+        }
+        if (scopes.includes('*') || scopes.includes('orders:draft') || scopes.includes('orders:create')) {
+          resources.push({
+            uri: 'ui://luisices/order-create/v1.html',
+            name: 'Formulário de criação de pedido',
+            description: 'Formulário interativo para criar um novo pedido com múltiplos itens, brindes, permuta e pagamento inicial.',
+            mimeType: 'text/html;profile=mcp-app',
+          });
+        }
         return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { resources } });
       }
 
@@ -829,19 +849,32 @@ const chatGptToolsEndpoint = onRequest(
         const authResult = await validateMcpRequest(req, db);
         if (!authResult.success) return respondMcpAuthFailure(authResult);
         const scopes = authResult.keyData.scopes || [];
-        if (!scopes.includes('*') && !scopes.includes('orders:update')) {
-          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de edição.' } });
+        if (params.uri === 'ui://luisices/order-edit/v2.html') {
+          if (!scopes.includes('*') && !scopes.includes('orders:update')) {
+            return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de edição.' } });
+          }
+          const { ORDER_EDIT_WIDGET_HTML } = require('./orderEditWidget');
+          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{
+            uri: params.uri,
+            mimeType: 'text/html;profile=mcp-app',
+            text: ORDER_EDIT_WIDGET_HTML,
+            _meta: { ui: { prefersBorder: true } },
+          }] } });
         }
-        if (params.uri !== 'ui://luisices/order-edit/v2.html') {
-          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Recurso MCP não encontrado.' } });
+        if (params.uri === 'ui://luisices/order-create/v1.html') {
+          if (!scopes.includes('*') && !scopes.includes('orders:draft') && !scopes.includes('orders:create')) {
+            return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de criação.' } });
+          }
+          const { getOrderCreateWidgetHtml } = require('./orderCreateWidget');
+          const html = typeof getOrderCreateWidgetHtml === 'function' ? getOrderCreateWidgetHtml() : '';
+          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{
+            uri: params.uri,
+            mimeType: 'text/html;profile=mcp-app',
+            text: html,
+            _meta: { ui: { prefersBorder: true } },
+          }] } });
         }
-        const { ORDER_EDIT_WIDGET_HTML } = require('./orderEditWidget');
-        return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{
-          uri: params.uri,
-          mimeType: 'text/html;profile=mcp-app',
-          text: ORDER_EDIT_WIDGET_HTML,
-          _meta: { ui: { prefersBorder: true } },
-        }] } });
+        return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Recurso MCP não encontrado.' } });
       }
 
       // 3.5 Execução de Ferramentas: tools/call

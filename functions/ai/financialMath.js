@@ -5,6 +5,16 @@ function toCents(value) {
 }
 
 function resolvePaymentAmounts(order = {}) {
+  if (order.isExchange === true) {
+    return {
+      totalCents: 0,
+      paidCents: 0,
+      remainingCents: 0,
+      totalPrice: 0,
+      paidAmount: 0,
+      remainingAmount: 0,
+    };
+  }
   const totalCents = Math.max(0, toCents(order.totalPrice));
   const paymentStatus = String(order.paymentStatus || '').toLowerCase();
   const paidCents = paymentStatus === 'paid'
