@@ -146,17 +146,15 @@ describe('MCP Endpoint Performance & Zero-Staleness Optimizations', () => {
     });
   });
 
-  describe('3. Cache de oauthClients (TTL 5 min) e otimização de oauthRateLimits', () => {
-    it('faz cache de oauthClients por 5 min mantendo leitura em tempo real de userProfiles, oauthAccessTokens e oauthSessions', async () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date('2026-12-07T10:00:00Z'));
-
+  describe('3. Leitura em tempo real de oauthClients e otimização de oauthRateLimits', () => {
+    it('lê oauthClients em tempo real sem cache e bloqueia imediatamente quando enabled=false', async () => {
       const reads = {
         oauthClients: 0,
         oauthAccessTokens: 0,
         oauthSessions: 0,
         userProfiles: 0,
       };
+      let clientEnabled = true;
       let userActive = true;
 
       const mockDb: any = {
@@ -194,7 +192,7 @@ describe('MCP Endpoint Performance & Zero-Staleness Optimizations', () => {
                 };
               }
               if (colName === 'oauthClients') {
-                return { exists: true, data: () => ({ enabled: true }) };
+                return { exists: true, data: () => ({ enabled: clientEnabled }) };
               }
               if (colName === 'userProfiles') {
                 return {
@@ -217,34 +215,35 @@ describe('MCP Endpoint Performance & Zero-Staleness Optimizations', () => {
         }),
       };
 
-      const token = accessToken('client-cache-test');
+      const token = accessToken('client-realtime-test');
       const first = await validateOAuthAccessToken(token, mockDb);
       expect(first.success).toBe(true);
       expect(reads.oauthClients).toBe(1);
       expect(reads.userProfiles).toBe(1);
 
-      // Segunda chamada dentro dos 5 min: não relê oauthClients, mas relê userProfiles/tokens/sessions
+      // Segunda chamada relê oauthClients em tempo real (sem cache de 5 min)
       const second = await validateOAuthAccessToken(token, mockDb);
       expect(second.success).toBe(true);
-      expect(reads.oauthClients).toBe(1);
+      expect(reads.oauthClients).toBe(2);
       expect(reads.oauthAccessTokens).toBe(2);
       expect(reads.oauthSessions).toBe(2);
       expect(reads.userProfiles).toBe(2);
 
-      // Desativação imediata do usuário continua bloqueando instantaneamente (zero staleness)
+      // Desabilitar o client bloqueia imediatamente (zero staleness)
+      clientEnabled = false;
+      const clientDisabled = await validateOAuthAccessToken(token, mockDb);
+      expect(clientDisabled.success).toBe(false);
+      expect(clientDisabled.code).toBe('INVALID_CLIENT');
+      expect(reads.oauthClients).toBe(3);
+
+      // Reabilitar client e desativar usuário também bloqueia imediatamente
+      clientEnabled = true;
       userActive = false;
       const deactivated = await validateOAuthAccessToken(token, mockDb);
       expect(deactivated.success).toBe(false);
       expect(deactivated.code).toBe('USER_INACTIVE');
-      expect(reads.oauthClients).toBe(1);
-      expect(reads.userProfiles).toBe(3);
-
-      // Após 5 min + 1 ms, oauthClients expira e volta a ler do Firestore
-      userActive = true;
-      vi.advanceTimersByTime(5 * 60 * 1000 + 1);
-      const afterTtl = await validateOAuthAccessToken(token, mockDb);
-      expect(afterTtl.success).toBe(true);
-      expect(reads.oauthClients).toBe(2);
+      expect(reads.oauthClients).toBe(4);
+      expect(reads.userProfiles).toBe(4);
     });
 
     it('evita runTransaction por request normal abaixo do limite e mantém enforcement no limite', async () => {
@@ -437,6 +436,54 @@ describe('MCP Endpoint Performance & Zero-Staleness Optimizations', () => {
       const blockedAfterHighLease = await consumeSharedRateLimits(mockDb, lowLimit);
       expect(blockedAfterHighLease).toEqual({ allowed: false, exceededIndex: 0 });
       expect(txCount).toBe(txBeforeLowCheck + 1);
+    });
+
+    it('em múltiplas instâncias, não reutiliza lease de limit=600 com reservedUpTo<=120 para limit=120 após outra instância atingir 120', async () => {
+      const store = new Map<string, any>();
+      let txCountA = 0;
+
+      const createInstanceDb = (onTx?: () => void) => ({
+        collection: (name: string) => ({
+          doc: (id: string) => ({ key: `${name}/${id}` }),
+        }),
+        runTransaction: async (work: any) => {
+          onTx?.();
+          const writes: Array<() => void> = [];
+          const tx = {
+            get: async (ref: { key: string }) => {
+              const val = store.get(ref.key);
+              return { exists: Boolean(val), data: () => (val ? { ...val } : undefined) };
+            },
+            set: (ref: { key: string }, data: any) => writes.push(() => store.set(ref.key, { ...data })),
+          };
+          const res = await work(tx);
+          writes.forEach((fn) => fn());
+          return res;
+        },
+      });
+
+      const dbA = createInstanceDb(() => { txCountA += 1; });
+      const dbB = createInstanceDb();
+
+      const highLimit = [{ key: 'mcp-user:multi_p2', limit: 600 }];
+      const lowLimit = [{ key: 'mcp-user:multi_p2', limit: 120 }];
+
+      // Instância A reserva 10 sob limit=600 (reservedUpTo=10 <= 120, leaseRemaining=9, acquiredLimit=600)
+      const firstA = await consumeSharedRateLimits(dbA, highLimit);
+      expect(firstA.allowed).toBe(true);
+      expect(txCountA).toBe(1);
+
+      // Instância B consome os 110 restantes até atingir count=120 no Firestore
+      for (let i = 0; i < 110; i += 1) {
+        const resB = await consumeSharedRateLimits(dbB, highLimit);
+        expect(resB.allowed).toBe(true);
+      }
+
+      // Instância A recebe requisição com limit=120: não pode reutilizar o lease de limit=600,
+      // deve revalidar no Firestore (txCountA -> 2) e ser bloqueada
+      const blockedA = await consumeSharedRateLimits(dbA, lowLimit);
+      expect(blockedA).toEqual({ allowed: false, exceededIndex: 0 });
+      expect(txCountA).toBe(2);
     });
   });
 });
