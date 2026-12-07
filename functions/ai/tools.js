@@ -6,6 +6,7 @@ const { BUSINESS_TIMEZONE, TOOL_LIMITS } = require('./config');
 const { calculateRecipePricing, calculateHourlyRate, DEFAULT_PRICING_SETTINGS } = require('./pricing/pricingCalculator');
 const { sanitizeCollaboratorInfo, filterOrdersByScope } = require('./authorization');
 const { resolvePaymentAmounts, sumPaymentCents, normalizePaymentMethod } = require('./financialMath');
+const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
 
 function getBusinessDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -344,9 +345,10 @@ function buildOrderPricingFromQuoteItems(rawItems, totalPrice) {
   const items = rawItems.map((i) => ({
     name: String(i?.name || 'Item').trim() || 'Item',
     quantity: Math.max(1, Math.round(Number(i?.quantity) || 1)),
-    unitPrice: Math.max(0, roundMoney(Number(i?.unitPrice) || 0)),
+    unitPrice: i?.isGift === true ? 0 : Math.max(0, roundMoney(Number(i?.unitPrice) || 0)),
+    isGift: i?.isGift === true,
   }));
-  const lineTotalsCents = items.map((item) => Math.round(roundMoney(item.quantity * item.unitPrice) * 100));
+  const lineTotalsCents = items.map((item) => (item.isGift ? 0 : Math.round(roundMoney(item.quantity * item.unitPrice) * 100)));
   const subtotalCents = lineTotalsCents.reduce((sum, cents) => sum + cents, 0);
   const totalCents = Math.round(roundMoney(totalPrice) * 100);
   const allocatedLineCents = [...lineTotalsCents];
@@ -371,14 +373,15 @@ function buildOrderPricingFromQuoteItems(rawItems, totalPrice) {
     }
   }
   const orderItems = items.map((item, index) => {
-    const price = allocatedLineCents[index] / 100;
+    const price = item.isGift ? 0 : allocatedLineCents[index] / 100;
     return {
       name: item.name,
       quantity: item.quantity,
       // Unit price is a cent-rounded display value. The line subtotal remains
       // authoritative so quantities such as 3 × R$ 33,33 can still total R$ 100,00.
-      unitPrice: Math.round((price / item.quantity + Number.EPSILON) * 100) / 100,
+      unitPrice: item.isGift ? 0 : Math.round((price / item.quantity + Number.EPSILON) * 100) / 100,
       price,
+      ...(item.isGift ? { isGift: true } : {}),
     };
   });
   const singleItem = orderItems.length === 1;
@@ -3611,6 +3614,31 @@ class AiToolsExecutor {
       };
     }
 
+    const db = this.repos?.db;
+    if (args.idempotencyKey && db && typeof db.runTransaction === 'function') {
+      const idempotency = getMcpIdempotencyContext(db, scope, 'save_pricing_model', args.idempotencyKey, { ...args, confirmed: true });
+      return await db.runTransaction(async (transaction) => {
+        const previous = await transaction.get(idempotency.ref);
+        const replay = readIdempotentResult(previous, idempotency.payloadHash);
+        if (replay) return { ...replay, replayed: true };
+
+        const saved = await this.repos.savePricingRecipe(scope, args, { transaction });
+        const result = {
+          success: true,
+          modelId: saved.id,
+          productName: saved.productName,
+          message: `Modelo "${saved.productName}" salvo com sucesso!`,
+        };
+        transaction.set(idempotency.ref, {
+          completed: true,
+          payloadHash: idempotency.payloadHash,
+          result,
+          updatedAt: new Date(),
+        });
+        return result;
+      });
+    }
+
     const saved = await this.repos.savePricingRecipe(scope, args);
     return {
       success: true,
@@ -3656,24 +3684,280 @@ class AiToolsExecutor {
 
   async executeCreateQuote(args = {}, scope) {
     requireMcpModulePermission(scope, 'quotes', 'create', 'criar orçamentos');
+
+    const cleanCustomer = String(args.customerName || '').trim();
+    if (!cleanCustomer || cleanCustomer.length > 200) {
+      const error = new Error('Nome do cliente é obrigatório (1 a 200 caracteres).');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+
+    const hasItems = Array.isArray(args.items) && args.items.length > 0;
+    if (!hasItems) {
+      const cleanProd = String(args.productName || '').trim();
+      if (!cleanProd || args.totalPrice === undefined || args.totalPrice === null) {
+        const error = new Error('Informe a lista de itens (items) ou os campos productName, quantity e totalPrice.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+    }
+
+    const db = this.repos?.db;
+    if (isConfirmed(args.confirmed) && args.idempotencyKey && db) {
+      const earlyIdempotency = getMcpIdempotencyContext(
+        db,
+        scope,
+        'create_quote',
+        args.idempotencyKey,
+        { ...args, confirmed: true }
+      );
+      const existingReceipt = await earlyIdempotency.ref.get();
+      const earlyReplay = readIdempotentResult(existingReceipt, earlyIdempotency.payloadHash);
+      if (earlyReplay) return { ...earlyReplay, replayed: true };
+    }
+
+    const normalizedArgs = { ...args, customerName: cleanCustomer };
+    if (args.deliveryDate !== undefined && args.deliveryDate !== null && String(args.deliveryDate).trim() !== '') {
+      normalizedArgs.deliveryDate = validateAndNormalizeDeliveryDate(args.deliveryDate).deliveryDate;
+    }
+    if (args.validUntil !== undefined && args.validUntil !== null && String(args.validUntil).trim() !== '') {
+      const validUntilStr = String(args.validUntil).trim();
+      if (!isValidDateOnly(validUntilStr)) {
+        const error = new Error('Data de validade (validUntil) inválida. Utilize o formato AAAA-MM-DD.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      normalizedArgs.validUntil = validUntilStr;
+    }
+
+    // Valida matemática e regras de negócio (brinde/permuta/desconto) já antes da prévia
+    const previewPayload = buildQuoteDocumentPayload(scope, normalizedArgs, 'ORC-PREVIA', new Date());
+
     if (!isConfirmed(args.confirmed)) {
       return {
         success: true,
         preview: true,
-        customerName: args.customerName,
-        totalPrice: args.totalPrice,
-        message: `Prévia do orçamento para ${args.customerName} (R$ ${args.totalPrice}). Confirme para gerar o orçamento oficial.`,
+        status: 'preview',
+        requiresConfirmation: true,
+        customerName: previewPayload.customerName,
+        totalPrice: previewPayload.totalPrice,
+        previewData: {
+          customerName: previewPayload.customerName,
+          productName: previewPayload.productName,
+          items: previewPayload.items,
+          subtotal: previewPayload.subtotal,
+          discount: previewPayload.discount,
+          discountType: previewPayload.discountType,
+          totalPrice: previewPayload.totalPrice,
+          deliveryDate: previewPayload.deliveryDate,
+          deliveryType: previewPayload.deliveryType,
+          isExchange: previewPayload.isExchange,
+          validUntil: previewPayload.validUntil || null,
+        },
+        message: `Prévia do orçamento para ${previewPayload.customerName} (R$ ${previewPayload.totalPrice.toFixed(2)}). Confirme para gerar o orçamento oficial.`,
       };
     }
 
-    const quote = await this.repos.createQuote(scope, args);
+    if (db && typeof db.runTransaction === 'function') {
+      const uid = scope.uid || 'system';
+      const idempotency = getMcpIdempotencyContext(db, scope, 'create_quote', args.idempotencyKey, { ...args, confirmed: true });
+      const now = new Date();
+      const nowIso = now.toISOString();
+
+      const txResult = await db.runTransaction(async (transaction) => {
+        const counterRef = db.collection('users').doc(uid).collection('metadata').doc('quoteCounters');
+        const customerRef = normalizedArgs.customerId ? db.collection('customers').doc(String(normalizedArgs.customerId).trim()) : null;
+
+        const [idempotencySnap, counterSnap, customerSnap] = await Promise.all([
+          transaction.get(idempotency.ref),
+          transaction.get(counterRef),
+          customerRef ? transaction.get(customerRef) : Promise.resolve(null),
+        ]);
+
+        const replay = readIdempotentResult(idempotencySnap, idempotency.payloadHash);
+        if (replay) return { ...replay, replayed: true };
+
+        if (customerRef && (!customerSnap?.exists || (!scope.isAdmin && customerSnap.data()?.userId !== uid))) {
+          const error = new Error('O cliente vinculado não foi encontrado ou não pertence a esta conta.');
+          error.code = 'permission-denied';
+          throw error;
+        }
+
+        const currentCount = counterSnap.exists ? Number(counterSnap.data()?.quoteCount || 0) : 0;
+        const nextCount = currentCount + 1;
+        const quoteNumber = `ORC-${String(nextCount).padStart(4, '0')}`;
+
+        const quoteDoc = buildQuoteDocumentPayload(scope, normalizedArgs, quoteNumber, now);
+        const quoteRef = db.collection('quotes').doc();
+
+        const result = {
+          success: true,
+          quoteId: quoteRef.id,
+          quoteNumber,
+          customerName: quoteDoc.customerName,
+          totalPrice: quoteDoc.totalPrice,
+          status: quoteDoc.status,
+          items: quoteDoc.items,
+          isExchange: quoteDoc.isExchange,
+          message: `Orçamento ${quoteNumber} gerado com sucesso para ${quoteDoc.customerName}!`,
+        };
+
+        transaction.set(counterRef, { quoteCount: nextCount }, { merge: true });
+        transaction.set(quoteRef, quoteDoc);
+        transaction.set(idempotency.ref, {
+          completed: true,
+          payloadHash: idempotency.payloadHash,
+          result,
+          updatedAt: nowIso,
+        });
+
+        return result;
+      });
+
+      return txResult;
+    }
+
+    const quote = await this.repos.createQuote(scope, normalizedArgs);
     return {
       success: true,
       quoteId: quote.id,
       quoteNumber: quote.quoteNumber,
       customerName: quote.customerName,
       totalPrice: quote.totalPrice,
+      status: quote.status,
+      items: quote.items,
+      isExchange: quote.isExchange === true,
       message: `Orçamento ${quote.quoteNumber} gerado com sucesso para ${quote.customerName}!`,
+    };
+  }
+
+  async executeUpdateQuote(args = {}, scope) {
+    requireMcpModulePermission(scope, 'quotes', 'edit', 'editar orçamentos');
+    const identifier = String(args.quoteNumber || '').trim();
+    if (!identifier) {
+      const error = new Error('Informe o número ou ID do orçamento.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+
+    const db = this.repos?.db;
+    if (isConfirmed(args.confirmed) && args.idempotencyKey && db) {
+      const earlyIdempotency = getMcpIdempotencyContext(
+        db,
+        scope,
+        'update_quote',
+        args.idempotencyKey,
+        { ...args, confirmed: true }
+      );
+      const existingReceipt = await earlyIdempotency.ref.get();
+      const earlyReplay = readIdempotentResult(existingReceipt, earlyIdempotency.payloadHash);
+      if (earlyReplay) return { ...earlyReplay, replayed: true };
+    }
+
+    const normalizedArgs = { ...args };
+    if (args.deliveryDate !== undefined && args.deliveryDate !== null && String(args.deliveryDate).trim() !== '') {
+      normalizedArgs.deliveryDate = validateAndNormalizeDeliveryDate(args.deliveryDate).deliveryDate;
+    }
+    if (args.validUntil !== undefined && args.validUntil !== null && String(args.validUntil).trim() !== '') {
+      const validUntilStr = String(args.validUntil).trim();
+      if (!isValidDateOnly(validUntilStr)) {
+        const error = new Error('Data de validade (validUntil) inválida. Utilize o formato AAAA-MM-DD.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      normalizedArgs.validUntil = validUntilStr;
+    }
+
+    if (!isConfirmed(args.confirmed)) {
+      const existing = await this.repos.getQuoteDocument(scope, identifier, 'edit');
+      assertQuoteEditable(existing.data);
+      const changes = buildQuoteUpdatePayload(existing.data, normalizedArgs, new Date());
+      const { updatedAt: _u, ...previewChanges } = changes;
+      return {
+        success: true,
+        preview: true,
+        status: 'preview',
+        requiresConfirmation: true,
+        quoteNumber: existing.data.quoteNumber || identifier,
+        previewData: {
+          quoteNumber: existing.data.quoteNumber || identifier,
+          changes: previewChanges,
+        },
+        message: `Prévia das alterações do orçamento ${existing.data.quoteNumber || identifier}. Confirme para salvar.`,
+      };
+    }
+
+    if (db && typeof db.runTransaction === 'function') {
+      const idempotency = getMcpIdempotencyContext(db, scope, 'update_quote', args.idempotencyKey, { ...args, confirmed: true });
+      const { ref: quoteRef } = await this.repos.getQuoteDocument(scope, identifier, 'edit');
+      const now = new Date();
+      const nowIso = now.toISOString();
+
+      return await db.runTransaction(async (transaction) => {
+        const customerRef = normalizedArgs.customerId ? db.collection('customers').doc(String(normalizedArgs.customerId).trim()) : null;
+        const [idempotencySnap, quoteSnap, customerSnap] = await Promise.all([
+          transaction.get(idempotency.ref),
+          transaction.get(quoteRef),
+          customerRef ? transaction.get(customerRef) : Promise.resolve(null),
+        ]);
+
+        const replay = readIdempotentResult(idempotencySnap, idempotency.payloadHash);
+        if (replay) return { ...replay, replayed: true };
+
+        if (!quoteSnap.exists) {
+          const error = new Error('Orçamento não encontrado.');
+          error.code = 'not-found';
+          throw error;
+        }
+        const quoteData = quoteSnap.data() || {};
+        const permObj = scope.permissions?.quotes;
+        const hasPerm = permObj === true || (permObj && typeof permObj === 'object' && permObj.edit === true);
+        if (!scope.isAdmin && quoteData.userId !== scope.uid && !(scope.isEmployee && hasPerm)) {
+          const error = new Error('Permissão negada para editar este orçamento.');
+          error.code = 'permission-denied';
+          throw error;
+        }
+        assertQuoteEditable(quoteData);
+
+        if (customerRef && (!customerSnap?.exists || (!scope.isAdmin && customerSnap.data()?.userId !== (quoteData.userId || scope.uid)))) {
+          const error = new Error('O cliente vinculado não foi encontrado ou não pertence a esta conta.');
+          error.code = 'permission-denied';
+          throw error;
+        }
+
+        const updatePayload = buildQuoteUpdatePayload(quoteData, normalizedArgs, now);
+        const quoteNumber = quoteData.quoteNumber || `#ORC-${quoteSnap.id.slice(-4)}`;
+        const result = {
+          success: true,
+          quoteId: quoteSnap.id,
+          quoteNumber,
+          customerName: updatePayload.customerName ?? quoteData.customerName,
+          totalPrice: updatePayload.totalPrice ?? quoteData.totalPrice,
+          status: quoteData.status,
+          message: `Orçamento ${quoteNumber} atualizado com sucesso!`,
+        };
+
+        transaction.update(quoteRef, updatePayload);
+        transaction.set(idempotency.ref, {
+          completed: true,
+          payloadHash: idempotency.payloadHash,
+          result,
+          updatedAt: nowIso,
+        });
+
+        return result;
+      });
+    }
+
+    const updated = await this.repos.updateQuote(scope, identifier, normalizedArgs);
+    return {
+      success: true,
+      quoteId: updated.id,
+      quoteNumber: updated.quoteNumber,
+      customerName: updated.customerName,
+      totalPrice: updated.totalPrice,
+      status: updated.status,
+      message: `Orçamento ${updated.quoteNumber} atualizado com sucesso!`,
     };
   }
 
@@ -3681,10 +3965,18 @@ class AiToolsExecutor {
     requireMcpModulePermission(scope, 'quotes', 'edit', 'atualizar orçamentos');
     const rawStatus = String(args.status || '').trim();
     const normalizedStatus = rawStatus.toLowerCase() === 'cancelled' ? 'rejected' : rawStatus;
+    const allowedStatuses = new Set(['draft', 'sent', 'approved', 'rejected', 'expired']);
+    if (!allowedStatuses.has(normalizedStatus)) {
+      const error = new Error('Status do orçamento inválido.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+
     if (!isConfirmed(args.confirmed)) {
       return {
         success: true,
         preview: true,
+        requiresConfirmation: true,
         quoteNumber: args.quoteNumber,
         status: normalizedStatus,
         convertToOrder: Boolean(args.convertToOrder),
@@ -3692,22 +3984,470 @@ class AiToolsExecutor {
       };
     }
 
-    if (args.convertToOrder && !scope?.mcpScopes?.includes('*') && !scope?.mcpScopes?.includes('orders:create')) {
-      const error = new Error('Permissão insuficiente para criar pedidos a partir de orçamentos.');
-      error.code = 'permission-denied';
-      throw error;
+    if (args.convertToOrder) {
+      if (scope?.mcpScopes && !scope.mcpScopes.includes('*') && !scope.mcpScopes.includes('orders:create') && !scope.mcpScopes.includes('orders:write')) {
+        const error = new Error('Permissão insuficiente para criar pedidos a partir de orçamentos.');
+        error.code = 'permission-denied';
+        throw error;
+      }
+      requireMcpModulePermission(scope, 'orders', 'create', 'criar pedidos a partir de orçamentos');
+    }
+
+    const db = this.repos?.db;
+    if (db && typeof db.runTransaction === 'function') {
+      const idempotency = getMcpIdempotencyContext(db, scope, 'update_quote_status', args.idempotencyKey, { ...args, confirmed: true });
+      const identifier = String(args.quoteNumber || '').trim();
+      let quoteRef = null;
+      let preQuoteData = null;
+      if (typeof this.repos?.getQuoteDocument === 'function') {
+        const foundQuote = await this.repos.getQuoteDocument(scope, identifier, 'edit');
+        quoteRef = foundQuote.ref;
+        preQuoteData = foundQuote.data;
+      } else {
+        if (identifier.startsWith('#ORC-') || identifier.startsWith('ORC-')) {
+          const num = identifier.replace(/^#/, '');
+          const snap = await db.collection('quotes').where('quoteNumber', '==', num).limit(50).get();
+          if (!snap.empty) {
+            quoteRef = snap.docs[0].ref;
+            preQuoteData = snap.docs[0].data() || {};
+          }
+        }
+        if (!quoteRef) {
+          quoteRef = db.collection('quotes').doc(identifier);
+        }
+      }
+
+      let resolvedCustomerId = null;
+      let resolvedCustomerPhone = '';
+      if (
+        normalizedStatus === 'approved'
+        && args.convertToOrder
+        && preQuoteData
+        && !preQuoteData.customerId
+        && !preQuoteData.convertedCustomerId
+        && typeof this.repos?.getScopedCustomers === 'function'
+      ) {
+        const cleanCustName = String(preQuoteData.customerName || '').trim();
+        const cleanCustPhone = normalizePhone(preQuoteData.customerPhone || '');
+        if (cleanCustName || cleanCustPhone) {
+          try {
+            const custMatches = await this.repos.getScopedCustomers(scope, cleanCustName ? { searchTerm: cleanCustName } : {});
+            const matches = custMatches.customers || [];
+            const normalizeName = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+            const cleanNormName = normalizeName(cleanCustName);
+            const exactNameMatches = cleanNormName
+              ? matches.filter((c) => normalizeName(c.name) === cleanNormName)
+              : [];
+            const exactPhoneMatches = cleanCustPhone
+              ? matches.filter((c) => {
+                const cPhone = normalizePhone(c.phone);
+                return Boolean(cPhone) && cPhone === cleanCustPhone;
+              })
+              : [];
+
+            let found = null;
+            if (!custMatches.hasMore) {
+              if (exactPhoneMatches.length === 1) {
+                found = exactPhoneMatches[0];
+              } else if (exactPhoneMatches.length > 1 && exactNameMatches.length === 1) {
+                const intersected = exactPhoneMatches.filter((c) => normalizeName(c.name) === cleanNormName);
+                if (intersected.length === 1) found = intersected[0];
+              } else if (exactNameMatches.length === 1) {
+                const candidate = exactNameMatches[0];
+                const candidatePhone = normalizePhone(candidate.phone);
+                if (!cleanCustPhone || !candidatePhone || candidatePhone === cleanCustPhone) {
+                  found = candidate;
+                }
+              }
+            }
+            if (found) {
+              resolvedCustomerId = found.id;
+              if (!cleanCustPhone && found.phone) {
+                resolvedCustomerPhone = normalizePhone(found.phone);
+              }
+            }
+          } catch (_cErr) {
+            // Ignora falha na resolução automática de cliente
+          }
+        }
+      }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      let FieldValue = null;
+      try {
+        FieldValue = require('firebase-admin/firestore').FieldValue;
+      } catch (_e) {
+        // fallback
+      }
+      const serverTimestamp = FieldValue && typeof FieldValue.serverTimestamp === 'function'
+        ? FieldValue.serverTimestamp()
+        : now;
+
+      return await db.runTransaction(async (transaction) => {
+        const idempotencySnap = await transaction.get(idempotency.ref);
+        const replay = readIdempotentResult(idempotencySnap, idempotency.payloadHash);
+        if (replay) return { ...replay, replayed: true };
+
+        const quoteSnap = await transaction.get(quoteRef);
+        if (!quoteSnap.exists) {
+          const error = new Error('Orçamento não encontrado.');
+          error.code = 'not-found';
+          throw error;
+        }
+        const quote = quoteSnap.data() || {};
+        const permObj = scope.permissions?.quotes;
+        const hasPerm = permObj === true || (permObj && typeof permObj === 'object' && permObj.edit === true);
+        if (!scope.isAdmin && quote.userId !== scope.uid && !(scope.isEmployee && hasPerm)) {
+          const error = new Error('Permissão negada para alterar este orçamento.');
+          error.code = 'permission-denied';
+          throw error;
+        }
+
+        const quoteNumber = quote.quoteNumber || `#ORC-${quoteSnap.id.slice(-4)}`;
+        const validUntilStr = normalizeMcpTimestamp(quote.validUntil).split('T')[0];
+        if (normalizedStatus === 'approved' && quote.status !== 'approved' && validUntilStr && validUntilStr < getBusinessDate(now)) {
+          const error = new Error('Este orçamento expirou (validade vencida) e não pode ser aprovado.');
+          error.code = 'failed-precondition';
+          throw error;
+        }
+
+        if (normalizedStatus === 'approved' && args.convertToOrder) {
+          const existingOrderId = quote.convertedOrderId || quote.orderId;
+          const existingOrderNumber = quote.convertedOrderNumber || quote.orderNumber;
+          if (existingOrderId && existingOrderNumber) {
+            const dupResult = {
+              success: true,
+              quoteNumber,
+              status: 'approved',
+              orderCreated: existingOrderNumber,
+              orderId: existingOrderId,
+              isDuplicate: true,
+              message: `Orçamento ${quoteNumber} já estava aprovado e vinculado ao pedido ${existingOrderNumber}.`,
+            };
+            transaction.set(idempotency.ref, {
+              completed: true,
+              payloadHash: idempotency.payloadHash,
+              result: dupResult,
+              updatedAt: nowIso,
+            });
+            return dupResult;
+          }
+          if (quote.status !== 'draft' && quote.status !== 'sent' && quote.status !== 'approved') {
+            const error = new Error('Apenas orçamentos em rascunho, enviados ou aprovados sem pedido vinculado podem ser convertidos.');
+            error.code = 'failed-precondition';
+            throw error;
+          }
+
+          const ownerUid = typeof quote.userId === 'string' && quote.userId ? quote.userId : scope.uid;
+          const explicitCustomerId = quote.customerId || quote.convertedCustomerId || null;
+          const sameIdentityAsPreRead = Boolean(preQuoteData)
+            && String(quote.customerName || '').trim() === String(preQuoteData.customerName || '').trim()
+            && normalizePhone(quote.customerPhone || '') === normalizePhone(preQuoteData.customerPhone || '');
+          const customerId = explicitCustomerId || (sameIdentityAsPreRead ? resolvedCustomerId : null) || null;
+          const customerRef = customerId ? db.collection('customers').doc(String(customerId)) : null;
+          const counterRef = db.doc(`users/${ownerUid}/metadata/counters`);
+
+          const [customerSnap, counterSnap] = await Promise.all([
+            customerRef ? transaction.get(customerRef) : Promise.resolve(null),
+            transaction.get(counterRef),
+          ]);
+
+          if (customerRef) {
+            const customerData = customerSnap?.exists ? (customerSnap.data() || {}) : null;
+            if (!customerData || customerData.deletedAt) {
+              const error = new Error('O cliente vinculado ao orçamento não foi encontrado.');
+              error.code = 'not-found';
+              throw error;
+            }
+            if (!scope.isAdmin && String(customerData.userId || '') !== ownerUid) {
+              const error = new Error('O cliente vinculado não pertence a esta conta.');
+              error.code = 'permission-denied';
+              throw error;
+            }
+          }
+
+          const hasQuoteItems = Array.isArray(quote.items) && quote.items.length > 0;
+          const rawQuoteItems = hasQuoteItems
+            ? quote.items
+            : [{ name: String(quote.productName || 'Encomenda').trim(), quantity: Number(quote.quantity) || 1, unitPrice: Number(quote.totalPrice) || 0 }];
+          const orderPricing = buildOrderPricingFromQuoteItems(rawQuoteItems, quote.totalPrice);
+          const orderItems = orderPricing ? orderPricing.items : [];
+          const quantity = orderItems.reduce((sum, i) => sum + i.quantity, 0) || 1;
+          const price = Math.round((Number(quote.totalPrice) || 0) * 100) / 100;
+          const totalCents = Math.round(price * 100);
+          if (orderItems.length > 10) {
+            const error = new Error('Um pedido convertido pode conter no máximo 10 itens.');
+            error.code = 'invalid-argument';
+            throw error;
+          }
+          if (!Number.isSafeInteger(totalCents) || totalCents < 0 || totalCents > 100000000 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000) {
+            const error = new Error('O total ou a quantidade somada dos itens excede o limite permitido (até 10000 unidades e R$ 1.000.000,00).');
+            error.code = 'invalid-argument';
+            throw error;
+          }
+          const isExchange = quote.isExchange === true;
+          if (!isExchange && orderItems.some((i) => i.isGift === true) && !orderItems.some((i) => !i.isGift && i.price > 0)) {
+            const error = new Error('Pedidos com brinde devem conter pelo menos um item cobrado com valor positivo (a menos que sejam permuta).');
+            error.code = 'invalid-argument';
+            throw error;
+          }
+          const productName = rawQuoteItems
+            .map((i) => {
+              const q = Number(i?.quantity) || 1;
+              const n = String(i?.name || '').trim() || 'Item';
+              return q > 1 ? `${n} (${q}x)` : n;
+            })
+            .join(', ')
+            .slice(0, 300);
+
+          const deliveryValidation = validateAndNormalizeDeliveryDate(
+            args.deliveryDate || quote.deliveryDate || getBusinessDate(new Date(Date.now() + 7 * 86400000))
+          );
+          const deliveryDate = deliveryValidation.deliveryDate;
+
+          const year = now.getFullYear();
+          const currentCount = counterSnap.exists ? Number(counterSnap.data()?.orderCounter || 0) : 0;
+          const nextCount = currentCount + 1;
+          const orderNumber = `#${year}-${String(nextCount).padStart(4, '0')}`;
+
+          const orderRef = db.collection('orders').doc();
+          const orderId = orderRef.id;
+          const saleRef = db.collection('salesLedger').doc(orderId);
+
+          const orderSource = ['chatgpt-mcp', 'mcp-api-key', 'mcp-external'].includes(scope.orderSource)
+            ? scope.orderSource
+            : 'chatgpt-mcp';
+          const sourceLabel = orderSource === 'chatgpt-mcp'
+            ? 'ChatGPT'
+            : orderSource === 'mcp-api-key'
+              ? 'API externa'
+              : 'MCP externo';
+          const quoteTags = normalizeQuoteTags(quote.tags) || [];
+
+          const isHighValue = !isExchange && price >= 500;
+          const isSuperHighValue = !isExchange && price >= 1500;
+          const isZeroDeposit = !isExchange && price > 0;
+          const minimumRecommendedDeposit = Math.round(price * 0.3 * 100) / 100;
+
+          let requiresFinancialApproval = false;
+          let financialWarning = null;
+
+          if (isSuperHighValue && isZeroDeposit && !scope.isAdmin) {
+            requiresFinancialApproval = true;
+            financialWarning = `Pedido de grande porte (R$ ${price.toFixed(2)}) registrado sem entrada. A produção aguardará aprovação da administração ou pagamento de sinal mínimo (R$ ${minimumRecommendedDeposit.toFixed(2)}).`;
+          } else if (isHighValue && isZeroDeposit) {
+            financialWarning = `Atenção: Pedido com valor de R$ ${price.toFixed(2)} registrado sem sinal. Recomenda-se cobrar pelo menos R$ ${minimumRecommendedDeposit.toFixed(2)} antes de iniciar a produção.`;
+          }
+
+          if (isZeroDeposit && !quoteTags.some((t) => t.name.toLowerCase() === 'aguardando sinal')) {
+            if (quoteTags.length >= 20) {
+              quoteTags.splice(19, quoteTags.length - 19);
+            }
+            quoteTags.push({ name: 'Aguardando Sinal', color: '#f59e0b' });
+          }
+
+          const tags = quoteTags.length > 0 ? quoteTags.slice(0, 20) : null;
+
+          const paymentTotalAmount = isExchange ? 0 : price;
+          const normalizedPayment = {
+            status: isExchange ? 'paid' : 'pending',
+            method: null,
+            totalAmount: paymentTotalAmount,
+            paidAmount: 0,
+            remainingAmount: paymentTotalAmount,
+            paymentDate: null,
+            notes: null,
+            history: null,
+          };
+
+          const notes = [`Gerado do orçamento ${quoteNumber}`, ...(quote.notes ? [String(quote.notes).trim()] : [])]
+            .filter(Boolean)
+            .join('\n')
+            .slice(0, 1000);
+
+          const txCustomerPhone = customerSnap?.exists
+            ? normalizePhone(customerSnap.data()?.phone || customerSnap.data()?.whatsapp || '')
+            : '';
+          const effectiveCustomerPhone = String(
+            quote.customerPhone || txCustomerPhone || (sameIdentityAsPreRead && !explicitCustomerId ? resolvedCustomerPhone : '') || ''
+          ).trim();
+
+          const newOrderDoc = {
+            userId: ownerUid,
+            quoteId: quoteSnap.id,
+            createdByUid: scope.uid,
+            createdByName: scope.displayName || scope.email || sourceLabel,
+            orderNumber,
+            customerName: String(quote.customerName || 'Cliente').trim(),
+            customerPhone: effectiveCustomerPhone,
+            customerId,
+            productName,
+            quantity,
+            items: orderItems,
+            pricingMode: orderPricing ? orderPricing.pricingMode : 'unit',
+            unitPrice: orderPricing ? orderPricing.unitPrice : null,
+            price,
+            totalPrice: price,
+            isExchange,
+            exchangeNotes: quote.exchangeNotes ?? null,
+            exchangeItems: quote.exchangeItems ?? null,
+            cardColor: quote.cardColor ?? null,
+            status: 'pending',
+            deliveryDate,
+            notes,
+            tags,
+            assignedTo: null,
+            assignedToName: null,
+            assignedAt: null,
+            assignedBy: null,
+            payment: normalizedPayment,
+            source: orderSource,
+            requiresFinancialApproval: Boolean(requiresFinancialApproval),
+            financialWarning: financialWarning || null,
+            productionWorkflow: {
+              currentStep: 'design',
+              steps: {
+                design: { completed: false },
+                approval: { completed: false },
+                printing: { completed: false },
+                cutting: { completed: false },
+                assembly: { completed: false },
+                'quality-check': { completed: false },
+                packaging: { completed: false },
+              },
+              startedAt: nowIso,
+            },
+            version: 1,
+            createdAt: serverTimestamp,
+            updatedAt: serverTimestamp,
+            deletedAt: null,
+            isArchived: false,
+            archivedAt: null,
+            archivedBy: null,
+          };
+
+          const salePayload = {
+            id: orderId,
+            orderId,
+            orderNumber,
+            userId: ownerUid,
+            assignedTo: null,
+            assignedToName: null,
+            customerId,
+            customerName: newOrderDoc.customerName,
+            customerPhone: newOrderDoc.customerPhone || null,
+            productName,
+            quantity,
+            items: orderItems,
+            pricingMode: newOrderDoc.pricingMode,
+            unitPrice: newOrderDoc.unitPrice,
+            amount: isExchange ? 0 : price,
+            isExchange,
+            paymentStatus: normalizedPayment.status,
+            paidAmount: 0,
+            paymentMethod: null,
+            date: nowIso,
+            deliveryDate,
+            status: 'pending',
+            notes,
+            tags,
+            createdAt: serverTimestamp,
+            updatedAt: serverTimestamp,
+            isDeletedFromOrders: false,
+          };
+
+          transaction.set(counterRef, { orderCounter: nextCount }, { merge: true });
+          transaction.set(orderRef, newOrderDoc);
+          transaction.set(saleRef, salePayload);
+          transaction.update(quoteRef, {
+            status: 'approved',
+            orderId,
+            orderNumber,
+            convertedOrderId: orderId,
+            convertedOrderNumber: orderNumber,
+            convertedCustomerId: customerId,
+            approvedAt: quote.approvedAt || now,
+            convertedAt: nowIso,
+            updatedAt: now,
+          });
+
+          if (customerRef && !isExchange && customerSnap?.exists && customerSnap.data()?.userId === ownerUid) {
+            const cData = customerSnap.data() || {};
+            const currentOrders = Number.isFinite(cData.totalOrders) ? cData.totalOrders : 0;
+            const currentSpent = Number.isFinite(cData.totalSpent) ? cData.totalSpent : 0;
+            transaction.update(customerRef, {
+              totalOrders: currentOrders + 1,
+              totalSpent: Math.round((currentSpent + price) * 100) / 100,
+              lastOrderDate: nowIso,
+              updatedAt: serverTimestamp,
+            });
+          }
+
+          const finalResult = {
+            success: true,
+            quoteNumber,
+            status: 'approved',
+            orderId,
+            orderCreated: orderNumber,
+            requiresFinancialApproval,
+            ...(financialWarning ? { financialWarning } : {}),
+            message: `Orçamento ${quoteNumber} aprovado e convertido no pedido ${orderNumber}!`,
+          };
+          transaction.set(idempotency.ref, {
+            completed: true,
+            payloadHash: idempotency.payloadHash,
+            result: finalResult,
+            updatedAt: nowIso,
+          });
+          return finalResult;
+        }
+
+        const timestampFieldMap = {
+          sent: 'sentAt',
+          approved: 'approvedAt',
+          rejected: 'rejectedAt',
+          expired: 'expiredAt',
+        };
+        const extraTimestamp = timestampFieldMap[normalizedStatus] ? { [timestampFieldMap[normalizedStatus]]: now } : {};
+        transaction.update(quoteRef, {
+          status: normalizedStatus,
+          updatedAt: now,
+          ...extraTimestamp,
+        });
+
+        const statusResult = {
+          success: true,
+          quoteNumber,
+          status: normalizedStatus,
+          message: `Status do orçamento ${quoteNumber} atualizado para ${normalizedStatus}.`,
+        };
+        transaction.set(idempotency.ref, {
+          completed: true,
+          payloadHash: idempotency.payloadHash,
+          result: statusResult,
+          updatedAt: nowIso,
+        });
+        return statusResult;
+      });
     }
 
     const updated = await this.repos.updateQuoteStatus(scope, args.quoteNumber, normalizedStatus);
     let orderCreated = null;
 
-    if (args.status === 'approved' && args.convertToOrder) {
+    if (normalizedStatus === 'approved' && args.convertToOrder) {
       let targetQuote = updated.quote || null;
       if (!targetQuote && typeof this.repos.getQuotes === 'function') {
         const quotes = await this.repos.getQuotes(scope, { limit: 100 });
         targetQuote = quotes.find((q) => q.id === updated.id || q.quoteNumber === updated.quoteNumber) || null;
       }
       if (targetQuote) {
+        const validUntilStr = normalizeMcpTimestamp(targetQuote.validUntil).split('T')[0];
+        if (validUntilStr && validUntilStr < getBusinessDate()) {
+          const error = new Error('Este orçamento expirou (validade vencida) e não pode ser aprovado.');
+          error.code = 'failed-precondition';
+          throw error;
+        }
         if (targetQuote.orderId && targetQuote.orderNumber) {
           orderCreated = { orderId: targetQuote.orderId, orderNumber: targetQuote.orderNumber, isDuplicate: true };
         } else {
@@ -3733,9 +4473,11 @@ class AiToolsExecutor {
             productName: quoteProductName,
             quantity: quoteQuantity,
             totalPrice: targetQuote.totalPrice,
+            ...(targetQuote.isExchange === true ? { isExchange: true } : {}),
+            ...(Array.isArray(targetQuote.tags) && targetQuote.tags.length > 0 ? { tags: targetQuote.tags } : {}),
             // Aprovar o orçamento não comprova que o sinal foi recebido.
             paidAmount: 0,
-            deliveryDate: args.deliveryDate || getBusinessDate(new Date(Date.now() + 7 * 86400000)),
+            deliveryDate: args.deliveryDate || targetQuote.deliveryDate || getBusinessDate(new Date(Date.now() + 7 * 86400000)),
             idempotencyKey: args.idempotencyKey || `conv-quote-${updated.id}`,
             confirmed: true,
           }, scope, orderPricing ? { orderPricing } : {});
@@ -3746,6 +4488,7 @@ class AiToolsExecutor {
                 orderId: orderCreated.orderId,
                 orderNumber: orderCreated.orderNumber,
                 convertedOrderId: orderCreated.orderId,
+                convertedOrderNumber: orderCreated.orderNumber,
                 convertedAt: new Date().toISOString(),
               };
               if (typeof quoteDocRef.update === 'function') {

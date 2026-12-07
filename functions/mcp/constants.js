@@ -195,6 +195,7 @@ const TOOL_SCOPE_MAP = {
   save_pricing_model: 'pricing:models:write',
   query_quotes: 'quotes:read',
   create_quote: 'quotes:write',
+  update_quote: 'quotes:write',
   update_quote_status: 'quotes:write',
   list_store_products: 'store:read',
   generate_whatsapp_message: 'whatsapp:compose',

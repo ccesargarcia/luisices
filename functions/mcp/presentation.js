@@ -157,6 +157,7 @@ function formatToolResultText(toolName, result) {
       : [];
     const summary = [
       preview.orderNumber && `Pedido ${preview.orderNumber}`,
+      preview.quoteNumber && `Orçamento ${preview.quoteNumber}`,
       preview.customerName && `Cliente: ${preview.customerName}`,
       preview.productName && `Produto: ${preview.productName}`,
       preview.quantity && `Quantidade: ${preview.quantity}`,
@@ -179,6 +180,7 @@ function formatToolResultText(toolName, result) {
     create_customer: '✅ Cliente cadastrado',
     update_customer: '✅ Cliente atualizado',
     create_quote: '✅ Orçamento criado',
+    update_quote: '✅ Orçamento atualizado',
     update_quote_status: '✅ Orçamento atualizado',
     save_pricing_model: '✅ Modelo de precificação salvo',
   };
@@ -186,6 +188,7 @@ function formatToolResultText(toolName, result) {
     const completed = completionLabels[toolName];
     const details = [
       result.orderNumber && `Pedido ${result.orderNumber}`,
+      result.quoteNumber && `Orçamento ${result.quoteNumber}`,
       result.customerName && `Cliente: ${result.customerName}`,
       result.productName && `Produto: ${result.productName}`,
       result.totalPrice != null && `Total: ${humanizeValue(result.totalPrice, 'totalPrice')}`,
