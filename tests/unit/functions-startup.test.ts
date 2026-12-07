@@ -303,18 +303,29 @@ describe('inicialização das Functions com SDK real', () => {
     `);
   });
 
-  it('MCP carrega executor e repositórios sem inicializar a fábrica de chat/Gemini', () => {
+  it('MCP adia carga de aiServices/openapi no boot e carrega executor e repositórios sem inicializar a fábrica de chat/Gemini', () => {
     checkStartup(`
       const handler = functions.chatGptToolsEndpoint;
       assert.equal(handler, require('./mcp/endpoint').chatGptToolsEndpoint);
       for (const modulePath of [
         './ai/index', './ai/callables', './ai/handlers', './ai/geminiClient',
-        './ai/budget', './ai/cache',
+        './ai/budget', './ai/cache', './mcp/aiServices', './mcp/openapi',
+        './ai/repositories', './ai/tools',
       ]) {
-        assert.equal(require.cache[require.resolve(modulePath)], undefined, modulePath + ' carregado indevidamente');
+        assert.equal(require.cache[require.resolve(modulePath)], undefined, modulePath + ' carregado antecipadamente no boot');
       }
+
+      const { createMcpAiServices } = require('./mcp/aiServices');
+      const services = createMcpAiServices({ firestore: {} });
+      assert.ok(services && services.toolsExecutor);
       assert.ok(require.cache[require.resolve('./ai/repositories')]);
       assert.ok(require.cache[require.resolve('./ai/tools')]);
+      for (const modulePath of [
+        './ai/index', './ai/callables', './ai/handlers', './ai/geminiClient',
+        './ai/budget', './ai/cache',
+      ]) {
+        assert.equal(require.cache[require.resolve(modulePath)], undefined, modulePath + ' carregado indevidamente por aiServices');
+      }
     `);
   });
 
