@@ -47,6 +47,32 @@ import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
 import { PaginationControls } from '../components/common/PaginationControls';
 import { toast } from 'sonner';
 
+export function matchesCustomerSearch(
+  customer: Pick<Customer, 'name' | 'phone' | 'email' | 'notes'>,
+  query: string,
+): boolean {
+  const queryStr = query.toLowerCase().trim();
+  if (!queryStr) return true;
+
+  const cleanQueryDigits = queryStr.replace(/\D/g, '');
+  const normalizedQuery = queryStr.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const isPhoneLikeQuery = cleanQueryDigits.length >= 3 && !/[a-zA-ZÀ-ÿ]/.test(queryStr);
+
+  const nameNorm = (customer.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const phoneRaw = (customer.phone || '').toLowerCase();
+  const phoneDigits = customer.phone ? customer.phone.replace(/\D/g, '') : '';
+  const email = (customer.email || '').toLowerCase();
+  const notesNorm = (customer.notes || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  return (
+    nameNorm.includes(normalizedQuery) ||
+    (isPhoneLikeQuery && phoneDigits.includes(cleanQueryDigits)) ||
+    phoneRaw.includes(queryStr) ||
+    email.includes(queryStr) ||
+    notesNorm.includes(normalizedQuery)
+  );
+}
+
 export function Customers() {
   const { user, userProfile, hasPermission } = useAuth();
   const {
@@ -166,23 +192,8 @@ export function Customers() {
       list = list.filter((c) => (customerXRayMap.get(c.id)?.totalOrdersCount ?? 0) === 0);
     }
 
-    if (searchQuery) {
-      const queryStr = searchQuery.toLowerCase().trim();
-      const cleanQueryDigits = queryStr.replace(/\D/g, '');
-      const normalizedQuery = queryStr.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-
-      list = list.filter((customer) => {
-        const nameNorm = customer.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        const phoneDigits = customer.phone ? customer.phone.replace(/\D/g, '') : '';
-        const email = customer.email?.toLowerCase() || '';
-
-        return (
-          nameNorm.includes(normalizedQuery) ||
-          (cleanQueryDigits.length >= 3 && phoneDigits.includes(cleanQueryDigits)) ||
-          customer.phone.includes(queryStr) ||
-          email.includes(queryStr)
-        );
-      });
+    if (searchQuery.trim()) {
+      list = list.filter((customer) => matchesCustomerSearch(customer, searchQuery));
     }
 
     // Ordenação personalizada
