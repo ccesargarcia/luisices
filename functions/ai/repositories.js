@@ -1061,9 +1061,12 @@ class AiDataRepositories {
     const candidates = [];
     if (identifier.startsWith('#ORC-') || identifier.startsWith('ORC-')) {
       const num = identifier.replace(/^#/, '');
-      const snap = await this.db.collection('quotes').where('quoteNumber', '==', num).limit(50).get();
-      if (!snap.empty) {
-        candidates.push(...snap.docs);
+      const docs = await readAllPages(
+        () => this.db.collection('quotes').where('quoteNumber', '==', num),
+        { pageSize: 50, maxDocs: 5000, allowPartial: true }
+      );
+      if (docs.length > 0) {
+        candidates.push(...docs);
       }
     }
 
