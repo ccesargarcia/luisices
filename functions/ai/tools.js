@@ -6,7 +6,7 @@ const { BUSINESS_TIMEZONE, TOOL_LIMITS } = require('./config');
 const { calculateRecipePricing, calculateHourlyRate, DEFAULT_PRICING_SETTINGS } = require('./pricing/pricingCalculator');
 const { sanitizeCollaboratorInfo, filterOrdersByScope } = require('./authorization');
 const { resolvePaymentAmounts, sumPaymentCents, normalizePaymentMethod } = require('./financialMath');
-const { buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
+const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
 
 function getBusinessDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -3615,26 +3615,28 @@ class AiToolsExecutor {
     }
 
     const db = this.repos?.db;
-    if (args.idempotencyKey && db) {
+    if (args.idempotencyKey && db && typeof db.runTransaction === 'function') {
       const idempotency = getMcpIdempotencyContext(db, scope, 'save_pricing_model', args.idempotencyKey, { ...args, confirmed: true });
-      const previous = await idempotency.ref.get();
-      const replay = readIdempotentResult(previous, idempotency.payloadHash);
-      if (replay) return { ...replay, replayed: true };
+      return await db.runTransaction(async (transaction) => {
+        const previous = await transaction.get(idempotency.ref);
+        const replay = readIdempotentResult(previous, idempotency.payloadHash);
+        if (replay) return { ...replay, replayed: true };
 
-      const saved = await this.repos.savePricingRecipe(scope, args);
-      const result = {
-        success: true,
-        modelId: saved.id,
-        productName: saved.productName,
-        message: `Modelo "${saved.productName}" salvo com sucesso!`,
-      };
-      await idempotency.ref.set({
-        completed: true,
-        payloadHash: idempotency.payloadHash,
-        result,
-        updatedAt: new Date(),
+        const saved = await this.repos.savePricingRecipe(scope, args, { transaction });
+        const result = {
+          success: true,
+          modelId: saved.id,
+          productName: saved.productName,
+          message: `Modelo "${saved.productName}" salvo com sucesso!`,
+        };
+        transaction.set(idempotency.ref, {
+          completed: true,
+          payloadHash: idempotency.payloadHash,
+          result,
+          updatedAt: new Date(),
+        });
+        return result;
       });
-      return result;
     }
 
     const saved = await this.repos.savePricingRecipe(scope, args);
@@ -4015,7 +4017,7 @@ class AiToolsExecutor {
 
         const quoteNumber = quote.quoteNumber || `#ORC-${quoteSnap.id.slice(-4)}`;
         const validUntilStr = normalizeMcpTimestamp(quote.validUntil).split('T')[0];
-        if (normalizedStatus === 'approved' && validUntilStr && validUntilStr < getBusinessDate(now)) {
+        if (normalizedStatus === 'approved' && quote.status !== 'approved' && validUntilStr && validUntilStr < getBusinessDate(now)) {
           const error = new Error('Este orçamento expirou (validade vencida) e não pode ser aprovado.');
           error.code = 'failed-precondition';
           throw error;
@@ -4042,13 +4044,8 @@ class AiToolsExecutor {
             });
             return dupResult;
           }
-          if (quote.status === 'approved') {
-            const error = new Error('Este orçamento já foi aprovado anteriormente.');
-            error.code = 'failed-precondition';
-            throw error;
-          }
-          if (quote.status !== 'draft' && quote.status !== 'sent') {
-            const error = new Error('Apenas orçamentos em rascunho ou enviados podem ser aprovados para conversão.');
+          if (quote.status !== 'draft' && quote.status !== 'sent' && quote.status !== 'approved') {
+            const error = new Error('Apenas orçamentos em rascunho, enviados ou aprovados sem pedido vinculado podem ser convertidos.');
             error.code = 'failed-precondition';
             throw error;
           }
@@ -4103,7 +4100,27 @@ class AiToolsExecutor {
             : orderSource === 'mcp-api-key'
               ? 'API externa'
               : 'MCP externo';
-          const quoteTags = Array.isArray(quote.tags) ? quote.tags.filter(Boolean) : [];
+          const quoteTags = normalizeQuoteTags(quote.tags) || [];
+
+          const isHighValue = !isExchange && price >= 500;
+          const isSuperHighValue = !isExchange && price >= 1500;
+          const isZeroDeposit = !isExchange && price > 0;
+          const minimumRecommendedDeposit = Math.round(price * 0.3 * 100) / 100;
+
+          let requiresFinancialApproval = false;
+          let financialWarning = null;
+
+          if (isSuperHighValue && isZeroDeposit && !scope.isAdmin) {
+            requiresFinancialApproval = true;
+            financialWarning = `Pedido de grande porte (R$ ${price.toFixed(2)}) registrado sem entrada. A produção aguardará aprovação da administração ou pagamento de sinal mínimo (R$ ${minimumRecommendedDeposit.toFixed(2)}).`;
+          } else if (isHighValue && isZeroDeposit) {
+            financialWarning = `Atenção: Pedido com valor de R$ ${price.toFixed(2)} registrado sem sinal. Recomenda-se cobrar pelo menos R$ ${minimumRecommendedDeposit.toFixed(2)} antes de iniciar a produção.`;
+          }
+
+          if (isZeroDeposit && !quoteTags.some((t) => t.name.toLowerCase() === 'aguardando sinal')) {
+            quoteTags.push({ name: 'Aguardando Sinal', color: '#f59e0b' });
+          }
+
           const tags = quoteTags.length > 0 ? quoteTags : null;
 
           const paymentTotalAmount = isExchange ? 0 : price;
@@ -4150,6 +4167,8 @@ class AiToolsExecutor {
             assignedBy: null,
             payment: normalizedPayment,
             source: orderSource,
+            requiresFinancialApproval: Boolean(requiresFinancialApproval),
+            financialWarning: financialWarning || null,
             productionWorkflow: {
               currentStep: 'design',
               steps: {
@@ -4212,7 +4231,7 @@ class AiToolsExecutor {
             convertedOrderId: orderId,
             convertedOrderNumber: orderNumber,
             convertedCustomerId: customerId,
-            approvedAt: now,
+            approvedAt: quote.approvedAt || now,
             convertedAt: nowIso,
             updatedAt: now,
           });
@@ -4233,6 +4252,8 @@ class AiToolsExecutor {
             status: 'approved',
             orderId,
             orderCreated: orderNumber,
+            requiresFinancialApproval,
+            ...(financialWarning ? { financialWarning } : {}),
             message: `Orçamento ${quoteNumber} aprovado e convertido no pedido ${orderNumber}!`,
           };
           transaction.set(idempotency.ref, {

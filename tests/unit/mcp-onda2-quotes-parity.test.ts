@@ -167,7 +167,10 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         deliveryType: 'delivery',
         deliveryAddress: 'Rua das Flores, 123',
         paymentCondition: '50% entrada + 50% na entrega',
-        tags: ['Festa Infantil', 'VIP'],
+        tags: [
+          { name: 'Festa Infantil', color: '#6366f1' },
+          { name: 'VIP', color: '#6366f1' },
+        ],
         validUntil: '2099-12-15',
         status: 'sent',
         isExchange: false,
@@ -262,7 +265,7 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         isExchange: true,
         exchangeNotes: 'Permuta ensaio fotográfico',
         deliveryType: 'pickup',
-        tags: ['Permuta'],
+        tags: [{ name: 'Permuta', color: '#6366f1' }],
         totalPrice: 0,
       });
     });
@@ -377,7 +380,7 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         totalPrice: 105,
         deliveryType: 'delivery',
         deliveryAddress: 'Av. Paulista, 1000',
-        tags: ['Urgente'],
+        tags: [{ name: 'Urgente', color: '#6366f1' }],
       });
 
       // Replay idempotente
@@ -566,7 +569,11 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         totalPrice: 28,
         price: 28,
         isExchange: false,
-        tags: ['VIP', 'Natal'],
+        tags: [
+          { name: 'VIP', color: '#6366f1' },
+          { name: 'Natal', color: '#6366f1' },
+          { name: 'Aguardando Sinal', color: '#f59e0b' },
+        ],
         deliveryDate: '2099-12-25',
       });
       expect(orderDoc.items).toEqual([
@@ -582,7 +589,11 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         orderId: res.orderId,
         amount: 28,
         isExchange: false,
-        tags: ['VIP', 'Natal'],
+        tags: [
+          { name: 'VIP', color: '#6366f1' },
+          { name: 'Natal', color: '#6366f1' },
+          { name: 'Aguardando Sinal', color: '#f59e0b' },
+        ],
         paymentStatus: 'pending',
       });
 
@@ -649,13 +660,13 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
       const saleDoc = records.get(`salesLedger/${res.orderId}`);
       expect(orderDoc).toMatchObject({
         isExchange: true,
-        tags: ['Parceria'],
+        tags: [{ name: 'Parceria', color: '#6366f1' }],
         payment: { status: 'paid', totalAmount: 0, paidAmount: 0, remainingAmount: 0 },
       });
       expect(saleDoc).toMatchObject({
         isExchange: true,
         amount: 0,
-        tags: ['Parceria'],
+        tags: [{ name: 'Parceria', color: '#6366f1' }],
         paymentStatus: 'paid',
       });
       expect(records.get('customers/cust-parceiro')).toMatchObject({
@@ -663,17 +674,131 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         totalSpent: 100,
       });
     });
+
+    it('permite converter orçamento já aprovado em 2 etapas quando não há pedido vinculado', async () => {
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-two-step', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0302',
+          customerName: 'Cliente 2 Etapas',
+          items: [{ name: 'Kit Festa', quantity: 2, unitPrice: 75 }],
+          totalPrice: 150,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      // Etapa 1: aprovar sem converter
+      const step1 = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0302',
+        status: 'approved',
+        convertToOrder: false,
+        idempotencyKey: 'onda2-two-step-approve',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(step1).toMatchObject({
+        success: true,
+        quoteNumber: 'ORC-0302',
+        status: 'approved',
+      });
+      const approvedQuote = records.get('quotes/q-two-step');
+      expect(approvedQuote.status).toBe('approved');
+      expect(approvedQuote.orderId).toBeUndefined();
+
+      // Etapa 2: converter o orçamento já aprovado
+      const step2 = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0302',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-two-step-convert',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(step2).toMatchObject({
+        success: true,
+        quoteNumber: 'ORC-0302',
+        status: 'approved',
+        orderCreated: expect.stringMatching(/^#\d{4}-0001$/),
+      });
+      expect(records.get(`orders/${step2.orderId}`)).toMatchObject({
+        quoteId: 'q-two-step',
+        totalPrice: 150,
+        status: 'pending',
+      });
+      expect(records.get('quotes/q-two-step')).toMatchObject({
+        status: 'approved',
+        orderId: step2.orderId,
+        convertedOrderId: step2.orderId,
+      });
+    });
+
+    it('preserva marcadores de risco financeiro na conversão atômica (requiresFinancialApproval >= 1500 para não-admin e financialWarning >= 500)', async () => {
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-high', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0400',
+          customerName: 'Cliente Alto Valor',
+          items: [{ name: 'Kit Corporativo', quantity: 10, unitPrice: 60 }],
+          totalPrice: 600,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['quotes/q-super-high', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0401',
+          customerName: 'Cliente Super Alto',
+          items: [{ name: 'Evento Completo', quantity: 10, unitPrice: 200 }],
+          totalPrice: 2000,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      // >= R$ 500 e < R$ 1.500: aviso financeiro + Aguardando Sinal, sem trava de alçada
+      const highRes = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0400',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-risk-500',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(highRes.requiresFinancialApproval).toBe(false);
+      expect(highRes.financialWarning).toContain('R$ 600.00');
+      expect(records.get(`orders/${highRes.orderId}`)).toMatchObject({
+        requiresFinancialApproval: false,
+        financialWarning: expect.stringContaining('R$ 600.00'),
+        tags: [{ name: 'Aguardando Sinal', color: '#f59e0b' }],
+      });
+
+      // >= R$ 1.500 para não-admin: requiresFinancialApproval: true + aviso + Aguardando Sinal
+      const superHighRes = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0401',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-risk-1500',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(superHighRes.requiresFinancialApproval).toBe(true);
+      expect(superHighRes.financialWarning).toContain('aguardará aprovação da administração');
+      expect(records.get(`orders/${superHighRes.orderId}`)).toMatchObject({
+        requiresFinancialApproval: true,
+        financialWarning: expect.stringContaining('aguardará aprovação da administração'),
+        tags: [{ name: 'Aguardando Sinal', color: '#f59e0b' }],
+      });
+    });
   });
 
   describe('4. save_pricing_model com idempotencyKey ativo', () => {
-    it('executa apenas uma vez para a mesma idempotencyKey, faz replay na repetição e rejeita conflito', async () => {
+    it('executa leitura, gravação do modelo e recibo na mesma transação, faz replay e rejeita conflito', async () => {
       const { db, records } = createInMemoryDb();
       const repos = new AiDataRepositories(db);
-      const saveSpy = vi.fn(async (_scope: any, data: any) => ({
-        id: 'model-123',
-        productName: data.productName,
-      }));
-      repos.savePricingRecipe = saveSpy;
+      const saveSpy = vi.spyOn(repos, 'savePricingRecipe');
       const executor = new AiToolsExecutor(repos);
 
       const args = {
@@ -688,19 +813,22 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
       const first = await executeScopedToolByName(executor, 'save_pricing_model', args, fullScope, fullScope.mcpScopes);
       expect(first).toMatchObject({
         success: true,
-        modelId: 'model-123',
+        modelId: expect.any(String),
         productName: 'Caderno Personalizado A5',
       });
+      expect(db.runTransaction).toHaveBeenCalledTimes(1);
       expect(saveSpy).toHaveBeenCalledTimes(1);
+      expect(saveSpy.mock.calls[0][2]).toHaveProperty('transaction');
+      expect(records.has(`pricingRecipes/${first.modelId}`)).toBe(true);
+      expect([...records.keys()].some((k) => k.startsWith('mcpIdempotency/'))).toBe(true);
 
       const second = await executeScopedToolByName(executor, 'save_pricing_model', args, fullScope, fullScope.mcpScopes);
       expect(second).toMatchObject({
         success: true,
-        modelId: 'model-123',
+        modelId: first.modelId,
         replayed: true,
       });
       expect(saveSpy).toHaveBeenCalledTimes(1);
-      expect([...records.keys()].some((k) => k.startsWith('mcpIdempotency/'))).toBe(true);
 
       await expect(executeScopedToolByName(executor, 'save_pricing_model', {
         ...args,

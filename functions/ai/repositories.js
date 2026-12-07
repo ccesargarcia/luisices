@@ -923,13 +923,14 @@ class AiDataRepositories {
   /**
    * Salva ou atualiza um modelo de precificação
    */
-  async savePricingRecipe(scope, data) {
+  async savePricingRecipe(scope, data, options = {}) {
     if (!this.db) throw new Error('Banco de dados não disponível.');
     if (!scope?.uid) {
       const error = new Error('Usuário não autenticado.');
       error.code = 'unauthenticated';
       throw error;
     }
+    const transaction = options?.transaction || null;
     const recipeData = {
       productName: String(data.productName || 'Composição').trim(),
       category: String(data.category || 'papelaria_festa').trim(),
@@ -948,7 +949,7 @@ class AiDataRepositories {
         throw error;
       }
       const docRef = this.db.collection('pricingRecipes').doc(data.modelId);
-      const existing = await docRef.get();
+      const existing = transaction ? await transaction.get(docRef) : await docRef.get();
       if (!existing.exists) {
         const error = new Error('Modelo de precificação não encontrado.');
         error.code = 'not-found';
@@ -962,10 +963,19 @@ class AiDataRepositories {
       }
       // Edições administrativas preservam o proprietário original do modelo.
       recipeData.userId = String(existingData.userId || scope.uid);
-      await docRef.set(recipeData, { merge: true });
+      if (transaction) {
+        transaction.set(docRef, recipeData, { merge: true });
+      } else {
+        await docRef.set(recipeData, { merge: true });
+      }
       return { id: data.modelId, ...recipeData };
     } else {
       recipeData.createdAt = new Date();
+      if (transaction) {
+        const docRef = this.db.collection('pricingRecipes').doc();
+        transaction.set(docRef, recipeData);
+        return { id: docRef.id, ...recipeData };
+      }
       const docRef = await this.db.collection('pricingRecipes').add(recipeData);
       return { id: docRef.id, ...recipeData };
     }
@@ -1254,6 +1264,31 @@ function validateAndComputeQuoteMath(rawItems, rawDiscount = 0, rawDiscountType 
   };
 }
 
+const DEFAULT_QUOTE_TAG_COLOR = '#6366f1';
+
+function normalizeQuoteTags(rawTags) {
+  if (!Array.isArray(rawTags)) return null;
+  const normalized = [];
+  for (const rawTag of rawTags) {
+    if (typeof rawTag === 'string') {
+      const name = rawTag.trim().slice(0, 50);
+      if (name) {
+        normalized.push({ name, color: DEFAULT_QUOTE_TAG_COLOR });
+      }
+    } else if (rawTag && typeof rawTag === 'object') {
+      const name = String(rawTag.name || '').trim().slice(0, 50);
+      if (name) {
+        const color = typeof rawTag.color === 'string' && rawTag.color.trim()
+          ? rawTag.color.trim()
+          : DEFAULT_QUOTE_TAG_COLOR;
+        normalized.push({ name, color });
+      }
+    }
+    if (normalized.length >= 20) break;
+  }
+  return normalized.length > 0 ? normalized : null;
+}
+
 function buildQuoteDocumentPayload(scope, data, quoteNum, now = new Date()) {
   const isExchange = data.isExchange === true;
   const validStatuses = new Set(['draft', 'sent']);
@@ -1304,9 +1339,7 @@ function buildQuoteDocumentPayload(scope, data, quoteNum, now = new Date()) {
     }];
   }
 
-  const cleanTags = Array.isArray(data.tags)
-    ? data.tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 20)
-    : null;
+  const cleanTags = normalizeQuoteTags(data.tags);
 
   return {
     quoteNumber: quoteNum,
@@ -1330,7 +1363,7 @@ function buildQuoteDocumentPayload(scope, data, quoteNum, now = new Date()) {
     deliveryAddress: data.deliveryAddress ? String(data.deliveryAddress).trim() : null,
     isExchange,
     exchangeNotes: data.exchangeNotes ? String(data.exchangeNotes).trim() : null,
-    tags: cleanTags && cleanTags.length > 0 ? cleanTags : null,
+    tags: cleanTags,
     status: initialStatus,
     ...(initialStatus === 'sent' ? { sentAt: now } : {}),
     validUntil: data.validUntil ? String(data.validUntil).trim() : '',
@@ -1406,10 +1439,7 @@ function buildQuoteUpdatePayload(existing, updates = {}, now = new Date()) {
     payload.exchangeNotes = updates.exchangeNotes ? String(updates.exchangeNotes).trim() : null;
   }
   if (updates.tags !== undefined) {
-    const cleanTags = Array.isArray(updates.tags)
-      ? updates.tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 20)
-      : null;
-    payload.tags = cleanTags && cleanTags.length > 0 ? cleanTags : null;
+    payload.tags = normalizeQuoteTags(updates.tags);
   }
   if (updates.validUntil !== undefined) {
     payload.validUntil = updates.validUntil ? String(updates.validUntil).trim() : null;
@@ -1451,6 +1481,7 @@ module.exports = {
   sanitizeOrderForAi,
   normalizeTimestamp,
   validateAndComputeQuoteMath,
+  normalizeQuoteTags,
   buildQuoteDocumentPayload,
   assertQuoteEditable,
   buildQuoteUpdatePayload,
