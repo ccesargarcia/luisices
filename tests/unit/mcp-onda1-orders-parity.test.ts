@@ -607,4 +607,223 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       expect(deniedReadRes.body.error).toMatchObject({ code: -32003 });
     });
   });
+
+  describe('6. Correções PR #301: permuta com pagamento, limite de 10 itens, get_order_edit_form e totalOrders', () => {
+    it('rejeita conversão para permuta (isExchange: true) quando o pedido já possui paidAmount > 0', async () => {
+      const { db, records } = createInMemoryDb([
+        ['orders/ord-paid', {
+          orderNumber: '#2026-0301',
+          userId: 'owner',
+          customerName: 'Cliente Sinal',
+          productName: 'Kit Festa',
+          quantity: 1,
+          price: 200,
+          totalPrice: 200,
+          isExchange: false,
+          status: 'in-progress',
+          version: 1,
+          payment: { status: 'partial', totalAmount: 200, paidAmount: 50, remainingAmount: 150 },
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0301',
+        expectedVersion: 1,
+        isExchange: true,
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: expect.stringContaining('pagamento registrado'),
+      });
+
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0301',
+        expectedVersion: 1,
+        isExchange: true,
+        confirmed: true,
+        idempotencyKey: 'onda1-exchange-paid-blocked',
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'failed-precondition',
+      });
+
+      expect(records.get('orders/ord-paid').isExchange).toBe(false);
+      expect(records.get('orders/ord-paid').payment.paidAmount).toBe(50);
+    });
+
+    it('impõe limite máximo de 10 itens em create_order, update_order, add_order_item e openapi.js', async () => {
+      const tenItems = Array.from({ length: 10 }, (_, idx) => ({
+        name: `Item ${idx + 1}`,
+        quantity: 1,
+        unitPrice: 10,
+      }));
+      const elevenItems = [...tenItems, { name: 'Item 11', quantity: 1, unitPrice: 10 }];
+
+      const { db } = createInMemoryDb([
+        ['orders/ord-ten', {
+          orderNumber: '#2026-0302',
+          userId: 'owner',
+          customerName: 'Cliente 10 Itens',
+          productName: 'Combo 10',
+          quantity: 10,
+          price: 100,
+          totalPrice: 100,
+          items: tenItems.map((item) => ({ ...item, price: 10 })),
+          isExchange: false,
+          status: 'pending',
+          version: 1,
+        }],
+      ]);
+      const repos = new AiDataRepositories(db);
+      repos.getScopedCustomers = vi.fn(async () => ({ customers: [] })) as any;
+      const executor = new AiToolsExecutor(repos);
+
+      await expect(executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Cliente 11 Itens',
+        deliveryDate: '2099-12-20',
+        items: elevenItems,
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({ code: 'invalid-argument' });
+
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0302',
+        expectedVersion: 1,
+        items: elevenItems,
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({ code: 'invalid-argument' });
+
+      await expect(executeScopedToolByName(executor, 'add_order_item', {
+        orderNumber: '#2026-0302',
+        name: 'Item 11',
+        quantity: 1,
+        unitPrice: 10,
+        expectedVersion: 1,
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: expect.stringContaining('10 itens'),
+      });
+
+      const { TOOLS_METADATA } = require('../../functions/mcp/openapi.js');
+      const createSchema = TOOLS_METADATA.find((t: any) => t.name === 'create_order').requestBody.properties.items;
+      const updateSchema = TOOLS_METADATA.find((t: any) => t.name === 'update_order').requestBody.properties.items;
+      expect(createSchema.maxItems).toBe(10);
+      expect(updateSchema.maxItems).toBe(10);
+      expect(updateSchema.items.properties.existingIndex.maximum).toBe(9);
+    });
+
+    it('get_order_edit_form retorna paymentStatus, canArchive e payment com redação sem escopo financeiro', async () => {
+      const { db } = createInMemoryDb([
+        ['orders/ord-paid-done', {
+          orderNumber: '#2026-0303',
+          userId: 'owner',
+          customerName: 'Cliente Concluído',
+          productName: 'Topo Luxo',
+          quantity: 1,
+          price: 120,
+          totalPrice: 120,
+          status: 'completed',
+          isExchange: false,
+          version: 2,
+          payment: { status: 'paid', totalAmount: 120, paidAmount: 120, remainingAmount: 0 },
+        }],
+        ['orders/ord-unpaid-done', {
+          orderNumber: '#2026-0304',
+          userId: 'owner',
+          customerName: 'Cliente Pendente',
+          productName: 'Topo Simples',
+          quantity: 1,
+          price: 80,
+          totalPrice: 80,
+          status: 'completed',
+          isExchange: false,
+          version: 1,
+          payment: { status: 'partial', totalAmount: 80, paidAmount: 30, remainingAmount: 50 },
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      // Com escopo financeiro: expõe payment completo e canArchive
+      const withFinancial = await executeScopedToolByName(
+        executor,
+        'get_order_edit_form',
+        { orderNumber: '#2026-0303' },
+        fullScope,
+        ['orders:update', 'payments:read'],
+      );
+      expect(withFinancial.order).toMatchObject({
+        paymentStatus: 'paid',
+        canArchive: true,
+        payment: { status: 'paid', totalAmount: 120, paidAmount: 120, remainingAmount: 0 },
+      });
+
+      // Sem escopo financeiro: redige valores monetários de payment, mas preserva status e canArchive
+      const withoutFinancial = await executeScopedToolByName(
+        executor,
+        'get_order_edit_form',
+        { orderNumber: '#2026-0304' },
+        fullScope,
+        ['orders:update'],
+      );
+      expect(withoutFinancial.order.paymentStatus).toBe('partial');
+      expect(withoutFinancial.order.canArchive).toBe(false);
+      expect(withoutFinancial.order.payment).toEqual({ status: 'partial' });
+    });
+
+    it('atualiza totalOrders e totalSpent do cliente atomicamente ao converter permuta false <-> true', async () => {
+      const { db, records } = createInMemoryDb([
+        ['customers/cust-1', {
+          id: 'cust-1',
+          userId: 'owner',
+          name: 'Cliente Fidelidade',
+          totalOrders: 3,
+          totalSpent: 300,
+        }],
+        ['orders/ord-conv', {
+          orderNumber: '#2026-0305',
+          userId: 'owner',
+          customerId: 'cust-1',
+          customerName: 'Cliente Fidelidade',
+          productName: 'Kit Festa',
+          quantity: 1,
+          price: 100,
+          totalPrice: 100,
+          items: [{ name: 'Kit Festa', quantity: 1, unitPrice: 100, price: 100 }],
+          isExchange: false,
+          status: 'pending',
+          version: 1,
+          payment: { status: 'pending', totalAmount: 100, paidAmount: 0, remainingAmount: 100 },
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      // false -> true: decrementa totalOrders (3 -> 2) e totalSpent (300 -> 200)
+      await executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0305',
+        expectedVersion: 1,
+        isExchange: true,
+        confirmed: true,
+        idempotencyKey: 'onda1-conv-to-exchange',
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(records.get('customers/cust-1')).toMatchObject({
+        totalOrders: 2,
+        totalSpent: 200,
+      });
+
+      // true -> false: incrementa totalOrders (2 -> 3) e totalSpent (200 -> 300)
+      await executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0305',
+        expectedVersion: 2,
+        isExchange: false,
+        confirmed: true,
+        idempotencyKey: 'onda1-conv-from-exchange',
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(records.get('customers/cust-1')).toMatchObject({
+        totalOrders: 3,
+        totalSpent: 300,
+      });
+    });
+  });
 });

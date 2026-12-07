@@ -7,8 +7,8 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Novo pedido</title>
   <style>
-    :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; --accent: #704849; --accent-text: #704849; --surface: color-mix(in srgb, CanvasText 4%, Canvas); --border: color-mix(in srgb, CanvasText 15%, transparent); --muted: color-mix(in srgb, CanvasText 65%, transparent); --gift-bg: color-mix(in srgb, #704849 12%, Canvas); --exchange-bg: color-mix(in srgb, #7c3aed 10%, Canvas); --exchange-border: color-mix(in srgb, #7c3aed 35%, transparent); }
-    @media (prefers-color-scheme: dark) { :root { --accent-text: #e5c4c2; } }
+    :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; --accent: rgb(112 72 73); --accent-text: rgb(112 72 73); --surface: color-mix(in srgb, CanvasText 4%, Canvas); --border: color-mix(in srgb, CanvasText 15%, transparent); --muted: color-mix(in srgb, CanvasText 65%, transparent); --gift-bg: color-mix(in srgb, var(--accent) 12%, Canvas); --exchange-accent: rgb(124 58 237); --exchange-bg: color-mix(in srgb, var(--exchange-accent) 10%, Canvas); --exchange-border: color-mix(in srgb, var(--exchange-accent) 35%, transparent); --warning-bg: color-mix(in srgb, rgb(230 182 92) 18%, Canvas); --danger-muted: rgb(163 61 61); --destructive: rgb(180 35 24); }
+    @media (prefers-color-scheme: dark) { :root { --accent-text: rgb(229 196 194); } }
     body { margin: 0; padding: 18px; color: CanvasText; background: Canvas; }
     main { max-width: 820px; margin: 0 auto; }
     h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
@@ -50,16 +50,16 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
     .summary span { color: var(--muted); }
     .summary strong { text-align: right; }
     .summary .grand-total { color: var(--accent-text); font-size: 19px; }
-    .hint { padding: 9px 11px; border-radius: 9px; background: color-mix(in srgb, #e6b65c 18%, Canvas); color: CanvasText; font-size: 12px; }
+    .hint { padding: 9px 11px; border-radius: 9px; background: var(--warning-bg); color: CanvasText; font-size: 12px; }
     .hint:empty { display: none; }
     .actions { display: flex; gap: 9px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
     button { padding: 10px 15px; border: 0; border-radius: 10px; color: white; background: var(--accent); font: inherit; font-weight: 650; cursor: pointer; transition: transform .12s, opacity .12s; }
     button:hover:not(:disabled) { transform: translateY(-1px); }
     button.secondary { color: CanvasText; background: color-mix(in srgb, CanvasText 10%, Canvas); }
-    button.ghost { padding: 5px 8px; color: #a33d3d; background: transparent; font-size: 12px; }
+    button.ghost { padding: 5px 8px; color: var(--danger-muted); background: transparent; font-size: 12px; }
     button.add { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 14%, Canvas); }
     button:disabled { opacity: .55; cursor: not-allowed; }
-    #message { min-height: 18px; color: #b42318; font-weight: 500; }
+    #message { min-height: 18px; color: var(--destructive); font-weight: 500; }
     #preview { padding: 17px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
     .preview-list { display: grid; gap: 8px; margin: 14px 0; }
     .preview-item { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: Canvas; }

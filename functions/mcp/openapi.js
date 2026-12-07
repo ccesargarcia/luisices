@@ -363,8 +363,8 @@ const TOOLS_METADATA = [
         items: {
           type: 'array',
           minItems: 1,
-          maxItems: 50,
-          description: 'Lista de itens do pedido (até 50 itens). Quando informada, calcula automaticamente quantidade total, resumo do produto e valor total.',
+          maxItems: 10,
+          description: 'Lista de itens do pedido (até 10 itens). Quando informada, calcula automaticamente quantidade total, resumo do produto e valor total.',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -472,8 +472,8 @@ const TOOLS_METADATA = [
         items: {
           type: 'array',
           minItems: 1,
-          maxItems: 50,
-          description: 'Substitui a lista de itens do pedido (até 50 itens). Use sempre este campo para adicionar itens a um pedido ou editar produtos individuais. Para adicionar um item a um pedido existente: consulte get_order_edit_form, inclua os itens existentes (mantendo seu existingIndex, name, quantity e unitPrice) e adicione o novo item com seu name, quantity e unitPrice (sem existingIndex). Não combine com quantidade geral, totalPrice ou unitPrice.',
+          maxItems: 10,
+          description: 'Substitui a lista de itens do pedido (até 10 itens). Use sempre este campo para adicionar itens a um pedido ou editar produtos individuais. Para adicionar um item a um pedido existente: consulte get_order_edit_form, inclua os itens existentes (mantendo seu existingIndex, name, quantity e unitPrice) e adicione o novo item com seu name, quantity e unitPrice (sem existingIndex). Não combine com quantidade geral, totalPrice ou unitPrice.',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -483,7 +483,7 @@ const TOOLS_METADATA = [
               unitPrice: moneyInput('Preço unitário deste item em reais (0 para brinde).', { minimum: 0, maximum: 1000000 }),
               price: moneyInput('Opcional: subtotal exato deste item em reais. Se informado, preserva centavos exatos de itens legados.', { minimum: 0, maximum: 10000000 }),
               isGift: { type: 'boolean', description: 'Se true, marca o item como brinde (preço unitário R$ 0,00).' },
-              existingIndex: { type: 'integer', minimum: 0, maximum: 49, description: 'Campo interno: índice do item carregado por get_order_edit_form. Preserve ao editar um item existente; omita para item novo.' },
+              existingIndex: { type: 'integer', minimum: 0, maximum: 9, description: 'Campo interno: índice do item carregado por get_order_edit_form. Preserve ao editar um item existente; omita para item novo.' },
             },
           },
         },

@@ -1517,6 +1517,19 @@ class AiToolsExecutor {
                 ? Math.round(((Number(order.data.price ?? order.data.totalPrice ?? 0)) / Number(order.data.quantity)) * 100) / 100
                 : Number(order.data.price ?? order.data.totalPrice ?? 0)),
         }] : []);
+    const isExchange = Boolean(order.data.isExchange);
+    const totalAmount = Math.round(Number(order.data.price ?? order.data.totalPrice ?? order.data.payment?.totalAmount ?? 0) * 100) / 100;
+    const paidAmount = Math.round(Math.max(0, Number(order.data.payment?.paidAmount ?? order.data.paidAmount ?? 0)) * 100) / 100;
+    const remainingAmount = Math.round(Math.max(0, order.data.payment?.remainingAmount ?? (isExchange ? 0 : Math.max(0, totalAmount - paidAmount))) * 100) / 100;
+    const paymentStatus = order.data.payment?.status
+      || order.data.paymentStatus
+      || (isExchange ? 'paid' : totalAmount === 0 ? 'paid' : paidAmount === 0 ? 'pending' : paidAmount >= totalAmount ? 'paid' : 'partial');
+    const normalizedStatus = statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] || 'unknown';
+    const canArchive = normalizedStatus === 'completed' && (paymentStatus === 'paid' || isExchange);
+    const canReadPayments = !Array.isArray(scope?.mcpScopes)
+      || scope.mcpScopes.includes('*')
+      || scope.mcpScopes.includes('payments:read')
+      || scope.mcpScopes.includes('financial:read');
     return {
       state: 'editing',
       order: {
@@ -1530,26 +1543,31 @@ class AiToolsExecutor {
         deliveryDate: order.data.deliveryDate || '',
         theme: order.data.theme || '',
         notes: order.data.notes || '',
-        isExchange: Boolean(order.data.isExchange),
+        isExchange,
         exchangeItems: Array.isArray(order.data.exchangeItems) ? order.data.exchangeItems : null,
         exchangeNotes: typeof order.data.exchangeNotes === 'string' && order.data.exchangeNotes.trim() ? order.data.exchangeNotes : null,
         tags: Array.isArray(order.data.tags) ? order.data.tags : [],
         isArchived: Boolean(order.data.isArchived),
-        status: statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] || 'unknown',
+        status: normalizedStatus,
+        paymentStatus,
+        canArchive,
+        payment: canReadPayments
+          ? { status: paymentStatus, totalAmount, paidAmount, remainingAmount }
+          : { status: paymentStatus },
         version: Number.isSafeInteger(order.data.version) && order.data.version > 0 ? order.data.version : 1,
       },
       editableOptions: [
         'Nome e telefone do cliente',
-        'Produtos: nome, quantidade, preço unitário e brinde de cada item; adicionar ou remover itens (até 50)',
+        'Produtos: nome, quantidade, preço unitário e brinde de cada item; adicionar ou remover itens (até 10)',
         ...(!hasStoredItems ? ['Quantidade geral e valor total ou preço unitário do pedido'] : []),
         'Prazo de entrega',
         'Tema do pedido',
         'Observações',
         'Permuta / parceria e etiquetas',
-        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'pending' ? ['Etapa de produção: avançar para em produção ou cancelar'] : []),
-        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'in-progress' ? ['Etapa de produção: avançar para concluído ou cancelar'] : []),
-        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'completed' ? ['Etapa de produção: reabrir ou arquivar'] : []),
-        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'cancelled' ? ['Etapa de produção: reabrir'] : []),
+        ...(normalizedStatus === 'pending' ? ['Etapa de produção: avançar para em produção ou cancelar'] : []),
+        ...(normalizedStatus === 'in-progress' ? ['Etapa de produção: avançar para concluído ou cancelar'] : []),
+        ...(normalizedStatus === 'completed' ? ['Etapa de produção: reabrir ou arquivar'] : []),
+        ...(normalizedStatus === 'cancelled' ? ['Etapa de produção: reabrir'] : []),
       ],
       message: 'Você pode alterar um ou vários desses campos na mesma solicitação. As alterações serão apresentadas para conferência antes de salvar; pagamentos já registrados são preservados.',
     };
@@ -1610,8 +1628,8 @@ class AiToolsExecutor {
     let itemSourceIndexes = null;
     let itemChanges = null;
     if (args.items !== undefined) {
-      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 50) {
-        const error = new Error('Informe de 1 a 50 itens para o pedido.');
+      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 10) {
+        const error = new Error('Informe de 1 a 10 itens para o pedido.');
         error.code = 'invalid-argument';
         throw error;
       }
@@ -1642,7 +1660,7 @@ class AiToolsExecutor {
           error.code = 'invalid-argument';
           throw error;
         }
-        if (existingIndex !== undefined && (!Number.isSafeInteger(existingIndex) || existingIndex < 0 || existingIndex > 49 || usedSourceIndexes.has(existingIndex))) {
+        if (existingIndex !== undefined && (!Number.isSafeInteger(existingIndex) || existingIndex < 0 || existingIndex > 9 || usedSourceIndexes.has(existingIndex))) {
           const error = new Error('O índice de um item existente é inválido ou foi repetido. Consulte novamente os itens do pedido.');
           error.code = 'invalid-argument';
           throw error;
@@ -1857,6 +1875,14 @@ class AiToolsExecutor {
       }
       updates.price = totalCents / 100;
     }
+    if (!Boolean(order.data.isExchange) && updates.isExchange === true) {
+      const paidAmountCents = Math.round(Math.max(0, Number(order.data.payment?.paidAmount) || 0) * 100);
+      if (paidAmountCents > 0) {
+        const error = new Error('Não é possível converter o pedido para permuta enquanto houver pagamento registrado. Estorne ou zere o pagamento antes.');
+        error.code = 'failed-precondition';
+        throw error;
+      }
+    }
     if (requestedPrice !== undefined && !effectiveIsExchange) {
       const alreadyPaid = Math.max(0, Number(order.data.payment?.paidAmount) || 0);
       if (alreadyPaid > updates.price) {
@@ -1933,10 +1959,20 @@ class AiToolsExecutor {
       const nextPrice = requestedPrice !== undefined ? updates.price : prevPrice;
       const prevIsExchange = Boolean(current.isExchange);
       const nextIsExchange = updates.isExchange !== undefined ? Boolean(updates.isExchange) : prevIsExchange;
-      const prevCustomerContrib = !prevIsExchange && current.status !== 'cancelled' ? prevPrice : 0;
-      const nextCustomerContrib = !nextIsExchange && current.status !== 'cancelled' ? nextPrice : 0;
+      const prevPaidCents = Math.round(Math.max(0, Number(current.payment?.paidAmount) || 0) * 100);
+      if (!prevIsExchange && nextIsExchange && prevPaidCents > 0) {
+        const error = new Error('Não é possível converter o pedido para permuta enquanto houver pagamento registrado. Estorne ou zere o pagamento antes.');
+        error.code = 'failed-precondition';
+        throw error;
+      }
+      const isActiveOrder = current.status !== 'cancelled';
+      const prevCustomerContrib = !prevIsExchange && isActiveOrder ? prevPrice : 0;
+      const nextCustomerContrib = !nextIsExchange && isActiveOrder ? nextPrice : 0;
       const priceDelta = Math.round((nextCustomerContrib - prevCustomerContrib) * 100) / 100;
-      const shouldUpdateCustomerStats = priceDelta !== 0 && Boolean(current.customerId);
+      const ordersDelta = isActiveOrder
+        ? ((prevIsExchange && !nextIsExchange) ? 1 : (!prevIsExchange && nextIsExchange) ? -1 : 0)
+        : 0;
+      const shouldUpdateCustomerStats = (priceDelta !== 0 || ordersDelta !== 0) && Boolean(current.customerId);
       const customerRef = shouldUpdateCustomerStats ? db.collection('customers').doc(current.customerId) : null;
       const customerSnap = customerRef ? await transaction.get(customerRef) : null;
 
@@ -1974,10 +2010,17 @@ class AiToolsExecutor {
       if (customerRef && customerSnap && customerSnap.exists) {
         const custData = customerSnap.data() || {};
         const nextTotalSpent = Math.max(0, Math.round(((Number(custData.totalSpent) || 0) + priceDelta) * 100) / 100);
+        const currentTotalOrders = Number.isFinite(custData.totalOrders) ? custData.totalOrders : 0;
+        const nextTotalOrders = Math.max(0, currentTotalOrders + ordersDelta);
+        const customerStatsUpdate = {
+          totalSpent: nextTotalSpent,
+          ...(ordersDelta !== 0 ? { totalOrders: nextTotalOrders } : {}),
+          updatedAt: now,
+        };
         if (typeof transaction.update === 'function') {
-          transaction.update(customerRef, { totalSpent: nextTotalSpent, updatedAt: now });
+          transaction.update(customerRef, customerStatsUpdate);
         } else {
-          transaction.set(customerRef, { ...custData, totalSpent: nextTotalSpent, updatedAt: now }, { merge: true });
+          transaction.set(customerRef, { ...custData, ...customerStatsUpdate }, { merge: true });
         }
       }
       if (saleSnap.exists) {
@@ -2126,8 +2169,8 @@ class AiToolsExecutor {
           price: Number(order.data.price ?? order.data.totalPrice ?? 0),
         }] : []);
 
-    if (existingItems.length >= 50) {
-      const error = new Error('O pedido já atingiu o limite máximo de 50 itens.');
+    if (existingItems.length >= 10) {
+      const error = new Error('O pedido já atingiu o limite máximo de 10 itens.');
       error.code = 'failed-precondition';
       throw error;
     }
@@ -2908,8 +2951,8 @@ class AiToolsExecutor {
     let parsedItemsPricing = null;
 
     if (args.items !== undefined) {
-      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 50) {
-        const error = new Error('Informe de 1 a 50 itens para o pedido.');
+      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 10) {
+        const error = new Error('Informe de 1 a 10 itens para o pedido.');
         error.code = 'invalid-argument';
         throw error;
       }

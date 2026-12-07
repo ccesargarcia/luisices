@@ -120,7 +120,7 @@ describe('MCP edição de pedidos pelo número apresentado ao usuário', () => {
       .rejects.toMatchObject({ code: 'invalid-argument' });
     await expect(invoke({ items: [{ name: 'Item', quantity: 1, unitPrice: 10 }], totalPrice: 10 }))
       .rejects.toMatchObject({ code: 'invalid-argument' });
-    await expect(invoke({ items: Array.from({ length: 51 }, (_, index) => ({ name: `Item ${index + 1}`, quantity: 1, unitPrice: 1 })) }))
+    await expect(invoke({ items: Array.from({ length: 11 }, (_, index) => ({ name: `Item ${index + 1}`, quantity: 1, unitPrice: 1 })) }))
       .rejects.toMatchObject({ code: 'invalid-argument' });
   });
 
