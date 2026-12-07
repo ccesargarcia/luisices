@@ -112,7 +112,7 @@ const TOOLS_DECLARATIONS = [
   },
   {
     name: 'query_orders_view',
-    description: 'Pesquisa pedidos por cliente, número, status ou termo de busca.',
+    description: 'Pesquisa pedidos por cliente, número, status, status de pagamento ou termo de busca.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -121,6 +121,11 @@ const TOOLS_DECLARATIONS = [
           type: 'STRING',
           enum: ['all', 'pending', 'in-progress', 'completed', 'cancelled'],
           description: 'Filtrar por status',
+        },
+        paymentStatus: {
+          type: 'STRING',
+          enum: ['all', 'paid', 'pending', 'partial', 'unpaid'],
+          description: 'Filtrar por status de pagamento ("unpaid" inclui pendentes e parciais, inclusive em pedidos concluídos). Padrão: "all".',
         },
         limit: { type: 'NUMBER', description: 'Limite de pedidos a retornar' },
       },
