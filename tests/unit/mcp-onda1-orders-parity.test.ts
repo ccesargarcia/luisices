@@ -923,4 +923,108 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       expect(briefing.pendingPaymentTotal).toBe(0);
     });
   });
+
+  describe('7. Correções PR #302: pedido cancelado mantém delta do cliente e conversão de orçamento > 300 chars', () => {
+    it('atualiza totalSpent e totalOrders do cliente ao editar preço ou permuta de pedido cancelado', async () => {
+      const { db, records } = createInMemoryDb([
+        ['customers/cust-canc', {
+          id: 'cust-canc',
+          userId: 'owner',
+          name: 'Cliente Cancelado',
+          totalOrders: 2,
+          totalSpent: 250,
+        }],
+        ['orders/ord-canc', {
+          orderNumber: '#2026-0600',
+          userId: 'owner',
+          customerId: 'cust-canc',
+          customerName: 'Cliente Cancelado',
+          productName: 'Topo',
+          quantity: 1,
+          price: 100,
+          totalPrice: 100,
+          items: [{ name: 'Topo', quantity: 1, unitPrice: 100, price: 100 }],
+          isExchange: false,
+          status: 'cancelled',
+          version: 1,
+          payment: { status: 'pending', totalAmount: 100, paidAmount: 0, remainingAmount: 100 },
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      await executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0600',
+        expectedVersion: 1,
+        totalPrice: 150,
+        confirmed: true,
+        idempotencyKey: 'onda1-cancelled-price-delta',
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(records.get('customers/cust-canc')).toMatchObject({
+        totalOrders: 2,
+        totalSpent: 300,
+      });
+
+      await executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0600',
+        expectedVersion: 2,
+        isExchange: true,
+        confirmed: true,
+        idempotencyKey: 'onda1-cancelled-exchange-delta',
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(records.get('customers/cust-canc')).toMatchObject({
+        totalOrders: 1,
+        totalSpent: 150,
+      });
+    });
+
+    it('converte orçamento aprovado com soma de nomes de itens > 300 chars sem falhar no limite legado', async () => {
+      const { db, records } = createInMemoryDb();
+      const repos = new AiDataRepositories(db);
+      repos.getScopedCustomers = vi.fn(async () => ({ customers: [] })) as any;
+      const longItemA = 'Caixa Luxo Personalizada '.repeat(7).slice(0, 160);
+      const longItemB = 'Sacola Kraft Decorada '.repeat(8).slice(0, 160);
+      repos.updateQuoteStatus = vi.fn(async () => ({
+        id: 'quote-long-1',
+        quoteNumber: 'ORC-2026-0099',
+        quote: {
+          id: 'quote-long-1',
+          quoteNumber: 'ORC-2026-0099',
+          customerName: 'Cliente Orçamento Longo',
+          customerPhone: '11999999999',
+          totalPrice: 200,
+          items: [
+            { name: longItemA, quantity: 2, unitPrice: 50 },
+            { name: longItemB, quantity: 2, unitPrice: 50 },
+          ],
+        },
+      })) as any;
+
+      const executor = new AiToolsExecutor(repos);
+      const quoteScope = {
+        uid: 'owner',
+        isAdmin: false,
+        permissions: {
+          orders: { view: true, create: true, edit: true },
+          quotes: { view: true, edit: true },
+        },
+        mcpScopes: ['orders:create', 'quotes:write'],
+      };
+
+      const res = await executor.executeUpdateQuoteStatus({
+        quoteNumber: 'ORC-2026-0099',
+        status: 'approved',
+        convertToOrder: true,
+        confirmed: true,
+        idempotencyKey: 'onda1-quote-long-summary-01',
+      }, quoteScope);
+
+      expect(res.orderCreated).toBe('#2026-0001');
+      const createdOrder = records.get('orders/generated-1');
+      expect(createdOrder.productName.length).toBeLessThanOrEqual(300);
+      expect(createdOrder.items).toHaveLength(2);
+      expect(createdOrder.totalPrice).toBe(200);
+    });
+  });
 });

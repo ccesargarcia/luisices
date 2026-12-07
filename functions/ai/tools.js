@@ -1965,13 +1965,10 @@ class AiToolsExecutor {
         error.code = 'failed-precondition';
         throw error;
       }
-      const isActiveOrder = current.status !== 'cancelled';
-      const prevCustomerContrib = !prevIsExchange && isActiveOrder ? prevPrice : 0;
-      const nextCustomerContrib = !nextIsExchange && isActiveOrder ? nextPrice : 0;
+      const prevCustomerContrib = !prevIsExchange ? prevPrice : 0;
+      const nextCustomerContrib = !nextIsExchange ? nextPrice : 0;
       const priceDelta = Math.round((nextCustomerContrib - prevCustomerContrib) * 100) / 100;
-      const ordersDelta = isActiveOrder
-        ? ((prevIsExchange && !nextIsExchange) ? 1 : (!prevIsExchange && nextIsExchange) ? -1 : 0)
-        : 0;
+      const ordersDelta = (prevIsExchange && !nextIsExchange) ? 1 : (!prevIsExchange && nextIsExchange) ? -1 : 0;
       const shouldUpdateCustomerStats = (priceDelta !== 0 || ordersDelta !== 0) && Boolean(current.customerId);
       const customerRef = shouldUpdateCustomerStats ? db.collection('customers').doc(current.customerId) : null;
       const customerSnap = customerRef ? await transaction.get(customerRef) : null;
@@ -3022,10 +3019,15 @@ class AiToolsExecutor {
       if (!cleanProduct) {
         throw new Error('Nome do produto é obrigatório para registrar o pedido.');
       }
+      const hasCustomOrderPricingItems = Array.isArray(options?.orderPricing?.items) && options.orderPricing.items.length > 0;
       if (cleanProduct.length > 300) {
-        const error = new Error('O nome do produto não pode exceder 300 caracteres.');
-        error.code = 'invalid-argument';
-        throw error;
+        if (hasCustomOrderPricingItems) {
+          cleanProduct = cleanProduct.slice(0, 300);
+        } else {
+          const error = new Error('O nome do produto não pode exceder 300 caracteres.');
+          error.code = 'invalid-argument';
+          throw error;
+        }
       }
       const rawQuantity = Number(args.quantity);
       const rawTotalPrice = Number(args.totalPrice);
@@ -3695,7 +3697,7 @@ class AiToolsExecutor {
           const quoteQuantity = hasQuoteItems
             ? targetQuote.items.reduce((sum, item) => sum + (Number(item?.quantity) || 0), 0) || 1
             : (Number(targetQuote.quantity) || 1);
-          const quoteProductName = hasQuoteItems
+          const quoteProductName = (hasQuoteItems
             ? targetQuote.items
                 .map((i) => {
                   const q = Number(i?.quantity) || 1;
@@ -3703,7 +3705,7 @@ class AiToolsExecutor {
                   return q > 1 ? `${n} (${q}x)` : n;
                 })
                 .join(', ')
-            : String(targetQuote.productName || 'Encomenda').trim();
+            : String(targetQuote.productName || 'Encomenda').trim()).slice(0, 300);
           const orderPricing = hasQuoteItems
             ? buildOrderPricingFromQuoteItems(targetQuote.items, targetQuote.totalPrice)
             : null;
