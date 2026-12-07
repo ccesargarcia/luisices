@@ -862,5 +862,65 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
         message: expect.stringContaining('limite permitido'),
       });
     });
+
+    it('exclui valoração de permuta (isExchange: true, price: 500, payment.status: paid) de executeFinancialSummary, executeDailyBriefing e resolvePaymentAmounts', async () => {
+      const { resolvePaymentAmounts } = require('../../functions/ai/financialMath.js');
+      const { sanitizeOrderForAi } = require('../../functions/ai/repositories.js');
+
+      expect(resolvePaymentAmounts({ totalPrice: 500, paidAmount: 500, paymentStatus: 'paid', isExchange: true })).toEqual({
+        totalCents: 0,
+        paidCents: 0,
+        remainingCents: 0,
+        totalPrice: 0,
+        paidAmount: 0,
+        remainingAmount: 0,
+      });
+
+      const today = new Date().toISOString().slice(0, 10);
+      const { db } = createInMemoryDb();
+      const repos = new AiDataRepositories(db);
+      const exchangeOrder = sanitizeOrderForAi('ord-ex-500', {
+        orderNumber: '#2026-0500',
+        userId: 'owner',
+        customerName: 'Parceira Permuta',
+        productName: 'Kit Parceria',
+        quantity: 1,
+        price: 500,
+        totalPrice: 500,
+        isExchange: true,
+        status: 'completed',
+        createdAt: `${today}T10:00:00.000Z`,
+        deliveryDate: today,
+        payment: { status: 'paid', totalAmount: 0, paidAmount: 0, remainingAmount: 0 },
+      });
+      const regularOrder = sanitizeOrderForAi('ord-reg-120', {
+        orderNumber: '#2026-0501',
+        userId: 'owner',
+        customerName: 'Cliente Comum',
+        productName: 'Kit Festa',
+        quantity: 1,
+        price: 120,
+        totalPrice: 120,
+        isExchange: false,
+        status: 'completed',
+        createdAt: `${today}T11:00:00.000Z`,
+        deliveryDate: today,
+        payment: { status: 'paid', totalAmount: 120, paidAmount: 120, remainingAmount: 0 },
+      });
+
+      repos.getScopedOrders = vi.fn(async () => [exchangeOrder, regularOrder]) as any;
+      const executor = new AiToolsExecutor(repos);
+
+      const summary = await executor.executeFinancialSummary({ period: 'all' }, fullScope);
+      expect(summary.faturamentoRealizado).toBe(120);
+      expect(summary.volumeTotalEmitido).toBe(120);
+      expect(summary.totalRecebido).toBe(120);
+      expect(summary.totalPendenteReceber).toBe(0);
+
+      const briefing = await executor.executeDailyBriefing({ date: today }, fullScope);
+      expect(briefing.realizedRevenue).toBe(120);
+      expect(briefing.totalReceived).toBe(120);
+      expect(briefing.pendingPaymentTotal).toBe(0);
+    });
   });
 });

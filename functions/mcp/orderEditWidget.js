@@ -557,11 +557,20 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
             (entry.metadataPreserved ? '<small>Dados adicionais do item serão preservados.</small>' : '') + '</article>';
         }).join('');
         const removed = preview.itemChanges.removed.map((item) => '<article class="preview-item"><strong>' + escapeHtml(item.name) + '</strong><span>Removido</span><small>' + escapeHtml(item.quantity + ' un. × ' + money(item.unitPrice) + ' = ' + money(item.subtotal)) + '</small></article>').join('');
+        const exchangeMetaRows = [
+          ...(preview.changes?.isExchange !== undefined
+            ? [['Permuta / Parceria', preview.changes.isExchange ? 'Sim' : 'Não']]
+            : (pendingUpdate?.isExchange !== undefined ? [['Permuta / Parceria', pendingUpdate.isExchange ? 'Sim' : 'Não']] : [])),
+          ...(preview.changes?.exchangeNotes !== undefined
+            ? [['Observações da permuta', preview.changes.exchangeNotes || '—']]
+            : (pendingUpdate?.exchangeNotes !== undefined ? [['Observações da permuta', pendingUpdate.exchangeNotes || '—']] : [])),
+        ].map(([label, val]) => '<div class="preview-item"><strong>' + escapeHtml(label) + '</strong><span>' + escapeHtml(val) + '</span></div>').join('');
         const oldTotal = Number(currentOrder?.totalPrice) || 0;
         const newTotal = Number(pricing?.totalPrice ?? preview.changes?.price) || 0;
         const delta = Math.round((newTotal - oldTotal) * 100) / 100;
         const difference = delta === 0 ? 'O total permanece igual.' : (delta > 0 ? 'Aumento de ' : 'Redução de ') + money(Math.abs(delta)) + '.';
         content.innerHTML = '<h3>Itens atualizados</h3><div class="preview-list">' + cards + removed + '</div>' +
+          (exchangeMetaRows ? '<div class="preview-list">' + exchangeMetaRows + '</div>' : '') +
           exchangeHtml +
           '<div class="summary"><span>Total atual</span><strong>' + money(oldTotal) + '</strong><span>Novo total</span><strong class="grand-total">' + money(newTotal) + '</strong><span>Variação</span><strong class="' + (delta > 0 ? 'delta-up' : delta < 0 ? 'delta-down' : '') + '">' + escapeHtml(difference) + '</strong></div>';
       } else {

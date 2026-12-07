@@ -112,9 +112,10 @@ function sanitizeOrderForAi(id, data = {}) {
   const storedPaidAmount = Number.isFinite(parsedPaidAmount) ? parsedPaidAmount : 0;
 
   // Normaliza status do pagamento
-  const rawPaymentStatus = data.payment?.status || data.paymentStatus || (storedPaidAmount >= totalPrice && totalPrice > 0 ? 'paid' : (storedPaidAmount > 0 ? 'partial' : 'pending'));
+  const isExchange = Boolean(data.isExchange);
+  const rawPaymentStatus = data.payment?.status || data.paymentStatus || (isExchange ? 'paid' : storedPaidAmount >= totalPrice && totalPrice > 0 ? 'paid' : (storedPaidAmount > 0 ? 'partial' : 'pending'));
   const paymentStatus = String(rawPaymentStatus).toLowerCase();
-  const paymentAmounts = resolvePaymentAmounts({ totalPrice, paidAmount: storedPaidAmount, paymentStatus });
+  const paymentAmounts = resolvePaymentAmounts({ totalPrice, paidAmount: storedPaidAmount, paymentStatus, isExchange });
   const paidAmount = paymentAmounts.paidAmount;
   const remainingAmount = paymentAmounts.remainingAmount;
 

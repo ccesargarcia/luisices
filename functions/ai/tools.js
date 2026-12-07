@@ -543,8 +543,8 @@ class AiToolsExecutor {
     const pendingOrders = filtered.filter((o) => o.status === 'pending');
     const cancelledOrders = filtered.filter((o) => o.status === 'cancelled');
 
-    const realizedRevenue = completedOrders.reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
-    const grossIssuedVolume = validOrders.reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
+    const realizedRevenue = completedOrders.reduce((sum, o) => sum + (o.isExchange ? 0 : (Number(o.totalPrice) || 0)), 0);
+    const grossIssuedVolume = validOrders.reduce((sum, o) => sum + (o.isExchange ? 0 : (Number(o.totalPrice) || 0)), 0);
     const totalReceived = sumPaymentCents(validOrders, 'paidCents') / 100;
     const pendingReceivables = sumPaymentCents(validOrders, 'remainingCents') / 100;
 
@@ -609,7 +609,7 @@ class AiToolsExecutor {
 
     const pendingPaymentOrders = validOrders.filter((order) => resolvePaymentAmounts(order).remainingCents > 0);
     const pendingPaymentTotal = sumPaymentCents(validOrders, 'remainingCents') / 100;
-    const realizedRevenue = completedOrders.reduce((acc, curr) => acc + (Number(curr.totalPrice) || 0), 0);
+    const realizedRevenue = completedOrders.reduce((acc, curr) => acc + (curr.isExchange ? 0 : (Number(curr.totalPrice) || 0)), 0);
     const totalReceived = sumPaymentCents(validOrders, 'paidCents') / 100;
 
     return {
@@ -1379,8 +1379,8 @@ class AiToolsExecutor {
     const pendingOrders = orders.filter((o) => o.status === 'pending' && !o.isDeleted);
     const cancelledOrders = orders.filter((o) => o.status === 'cancelled' || o.isDeleted);
 
-    const grossIssuedVolume = validOrders.reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
-    const realizedRevenue = completedOrders.reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
+    const grossIssuedVolume = validOrders.reduce((sum, o) => sum + (o.isExchange ? 0 : (Number(o.totalPrice) || 0)), 0);
+    const realizedRevenue = completedOrders.reduce((sum, o) => sum + (o.isExchange ? 0 : (Number(o.totalPrice) || 0)), 0);
     const totalReceived = sumPaymentCents(validOrders, 'paidCents') / 100;
     const pendingReceivables = sumPaymentCents(validOrders, 'remainingCents') / 100;
 
