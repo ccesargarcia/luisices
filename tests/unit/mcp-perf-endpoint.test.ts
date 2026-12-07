@@ -293,5 +293,103 @@ describe('MCP Endpoint Performance & Zero-Staleness Optimizations', () => {
       const blocked = await consumeSharedRateLimits(mockDb, limits);
       expect(blocked).toEqual({ allowed: false, exceededIndex: 0 });
     });
+
+    it('nunca ultrapassa o limite global sob múltiplas instâncias concorrentes usando quota lease', async () => {
+      const store = new Map<string, any>();
+      let txQueue = Promise.resolve();
+      let totalTx = 0;
+
+      const createInstanceDb = () => ({
+        collection: (name: string) => ({
+          doc: (id: string) => ({ key: `${name}/${id}` }),
+        }),
+        runTransaction: (work: any) => {
+          const run = txQueue.then(async () => {
+            totalTx += 1;
+            const writes: Array<() => void> = [];
+            const tx = {
+              get: async (ref: { key: string }) => {
+                await Promise.resolve();
+                const val = store.get(ref.key);
+                return { exists: Boolean(val), data: () => (val ? { ...val } : undefined) };
+              },
+              set: (ref: { key: string }, data: any) => writes.push(() => store.set(ref.key, { ...data })),
+            };
+            const res = await work(tx);
+            writes.forEach((fn) => fn());
+            return res;
+          });
+          txQueue = run.catch(() => {});
+          return run;
+        },
+      });
+
+      // 4 instâncias independentes compartilhando o mesmo Firestore
+      const instances = [createInstanceDb(), createInstanceDb(), createInstanceDb(), createInstanceDb()];
+      const limits = [
+        { key: 'mcp-key:multi_instance_key', limit: 60 },
+        { key: 'mcp-user:multi_instance_user', limit: 600 },
+      ];
+
+      // Dispara 100 requisições concorrentes distribuídas entre as 4 instâncias
+      const results = await Promise.all(
+        Array.from({ length: 100 }, (_, i) => consumeSharedRateLimits(instances[i % instances.length], limits)),
+      );
+
+      const allowedCount = results.filter((r) => r.allowed).length;
+      const blockedResults = results.filter((r) => !r.allowed);
+
+      expect(allowedCount).toBe(60);
+      expect(blockedResults).toHaveLength(40);
+      expect(blockedResults.every((r) => r.exceededIndex === 0)).toBe(true);
+      // Reduz transações nas requisições aceitas (55 total vs 100 sem lease; 40 são das rejeições pós-limite)
+      expect(totalTx).toBeLessThan(65);
+
+      // Também valida limite pequeno (< 20): reserva 1 por vez para não causar starvation
+      const smallLimits = [{ key: 'mcp-key:small_limit_key', limit: 7 }];
+      const smallResults = await Promise.all(
+        Array.from({ length: 15 }, (_, i) => consumeSharedRateLimits(instances[i % instances.length], smallLimits)),
+      );
+      expect(smallResults.filter((r) => r.allowed)).toHaveLength(7);
+      expect(smallResults.filter((r) => !r.allowed)).toHaveLength(8);
+    });
+
+    it('limpa o mapa de quota leases em clearOAuthCaches()', async () => {
+      const store = new Map<string, any>();
+      let txCount = 0;
+
+      const mockDb: any = {
+        collection: (name: string) => ({
+          doc: (id: string) => ({ key: `${name}/${id}` }),
+        }),
+        runTransaction: async (work: any) => {
+          txCount += 1;
+          const writes: Array<() => void> = [];
+          const tx = {
+            get: async (ref: { key: string }) => {
+              const val = store.get(ref.key);
+              return { exists: Boolean(val), data: () => (val ? { ...val } : undefined) };
+            },
+            set: (ref: { key: string }, data: any) => writes.push(() => store.set(ref.key, { ...data })),
+          };
+          const res = await work(tx);
+          writes.forEach((fn) => fn());
+          return res;
+        },
+      };
+
+      const limits = [{ key: 'mcp-key:clear_cache_key', limit: 60 }];
+      expect((await consumeSharedRateLimits(mockDb, limits)).allowed).toBe(true);
+      expect(txCount).toBe(1);
+
+      // Próxima chamada usa o lease local (0 novas transações)
+      expect((await consumeSharedRateLimits(mockDb, limits)).allowed).toBe(true);
+      expect(txCount).toBe(1);
+
+      // Limpar caches descarta o lease local e força nova transação na chamada seguinte
+      clearOAuthCaches();
+      expect((await consumeSharedRateLimits(mockDb, limits)).allowed).toBe(true);
+      expect(txCount).toBe(2);
+    });
   });
 });

@@ -534,12 +534,23 @@ class AiDataRepositories {
   async getTeamMembers(options = {}) {
     if (!this.db) return [];
     const membersMap = new Map();
-    const limit = Math.min(Math.max(Number(options.limit) || 200, 1), 500);
+    const parsedLimit = Number(options.limit);
+    const hasExplicitLimit = options.limit !== undefined && options.limit !== null && Number.isFinite(parsedLimit) && parsedLimit > 0;
     try {
       const collectionRef = this.db.collection('userProfiles');
-      const query = typeof collectionRef.limit === 'function' ? collectionRef.limit(limit) : collectionRef;
-      const snap = await query.get();
-      (snap?.docs || []).forEach((d) => {
+      let docs = [];
+      if (hasExplicitLimit) {
+        const limit = Math.min(Math.max(parsedLimit, 1), 500);
+        const query = typeof collectionRef.limit === 'function' ? collectionRef.limit(limit) : collectionRef;
+        const snap = await query.get();
+        docs = snap?.docs || [];
+      } else if (typeof collectionRef.limit === 'function') {
+        docs = await readAllPages(() => collectionRef, { pageSize: 200, maxDocs: 5000, allowPartial: true });
+      } else {
+        const snap = await collectionRef.get();
+        docs = snap?.docs || [];
+      }
+      docs.forEach((d) => {
         const data = d.data() || {};
         membersMap.set(d.id, {
           uid: d.id,

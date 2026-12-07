@@ -162,9 +162,8 @@ function authError(res, status, error, description) {
   return res.status(status).json({ error, error_description: description });
 }
 
-const RATE_LIMIT_SYNC_INTERVAL_MS = 30 * 1000;
-const RATE_LIMIT_FAST_RATIO = 0.8;
-const RATE_LIMIT_BACKGROUND_BATCH = 10;
+const RATE_LIMIT_LEASE_BATCH = 10;
+const RATE_LIMIT_LEASE_MIN_REMAINING = 20;
 let rateLimitStateByDb = new WeakMap();
 
 function getRateLimitMapForDb(db) {
@@ -181,11 +180,7 @@ function getRateLimitEntry(map, bucketKey, windowStart) {
   if (!entry || entry.windowStart !== windowStart) {
     entry = {
       windowStart,
-      syncedCount: 0,
-      pendingDelta: 0,
-      inFlightDelta: 0,
-      hasSyncedOnce: false,
-      lastSyncedAt: 0,
+      leaseRemaining: 0,
       syncPromise: null,
     };
     if (map.size >= 2048) map.clear();
@@ -199,110 +194,127 @@ function clearOAuthCaches() {
   rateLimitStateByDb = new WeakMap();
 }
 
-async function flushRateLimitsTransaction(db, buckets, windowStart, initialRequestDelta) {
-  const deltas = buckets.map(({ entry }) => {
-    const delta = entry.pendingDelta + initialRequestDelta;
-    entry.pendingDelta = 0;
-    entry.inFlightDelta += delta;
-    return delta;
+function calculateRateLimitReserve(remaining, limit) {
+  if (remaining <= 0) return 0;
+  if (limit < RATE_LIMIT_LEASE_MIN_REMAINING || remaining < RATE_LIMIT_LEASE_MIN_REMAINING) {
+    return 1;
+  }
+  return Math.min(RATE_LIMIT_LEASE_BATCH, remaining);
+}
+
+async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
+  const needsFetch = buckets.map(({ entry }) => entry.leaseRemaining <= 0);
+  const fetchIndices = [];
+  for (let i = 0; i < buckets.length; i += 1) {
+    if (needsFetch[i]) fetchIndices.push(i);
+  }
+
+  const txResult = await db.runTransaction(async (tx) => {
+    const now = Date.now();
+    const snapshots = await Promise.all(fetchIndices.map((i) => tx.get(buckets[i].ref)));
+    const countsByIndex = new Array(buckets.length).fill(0);
+    fetchIndices.forEach((bucketIndex, snapIdx) => {
+      const snap = snapshots[snapIdx];
+      const stored = snap.exists ? snap.data() : {};
+      countsByIndex[bucketIndex] = stored.windowStart === windowStart ? Number(stored.count) || 0 : 0;
+    });
+
+    const exceededIndex = buckets.findIndex((bucket, i) => {
+      if (!needsFetch[i]) return false;
+      return countsByIndex[i] >= bucket.limit;
+    });
+
+    // Mantém a contabilização sequencial anterior: se o limite do usuário
+    // exceder, a chamada ainda consome o bucket da chave; se a chave exceder,
+    // o bucket do usuário não é incrementado.
+    const writes = exceededIndex === -1 ? buckets.length : exceededIndex;
+    const reservedByIndex = new Array(buckets.length).fill(0);
+    for (let i = 0; i < writes; i += 1) {
+      if (needsFetch[i]) {
+        const currentCount = countsByIndex[i];
+        const remaining = buckets[i].limit - currentCount;
+        const reserve = calculateRateLimitReserve(remaining, buckets[i].limit);
+        tx.set(buckets[i].ref, {
+          count: currentCount + reserve,
+          windowStart,
+          updatedAt: now,
+        });
+        reservedByIndex[i] = reserve;
+      }
+    }
+
+    return {
+      allowed: exceededIndex === -1,
+      exceededIndex,
+      reservedByIndex,
+      writes,
+    };
   });
 
-  try {
-    const txResult = await db.runTransaction(async (tx) => {
-      const now = Date.now();
-      const snapshots = await Promise.all(buckets.map(({ ref }) => tx.get(ref)));
-      const counts = snapshots.map((snap) => {
-        const stored = snap.exists ? snap.data() : {};
-        return stored.windowStart === windowStart ? Number(stored.count) || 0 : 0;
-      });
-      const exceededIndex = counts.findIndex((count, index) => count >= buckets[index].limit);
-
-      // Mantém a contabilização sequencial anterior: se o limite do usuário
-      // exceder, a chamada ainda consome o bucket da chave; se a chave exceder,
-      // o bucket do usuário não é incrementado.
-      const writes = exceededIndex === -1 ? buckets.length : exceededIndex;
-      for (let index = 0; index < writes; index += 1) {
-        tx.set(buckets[index].ref, { count: counts[index] + deltas[index], windowStart, updatedAt: now });
+  for (let i = 0; i < buckets.length; i += 1) {
+    const { entry } = buckets[i];
+    if (i < txResult.writes) {
+      if (needsFetch[i]) {
+        entry.leaseRemaining = Math.max(0, txResult.reservedByIndex[i] - 1);
+      } else {
+        entry.leaseRemaining = Math.max(0, entry.leaseRemaining - 1);
       }
-      return { allowed: exceededIndex === -1, exceededIndex, counts, writes };
-    });
-
-    const syncedAt = Date.now();
-    buckets.forEach(({ entry }, index) => {
-      entry.inFlightDelta = Math.max(0, entry.inFlightDelta - deltas[index]);
-      if (index < txResult.writes) {
-        entry.syncedCount = txResult.counts[index] + deltas[index];
-      } else if (index === txResult.exceededIndex) {
-        entry.syncedCount = txResult.counts[index];
-      }
-      entry.windowStart = windowStart;
-      entry.hasSyncedOnce = true;
-      entry.lastSyncedAt = syncedAt;
-    });
-
-    return { allowed: txResult.allowed, exceededIndex: txResult.exceededIndex };
-  } catch (err) {
-    buckets.forEach(({ entry }, index) => {
-      entry.inFlightDelta = Math.max(0, entry.inFlightDelta - deltas[index]);
-      entry.pendingDelta += Math.max(0, deltas[index] - initialRequestDelta);
-    });
-    throw err;
+    } else if (i === txResult.exceededIndex) {
+      entry.leaseRemaining = 0;
+    }
+    entry.windowStart = windowStart;
   }
+
+  return { allowed: txResult.allowed, exceededIndex: txResult.exceededIndex };
 }
 
 async function consumeSharedRateLimits(db, limits, windowSeconds = 3600) {
   if (!db || typeof db.runTransaction !== 'function' || !Array.isArray(limits) || limits.length === 0) {
     return { allowed: false, exceededIndex: 0 };
   }
-  const now = Date.now();
-  const windowStart = Math.floor(now / (windowSeconds * 1000)) * windowSeconds * 1000;
+
   const stateMap = getRateLimitMapForDb(db);
-  const buckets = limits.map(({ key, limit }) => {
-    const keyHash = crypto.createHash('sha256').update(String(key)).digest('hex');
-    return {
-      limit,
-      ref: db.collection('oauthRateLimits').doc(keyHash),
-      entry: getRateLimitEntry(stateMap, `${windowSeconds}:${keyHash}`, windowStart),
-    };
-  });
+  const windowMs = windowSeconds * 1000;
 
-  const canUseFastPath = buckets.every(({ limit, entry }) => {
-    if (!entry.hasSyncedOnce) return false;
-    if (now - entry.lastSyncedAt > RATE_LIMIT_SYNC_INTERVAL_MS) return false;
-    const threshold = Math.floor(limit * RATE_LIMIT_FAST_RATIO);
-    if (threshold <= 1) return false;
-    const estimatedCount = entry.syncedCount + entry.inFlightDelta + entry.pendingDelta;
-    return estimatedCount + 1 < threshold;
-  });
+  while (true) {
+    const now = Date.now();
+    const windowStart = Math.floor(now / windowMs) * windowMs;
+    const buckets = limits.map(({ key, limit }) => {
+      const keyHash = crypto.createHash('sha256').update(String(key)).digest('hex');
+      return {
+        limit,
+        ref: db.collection('oauthRateLimits').doc(keyHash),
+        entry: getRateLimitEntry(stateMap, `${windowSeconds}:${keyHash}`, windowStart),
+      };
+    });
 
-  if (canUseFastPath) {
-    let shouldBackgroundFlush = false;
-    for (const { entry } of buckets) {
-      entry.pendingDelta += 1;
-      if (entry.pendingDelta >= RATE_LIMIT_BACKGROUND_BATCH && !entry.syncPromise) {
-        shouldBackgroundFlush = true;
-      }
+    const pendingSyncs = [...new Set(buckets.map(({ entry }) => entry.syncPromise).filter(Boolean))];
+    if (pendingSyncs.length > 0) {
+      await Promise.all(pendingSyncs.map((p) => p.catch(() => {})));
+      continue;
     }
-    if (shouldBackgroundFlush) {
-      const bgPromise = flushRateLimitsTransaction(db, buckets, windowStart, 0)
-        .catch(() => {})
-        .finally(() => {
-          for (const { entry } of buckets) {
-            if (entry.syncPromise === bgPromise) entry.syncPromise = null;
-          }
-        });
+
+    if (buckets.every(({ entry }) => entry.leaseRemaining > 0)) {
       for (const { entry } of buckets) {
-        if (!entry.syncPromise) entry.syncPromise = bgPromise;
+        entry.leaseRemaining -= 1;
+      }
+      return { allowed: true, exceededIndex: -1 };
+    }
+
+    const txPromise = acquireRateLimitLeasesTransaction(db, buckets, windowStart);
+    for (const { entry } of buckets) {
+      entry.syncPromise = txPromise;
+    }
+    try {
+      return await txPromise;
+    } finally {
+      for (const { entry } of buckets) {
+        if (entry.syncPromise === txPromise) {
+          entry.syncPromise = null;
+        }
       }
     }
-    return { allowed: true, exceededIndex: -1 };
   }
-
-  const pendingSyncs = buckets.map(({ entry }) => entry.syncPromise).filter(Boolean);
-  if (pendingSyncs.length > 0) {
-    await Promise.all(pendingSyncs);
-  }
-  return flushRateLimitsTransaction(db, buckets, windowStart, 1);
 }
 
 async function consumeSharedRateLimit(db, key, limit, windowSeconds = 3600) {

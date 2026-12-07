@@ -102,6 +102,82 @@ describe('Otimizações de queries MCP com risco zero de desatualização', () =
     expect(members[0]).toMatchObject({ uid: 'u-1', name: 'Ana' });
   });
 
+  it('pagina todos os perfis em getTeamMembers quando há mais de 200 documentos sem truncamento', async () => {
+    const allDocs = Array.from({ length: 250 }, (_, idx) => ({
+      id: `u-${idx + 1}`,
+      data: () => ({
+        displayName: `Colaborador ${idx + 1}`,
+        email: `colab${idx + 1}@test.local`,
+        role: 'funcionario',
+        active: true,
+      }),
+    }));
+    const limitSpy = vi.fn();
+    const startAfterSpy = vi.fn();
+
+    const makeQuery = (startIndex = 0, pageLimit = allDocs.length) => ({
+      limit: (n: number) => {
+        limitSpy(n);
+        return makeQuery(startIndex, n);
+      },
+      startAfter: (cursor: { id: string }) => {
+        startAfterSpy(cursor.id);
+        const cursorIdx = allDocs.findIndex((d) => d.id === cursor.id);
+        return makeQuery(cursorIdx >= 0 ? cursorIdx + 1 : allDocs.length, pageLimit);
+      },
+      get: async () => ({
+        docs: allDocs.slice(startIndex, startIndex + pageLimit),
+      }),
+    });
+
+    const db = {
+      collection: (name: string) => {
+        if (name !== 'userProfiles') throw new Error(`Coleção inesperada: ${name}`);
+        return makeQuery(0, allDocs.length);
+      },
+    };
+
+    const repos = new AiDataRepositories(db);
+    const members = await repos.getTeamMembers();
+
+    expect(members).toHaveLength(250);
+    expect(members[0]).toMatchObject({ uid: 'u-1', name: 'Colaborador 1' });
+    expect(members[249]).toMatchObject({ uid: 'u-250', name: 'Colaborador 250' });
+    expect(limitSpy).toHaveBeenCalledWith(200);
+    expect(startAfterSpy).toHaveBeenCalledWith('u-200');
+  });
+
+  it('mantém compatibilidade em getTeamMembers com mocks simples que implementam apenas .get()', async () => {
+    const getSpy = vi.fn(async () => ({
+      docs: [
+        {
+          id: 'u-simple-1',
+          data: () => ({ displayName: 'Bia', email: 'bia@test.local', role: 'admin', active: true }),
+        },
+        {
+          id: 'u-simple-2',
+          data: () => ({ name: 'Carlos', email: 'carlos@test.local', role: 'funcionario', active: false }),
+        },
+      ],
+    }));
+
+    const db = {
+      collection: (name: string) => {
+        if (name !== 'userProfiles') throw new Error(`Coleção inesperada: ${name}`);
+        return { get: getSpy };
+      },
+    };
+
+    const repos = new AiDataRepositories(db);
+    const members = await repos.getTeamMembers();
+
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(members).toEqual([
+      { uid: 'u-simple-1', name: 'Bia', email: 'bia@test.local', role: 'admin', active: true },
+      { uid: 'u-simple-2', name: 'Carlos', email: 'carlos@test.local', role: 'funcionario', active: false },
+    ]);
+  });
+
   it('paraleliza leituras independentes e mantém skipCache: true em executeUserSummary', async () => {
     const teamDef = createDeferred<any[]>();
     const ordersDef = createDeferred<any[]>();
