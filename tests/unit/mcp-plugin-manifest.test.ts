@@ -2,9 +2,11 @@ import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const require = createRequire(import.meta.url);
+const backendRequire = createRequire(new URL('../../functions/package.json', import.meta.url));
 
 // Garante que getFirestore() não falhe sem app Firebase inicializado em ambiente unitário
-const firebaseApp = require('firebase-admin/app');
+// (usa o mesmo contexto de resolução de `functions/` para evitar instâncias duplicadas de firebase-admin no CI)
+const firebaseApp = backendRequire('firebase-admin/app');
 if (firebaseApp.getApps().length === 0) {
   firebaseApp.initializeApp({ projectId: 'demo-luisices-unit' });
 }
