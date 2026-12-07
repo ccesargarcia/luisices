@@ -62,37 +62,11 @@ function normalizeOAuthResource(value, req) {
   return null;
 }
 
-const OAUTH_CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
-let oauthClientCacheByDb = new WeakMap();
-
-function getOAuthClientCacheForDb(db) {
-  let cache = oauthClientCacheByDb.get(db);
-  if (!cache) {
-    cache = new Map();
-    oauthClientCacheByDb.set(db, cache);
-  }
-  return cache;
-}
-
 async function getOAuthClient(db, clientId, transaction) {
   if (clientId === INTERNAL_OAUTH_CLIENT.clientId) return INTERNAL_OAUTH_CLIENT;
-  if (!transaction && db && typeof db === 'object') {
-    const cache = getOAuthClientCacheForDb(db);
-    const cached = cache.get(clientId);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.data;
-    }
-    if (cached) cache.delete(clientId);
-  }
   const ref = db.collection('oauthClients').doc(clientId);
   const snap = transaction ? await transaction.get(ref) : await ref.get();
-  const data = snap.exists ? snap.data() : null;
-  if (!transaction && data && db && typeof db === 'object') {
-    const cache = getOAuthClientCacheForDb(db);
-    if (cache.size >= 256) cache.clear();
-    cache.set(clientId, { data, expiresAt: Date.now() + OAUTH_CLIENT_CACHE_TTL_MS });
-  }
-  return data;
+  return snap.exists ? snap.data() : null;
 }
 
 function validRedirectUri(value) {
@@ -182,6 +156,7 @@ function getRateLimitEntry(map, bucketKey, windowStart) {
       windowStart,
       leaseRemaining: 0,
       reservedUpTo: 0,
+      acquiredLimit: 0,
       syncPromise: null,
     };
     if (map.size >= 2048) map.clear();
@@ -191,11 +166,10 @@ function getRateLimitEntry(map, bucketKey, windowStart) {
 }
 
 function canUseLocalLease(entry, limit) {
-  return entry.leaseRemaining > 0 && entry.reservedUpTo <= limit;
+  return entry.leaseRemaining > 0 && entry.acquiredLimit <= limit && entry.reservedUpTo <= limit;
 }
 
 function clearOAuthCaches() {
-  oauthClientCacheByDb = new WeakMap();
   rateLimitStateByDb = new WeakMap();
 }
 
@@ -261,17 +235,19 @@ async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
   });
 
   for (let i = 0; i < buckets.length; i += 1) {
-    const { entry } = buckets[i];
+    const { entry, limit } = buckets[i];
     if (i < txResult.writes) {
       if (needsFetch[i]) {
         entry.leaseRemaining = Math.max(0, txResult.reservedByIndex[i] - 1);
         entry.reservedUpTo = txResult.reservedUpToByIndex[i];
+        entry.acquiredLimit = limit;
       } else {
         entry.leaseRemaining = Math.max(0, entry.leaseRemaining - 1);
       }
     } else if (i === txResult.exceededIndex) {
       entry.leaseRemaining = 0;
       entry.reservedUpTo = 0;
+      entry.acquiredLimit = 0;
     }
     entry.windowStart = windowStart;
   }
