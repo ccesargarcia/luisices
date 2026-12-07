@@ -827,12 +827,32 @@ function toOpenApi30Schema(schema) {
   return converted;
 }
 
+const OPENAPI_SCHEMA_CACHE = new Map();
+const MAX_OPENAPI_SCHEMA_CACHE_ENTRIES = 128;
+
+function getOpenApiScopeCacheKey(allowedScopes) {
+  if (!allowedScopes) return '__ALL__';
+  if (Array.isArray(allowedScopes)) {
+    if (allowedScopes.includes('*')) return '__ALL__';
+    return JSON.stringify([...new Set(allowedScopes)].sort());
+  }
+  if (typeof allowedScopes === 'string') {
+    return allowedScopes.includes('*') ? '__ALL__' : JSON.stringify([allowedScopes]);
+  }
+  return '__ALL__';
+}
+
 /**
  * Gera a especificação OpenAPI 3.0.3 dinâmica.
  * @param {string} baseUrl - URL base da Cloud Function
  * @param {string[]} [allowedScopes] - Se informado, filtra apenas as ferramentas autorizadas para a chave
  */
 function buildOpenApiSchema(baseUrl, allowedScopes = null) {
+  const cacheKey = `${String(baseUrl ?? '')}::${getOpenApiScopeCacheKey(allowedScopes)}`;
+  if (OPENAPI_SCHEMA_CACHE.has(cacheKey)) {
+    return OPENAPI_SCHEMA_CACHE.get(cacheKey);
+  }
+
   const paths = {};
 
   // Filtra as ferramentas se houver lista de escopos permitidos
@@ -896,7 +916,7 @@ function buildOpenApiSchema(baseUrl, allowedScopes = null) {
     };
   });
 
-  return {
+  const schema = {
     openapi: '3.0.3',
     info: {
       title: 'Luisices - Copiloto de Ateliê (ChatGPT & MCP Tools)',
@@ -927,6 +947,13 @@ function buildOpenApiSchema(baseUrl, allowedScopes = null) {
       },
     },
   };
+
+  if (OPENAPI_SCHEMA_CACHE.size >= MAX_OPENAPI_SCHEMA_CACHE_ENTRIES) {
+    OPENAPI_SCHEMA_CACHE.clear();
+  }
+  OPENAPI_SCHEMA_CACHE.set(cacheKey, schema);
+
+  return schema;
 }
 
 module.exports = {

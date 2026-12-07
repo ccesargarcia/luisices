@@ -257,13 +257,17 @@ class AiDataRepositories {
       const direct = await this.db.collection('orders').doc(value).get();
       if (direct.exists) candidates.push(direct);
     }
-    if (!candidates.length) {
+    if (!candidates.length && orderNumberCandidates.length) {
       // O ChatGPT pode omitir o # do número apresentado ao usuário. Busque as
-      // formas com e sem prefixo, mantendo a autorização e a checagem de
-      // ambiguidade abaixo como fonte final da decisão.
-      for (const candidate of orderNumberCandidates) {
-        const matches = await this.db.collection('orders').where('orderNumber', '==', candidate).limit(50).get();
-        candidates.push(...(matches.docs || []));
+      // formas com e sem prefixo em paralelo, mantendo a autorização e a checagem
+      // de ambiguidade abaixo como fonte final da decisão.
+      const snapshots = await Promise.all(
+        orderNumberCandidates.map((candidate) =>
+          this.db.collection('orders').where('orderNumber', '==', candidate).limit(50).get()
+        )
+      );
+      for (const matches of snapshots) {
+        candidates.push(...(matches?.docs || []));
       }
     }
     const uniqueCandidates = [...new Map(candidates.map((doc) => [doc.id, doc])).values()];
@@ -527,12 +531,15 @@ class AiDataRepositories {
   /**
    * Obtém membros da equipe conhecidos
    */
-  async getTeamMembers() {
+  async getTeamMembers(options = {}) {
     if (!this.db) return [];
     const membersMap = new Map();
+    const limit = Math.min(Math.max(Number(options.limit) || 200, 1), 500);
     try {
-      const snap = await this.db.collection('userProfiles').get();
-      snap.docs.forEach((d) => {
+      const collectionRef = this.db.collection('userProfiles');
+      const query = typeof collectionRef.limit === 'function' ? collectionRef.limit(limit) : collectionRef;
+      const snap = await query.get();
+      (snap?.docs || []).forEach((d) => {
         const data = d.data() || {};
         membersMap.set(d.id, {
           uid: d.id,

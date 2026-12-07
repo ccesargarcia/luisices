@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { COLLECTIONS, CACHE_TTL_MS, DEFAULT_RATE_LIMIT_PER_HOUR, MCP_SCOPES } = require('./constants');
 const { getCallerScope } = require('../ai/authorization');
 
-const { validateOAuthAccessToken, getEffectiveUserScopes, consumeSharedRateLimits } = require('./oauth');
+const { validateOAuthAccessToken, getEffectiveUserScopes, consumeSharedRateLimits, clearOAuthCaches } = require('./oauth');
 const NOOP_MCP_SPAN = {
   setAttribute: () => {},
   setAttributes: () => {},
@@ -58,6 +58,9 @@ function invalidateKeyCache(keyHash) {
 function clearMcpAuthCache() {
   KEY_CACHE.clear();
   GLOBAL_SETTINGS_CACHE = null;
+  if (typeof clearOAuthCaches === 'function') {
+    clearOAuthCaches();
+  }
 }
 
 /**
