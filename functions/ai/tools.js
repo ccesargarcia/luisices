@@ -4140,7 +4140,11 @@ class AiToolsExecutor {
           }
 
           const ownerUid = typeof quote.userId === 'string' && quote.userId ? quote.userId : scope.uid;
-          const customerId = quote.customerId || quote.convertedCustomerId || resolvedCustomerId || null;
+          const explicitCustomerId = quote.customerId || quote.convertedCustomerId || null;
+          const sameIdentityAsPreRead = Boolean(preQuoteData)
+            && String(quote.customerName || '').trim() === String(preQuoteData.customerName || '').trim()
+            && normalizePhone(quote.customerPhone || '') === normalizePhone(preQuoteData.customerPhone || '');
+          const customerId = explicitCustomerId || (sameIdentityAsPreRead ? resolvedCustomerId : null) || null;
           const customerRef = customerId ? db.collection('customers').doc(String(customerId)) : null;
           const counterRef = db.doc(`users/${ownerUid}/metadata/counters`);
 
@@ -4148,6 +4152,20 @@ class AiToolsExecutor {
             customerRef ? transaction.get(customerRef) : Promise.resolve(null),
             transaction.get(counterRef),
           ]);
+
+          if (customerRef) {
+            const customerData = customerSnap?.exists ? (customerSnap.data() || {}) : null;
+            if (!customerData || customerData.deletedAt) {
+              const error = new Error('O cliente vinculado ao orçamento não foi encontrado.');
+              error.code = 'not-found';
+              throw error;
+            }
+            if (!scope.isAdmin && String(customerData.userId || '') !== ownerUid) {
+              const error = new Error('O cliente vinculado não pertence a esta conta.');
+              error.code = 'permission-denied';
+              throw error;
+            }
+          }
 
           const hasQuoteItems = Array.isArray(quote.items) && quote.items.length > 0;
           const rawQuoteItems = hasQuoteItems
@@ -4248,6 +4266,13 @@ class AiToolsExecutor {
             .join('\n')
             .slice(0, 1000);
 
+          const txCustomerPhone = customerSnap?.exists
+            ? normalizePhone(customerSnap.data()?.phone || customerSnap.data()?.whatsapp || '')
+            : '';
+          const effectiveCustomerPhone = String(
+            quote.customerPhone || txCustomerPhone || (sameIdentityAsPreRead && !explicitCustomerId ? resolvedCustomerPhone : '') || ''
+          ).trim();
+
           const newOrderDoc = {
             userId: ownerUid,
             quoteId: quoteSnap.id,
@@ -4255,7 +4280,7 @@ class AiToolsExecutor {
             createdByName: scope.displayName || scope.email || sourceLabel,
             orderNumber,
             customerName: String(quote.customerName || 'Cliente').trim(),
-            customerPhone: String(quote.customerPhone || resolvedCustomerPhone || '').trim(),
+            customerPhone: effectiveCustomerPhone,
             customerId,
             productName,
             quantity,
