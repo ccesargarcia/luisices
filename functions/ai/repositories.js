@@ -112,9 +112,10 @@ function sanitizeOrderForAi(id, data = {}) {
   const storedPaidAmount = Number.isFinite(parsedPaidAmount) ? parsedPaidAmount : 0;
 
   // Normaliza status do pagamento
-  const rawPaymentStatus = data.payment?.status || data.paymentStatus || (storedPaidAmount >= totalPrice && totalPrice > 0 ? 'paid' : (storedPaidAmount > 0 ? 'partial' : 'pending'));
+  const isExchange = Boolean(data.isExchange);
+  const rawPaymentStatus = data.payment?.status || data.paymentStatus || (isExchange ? 'paid' : storedPaidAmount >= totalPrice && totalPrice > 0 ? 'paid' : (storedPaidAmount > 0 ? 'partial' : 'pending'));
   const paymentStatus = String(rawPaymentStatus).toLowerCase();
-  const paymentAmounts = resolvePaymentAmounts({ totalPrice, paidAmount: storedPaidAmount, paymentStatus });
+  const paymentAmounts = resolvePaymentAmounts({ totalPrice, paidAmount: storedPaidAmount, paymentStatus, isExchange });
   const paidAmount = paymentAmounts.paidAmount;
   const remainingAmount = paymentAmounts.remainingAmount;
 
@@ -155,6 +156,11 @@ function sanitizeOrderForAi(id, data = {}) {
     assignedTo: String(data.assignedTo || ''),
     assignedToName: String(data.assignedToName || ''),
     version: Number.isSafeInteger(data.version) && data.version > 0 ? data.version : 1,
+    isArchived: Boolean(data.isArchived),
+    isExchange: Boolean(data.isExchange),
+    exchangeItems: Array.isArray(data.exchangeItems) ? data.exchangeItems : null,
+    exchangeNotes: typeof data.exchangeNotes === 'string' && data.exchangeNotes.trim() ? data.exchangeNotes : null,
+    tags: Array.isArray(data.tags) ? data.tags : null,
     isDeleted: Boolean(data.deletedAt || data.isDeleted),
   };
 }

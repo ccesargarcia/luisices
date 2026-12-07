@@ -31,6 +31,8 @@ const LABELS = {
   suggestedTotalPrice: 'Preço sugerido total', suggestedUnitPrice: 'Preço sugerido por unidade',
   unitCost: 'Custo por unidade', assumptions: 'Pontos para conferir',
   preparationStatus: 'Preparação',
+  isArchived: 'Arquivado', isExchange: 'Permuta', exchangeNotes: 'Detalhes da permuta',
+  cancelReason: 'Motivo do cancelamento',
 };
 
 const STATUS_LABELS = {
@@ -171,6 +173,8 @@ function formatToolResultText(toolName, result) {
     update_order: '✅ Pedido atualizado',
     add_order_item: '✅ Item adicionado ao pedido',
     update_order_status: '✅ Etapa do pedido atualizada',
+    archive_order: '✅ Pedido arquivado',
+    unarchive_order: '✅ Pedido desarquivado',
     register_order_payment: '✅ Pagamento registrado',
     create_customer: '✅ Cliente cadastrado',
     update_customer: '✅ Cliente atualizado',
@@ -243,6 +247,9 @@ function publicErrorMessage(error) {
     }
     if (detail.includes('gravação segura indisponível')) {
       return 'Não foi possível salvar a alteração com segurança agora. Nenhuma mudança foi feita; tente novamente em instantes.';
+    }
+    if (detail.includes('só é possível arquivar pedidos concluídos e pagos') || detail.includes('conclua o pedido antes de arquivar') || detail.includes('pagamento ainda está pendente')) {
+      return error.message;
     }
     return 'Não foi possível concluir essa ação com os dados atuais. Confira o pedido e tente novamente.';
   }
