@@ -6,7 +6,7 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Textarea } from './ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { Plus, Loader2, Repeat2, Paperclip, Upload, ImageIcon, ExternalLink, AlertTriangle } from 'lucide-react';
+import { Plus, Loader2, Repeat2, Paperclip, Upload, ImageIcon, ExternalLink, AlertTriangle, Sparkles } from 'lucide-react';
 import { OrderStatus, PaymentStatus, PaymentMethod, Customer, Tag, OrderAttachment, Product, ExchangeItem } from '../types';
 import { TagInput } from './TagInput';
 import { TAG_COLORS } from '../utils/tagColors';
@@ -32,6 +32,8 @@ import { secureRandomId } from '../utils/random';
 import { parseDecimalMoneyInput } from '../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
 import { MAX_ORDER_TAGS } from '../utils/orderLimits';
+import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection } from '../../services/pendingOrderOperations';
 
 interface NewOrderDialogProps {
@@ -101,6 +103,7 @@ export function NewOrderDialog({
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogOpenIdx, setCatalogOpenIdx] = useState<number | null>(null);
+  const [illustratedNoteOpen, setIllustratedNoteOpen] = useState(false);
 
   const totalPrice = useMemo(() => {
     return products.reduce((sum, p) => {
@@ -114,6 +117,51 @@ export function NewOrderDialog({
 
   const formatCurrency = (v: number) =>
     new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
+
+  const draftOrderForNote = useMemo<Partial<Order>>(() => {
+    const validItems: OrderItem[] = products
+      .filter((p) => p.name.trim())
+      .map((p) => {
+        const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
+        const unit = p.isGift ? 0 : (parseDecimalMoneyInput(p.unitPrice) ?? 0);
+        return {
+          name: p.name.trim(),
+          quantity: qty,
+          unitPrice: unit,
+          isGift: Boolean(p.isGift),
+        };
+      });
+    const totalQty = validItems.reduce((sum, item) => sum + item.quantity, 0) || 1;
+    const resolvedPrice = Number.isFinite(totalPrice) ? totalPrice : 0;
+    const selectedCust = selectedCustomer && selectedCustomer !== 'new'
+      ? customers.find((c) => c.id === selectedCustomer)
+      : undefined;
+
+    return {
+      orderNumber: 'NOVO PEDIDO',
+      customerName: formData.customerName.trim() || selectedCust?.name || 'Cliente',
+      customerPhone: formData.customerPhone.trim() || selectedCust?.phone || '',
+      customerId: selectedCust?.id,
+      productName: validItems.map((i) => i.name).join(', ') || 'Itens do pedido',
+      quantity: totalQty,
+      price: resolvedPrice,
+      items: validItems,
+      status: formData.status,
+      deliveryDate: formData.deliveryDate,
+      isExchange: formData.isExchange,
+      notes: formData.notes.trim() || undefined,
+    };
+  }, [products, totalPrice, selectedCustomer, customers, formData]);
+
+  const canPreviewIllustratedNote = useMemo(() => {
+    if (formData.isExchange) return false;
+    const hasName = Boolean(
+      formData.customerName.trim() ||
+      (selectedCustomer && selectedCustomer !== 'new' && customers.some((c) => c.id === selectedCustomer))
+    );
+    const hasProduct = products.some((p) => p.name.trim().length > 0);
+    return hasName && hasProduct && Number.isFinite(totalPrice);
+  }, [formData.isExchange, formData.customerName, selectedCustomer, customers, products, totalPrice]);
 
   const resetForm = () => {
     localAttachments.forEach(attachment => {
@@ -918,21 +966,48 @@ export function NewOrderDialog({
 
           </fieldset>
           </DialogBody>
-          <DialogFooter className="p-4 sm:p-6 pt-3 border-t border-border flex flex-col-reverse sm:flex-row sm:justify-end gap-2 bg-card">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={loading}>
-              Cancelar
-            </Button>
+          <DialogFooter className="p-4 sm:p-6 pt-3 border-t border-border flex flex-col-reverse sm:flex-row sm:justify-between gap-2 bg-card">
             <Button
-              type="submit"
-              className="w-full sm:w-auto"
-              disabled={loading || (!hasUnconfirmedDraft && customers.find(c => c.id === selectedCustomer)?.status === 'defaulter')}
+              type="button"
+              variant="outline"
+              onClick={() => setIllustratedNoteOpen(true)}
+              disabled={loading || !canPreviewIllustratedNote}
+              title={
+                formData.isExchange
+                  ? 'Nota Ilustrada com cobrança indisponível para pedidos de permuta'
+                  : canPreviewIllustratedNote
+                  ? 'Gerar prévia da Nota Ilustrada e enviar no WhatsApp'
+                  : 'Preencha cliente e ao menos 1 produto para gerar a Nota Ilustrada'
+              }
+              className="w-full sm:w-auto gap-2"
             >
-              {loading && <Loader2 className="size-4 mr-2 animate-spin" />}
-              {hasUnconfirmedDraft ? 'Confirmar pedido' : 'Adicionar Pedido'}
+              <Sparkles className="size-4 text-primary" />
+              Nota Ilustrada
             </Button>
+            <div className="flex flex-col-reverse sm:flex-row gap-2">
+              <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={loading}>
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                className="w-full sm:w-auto"
+                disabled={loading || (!hasUnconfirmedDraft && customers.find(c => c.id === selectedCustomer)?.status === 'defaulter')}
+              >
+                {loading && <Loader2 className="size-4 mr-2 animate-spin" />}
+                {hasUnconfirmedDraft ? 'Confirmar pedido' : 'Adicionar Pedido'}
+              </Button>
+            </div>
           </DialogFooter>
         </form>
       </DialogContent>
+      <QuoteIllustratedNoteDialog
+        quote={orderToIllustratedNoteQuote(draftOrderForNote)}
+        customerPhone={draftOrderForNote.customerPhone}
+        businessName={settings?.businessName}
+        pixKey={settings?.pixKey}
+        open={illustratedNoteOpen}
+        onOpenChange={setIllustratedNoteOpen}
+      />
     </Dialog>
   );
 }

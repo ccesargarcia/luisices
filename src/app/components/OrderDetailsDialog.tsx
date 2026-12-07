@@ -5,8 +5,10 @@ import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, ExchangeItem, GalleryItem, UserProfile, canAccessArchivedOrders, canAccessEmails } from '../types';
 import { canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
-import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle } from 'lucide-react';
+import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle, Sparkles } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
+import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { canArchiveOrder, getArchiveIneligibleReason } from '../utils/orderArchiveGate';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
@@ -84,6 +86,7 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   const [isSaving, setIsSaving] = useState(false);
   const [isDuplicating, setIsDuplicating] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
+  const [illustratedNoteOpen, setIllustratedNoteOpen] = useState(false);
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [attachmentUploadProgress, setAttachmentUploadProgress] = useState(0);
@@ -156,6 +159,48 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   }, [order, customers]);
 
   const customerEmail = matchedCustomer?.email || '';
+
+  const draftEditOrderForNote = useMemo<Partial<Order>>(() => {
+    const validItems: OrderItem[] = editProducts
+      .filter((p) => p.name.trim())
+      .map((p) => {
+        const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
+        const unit = p.isGift ? 0 : (parseDecimalMoneyInput(String(p.unitPrice || '')) ?? 0);
+        return {
+          name: p.name.trim(),
+          quantity: qty,
+          unitPrice: unit,
+          isGift: Boolean(p.isGift),
+        };
+      });
+    const totalQty = validItems.reduce((sum, item) => sum + item.quantity, 0) || 1;
+    const resolvedPrice = Number.isFinite(totalPrice) ? totalPrice : (order?.price ?? 0);
+
+    return {
+      id: order?.id,
+      orderNumber: order?.orderNumber || (order?.id ? `#${order.id}` : 'PEDIDO'),
+      userId: order?.userId,
+      customerId: order?.customerId || matchedCustomer?.id,
+      customerName: editData.customerName.trim() || order?.customerName || 'Cliente',
+      customerPhone: editData.customerPhone.trim() || order?.customerPhone || '',
+      productName: validItems.map((i) => i.name).join(', ') || order?.productName || 'Itens do pedido',
+      quantity: totalQty,
+      price: resolvedPrice,
+      items: validItems,
+      status: editData.status,
+      deliveryDate: editData.deliveryDate,
+      isExchange: editData.isExchange,
+      notes: editData.notes.trim() || undefined,
+      createdAt: order?.createdAt,
+    };
+  }, [editProducts, totalPrice, order, matchedCustomer?.id, editData]);
+
+  const canPreviewEditIllustratedNote = useMemo(() => {
+    if (editData.isExchange) return false;
+    const hasName = Boolean(editData.customerName.trim());
+    const hasProduct = editProducts.some((p) => p.name.trim().length > 0);
+    return hasName && hasProduct && Number.isFinite(totalPrice);
+  }, [editData.isExchange, editData.customerName, editProducts, totalPrice]);
 
   const orderEmailBody = useMemo(() => {
     if (!order) return '';
@@ -792,6 +837,17 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     <Download className="size-4" />
                     PDF
                   </Button>
+                  {!(effectiveOrder || order).isExchange && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setIllustratedNoteOpen(true)}
+                      className="hidden shrink-0 gap-2 sm:inline-flex"
+                    >
+                      <Sparkles className="size-4 text-primary" />
+                      Nota Ilustrada
+                    </Button>
+                  )}
                   {hasPermission(p => canAccessEmails(p, 'create')) && (
                     <Button
                       size="sm"
@@ -885,6 +941,11 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     <DropdownMenuItem onSelect={() => exportOrderPDF(effectiveOrder || order, settings?.businessName)}>
                       <Download className="size-4" /> Exportar PDF
                     </DropdownMenuItem>
+                    {!(effectiveOrder || order).isExchange && (
+                      <DropdownMenuItem onSelect={() => setIllustratedNoteOpen(true)}>
+                        <Sparkles className="size-4 text-primary" /> Nota Ilustrada
+                      </DropdownMenuItem>
+                    )}
                     {hasPermission(p => canAccessEmails(p, 'create')) && (
                       <DropdownMenuItem onSelect={() => setEmailDialogOpen(true)}>
                         <Mail className="size-4" /> Enviar por e-mail
@@ -961,6 +1022,8 @@ Equipe ${settings?.businessName || 'Luisices'}`;
               onCancel={handleCancelEdit}
               onSave={handleSaveEdit}
               isSaving={isSaving}
+              onPreviewIllustratedNote={() => setIllustratedNoteOpen(true)}
+              canPreviewIllustratedNote={canPreviewEditIllustratedNote}
             />
             )}
           </DialogBody>
@@ -1151,6 +1214,15 @@ Equipe ${settings?.businessName || 'Luisices'}`;
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <QuoteIllustratedNoteDialog
+        quote={orderToIllustratedNoteQuote(isEditing ? draftEditOrderForNote : (effectiveOrder || order))}
+        customerPhone={(isEditing ? draftEditOrderForNote.customerPhone : (effectiveOrder || order).customerPhone) || ''}
+        businessName={settings?.businessName}
+        pixKey={settings?.pixKey}
+        open={illustratedNoteOpen}
+        onOpenChange={setIllustratedNoteOpen}
+      />
     </Dialog>
   );
 }

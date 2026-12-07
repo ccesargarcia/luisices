@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { Quote } from '../types';
 import {
   buildIllustratedNoteFilenameBase,
+  buildIllustratedNoteWhatsAppMessage,
   computeIllustratedNoteLayout,
   NOTE_LOGICAL_WIDTH,
+  orderToIllustratedNoteQuote,
   wrapTextLines,
 } from './quoteIllustratedNote';
 
@@ -120,5 +122,71 @@ describe('quoteIllustratedNote', () => {
     });
 
     expect(filename).toBe('Nota_Orcamento_ORC_2026_01_Veronica_Araujo_Festa');
+  });
+
+  it('converte pedido estruturado (incluindo brinde) e legado para Nota Ilustrada', () => {
+    const structured = orderToIllustratedNoteQuote({
+      id: 'ord-1',
+      orderNumber: '#2026-0099',
+      customerName: 'Maria',
+      customerPhone: '11999998888',
+      price: 50,
+      items: [
+        { name: 'Topo de bolo', quantity: 1, unitPrice: 50, isGift: false },
+        { name: 'Tag mimo', quantity: 2, unitPrice: 0, isGift: true },
+      ],
+    });
+    expect(structured.quoteNumber).toBe('#2026-0099');
+    expect(structured.items).toEqual([
+      { name: 'Topo de bolo', quantity: 1, unitPrice: 50 },
+      { name: 'Tag mimo (Brinde)', quantity: 2, unitPrice: 0 },
+    ]);
+
+    const legacy = orderToIllustratedNoteQuote({
+      customerName: 'João',
+      productName: 'Kit festa',
+      quantity: 2,
+      price: 90,
+    });
+    expect(legacy.items).toEqual([{ name: 'Kit festa', quantity: 2, unitPrice: 45 }]);
+
+    const indivisibleLegacy = orderToIllustratedNoteQuote({
+      customerName: 'Ana',
+      productName: 'Caneca',
+      quantity: 3,
+      price: 100,
+    });
+    expect(indivisibleLegacy.items).toEqual([{ name: 'Caneca (3 un.)', quantity: 1, unitPrice: 100 }]);
+    expect(indivisibleLegacy.totalPrice).toBe(100);
+
+    const barter = orderToIllustratedNoteQuote({
+      customerName: 'Parceiro',
+      productName: 'Caderno',
+      quantity: 2,
+      price: 150,
+      isExchange: true,
+    });
+    expect(barter.totalPrice).toBe(0);
+    expect(barter.items).toEqual([{ name: 'Caderno', quantity: 2, unitPrice: 0 }]);
+    expect(barter.paymentCondition).toBe('Permuta (sem cobrança)');
+  });
+
+  it('gera mensagem breve com chave Pix para compartilhamento da Nota Ilustrada', () => {
+    const withPix = buildIllustratedNoteWhatsAppMessage(
+      { customerName: 'Mariana Silva', quoteNumber: '#2026-0099', totalPrice: 135 },
+      { pixKey: 'pix@luisices.com.br', businessName: 'Luisices Ateliê' }
+    );
+    expect(withPix).toContain('Olá, Mariana! Segue a notinha para pagamento *#2026-0099* no valor total de');
+    expect(withPix).toContain('135,00');
+    expect(withPix).toContain('💳 *Nossa Chave Pix é:* pix@luisices.com.br');
+    expect(withPix).toContain('Caso precise de outra forma de pagamento, nos avise por aqui.');
+    expect(withPix).toContain('\n\nAtenciosamente,\nLuisices Ateliê');
+
+    const withoutPix = buildIllustratedNoteWhatsAppMessage(
+      { customerName: 'Carlos', quoteNumber: 'NOVO PEDIDO', totalPrice: 50 },
+      {}
+    );
+    expect(withoutPix).toContain('Olá, Carlos! Segue a notinha para pagamento do seu pedido no valor total de');
+    expect(withoutPix).not.toContain('Chave Pix');
   });
 });

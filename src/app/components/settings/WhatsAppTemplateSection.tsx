@@ -2,6 +2,7 @@ import React from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Label } from '../ui/label';
+import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Badge } from '../ui/badge';
 import { MessageSquare, Loader2, Sparkles, Eye, CheckCheck } from 'lucide-react';
@@ -13,6 +14,10 @@ interface WhatsAppTemplateSectionProps {
   onWhatsappSignatureChange: (signature: string) => void;
   whatsappOrderTemplate: string;
   onWhatsappOrderTemplateChange: (template: string) => void;
+  whatsappOrderAction: 'message' | 'illustrated_note';
+  onWhatsappOrderActionChange: (action: 'message' | 'illustrated_note') => void;
+  pixKey: string;
+  onPixKeyChange: (pixKey: string) => void;
   onSave: () => Promise<void>;
   saving: boolean;
 }
@@ -24,6 +29,10 @@ export function WhatsAppTemplateSection({
   onWhatsappSignatureChange,
   whatsappOrderTemplate,
   onWhatsappOrderTemplateChange,
+  whatsappOrderAction,
+  onWhatsappOrderActionChange,
+  pixKey,
+  onPixKeyChange,
   onSave,
   saving,
 }: WhatsAppTemplateSectionProps) {
@@ -167,6 +176,70 @@ export function WhatsAppTemplateSection({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <div className="space-y-4 border-t border-glass-border pt-5">
+          <div className="space-y-1">
+            <h3 className="font-semibold text-foreground">Ação padrão do botão WhatsApp nos pedidos</h3>
+            <p className="text-sm text-muted-foreground">
+              Escolha o que acontece ao clicar no botão de WhatsApp de um pedido (cards, tabela e agenda). Pedidos de permuta continuam usando mensagem de texto.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Ação padrão do botão WhatsApp nos pedidos">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={whatsappOrderAction === 'message'}
+              onClick={() => onWhatsappOrderActionChange('message')}
+              className={`text-left rounded-xl border p-3.5 transition-all ${
+                whatsappOrderAction === 'message'
+                  ? 'border-primary bg-primary/10 ring-1 ring-primary/30'
+                  : 'border-glass-border bg-card/60 hover:bg-card'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-sm text-foreground">Mensagem do WhatsApp</span>
+                <Badge variant={whatsappOrderAction === 'message' ? 'default' : 'outline'} className="text-[11px]">
+                  Padrão
+                </Badge>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Abre o WhatsApp diretamente com o modelo de mensagem de texto abaixo.
+              </p>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={whatsappOrderAction === 'illustrated_note'}
+              onClick={() => onWhatsappOrderActionChange('illustrated_note')}
+              className={`text-left rounded-xl border p-3.5 transition-all ${
+                whatsappOrderAction === 'illustrated_note'
+                  ? 'border-primary bg-primary/10 ring-1 ring-primary/30'
+                  : 'border-glass-border bg-card/60 hover:bg-card'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-sm text-foreground">Arte da Nota Ilustrada</span>
+                <Sparkles className="size-4 text-primary shrink-0" />
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Abre a Nota Ilustrada do pedido pronta para enviar a arte PNG + mensagem no WhatsApp.
+              </p>
+            </button>
+          </div>
+          <div className="space-y-2 pt-2">
+            <Label htmlFor="pix-key-input">Chave Pix para pagamento (Nota Ilustrada)</Label>
+            <Input
+              id="pix-key-input"
+              type="text"
+              value={pixKey}
+              onChange={(event) => onPixKeyChange(event.target.value)}
+              placeholder="Ex: seuemail@dominio.com, CPF/CNPJ, telefone ou chave aleatória"
+            />
+            <p className="text-xs text-muted-foreground">
+              Enviada automaticamente na mensagem breve que acompanha a arte da Nota Ilustrada no WhatsApp.
+            </p>
           </div>
         </div>
 
