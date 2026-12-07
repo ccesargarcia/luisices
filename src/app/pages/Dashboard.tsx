@@ -706,6 +706,8 @@ export function Dashboard() {
           onToggleSelectAll={toggleSelectAllVisibleOrders}
           allSelected={allVisibleOrdersSelected}
           whatsappOrderTemplate={settings?.whatsappOrderTemplate}
+          whatsappOrderAction={settings?.whatsappOrderAction}
+          pixKey={settings?.pixKey}
           businessName={settings?.businessName}
         />
       );

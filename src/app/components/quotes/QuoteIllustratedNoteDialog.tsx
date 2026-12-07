@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Quote } from '../../types';
 import {
+  buildIllustratedNoteWhatsAppMessage,
   downloadIllustratedQuotePDF,
   downloadIllustratedQuotePNG,
   GeneratedIllustratedNote,
   generateIllustratedQuoteNote,
 } from '../../utils/quoteIllustratedNote';
 import { normalizePhoneForWhatsApp, openWhatsApp } from '../../utils/whatsapp';
-import { buildWhatsAppMessage } from './quoteHelpers';
 import {
   Dialog,
   DialogBody,
@@ -28,6 +28,8 @@ interface QuoteIllustratedNoteDialogProps {
   businessName?: string;
   whatsappGreeting?: string;
   whatsappSignature?: string;
+  pixKey?: string;
+  customWhatsAppMessage?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -36,8 +38,8 @@ export function QuoteIllustratedNoteDialog({
   quote,
   customerPhone,
   businessName,
-  whatsappGreeting,
-  whatsappSignature,
+  pixKey,
+  customWhatsAppMessage,
   open,
   onOpenChange,
 }: QuoteIllustratedNoteDialogProps) {
@@ -128,7 +130,9 @@ export function QuoteIllustratedNoteDialog({
 
     setSendingWhatsApp(true);
     try {
-      const message = buildWhatsAppMessage(quote, { whatsappGreeting, whatsappSignature });
+      const message = customWhatsAppMessage?.trim()
+        ? customWhatsAppMessage
+        : buildIllustratedNoteWhatsAppMessage(quote, { pixKey, businessName });
       const pngFile = new File([note.pngBlob], `${note.filenameBase}.png`, { type: 'image/png' });
 
       if (typeof navigator !== 'undefined' && navigator.canShare?.({ files: [pngFile] })) {

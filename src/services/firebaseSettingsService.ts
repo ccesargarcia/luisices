@@ -161,6 +161,8 @@ export interface UserSettings {
   whatsappGreeting?: string;   // Ex: "Olá {nome}! Segue o orçamento *{numero}*:"
   whatsappSignature?: string;  // Ex: "Atenciosamente, Papelaria XYZ"
   whatsappOrderTemplate?: string; // Modelo completo da mensagem compartilhada a partir do pedido
+  whatsappOrderAction?: 'message' | 'illustrated_note'; // Ação padrão do botão WhatsApp nos pedidos ('message' = padrão)
+  pixKey?: string; // Chave Pix para pagamento exibida na mensagem breve da Nota Ilustrada
 
   // Dashboard preferences
   dashboardCards?: string[];

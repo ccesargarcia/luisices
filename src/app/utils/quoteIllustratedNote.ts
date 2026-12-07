@@ -1,4 +1,4 @@
-import { Quote, QuoteItem } from '../types';
+import { Order, Quote, QuoteItem } from '../types';
 import { formatCurrency } from './currency';
 import {
   calculateQuoteTotals,
@@ -135,6 +135,96 @@ export function buildIllustratedNoteFilenameBase(quote: Pick<Quote, 'quoteNumber
   const numPart = sanitizeNoteFilenamePart(quote.quoteNumber, 'ORC');
   const clientPart = sanitizeNoteFilenamePart(quote.customerName, 'Cliente');
   return `Nota_Orcamento_${numPart}_${clientPart}`;
+}
+
+export function buildIllustratedNoteWhatsAppMessage(
+  quote: Pick<Quote, 'customerName' | 'quoteNumber' | 'totalPrice'>,
+  options?: { pixKey?: string; businessName?: string }
+): string {
+  const firstName = (quote.customerName || 'Cliente').trim().split(/\s+/)[0] || 'Cliente';
+  const ref = (quote.quoteNumber || '').trim();
+  const isGenericOrderRef = !ref || ref === 'NOVO PEDIDO' || ref === 'PEDIDO';
+  const isQuoteRef = ref.toUpperCase().startsWith('ORC');
+  const label = isGenericOrderRef
+    ? 'do seu pedido'
+    : isQuoteRef
+    ? `do orçamento *${ref}*`
+    : `*${ref}*`;
+  const totalFormatted = formatCurrency(Number.isFinite(quote.totalPrice) ? quote.totalPrice : 0);
+
+  const lines: string[] = [
+    `Olá, ${firstName}! Segue a notinha para pagamento ${label} no valor total de *${totalFormatted}*.`,
+  ];
+
+  const cleanPixKey = options?.pixKey?.trim();
+  if (cleanPixKey) {
+    lines.push(
+      '',
+      `💳 *Nossa Chave Pix é:* ${cleanPixKey}`,
+      'Caso precise de outra forma de pagamento, nos avise por aqui.'
+    );
+  }
+
+  const cleanBusiness = options?.businessName?.trim();
+  if (cleanBusiness) {
+    lines.push('', `Atenciosamente,\n${cleanBusiness}`);
+  }
+
+  return lines.join('\n');
+}
+
+export function orderToIllustratedNoteQuote(order: Partial<Order>): Quote {
+  const isExchange = Boolean(order.isExchange);
+  const safePrice = isExchange ? 0 : (Number.isFinite(order.price) ? Number(order.price) : 0);
+  const legacyQty = Number.isFinite(order.quantity) && (order.quantity ?? 0) > 0 ? Math.round(Number(order.quantity)) : 1;
+  const legacyBaseName = order.productName?.trim() || 'Itens do pedido';
+  const safePriceCents = Math.round(safePrice * 100);
+  const hasExactLegacyUnit = legacyQty === 1 || safePriceCents % legacyQty === 0;
+
+  const rawItems = Array.isArray(order.items) && order.items.length > 0
+    ? order.items
+    : [
+        hasExactLegacyUnit
+          ? {
+              name: legacyBaseName,
+              quantity: legacyQty,
+              unitPrice: isExchange ? 0 : (legacyQty === 1 ? safePrice : (safePriceCents / legacyQty) / 100),
+              isGift: false,
+            }
+          : {
+              name: `${legacyBaseName} (${legacyQty} un.)`,
+              quantity: 1,
+              unitPrice: safePrice,
+              isGift: false,
+            },
+      ];
+
+  const mappedItems: QuoteItem[] = rawItems.map((item) => {
+    const qty = Number.isFinite(item.quantity) && item.quantity > 0 ? Math.round(item.quantity) : 1;
+    const isGift = Boolean(item.isGift);
+    const unit = isGift || isExchange ? 0 : (Number.isFinite(item.unitPrice) ? Number(item.unitPrice) : 0);
+    return {
+      name: isGift ? `${item.name} (Brinde)` : item.name,
+      quantity: qty,
+      unitPrice: unit,
+    };
+  });
+
+  return {
+    id: order.id || 'order-note',
+    quoteNumber: order.orderNumber?.trim() || 'PEDIDO',
+    userId: order.userId || '',
+    customerName: order.customerName?.trim() || 'Cliente',
+    customerPhone: order.customerPhone?.trim() || '',
+    customerId: order.customerId,
+    items: mappedItems,
+    totalPrice: safePrice,
+    status: 'approved',
+    deliveryDate: order.deliveryDate || '',
+    paymentCondition: isExchange ? 'Permuta (sem cobrança)' : undefined,
+    notes: order.notes || undefined,
+    createdAt: order.createdAt || new Date().toISOString(),
+  };
 }
 
 export function computeIllustratedNoteLayout(

@@ -655,6 +655,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
           businessName={settings?.businessName}
           whatsappGreeting={settings?.whatsappGreeting}
           whatsappSignature={settings?.whatsappSignature}
+          pixKey={settings?.pixKey}
           open={illustratedNoteOpen}
           onOpenChange={setIllustratedNoteOpen}
         />

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Order } from '../types';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -19,6 +19,8 @@ import {
 import { formatDateShort, parseLocalDate } from '../utils/date';
 import { formatCurrency } from '../utils/currency';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { cn } from './ui/utils';
 import { getTextColor } from '../utils/tagColors';
@@ -31,6 +33,8 @@ interface OrderTableProps {
   onToggleSelectAll?: () => void;
   allSelected?: boolean;
   whatsappOrderTemplate?: string;
+  whatsappOrderAction?: 'message' | 'illustrated_note';
+  pixKey?: string;
   businessName?: string;
 }
 
@@ -71,9 +75,12 @@ export function OrderTable({
   onToggleSelectAll,
   allSelected = false,
   whatsappOrderTemplate,
+  whatsappOrderAction = 'message',
+  pixKey,
   businessName,
 }: OrderTableProps) {
   const { maskCurrency } = useHideFinancialValues();
+  const [noteOrder, setNoteOrder] = useState<Order | null>(null);
   const getPaymentIcon = (method?: string | null) => {
     switch (method) {
       case 'pix':
@@ -199,7 +206,11 @@ export function OrderTable({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            openWhatsAppForOrder(order, whatsappOrderTemplate, businessName);
+                            if (whatsappOrderAction === 'illustrated_note' && !order.isExchange) {
+                              setNoteOrder(order);
+                            } else {
+                              openWhatsAppForOrder(order, whatsappOrderTemplate, businessName);
+                            }
                           }}
                           className="text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 p-0.5 rounded transition-colors"
                           title="Conversar no WhatsApp"
@@ -336,6 +347,18 @@ export function OrderTable({
           </tbody>
         </table>
       </div>
+      {noteOrder && (
+        <QuoteIllustratedNoteDialog
+          quote={orderToIllustratedNoteQuote(noteOrder)}
+          customerPhone={noteOrder.customerPhone}
+          businessName={businessName}
+          pixKey={pixKey}
+          open={Boolean(noteOrder)}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setNoteOrder(null);
+          }}
+        />
+      )}
     </div>
   );
 }
