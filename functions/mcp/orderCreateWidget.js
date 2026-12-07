@@ -496,14 +496,14 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
           }
         }
 
-        const productName = itemSummary.rows.map((p) => {
+        const rawProductSummary = itemSummary.rows.map((p) => {
           const giftSuffix = p.isGift ? ' (Brinde)' : '';
           const qtySuffix = p.quantity > 1 ? ' (' + p.quantity + 'x)' : '';
           return p.name + giftSuffix + qtySuffix;
         }).join(', ');
-        if (productName.length > 500) {
-          return showError(new Error('A descrição combinada dos produtos excede 500 caracteres.'));
-        }
+        const productName = rawProductSummary.length > 300
+          ? rawProductSummary.slice(0, 297).trimEnd() + '...'
+          : rawProductSummary;
 
         const tags = formState.tagsText
           .split(',')
