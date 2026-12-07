@@ -322,7 +322,7 @@ const TOOLS_METADATA = [
     name: 'create_order',
     scope: 'orders:create',
     summary: 'Criar e Registrar Novo Pedido no Sistema',
-    description: 'Mostre uma prévia e peça confirmação explícita antes de registrar. Só informe sucesso quando o pedido tiver sido salvo. Se repetir a chamada após uma falha, preserve os dados enviados. Não mencione os mecanismos internos usados para evitar duplicidade. Não envie paidAmount nem paymentMethod salvo se o usuário disser explicitamente que já recebeu um sinal. Gera número sequencial (#AAAA-0001), calcula o saldo e define o status como pendente.',
+    description: 'Mostre uma prévia e peça confirmação explícita antes de registrar. Só informe sucesso quando o pedido tiver sido salvo. Se repetir a chamada após uma falha, preserve os dados enviados. Não mencione os mecanismos internos usados para evitar duplicidade. Não envie paidAmount nem paymentMethod salvo se o usuário disser explicitamente que já recebeu um sinal. Aceita múltiplos itens em items[] (com suporte a brinde isGift) ou o formato legado productName + quantity + totalPrice. Suporta permuta (isExchange). Gera número sequencial (#AAAA-0001), calcula o saldo e define o status como pendente.',
     requestBodyExample: {
       customerName: 'Maria Silva',
       productName: '30 Caixas Milk Personalizadas',
@@ -334,7 +334,7 @@ const TOOLS_METADATA = [
     },
     requestBody: {
       type: 'object',
-      required: ['customerName', 'productName', 'quantity', 'totalPrice', 'deliveryDate', 'idempotencyKey'],
+      required: ['customerName', 'deliveryDate', 'idempotencyKey'],
       properties: {
         customerName: {
           type: 'string',
@@ -350,17 +350,56 @@ const TOOLS_METADATA = [
         productName: {
           type: 'string',
           minLength: 1,
-          maxLength: 500,
-          description: 'Nome e descrição do produto encomendado (ex: "30 Caixas Milk Personalizadas", "Topo de Bolo").',
+          maxLength: 300,
+          description: 'Nome e descrição do produto encomendado (obrigatório quando items não for informado).',
         },
         quantity: {
           type: 'integer',
-          description: 'Quantidade encomendada (mínimo 1).',
+          description: 'Quantidade encomendada (1 a 10000; obrigatório quando items não for informado).',
           minimum: 1,
-          maximum: 100000,
+          maximum: 10000,
         },
-        totalPrice: moneyInput('Valor total do pedido em reais.', { minimum: 0, maximum: 10000000 }),
-        paidAmount: { ...moneyInput('Valor de entrada ou sinal efetivamente já recebido. Omita se não houve pagamento; exige payments:write.', { minimum: 0, maximum: 10000000 }), default: 0 },
+        totalPrice: moneyInput('Valor total do pedido em reais (obrigatório quando items não for informado).', { minimum: 0, maximum: 1000000 }),
+        items: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 50,
+          description: 'Lista de itens do pedido (até 50 itens). Quando informada, calcula automaticamente quantidade total, resumo do produto e valor total.',
+          items: {
+            type: 'object',
+            required: ['name', 'quantity'],
+            properties: {
+              name: { type: 'string', minLength: 1, maxLength: 300 },
+              quantity: { type: 'integer', minimum: 1, maximum: 10000 },
+              unitPrice: moneyInput('Preço unitário deste item em reais (0 para brinde).', { minimum: 0, maximum: 1000000 }),
+              isGift: { type: 'boolean', description: 'Se true, marca o item como brinde (preço unitário R$ 0,00).' },
+            },
+          },
+        },
+        isExchange: {
+          type: 'boolean',
+          description: 'Se true, registra o pedido como permuta/parceria (zera cobrança e sinal).',
+        },
+        exchangeItems: {
+          type: 'array',
+          maxItems: 10,
+          description: 'Itens recebidos em troca na permuta (até 10 itens).',
+          items: {
+            type: 'object',
+            required: ['name', 'quantity'],
+            properties: {
+              name: { type: 'string', minLength: 1, maxLength: 200 },
+              quantity: { type: 'integer', minimum: 1, maximum: 10000 },
+              value: moneyInput('Valor estimado do item recebido (opcional).', { minimum: 0, maximum: 1000000 }),
+            },
+          },
+        },
+        exchangeNotes: {
+          type: 'string',
+          maxLength: 1000,
+          description: 'Observações ou detalhes da permuta.',
+        },
+        paidAmount: { ...moneyInput('Valor de entrada ou sinal efetivamente já recebido. Omita se não houve pagamento; exige payments:write.', { minimum: 0, maximum: 1000000 }), default: 0 },
         paymentMethod: {
           type: 'string',
           enum: ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro', 'transferencia', 'cash', 'credit', 'debit', 'transfer', 'outro'],
@@ -433,19 +472,42 @@ const TOOLS_METADATA = [
         items: {
           type: 'array',
           minItems: 1,
-          maxItems: 10,
-          description: 'Substitui a lista de itens do pedido (até 10 itens). Use sempre este campo para adicionar itens a um pedido ou editar produtos individuais. Para adicionar um item a um pedido existente: consulte get_order_edit_form, inclua os itens existentes (mantendo seu existingIndex, name, quantity e unitPrice) e adicione o novo item com seu name, quantity e unitPrice (sem existingIndex). Não combine com quantidade geral, totalPrice ou unitPrice.',
+          maxItems: 50,
+          description: 'Substitui a lista de itens do pedido (até 50 itens). Use sempre este campo para adicionar itens a um pedido ou editar produtos individuais. Para adicionar um item a um pedido existente: consulte get_order_edit_form, inclua os itens existentes (mantendo seu existingIndex, name, quantity e unitPrice) e adicione o novo item com seu name, quantity e unitPrice (sem existingIndex). Não combine com quantidade geral, totalPrice ou unitPrice.',
           items: {
             type: 'object',
-            required: ['name', 'quantity', 'unitPrice'],
+            required: ['name', 'quantity'],
             properties: {
               name: { type: 'string', minLength: 1, maxLength: 300 },
               quantity: { type: 'integer', minimum: 1, maximum: 10000 },
-              unitPrice: moneyInput('Preço unitário deste item em reais.', { minimum: 0, maximum: 1000000 }),
+              unitPrice: moneyInput('Preço unitário deste item em reais (0 para brinde).', { minimum: 0, maximum: 1000000 }),
               price: moneyInput('Opcional: subtotal exato deste item em reais. Se informado, preserva centavos exatos de itens legados.', { minimum: 0, maximum: 10000000 }),
+              isGift: { type: 'boolean', description: 'Se true, marca o item como brinde (preço unitário R$ 0,00).' },
               existingIndex: { type: 'integer', minimum: 0, maximum: 49, description: 'Campo interno: índice do item carregado por get_order_edit_form. Preserve ao editar um item existente; omita para item novo.' },
             },
           },
+        },
+        isExchange: { type: 'boolean', description: 'Se true, define o pedido como permuta/parceria (zera cobrança e sinal); se false, reverte para pedido comum.' },
+        exchangeItems: {
+          type: 'array',
+          maxItems: 10,
+          description: 'Itens recebidos em troca na permuta (até 10 itens).',
+          items: {
+            type: 'object',
+            required: ['name', 'quantity'],
+            properties: {
+              name: { type: 'string', minLength: 1, maxLength: 200 },
+              quantity: { type: 'integer', minimum: 1, maximum: 10000 },
+              value: moneyInput('Valor estimado do item recebido (opcional).', { minimum: 0, maximum: 1000000 }),
+            },
+          },
+        },
+        exchangeNotes: { type: 'string', maxLength: 1000, description: 'Observações ou detalhes da permuta.' },
+        tags: {
+          type: 'array',
+          maxItems: 20,
+          items: { type: 'string', maxLength: 50 },
+          description: 'Tags adicionais para organizar o pedido.',
         },
         deliveryDate: { type: 'string', description: 'Novo prazo no formato AAAA-MM-DD ou DD/MM/AAAA.' },
         theme: { type: 'string', maxLength: 200, description: 'Novo tema do pedido.' },
@@ -463,13 +525,14 @@ const TOOLS_METADATA = [
     description: 'Adiciona um novo produto/item individualmente a um pedido existente, preservando todos os itens atuais e recalculando o total e a quantidade automaticamente. Mostra uma prévia das alterações antes de gravar. Só grave após apresentar as mudanças e receber confirmação explícita do usuário.',
     requestBody: {
       type: 'object',
-      required: ['orderNumber', 'name', 'quantity', 'unitPrice'],
+      required: ['orderNumber', 'name', 'quantity'],
       properties: {
         orderNumber: { type: 'string', description: 'Número do pedido, por exemplo #2026-0042, ou ID do documento.' },
         name: { type: 'string', minLength: 1, maxLength: 300, description: 'Nome ou descrição do novo item a ser adicionado.' },
         quantity: { type: 'integer', minimum: 1, maximum: 10000, description: 'Quantidade do novo item (número inteiro >= 1).' },
-        unitPrice: moneyInput('Preço unitário do novo item em reais (ex: 44,00 ou 44).', { minimum: 0, maximum: 1000000 }),
+        unitPrice: moneyInput('Preço unitário do novo item em reais (ex: 44,00 ou 44; 0 para brinde).', { minimum: 0, maximum: 1000000 }),
         price: moneyInput('Opcional: subtotal do item em reais caso queira fixar um valor total específico.', { minimum: 0, maximum: 10000000 }),
+        isGift: { type: 'boolean', description: 'Se true, marca o novo item como brinde (preço unitário R$ 0,00).' },
         expectedVersion: { type: 'integer', minimum: 1, description: 'Versão atual do pedido obtida na prévia. Opcional na prévia (confirmed=false); OBRIGATÓRIA ao confirmar (confirmed=true) para garantir controle de concorrência e evitar sobrescrever alterações concorrentes.' },
         idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
         confirmed: { type: 'boolean', description: 'Use false (padrão) para gerar a prévia com o item adicionado e o novo total. Use true somente após o usuário confirmar explicitamente.' },
@@ -480,13 +543,46 @@ const TOOLS_METADATA = [
     name: 'update_order_status',
     scope: 'orders:update',
     summary: 'Atualizar Etapa de Produção',
-    description: 'Avança o pedido entre pendente, em produção e concluído. Mostre a prévia e só salve após confirmação explícita. Não mencione controles internos de concorrência ou de repetição. Cancelamentos e reaberturas ficam fora deste fluxo.',
+    description: 'Altera a etapa do pedido entre pendente, em produção, concluído e cancelado (incluindo cancelamento com cancelReason opcional e reabertura). Mostre a prévia e só salve após confirmação explícita. Não mencione controles internos de concorrência ou de repetição.',
     requestBody: {
       type: 'object',
       required: ['orderNumber', 'status', 'expectedVersion', 'idempotencyKey'],
       properties: {
         orderNumber: { type: 'string', minLength: 1, maxLength: 128 },
-        status: { type: 'string', enum: ['in-progress', 'completed'], description: 'Etapa de destino. O servidor valida a transição com o estado atual.' },
+        status: { type: 'string', enum: ['pending', 'in-progress', 'completed', 'cancelled'], description: 'Etapa de destino. Suporta avanço, cancelamento (cancelled) e reabertura (pending ou in-progress).' },
+        cancelReason: { type: 'string', maxLength: 500, description: 'Motivo opcional do cancelamento quando status="cancelled".' },
+        expectedVersion: { type: 'integer', minimum: 1 },
+        idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
+        confirmed: { type: 'boolean', description: 'Use false para prévia e true somente após confirmação explícita.' },
+      },
+    },
+  },
+  {
+    name: 'archive_order',
+    scope: 'orders:update',
+    summary: 'Arquivar Pedido Concluído e Pago',
+    description: 'Arquiva um pedido concluído (completed) e integralmente pago (paid, incluindo permutas). Mostre a prévia e só salve após confirmação explícita.',
+    requestBody: {
+      type: 'object',
+      required: ['orderNumber', 'expectedVersion', 'idempotencyKey'],
+      properties: {
+        orderNumber: { type: 'string', minLength: 1, maxLength: 128 },
+        expectedVersion: { type: 'integer', minimum: 1 },
+        idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
+        confirmed: { type: 'boolean', description: 'Use false para prévia e true somente após confirmação explícita.' },
+      },
+    },
+  },
+  {
+    name: 'unarchive_order',
+    scope: 'orders:update',
+    summary: 'Desarquivar Pedido',
+    description: 'Restaura um pedido arquivado para a fila principal. Mostre a prévia e só salve após confirmação explícita.',
+    requestBody: {
+      type: 'object',
+      required: ['orderNumber', 'expectedVersion', 'idempotencyKey'],
+      properties: {
+        orderNumber: { type: 'string', minLength: 1, maxLength: 128 },
         expectedVersion: { type: 'integer', minimum: 1 },
         idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
         confirmed: { type: 'boolean', description: 'Use false para prévia e true somente após confirmação explícita.' },

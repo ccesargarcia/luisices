@@ -1,0 +1,610 @@
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const require = createRequire(import.meta.url);
+const backendRequire = createRequire(new URL('../../functions/package.json', import.meta.url));
+
+const firebaseApp = backendRequire('firebase-admin/app');
+if (firebaseApp.getApps().length === 0) {
+  firebaseApp.initializeApp({ projectId: 'demo-luisices-unit' });
+}
+
+const { AiToolsExecutor } = require('../../functions/ai/tools.js');
+const { AiDataRepositories } = require('../../functions/ai/repositories.js');
+const { executeScopedToolByName } = require('../../functions/mcp/endpoint.js');
+
+function createInMemoryDb(initialRecords: Array<[string, any]> = []) {
+  const records = new Map<string, any>(initialRecords);
+  let nextId = 0;
+
+  const makeSnapshot = (path: string) => ({
+    id: path.split('/').at(-1)!,
+    path,
+    exists: records.has(path),
+    data: () => records.get(path),
+  });
+
+  const makeDocRef = (path: string): any => ({
+    id: path.split('/').at(-1)!,
+    path,
+    get: async () => makeSnapshot(path),
+    collection: (subName: string) => makeCollection(`${path}/${subName}`),
+  });
+
+  const makeCollection = (collPath: string): any => ({
+    doc: (id?: string) => makeDocRef(`${collPath}/${id || `generated-${++nextId}`}`),
+    where: (_field: string, _op: string, value: string) => ({
+      limit: (_count: number) => ({
+        get: async () => ({
+          docs: [...records.entries()]
+            .filter(([path, data]) => {
+              if (!path.startsWith(`${collPath}/`)) return false;
+              const rest = path.slice(collPath.length + 1);
+              return !rest.includes('/') && data?.orderNumber === value;
+            })
+            .map(([path]) => makeSnapshot(path)),
+        }),
+      }),
+    }),
+  });
+
+  const db: any = {
+    collection: (name: string) => makeCollection(name),
+    doc: (path: string) => makeDocRef(path),
+    runTransaction: vi.fn(async (callback: (tx: any) => Promise<any>) => {
+      const tx = {
+        get: async (ref: any) => makeSnapshot(ref.path),
+        set: (ref: any, data: any, options?: { merge?: boolean }) => {
+          if (options?.merge && records.has(ref.path)) {
+            records.set(ref.path, { ...records.get(ref.path), ...data });
+          } else {
+            records.set(ref.path, data);
+          }
+        },
+        create: (ref: any, data: any) => {
+          records.set(ref.path, data);
+        },
+        update: (ref: any, data: any) => {
+          const existing = records.get(ref.path) || {};
+          records.set(ref.path, { ...existing, ...data });
+        },
+      };
+      return callback(tx);
+    }),
+  };
+
+  return { db, records };
+}
+
+function createMockRes() {
+  const res: any = new EventEmitter();
+  res.statusCode = 200;
+  res.headers = {};
+  res.body = undefined;
+  res.setHeader = (key: string, value: string) => { res.headers[key.toLowerCase()] = value; return res; };
+  res.getHeader = (key: string) => res.headers[key.toLowerCase()];
+  res.removeHeader = (key: string) => { delete res.headers[key.toLowerCase()]; };
+  res.status = (code: number) => { res.statusCode = code; return res; };
+  res.json = (body: unknown) => { res.body = body; res.emit('finish'); return res; };
+  res.send = (body: unknown) => { res.body = body; res.emit('finish'); return res; };
+  res.end = (body?: unknown) => { if (body !== undefined) res.body = body; res.emit('finish'); return res; };
+  return res;
+}
+
+describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Widgets', () => {
+  const fullScope = {
+    uid: 'owner',
+    isAdmin: false,
+    permissions: { orders: { view: true, create: true, edit: true } },
+    mcpScopes: ['orders:read', 'orders:draft', 'orders:create', 'orders:update', 'payments:write'],
+  };
+
+  describe('1. create_order com múltiplos items[], isGift, isExchange e paymentEvents', () => {
+    let db: any;
+    let records: Map<string, any>;
+    let executor: any;
+
+    beforeEach(() => {
+      ({ db, records } = createInMemoryDb());
+      const repos = new AiDataRepositories(db);
+      repos.getScopedCustomers = vi.fn(async () => ({ customers: [] })) as any;
+      executor = new AiToolsExecutor(repos);
+    });
+
+    it('cria pedido com múltiplos items[] incluindo brinde (isGift) com unitPrice === 0', async () => {
+      const result = await executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Maria Clara',
+        deliveryDate: '2099-12-20',
+        items: [
+          { name: 'Caixa Milk Luxo', quantity: 10, unitPrice: 12.5 },
+          { name: 'Tag Agradecimento', quantity: 10, unitPrice: 0, isGift: true },
+        ],
+        idempotencyKey: 'onda1-create-multi-gift-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(result).toMatchObject({
+        success: true,
+        orderId: 'generated-1',
+        totalPrice: 125,
+        remainingAmount: 125,
+      });
+
+      const created = records.get('orders/generated-1');
+      expect(created).toMatchObject({
+        quantity: 20,
+        totalPrice: 125,
+        pricingMode: 'items',
+        isExchange: false,
+        items: [
+          { name: 'Caixa Milk Luxo', quantity: 10, unitPrice: 12.5, price: 125 },
+          { name: 'Tag Agradecimento', quantity: 10, unitPrice: 0, price: 0, isGift: true },
+        ],
+      });
+    });
+
+    it('bloqueia pedido 100% brinde quando !isExchange e exige unitPrice === 0 para brinde', async () => {
+      await expect(executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Maria Clara',
+        deliveryDate: '2099-12-20',
+        items: [
+          { name: 'Tag Brinde', quantity: 5, unitPrice: 0, isGift: true },
+        ],
+        idempotencyKey: 'onda1-create-all-gift-blocked',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+        message: expect.stringContaining('pelo menos um item cobrado'),
+      });
+
+      await expect(executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Maria Clara',
+        deliveryDate: '2099-12-20',
+        items: [
+          { name: 'Caixa Milk', quantity: 5, unitPrice: 10 },
+          { name: 'Tag Brinde', quantity: 5, unitPrice: 2, isGift: true },
+        ],
+        idempotencyKey: 'onda1-create-gift-nonzero-blocked',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+        message: expect.stringContaining('brinde não podem ter valor'),
+      });
+    });
+
+    it('zera payment e salesLedger quando isExchange: true (mesmo com itens 100% brinde ou sinal informado)', async () => {
+      const result = await executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Parceira Foto',
+        deliveryDate: '2099-12-22',
+        items: [
+          { name: 'Topo de Bolo Parceria', quantity: 1, unitPrice: 0, isGift: true },
+        ],
+        isExchange: true,
+        exchangeItems: [{ name: 'Ensaio Fotográfico', quantity: 1, value: 300 }],
+        exchangeNotes: 'Permuta de divulgação',
+        paidAmount: 50,
+        idempotencyKey: 'onda1-create-exchange-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(result).toMatchObject({
+        success: true,
+        isExchange: true,
+        totalPrice: 0,
+        paidAmount: 0,
+        remainingAmount: 0,
+        paymentStatus: 'paid',
+      });
+
+      const orderDoc = records.get('orders/generated-1');
+      const saleDoc = records.get('salesLedger/generated-1');
+      expect(orderDoc.isExchange).toBe(true);
+      expect(orderDoc.payment).toMatchObject({
+        status: 'paid',
+        method: null,
+        totalAmount: 0,
+        paidAmount: 0,
+        remainingAmount: 0,
+      });
+      expect(saleDoc).toMatchObject({
+        isExchange: true,
+        amount: 0,
+        paidAmount: 0,
+        paymentStatus: 'paid',
+      });
+      const paymentEvents = [...records.keys()].filter((p) => p.includes('/paymentEvents/'));
+      expect(paymentEvents).toHaveLength(0);
+    });
+
+    it('grava subcoleção paymentEvents quando paidAmount > 0 e !isExchange', async () => {
+      const result = await executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Ana Paula',
+        deliveryDate: '2099-12-25',
+        items: [{ name: 'Kit Festa', quantity: 1, unitPrice: 200 }],
+        paidAmount: 80,
+        paymentMethod: 'pix',
+        idempotencyKey: 'onda1-create-payment-event-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(result).toMatchObject({
+        success: true,
+        totalPrice: 200,
+        paidAmount: 80,
+        remainingAmount: 120,
+        paymentStatus: 'partial',
+      });
+
+      const eventEntries = [...records.entries()].filter(([path]) => path.startsWith('orders/generated-1/paymentEvents/'));
+      expect(eventEntries).toHaveLength(1);
+      expect(eventEntries[0][1]).toMatchObject({
+        type: 'payment',
+        amount: 80,
+        method: 'pix',
+        actorUid: 'owner',
+        source: 'createOrder',
+      });
+    });
+  });
+
+  describe('2. update_order e add_order_item com isGift e isExchange', () => {
+    it('update_order atualiza items[] com isGift e converte pedido comum para isExchange: true zerando payment/salesLedger', async () => {
+      const { db, records } = createInMemoryDb([
+        ['orders/ord-1', {
+          orderNumber: '#2026-0100',
+          userId: 'owner',
+          customerName: 'Cliente Edição',
+          productName: 'Caixa Milk',
+          quantity: 10,
+          price: 100,
+          totalPrice: 100,
+          items: [{ name: 'Caixa Milk', quantity: 10, unitPrice: 10, price: 100 }],
+          isExchange: false,
+          status: 'pending',
+          version: 1,
+          deliveryDate: '2099-11-10',
+          payment: { status: 'pending', totalAmount: 100, paidAmount: 0, remainingAmount: 100 },
+        }],
+        ['salesLedger/ord-1', {
+          id: 'ord-1',
+          orderId: 'ord-1',
+          amount: 100,
+          isExchange: false,
+          paymentStatus: 'pending',
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      // Bloqueia 100% brinde quando !isExchange
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0100',
+        expectedVersion: 1,
+        items: [{ name: 'Brinde Único', quantity: 2, unitPrice: 0, isGift: true }],
+        confirmed: true,
+        idempotencyKey: 'onda1-update-all-gift-fail',
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({ code: 'invalid-argument' });
+
+      // Atualiza com item cobrado + brinde e ativa permuta (isExchange: true)
+      const updated = await executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0100',
+        expectedVersion: 1,
+        items: [
+          { existingIndex: 0, name: 'Caixa Milk', quantity: 10, unitPrice: 10 },
+          { name: 'Tag Brinde', quantity: 10, unitPrice: 0, isGift: true },
+        ],
+        isExchange: true,
+        exchangeItems: [{ name: 'Divulgação Reels', quantity: 1 }],
+        confirmed: true,
+        idempotencyKey: 'onda1-update-gift-exchange-ok',
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(updated).toMatchObject({ success: true, version: 2 });
+      const storedOrder = records.get('orders/ord-1');
+      const storedSale = records.get('salesLedger/ord-1');
+      expect(storedOrder.isExchange).toBe(true);
+      expect(storedOrder.items).toHaveLength(2);
+      expect(storedOrder.items[1]).toMatchObject({ name: 'Tag Brinde', unitPrice: 0, price: 0, isGift: true });
+      expect(storedOrder.payment).toMatchObject({ status: 'paid', totalAmount: 0, remainingAmount: 0 });
+      expect(storedSale).toMatchObject({ isExchange: true, amount: 0, paymentStatus: 'paid' });
+    });
+
+    it('add_order_item adiciona item brinde (isGift: true) preservando itens existentes e validando unitPrice === 0', async () => {
+      const { db, records } = createInMemoryDb([
+        ['orders/ord-2', {
+          orderNumber: '#2026-0101',
+          userId: 'owner',
+          customerName: 'Cliente Item',
+          productName: 'Topo de Bolo',
+          quantity: 1,
+          price: 60,
+          totalPrice: 60,
+          items: [{ name: 'Topo de Bolo', quantity: 1, unitPrice: 60, price: 60 }],
+          isExchange: false,
+          status: 'pending',
+          version: 2,
+          deliveryDate: '2099-11-15',
+          payment: { status: 'pending', totalAmount: 60, paidAmount: 0, remainingAmount: 60 },
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      await expect(executeScopedToolByName(executor, 'add_order_item', {
+        orderNumber: '#2026-0101',
+        name: 'Adesivo Brinde',
+        quantity: 5,
+        unitPrice: 3,
+        isGift: true,
+        expectedVersion: 2,
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({ code: 'invalid-argument' });
+
+      const added = await executeScopedToolByName(executor, 'add_order_item', {
+        orderNumber: '#2026-0101',
+        name: 'Adesivo Brinde',
+        quantity: 5,
+        isGift: true,
+        expectedVersion: 2,
+        confirmed: true,
+        idempotencyKey: 'onda1-add-gift-item-ok',
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(added).toMatchObject({ success: true, version: 3 });
+      const storedOrder = records.get('orders/ord-2');
+      expect(storedOrder.items).toEqual([
+        { name: 'Topo de Bolo', quantity: 1, unitPrice: 60, price: 60 },
+        { name: 'Adesivo Brinde', quantity: 5, unitPrice: 0, price: 0, isGift: true },
+      ]);
+      expect(storedOrder.totalPrice).toBe(60);
+      expect(storedOrder.quantity).toBe(6);
+    });
+  });
+
+  describe('3. update_order_status com cancelled e reabertura', () => {
+    it('cancela pedido com cancelReason e permite reabertura para in-progress limpando cancelReason/cancelledAt', async () => {
+      const { db, records } = createInMemoryDb([
+        ['orders/ord-3', {
+          orderNumber: '#2026-0102',
+          userId: 'owner',
+          customerName: 'Cliente Cancelamento',
+          status: 'in-progress',
+          version: 1,
+          isArchived: true,
+          archivedAt: '2026-10-01T00:00:00.000Z',
+          archivedBy: 'owner',
+        }],
+        ['salesLedger/ord-3', { id: 'ord-3', status: 'in-progress' }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const cancelled = await executeScopedToolByName(executor, 'update_order_status', {
+        orderNumber: '#2026-0102',
+        status: 'cancelled',
+        cancelReason: 'Cliente desistiu do evento',
+        expectedVersion: 1,
+        idempotencyKey: 'onda1-cancel-order-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(cancelled).toMatchObject({
+        success: true,
+        status: 'cancelled',
+        cancelReason: 'Cliente desistiu do evento',
+        version: 2,
+      });
+      expect(records.get('orders/ord-3')).toMatchObject({
+        status: 'cancelled',
+        cancelReason: 'Cliente desistiu do evento',
+        isArchived: false,
+        archivedAt: null,
+      });
+      expect(records.get('salesLedger/ord-3').status).toBe('cancelled');
+
+      // Reabertura de cancelled -> in-progress
+      const reopened = await executeScopedToolByName(executor, 'update_order_status', {
+        orderNumber: '#2026-0102',
+        status: 'in-progress',
+        expectedVersion: 2,
+        idempotencyKey: 'onda1-reopen-order-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(reopened).toMatchObject({
+        success: true,
+        status: 'in-progress',
+        version: 3,
+      });
+      expect(records.get('orders/ord-3')).toMatchObject({
+        status: 'in-progress',
+        cancelReason: null,
+        cancelledAt: null,
+      });
+    });
+  });
+
+  describe('4. archive_order e unarchive_order com gate completed + paid', () => {
+    it('bloqueia arquivamento quando não está completed ou quando pagamento não está paid', async () => {
+      const { db } = createInMemoryDb([
+        ['orders/ord-pending', {
+          orderNumber: '#2026-0201', userId: 'owner', status: 'in-progress', version: 1,
+          payment: { status: 'paid' },
+        }],
+        ['orders/ord-unpaid', {
+          orderNumber: '#2026-0202', userId: 'owner', status: 'completed', version: 1,
+          payment: { status: 'partial' },
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      await expect(executeScopedToolByName(executor, 'archive_order', {
+        orderNumber: '#2026-0201',
+        expectedVersion: 1,
+        idempotencyKey: 'onda1-archive-not-completed',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: expect.stringContaining('Conclua o pedido antes de arquivar'),
+      });
+
+      await expect(executeScopedToolByName(executor, 'archive_order', {
+        orderNumber: '#2026-0202',
+        expectedVersion: 1,
+        idempotencyKey: 'onda1-archive-not-paid',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: expect.stringContaining('pagamento ainda está pendente'),
+      });
+    });
+
+    it('arquiva pedido completed + paid e permite desarquivar com unarchive_order', async () => {
+      const { db, records } = createInMemoryDb([
+        ['orders/ord-ok', {
+          orderNumber: '#2026-0203', userId: 'owner', customerName: 'Cliente OK',
+          status: 'completed', version: 1, isArchived: false,
+          payment: { status: 'paid' },
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const archived = await executeScopedToolByName(executor, 'archive_order', {
+        orderNumber: '#2026-0203',
+        expectedVersion: 1,
+        idempotencyKey: 'onda1-archive-ok',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(archived).toMatchObject({
+        success: true,
+        orderNumber: '#2026-0203',
+        isArchived: true,
+        version: 2,
+      });
+      expect(records.get('orders/ord-ok')).toMatchObject({
+        isArchived: true,
+        archivedBy: 'owner',
+        version: 2,
+      });
+
+      const unarchived = await executeScopedToolByName(executor, 'unarchive_order', {
+        orderNumber: '#2026-0203',
+        expectedVersion: 2,
+        idempotencyKey: 'onda1-unarchive-ok',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(unarchived).toMatchObject({
+        success: true,
+        orderNumber: '#2026-0203',
+        isArchived: false,
+        version: 3,
+      });
+      expect(records.get('orders/ord-ok')).toMatchObject({
+        isArchived: false,
+        archivedAt: null,
+        archivedBy: null,
+        version: 3,
+      });
+    });
+  });
+
+  describe('5. MCP Apps Widgets: get_order_form, resources/list e resources/read', () => {
+    const endpointPath = require.resolve('../../functions/mcp/endpoint.js');
+    const authPath = require.resolve('../../functions/mcp/auth.js');
+    let savedEndpointCache: NodeModule | undefined;
+    let savedAuthCache: NodeModule | undefined;
+    let endpointWithMockAuth: any;
+    let activeScopes: string[] = ['orders:draft', 'orders:update'];
+
+    beforeAll(() => {
+      savedEndpointCache = require.cache[endpointPath];
+      savedAuthCache = require.cache[authPath];
+
+      const authModule = require(authPath);
+      vi.spyOn(authModule, 'validateMcpRequest').mockImplementation(async () => ({
+        success: true,
+        keyData: { userId: 'owner', scopes: activeScopes },
+        scope: { uid: 'owner', isAdmin: false, mcpScopes: activeScopes },
+        keyHash: createHash('sha256').update('unit-test-token').digest('hex'),
+      }));
+
+      delete require.cache[endpointPath];
+      endpointWithMockAuth = require(endpointPath);
+    });
+
+    afterAll(() => {
+      delete require.cache[endpointPath];
+      if (savedEndpointCache) require.cache[endpointPath] = savedEndpointCache;
+      if (savedAuthCache) require.cache[authPath] = savedAuthCache;
+      vi.restoreAllMocks();
+    });
+
+    it('tools/list anuncia _meta.ui.resourceUri === ui://luisices/order-create/v1.html em get_order_form e order-edit/v2.html em get_order_edit_form', async () => {
+      activeScopes = ['orders:draft', 'orders:update'];
+      const res = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 10, method: 'tools/list' } },
+        res,
+      );
+
+      expect(res.statusCode).toBe(200);
+      const tools = res.body.result.tools as Array<any>;
+      const createFormTool = tools.find((t) => t.name === 'get_order_form');
+      const editFormTool = tools.find((t) => t.name === 'get_order_edit_form');
+
+      expect(createFormTool._meta).toEqual({
+        ui: { resourceUri: 'ui://luisices/order-create/v1.html' },
+        'openai/outputTemplate': 'ui://luisices/order-create/v1.html',
+      });
+      expect(editFormTool._meta).toEqual({
+        ui: { resourceUri: 'ui://luisices/order-edit/v2.html' },
+        'openai/outputTemplate': 'ui://luisices/order-edit/v2.html',
+      });
+    });
+
+    it('resources/list e resources/read retornam ambos os widgets (order-create/v1.html e order-edit/v2.html) conforme os escopos', async () => {
+      activeScopes = ['orders:draft', 'orders:update'];
+      const listRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 11, method: 'resources/list' } },
+        listRes,
+      );
+
+      expect(listRes.statusCode).toBe(200);
+      const resources = listRes.body.result.resources as Array<any>;
+      expect(resources.map((r) => r.uri)).toEqual([
+        'ui://luisices/order-edit/v2.html',
+        'ui://luisices/order-create/v1.html',
+      ]);
+
+      for (const uri of ['ui://luisices/order-create/v1.html', 'ui://luisices/order-edit/v2.html']) {
+        const readRes = createMockRes();
+        await endpointWithMockAuth.chatGptToolsEndpoint(
+          { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 12, method: 'resources/read', params: { uri } } },
+          readRes,
+        );
+        expect(readRes.statusCode).toBe(200);
+        expect(readRes.body.result.contents[0]).toMatchObject({
+          uri,
+          mimeType: 'text/html;profile=mcp-app',
+          text: expect.stringContaining('<!doctype html>'),
+        });
+      }
+
+      // Escopo restrito: sem orders:update nega order-edit/v2.html mas permite order-create/v1.html
+      activeScopes = ['orders:draft'];
+      const deniedReadRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        {
+          method: 'POST',
+          path: '/mcp',
+          headers: {},
+          body: { jsonrpc: '2.0', id: 13, method: 'resources/read', params: { uri: 'ui://luisices/order-edit/v2.html' } },
+        },
+        deniedReadRes,
+      );
+      expect(deniedReadRes.body.error).toMatchObject({ code: -32003 });
+    });
+  });
+});

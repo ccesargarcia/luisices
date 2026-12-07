@@ -155,6 +155,11 @@ function sanitizeOrderForAi(id, data = {}) {
     assignedTo: String(data.assignedTo || ''),
     assignedToName: String(data.assignedToName || ''),
     version: Number.isSafeInteger(data.version) && data.version > 0 ? data.version : 1,
+    isArchived: Boolean(data.isArchived),
+    isExchange: Boolean(data.isExchange),
+    exchangeItems: Array.isArray(data.exchangeItems) ? data.exchangeItems : null,
+    exchangeNotes: typeof data.exchangeNotes === 'string' && data.exchangeNotes.trim() ? data.exchangeNotes : null,
+    tags: Array.isArray(data.tags) ? data.tags : null,
     isDeleted: Boolean(data.deletedAt || data.isDeleted),
   };
 }

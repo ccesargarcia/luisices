@@ -1505,6 +1505,7 @@ class AiToolsExecutor {
           unitPrice: item.unitPrice !== null && item.unitPrice !== undefined && item.unitPrice !== '' && Number.isFinite(Number(item.unitPrice))
             ? getStoredItemUnitPrice(item)
             : (Number(item.quantity) > 0 ? Number(item.price || 0) / Number(item.quantity) : Number(item.price || 0)),
+          ...(item.isGift === true ? { isGift: true } : {}),
         }))
       : (order.data.productName ? [{
           existingIndex: 0,
@@ -1529,18 +1530,26 @@ class AiToolsExecutor {
         deliveryDate: order.data.deliveryDate || '',
         theme: order.data.theme || '',
         notes: order.data.notes || '',
+        isExchange: Boolean(order.data.isExchange),
+        exchangeItems: Array.isArray(order.data.exchangeItems) ? order.data.exchangeItems : null,
+        exchangeNotes: typeof order.data.exchangeNotes === 'string' && order.data.exchangeNotes.trim() ? order.data.exchangeNotes : null,
+        tags: Array.isArray(order.data.tags) ? order.data.tags : [],
+        isArchived: Boolean(order.data.isArchived),
         status: statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] || 'unknown',
         version: Number.isSafeInteger(order.data.version) && order.data.version > 0 ? order.data.version : 1,
       },
       editableOptions: [
         'Nome e telefone do cliente',
-        'Produtos: nome, quantidade e preço unitário de cada item; adicionar ou remover itens (até 10)',
+        'Produtos: nome, quantidade, preço unitário e brinde de cada item; adicionar ou remover itens (até 50)',
         ...(!hasStoredItems ? ['Quantidade geral e valor total ou preço unitário do pedido'] : []),
         'Prazo de entrega',
         'Tema do pedido',
         'Observações',
-        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'pending' ? ['Etapa de produção: avançar para em produção'] : []),
-        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'in-progress' ? ['Etapa de produção: avançar para concluído'] : []),
+        'Permuta / parceria e etiquetas',
+        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'pending' ? ['Etapa de produção: avançar para em produção ou cancelar'] : []),
+        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'in-progress' ? ['Etapa de produção: avançar para concluído ou cancelar'] : []),
+        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'completed' ? ['Etapa de produção: reabrir ou arquivar'] : []),
+        ...(statusAliases[String(order.data.status || 'pending').toLowerCase().trim()] === 'cancelled' ? ['Etapa de produção: reabrir'] : []),
       ],
       message: 'Você pode alterar um ou vários desses campos na mesma solicitação. As alterações serão apresentadas para conferência antes de salvar; pagamentos já registrados são preservados.',
     };
@@ -1601,8 +1610,8 @@ class AiToolsExecutor {
     let itemSourceIndexes = null;
     let itemChanges = null;
     if (args.items !== undefined) {
-      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 10) {
-        const error = new Error('Informe de 1 a 10 itens para o pedido.');
+      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 50) {
+        const error = new Error('Informe de 1 a 50 itens para o pedido.');
         error.code = 'invalid-argument';
         throw error;
       }
@@ -1613,8 +1622,21 @@ class AiToolsExecutor {
       updates.items = args.items.map((item) => {
         const name = typeof item?.name === 'string' ? item.name.trim() : '';
         const quantity = Number(item?.quantity);
-        const unitPrice = item?.unitPrice;
+        if (item?.isGift !== undefined && typeof item.isGift !== 'boolean') {
+          const error = new Error('O campo isGift de um item deve ser verdadeiro ou falso.');
+          error.code = 'invalid-argument';
+          throw error;
+        }
+        const isGift = item?.isGift === true;
+        const unitPrice = isGift
+          ? (item?.unitPrice === undefined || item?.unitPrice === null ? 0 : item.unitPrice)
+          : item?.unitPrice;
         const existingIndex = item?.existingIndex;
+        if (isGift && (typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || Math.round(unitPrice * 100) !== 0)) {
+          const error = new Error('Itens marcados como brinde não podem ter valor monetário.');
+          error.code = 'invalid-argument';
+          throw error;
+        }
         if (!name || name.length > 300 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000 || typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1000000) {
           const error = new Error('Cada item precisa de nome, quantidade inteira entre 1 e 10000 e preço unitário válido de até R$ 1.000.000,00.');
           error.code = 'invalid-argument';
@@ -1627,10 +1649,12 @@ class AiToolsExecutor {
         }
         if (existingIndex !== undefined) usedSourceIndexes.add(existingIndex);
         itemSourceIndexes.push(existingIndex ?? null);
-        const unitCents = Math.round(unitPrice * 100);
-        const lineCents = (typeof item?.price === 'number' && Number.isFinite(item.price) && item.price >= 0)
-          ? Math.round(item.price * 100)
-          : unitCents * quantity;
+        const unitCents = isGift ? 0 : Math.round(unitPrice * 100);
+        const lineCents = isGift
+          ? 0
+          : ((typeof item?.price === 'number' && Number.isFinite(item.price) && item.price >= 0)
+            ? Math.round(item.price * 100)
+            : unitCents * quantity);
         totalCents += lineCents;
         totalQuantity += quantity;
         if (!Number.isSafeInteger(totalCents) || totalCents > 1000000000 || totalQuantity > 100000) {
@@ -1638,7 +1662,13 @@ class AiToolsExecutor {
           error.code = 'invalid-argument';
           throw error;
         }
-        return { name, quantity, unitPrice: unitCents / 100, price: lineCents / 100 };
+        return {
+          name,
+          quantity,
+          unitPrice: unitCents / 100,
+          price: lineCents / 100,
+          ...(isGift ? { isGift: true } : {}),
+        };
       });
       updates.quantity = totalQuantity;
       updates.productName = updates.items
@@ -1662,6 +1692,60 @@ class AiToolsExecutor {
       }
       updates.price = cents / 100;
     }
+    if (args.isExchange !== undefined) {
+      if (typeof args.isExchange !== 'boolean') {
+        const error = new Error('O campo isExchange deve ser verdadeiro ou falso.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      updates.isExchange = args.isExchange;
+    }
+    if (args.exchangeNotes !== undefined) {
+      if (args.exchangeNotes !== null && (typeof args.exchangeNotes !== 'string' || args.exchangeNotes.length > 1000)) {
+        const error = new Error('O campo exchangeNotes é inválido ou excede 1000 caracteres.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      updates.exchangeNotes = typeof args.exchangeNotes === 'string' ? (args.exchangeNotes.trim() || null) : null;
+    }
+    if (args.exchangeItems !== undefined) {
+      if (args.exchangeItems === null) {
+        updates.exchangeItems = null;
+      } else {
+        if (!Array.isArray(args.exchangeItems) || args.exchangeItems.length > 10) {
+          const error = new Error('Uma permuta pode ter no máximo 10 itens recebidos.');
+          error.code = 'invalid-argument';
+          throw error;
+        }
+        updates.exchangeItems = args.exchangeItems.map((exItem) => {
+          const exName = typeof exItem?.name === 'string' ? exItem.name.trim() : '';
+          const exQty = Number(exItem?.quantity);
+          const hasValue = exItem?.value !== undefined && exItem?.value !== null;
+          const exVal = hasValue ? Number(exItem.value) : undefined;
+          if (!exName || exName.length > 200 || !Number.isSafeInteger(exQty) || exQty < 1 || exQty > 10000
+            || (hasValue && (!Number.isFinite(exVal) || exVal < 0 || exVal > 1000000))) {
+            const error = new Error('Confira os itens recebidos na permuta: nome, quantidade e valor precisam ser válidos.');
+            error.code = 'invalid-argument';
+            throw error;
+          }
+          return {
+            name: exName,
+            quantity: exQty,
+            ...(hasValue ? { value: roundMoney(exVal) } : {}),
+          };
+        });
+      }
+    }
+    if (args.tags !== undefined) {
+      if (!Array.isArray(args.tags) || args.tags.length > 20) {
+        const error = new Error('Informe no máximo 20 etiquetas válidas.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      updates.tags = args.tags
+        .filter((t) => typeof t === 'string' && t.trim())
+        .map((t) => ({ name: t.trim().slice(0, 50), color: '#6366f1' }));
+    }
     if (args.deliveryDate !== undefined) {
       try {
         updates.deliveryDate = validateAndNormalizeDeliveryDate(args.deliveryDate).deliveryDate;
@@ -1678,6 +1762,18 @@ class AiToolsExecutor {
     if (!order || order.data.deletedAt || order.data.isDeleted) {
       const error = new Error('Pedido não encontrado ou sem permissão para editá-lo.');
       error.code = 'not-found';
+      throw error;
+    }
+    const effectiveIsExchange = updates.isExchange !== undefined ? Boolean(updates.isExchange) : Boolean(order.data.isExchange);
+    const itemsToCheckForGifts = updates.items || (Array.isArray(order.data.items) ? order.data.items : null);
+    if (
+      !effectiveIsExchange
+      && Array.isArray(itemsToCheckForGifts)
+      && itemsToCheckForGifts.some((item) => item?.isGift === true)
+      && !itemsToCheckForGifts.some((item) => !item?.isGift && Number(item?.unitPrice) > 0)
+    ) {
+      const error = new Error('Pedidos com brinde devem ter pelo menos um item cobrado.');
+      error.code = 'invalid-argument';
       throw error;
     }
     if (itemSourceIndexes) {
@@ -1709,11 +1805,11 @@ class AiToolsExecutor {
         }
         const orig = currentItems[sourceIndex];
         const preservedItemData = Object.fromEntries(
-          Object.entries(orig || {}).filter(([key]) => !['existingIndex', 'price'].includes(key))
+          Object.entries(orig || {}).filter(([key]) => !['existingIndex', 'price', 'isGift'].includes(key))
         );
         const merged = { ...preservedItemData, ...item };
         const origPrice = orig?.price !== undefined ? Number(orig.price) : (Number(orig?.quantity || 1) * getStoredItemUnitPrice(orig));
-        if (orig && orig.quantity === merged.quantity && Number.isFinite(origPrice) && origPrice > 0 && typeof args.items[index]?.price !== 'number') {
+        if (!merged.isGift && orig && orig.quantity === merged.quantity && Number.isFinite(origPrice) && origPrice > 0 && typeof args.items[index]?.price !== 'number') {
           const calcCents = Math.round(merged.unitPrice * 100) * merged.quantity;
           const origCents = Math.round(origPrice * 100);
           if (Math.abs(calcCents - origCents) <= Math.max(merged.quantity, 50)) {
@@ -1732,13 +1828,13 @@ class AiToolsExecutor {
           const beforeUnitPrice = before?.unitPrice !== null && before?.unitPrice !== undefined && Number.isFinite(Number(before.unitPrice))
             ? getStoredItemUnitPrice(before)
             : Number(before?.price || 0) / beforeQuantity;
-          const same = before && before.name === after.name && beforeQuantity === after.quantity && (Math.round(beforeUnitPrice * 100) === Math.round(after.unitPrice * 100) || Math.round(Number(before.price ?? 0) * 100) === Math.round(after.price * 100));
-          const metadataPreserved = Boolean(before && Object.keys(before).some((key) => !['name', 'quantity', 'unitPrice', 'price', 'existingIndex'].includes(key)));
+          const same = before && before.name === after.name && beforeQuantity === after.quantity && Boolean(before.isGift) === Boolean(after.isGift) && (Math.round(beforeUnitPrice * 100) === Math.round(after.unitPrice * 100) || Math.round(Number(before.price ?? 0) * 100) === Math.round(after.price * 100));
+          const metadataPreserved = Boolean(before && Object.keys(before).some((key) => !['name', 'quantity', 'unitPrice', 'price', 'isGift', 'existingIndex'].includes(key)));
           return {
             action: before ? (same ? 'unchanged' : 'updated') : 'added',
             metadataPreserved,
-            ...(before ? { before: { name: before.name || before.productName || '', quantity: beforeQuantity, unitPrice: Math.round(beforeUnitPrice * 100) / 100, subtotal: Number(before.price !== undefined ? before.price : (beforeQuantity * beforeUnitPrice)) } } : {}),
-            after: { name: after.name, quantity: after.quantity, unitPrice: after.unitPrice, subtotal: after.price },
+            ...(before ? { before: { name: before.name || before.productName || '', quantity: beforeQuantity, unitPrice: Math.round(beforeUnitPrice * 100) / 100, subtotal: Number(before.price !== undefined ? before.price : (beforeQuantity * beforeUnitPrice)), ...(before.isGift ? { isGift: true } : {}) } } : {}),
+            after: { name: after.name, quantity: after.quantity, unitPrice: after.unitPrice, subtotal: after.price, ...(after.isGift ? { isGift: true } : {}) },
           };
         }),
         removed: currentItems
@@ -1747,7 +1843,7 @@ class AiToolsExecutor {
           .map(({ item }) => {
             const quantity = Number(item.quantity) || 1;
             const unitPrice = Number(item.unitPrice) || 0;
-            return { name: item.name || item.productName || '', quantity, unitPrice, subtotal: Number(item.price ?? quantity * unitPrice) };
+            return { name: item.name || item.productName || '', quantity, unitPrice, subtotal: Number(item.price ?? quantity * unitPrice), ...(item.isGift ? { isGift: true } : {}) };
           }),
       };
     }
@@ -1761,7 +1857,7 @@ class AiToolsExecutor {
       }
       updates.price = totalCents / 100;
     }
-    if (requestedPrice !== undefined) {
+    if (requestedPrice !== undefined && !effectiveIsExchange) {
       const alreadyPaid = Math.max(0, Number(order.data.payment?.paidAmount) || 0);
       if (alreadyPaid > updates.price) {
         const error = new Error('O novo valor não pode ficar abaixo do total já recebido. Ajuste o valor recebido pelo fluxo financeiro autorizado.');
@@ -1778,7 +1874,7 @@ class AiToolsExecutor {
 
     const previewChanges = { ...updates };
     if (Array.isArray(updates.items)) {
-      previewChanges.items = updates.items.map(({ name, quantity, unitPrice, price }) => ({ name, quantity, unitPrice, price }));
+      previewChanges.items = updates.items.map(({ name, quantity, unitPrice, price, isGift }) => ({ name, quantity, unitPrice, price, ...(isGift ? { isGift: true } : {}) }));
     }
     const summary = {
       orderNumber: order.data.orderNumber || identifier,
@@ -1789,7 +1885,7 @@ class AiToolsExecutor {
         pricing: {
           mode: args.items !== undefined ? 'items' : args.unitPrice !== undefined ? 'unit' : 'total',
           totalPrice: updates.price,
-          ...(args.items !== undefined ? { items: updates.items.map(({ name, quantity, unitPrice, price }) => ({ name, quantity, unitPrice, price })) } : {
+          ...(args.items !== undefined ? { items: updates.items.map(({ name, quantity, unitPrice, price, isGift }) => ({ name, quantity, unitPrice, price, ...(isGift ? { isGift: true } : {}) })) } : {
             unitPrice: args.unitPrice !== undefined ? Math.round(Number(args.unitPrice) * 100) / 100 : Math.round((updates.price / (updates.quantity ?? (Number(order.data.quantity) || 1))) * 100) / 100,
           }),
         },
@@ -1834,8 +1930,13 @@ class AiToolsExecutor {
         throw error;
       }
       const prevPrice = Number(current.price ?? current.totalPrice) || 0;
-      const priceDelta = requestedPrice !== undefined ? Math.round((updates.price - prevPrice) * 100) / 100 : 0;
-      const shouldUpdateCustomerStats = priceDelta !== 0 && Boolean(current.customerId) && !current.isExchange && current.status !== 'cancelled';
+      const nextPrice = requestedPrice !== undefined ? updates.price : prevPrice;
+      const prevIsExchange = Boolean(current.isExchange);
+      const nextIsExchange = updates.isExchange !== undefined ? Boolean(updates.isExchange) : prevIsExchange;
+      const prevCustomerContrib = !prevIsExchange && current.status !== 'cancelled' ? prevPrice : 0;
+      const nextCustomerContrib = !nextIsExchange && current.status !== 'cancelled' ? nextPrice : 0;
+      const priceDelta = Math.round((nextCustomerContrib - prevCustomerContrib) * 100) / 100;
+      const shouldUpdateCustomerStats = priceDelta !== 0 && Boolean(current.customerId);
       const customerRef = shouldUpdateCustomerStats ? db.collection('customers').doc(current.customerId) : null;
       const customerSnap = customerRef ? await transaction.get(customerRef) : null;
 
@@ -1844,18 +1945,30 @@ class AiToolsExecutor {
         orderUpdates.pricingMode = updates.items.length > 1 ? 'items' : 'unit';
         orderUpdates.unitPrice = updates.items.length === 1 ? updates.items[0].unitPrice : null;
       }
-      if (requestedPrice !== undefined) {
-        orderUpdates.totalPrice = updates.price;
+      if (requestedPrice !== undefined || updates.isExchange !== undefined) {
+        if (requestedPrice !== undefined) orderUpdates.totalPrice = updates.price;
         const payment = current.payment && typeof current.payment === 'object' ? current.payment : {};
-        const paidAmount = Math.max(0, Number(payment.paidAmount) || 0);
-        if (paidAmount > updates.price) {
-          const error = new Error('O novo valor não pode ficar abaixo do total já recebido. Ajuste o valor recebido pelo fluxo financeiro autorizado.');
-          error.code = 'failed-precondition';
-          throw error;
+        if (nextIsExchange) {
+          orderUpdates.payment = {
+            ...payment,
+            status: 'paid',
+            totalAmount: 0,
+            paidAmount: 0,
+            remainingAmount: 0,
+            method: null,
+            paymentDate: null,
+          };
+        } else {
+          const paidAmount = Math.max(0, Number(payment.paidAmount) || 0);
+          if (paidAmount > nextPrice) {
+            const error = new Error('O novo valor não pode ficar abaixo do total já recebido. Ajuste o valor recebido pelo fluxo financeiro autorizado.');
+            error.code = 'failed-precondition';
+            throw error;
+          }
+          const remainingAmount = Math.round((nextPrice - paidAmount) * 100) / 100;
+          const paymentStatus = nextPrice === 0 ? 'paid' : paidAmount === 0 ? 'pending' : paidAmount >= nextPrice ? 'paid' : 'partial';
+          orderUpdates.payment = { ...payment, status: paymentStatus, totalAmount: nextPrice, paidAmount, remainingAmount };
         }
-        const remainingAmount = Math.round((updates.price - paidAmount) * 100) / 100;
-        const paymentStatus = paidAmount === 0 ? 'pending' : paidAmount === updates.price ? 'paid' : 'partial';
-        orderUpdates.payment = { ...payment, status: paymentStatus, totalAmount: updates.price, paidAmount, remainingAmount };
       }
       transaction.update(orderRef, orderUpdates);
       if (customerRef && customerSnap && customerSnap.exists) {
@@ -1869,20 +1982,22 @@ class AiToolsExecutor {
       }
       if (saleSnap.exists) {
         const saleUpdates = { updatedAt: now };
-        for (const field of ['customerName', 'customerPhone', 'productName', 'quantity', 'deliveryDate', 'items', 'notes']) {
+        for (const field of ['customerName', 'customerPhone', 'productName', 'quantity', 'deliveryDate', 'items', 'notes', 'tags', 'exchangeItems', 'exchangeNotes']) {
           if (updates[field] !== undefined) saleUpdates[field] = updates[field];
         }
         if (args.items !== undefined) {
           saleUpdates.pricingMode = orderUpdates.pricingMode;
           saleUpdates.unitPrice = orderUpdates.unitPrice;
         }
-        if (requestedPrice !== undefined) {
-          saleUpdates.amount = updates.price;
+        if (requestedPrice !== undefined || updates.isExchange !== undefined) {
+          saleUpdates.isExchange = nextIsExchange;
+          saleUpdates.amount = nextIsExchange ? 0 : nextPrice;
           saleUpdates.paymentStatus = orderUpdates.payment.status;
-          saleUpdates.paidAmount = orderUpdates.payment.paidAmount;
+          saleUpdates.paidAmount = nextIsExchange ? 0 : orderUpdates.payment.paidAmount;
+          if (nextIsExchange) saleUpdates.paymentMethod = null;
         }
         transaction.update(saleRef, saleUpdates);
-      } else if (requestedPrice !== undefined) {
+      } else if (requestedPrice !== undefined || updates.isExchange !== undefined) {
         const payment = orderUpdates.payment;
         transaction.set(saleRef, {
           id: order.id,
@@ -1899,16 +2014,17 @@ class AiToolsExecutor {
           items: updates.items ?? current.items ?? [],
           pricingMode: orderUpdates.pricingMode ?? current.pricingMode ?? 'unit',
           unitPrice: orderUpdates.unitPrice ?? current.unitPrice ?? null,
-          amount: updates.price,
+          amount: nextIsExchange ? 0 : nextPrice,
+          isExchange: nextIsExchange,
           paymentStatus: payment.status,
-          paidAmount: payment.paidAmount,
-          paymentMethod: payment.method || null,
+          paidAmount: nextIsExchange ? 0 : payment.paidAmount,
+          paymentMethod: nextIsExchange ? null : (payment.method || null),
           date: current.createdAt || now,
           deliveryDate: updates.deliveryDate ?? current.deliveryDate ?? null,
           status: current.status || 'pending',
           isDeletedFromOrders: false,
           notes: updates.notes ?? current.notes ?? null,
-          tags: current.tags || null,
+          tags: updates.tags ?? current.tags ?? null,
           createdAt: current.createdAt || now,
           updatedAt: now,
         });
@@ -1941,7 +2057,20 @@ class AiToolsExecutor {
       error.code = 'invalid-argument';
       throw error;
     }
-    const unitPrice = args.unitPrice;
+    if (args.isGift !== undefined && typeof args.isGift !== 'boolean') {
+      const error = new Error('O campo isGift deve ser verdadeiro ou falso.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const isGift = args.isGift === true;
+    const unitPrice = isGift
+      ? (args.unitPrice === undefined || args.unitPrice === null ? 0 : args.unitPrice)
+      : args.unitPrice;
+    if (isGift && (typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || Math.round(unitPrice * 100) !== 0)) {
+      const error = new Error('Itens marcados como brinde não podem ter valor monetário.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
     if (typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1000000) {
       const error = new Error('Informe um preço unitário válido em reais de até R$ 1.000.000,00.');
       error.code = 'invalid-argument';
@@ -1983,6 +2112,7 @@ class AiToolsExecutor {
             ? getStoredItemUnitPrice(item)
             : (Number(item.quantity) > 0 ? Number(item.price || 0) / Number(item.quantity) : Number(item.price || 0)),
           ...(item.price !== undefined ? { price: Number(item.price) } : {}),
+          ...(item.isGift === true ? { isGift: true } : {}),
         }))
       : (order.data.productName ? [{
           existingIndex: 0,
@@ -1996,8 +2126,8 @@ class AiToolsExecutor {
           price: Number(order.data.price ?? order.data.totalPrice ?? 0),
         }] : []);
 
-    if (existingItems.length >= 10) {
-      const error = new Error('O pedido já atingiu o limite máximo de 10 itens.');
+    if (existingItems.length >= 50) {
+      const error = new Error('O pedido já atingiu o limite máximo de 50 itens.');
       error.code = 'failed-precondition';
       throw error;
     }
@@ -2005,8 +2135,9 @@ class AiToolsExecutor {
     const newItem = {
       name,
       quantity,
-      unitPrice: Math.round(unitPrice * 100) / 100,
-      ...(typeof args.price === 'number' && Number.isFinite(args.price) && args.price >= 0 ? { price: Math.round(args.price * 100) / 100 } : {}),
+      unitPrice: isGift ? 0 : Math.round(unitPrice * 100) / 100,
+      ...(isGift ? { isGift: true } : {}),
+      ...(!isGift && typeof args.price === 'number' && Number.isFinite(args.price) && args.price >= 0 ? { price: Math.round(args.price * 100) / 100 } : {}),
     };
 
     const updatedItems = [...existingItems, newItem];
@@ -2024,16 +2155,22 @@ class AiToolsExecutor {
     });
   }
 
-  /** Atualização de etapa com transição monotônica, prévia, versão e idempotência. */
+  /** Atualização de etapa com suporte a avanço, cancelamento (cancelReason opcional) e reabertura. */
   async executeUpdateOrderStatus(args = {}, scope) {
     requireMcpModulePermission(scope, 'orders', 'edit', 'atualizar a etapa de produção');
     const identifier = String(args.orderNumber || '').trim();
     const targetStatus = args.status;
-    if (!identifier || !['in-progress', 'completed'].includes(targetStatus)) {
+    if (!identifier || !['pending', 'in-progress', 'completed', 'cancelled'].includes(targetStatus)) {
       const error = new Error('Informe o pedido e uma etapa de destino válida.');
       error.code = 'invalid-argument';
       throw error;
     }
+    if (args.cancelReason !== undefined && args.cancelReason !== null && (typeof args.cancelReason !== 'string' || args.cancelReason.length > 500)) {
+      const error = new Error('O motivo do cancelamento não pode exceder 500 caracteres.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const cleanCancelReason = typeof args.cancelReason === 'string' ? args.cancelReason.trim() : '';
     const db = this.repos.db;
     let idempotency = null;
     if (isConfirmed(args.confirmed)) {
@@ -2060,9 +2197,14 @@ class AiToolsExecutor {
       error.code = 'failed-precondition';
       throw error;
     }
-    const allowedNext = { pending: ['in-progress'], 'in-progress': ['completed'], completed: [], cancelled: [] };
+    const allowedNext = {
+      pending: ['in-progress', 'completed', 'cancelled'],
+      'in-progress': ['pending', 'completed', 'cancelled'],
+      completed: ['pending', 'in-progress', 'cancelled'],
+      cancelled: ['pending', 'in-progress'],
+    };
     if (!allowedNext[currentStatus]?.includes(targetStatus)) {
-      const error = new Error(`Transição não permitida: ${currentStatus} para ${targetStatus}. O fluxo só permite pendente → em produção → concluído.`);
+      const error = new Error(`Transição não permitida: ${currentStatus} para ${targetStatus}.`);
       error.code = 'failed-precondition';
       throw error;
     }
@@ -2077,6 +2219,7 @@ class AiToolsExecutor {
       customerName: order.data.customerName || '',
       fromStatus: currentStatus,
       toStatus: targetStatus,
+      ...(targetStatus === 'cancelled' && cleanCancelReason ? { cancelReason: cleanCancelReason } : {}),
       version,
     };
     if (!isConfirmed(args.confirmed)) return { success: true, status: 'preview', requiresConfirmation: true, preview, message: 'Mostre a mudança de etapa e só grave após confirmação explícita.' };
@@ -2112,9 +2255,225 @@ class AiToolsExecutor {
         error.code = 'failed-precondition';
         throw error;
       }
-      transaction.update(orderRef, { status: targetStatus, version: currentVersion + 1, updatedAt: now });
+      const orderUpdates = { status: targetStatus, version: currentVersion + 1, updatedAt: now };
+      if (targetStatus === 'cancelled') {
+        orderUpdates.cancelReason = cleanCancelReason || null;
+        orderUpdates.cancelledAt = now;
+      } else if (liveStatus === 'cancelled') {
+        orderUpdates.cancelReason = null;
+        orderUpdates.cancelledAt = null;
+      }
+      if (targetStatus !== 'completed' && current.isArchived) {
+        orderUpdates.isArchived = false;
+        orderUpdates.archivedAt = null;
+        orderUpdates.archivedBy = null;
+      }
+      transaction.update(orderRef, orderUpdates);
       if (saleSnap.exists) transaction.update(saleRef, { status: targetStatus, updatedAt: now });
-      const response = { success: true, orderNumber: current.orderNumber || identifier, status: targetStatus, version: currentVersion + 1, message: 'Etapa do pedido atualizada.' };
+      const response = {
+        success: true,
+        orderNumber: current.orderNumber || identifier,
+        status: targetStatus,
+        ...(targetStatus === 'cancelled' && cleanCancelReason ? { cancelReason: cleanCancelReason } : {}),
+        version: currentVersion + 1,
+        message: 'Etapa do pedido atualizada.',
+      };
+      transaction.set(idempotency.ref, { payloadHash: idempotency.payloadHash, result: response, completed: true, createdAt: now });
+      return response;
+    });
+  }
+
+  /** Arquiva um pedido concluído e integralmente pago (incluindo permutas), respeitando o gate de orderArchiveGate.ts. */
+  async executeArchiveOrder(args = {}, scope) {
+    requireMcpModulePermission(scope, 'orders', 'edit', 'arquivar pedidos');
+    const identifier = String(args.orderNumber || '').trim();
+    if (!identifier) {
+      const error = new Error('Informe o número ou ID do pedido.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const db = this.repos.db;
+    let idempotency = null;
+    if (isConfirmed(args.confirmed)) {
+      idempotency = getMcpIdempotencyContext(db, scope, 'archive_order', args.idempotencyKey, args);
+      const previous = await idempotency.ref.get();
+      const replay = readIdempotentResult(previous, idempotency.payloadHash);
+      if (replay) return replay;
+    }
+    const order = await this.repos.getScopedOrderDocument(scope, identifier);
+    if (!order || order.data.deletedAt || order.data.isDeleted) {
+      const error = new Error('Pedido não encontrado ou sem permissão para arquivá-lo.');
+      error.code = 'not-found';
+      throw error;
+    }
+    const assertArchiveEligible = (data) => {
+      const status = String(data.status || 'pending').toLowerCase().trim();
+      const isCompleted = ['completed', 'concluido', 'concluído', 'delivered', 'entregue', 'pronto', 'finished'].includes(status);
+      const isPaid = data.payment?.status === 'paid';
+      if (!isCompleted && !isPaid) {
+        const error = new Error('Só é possível arquivar pedidos concluídos e pagos.');
+        error.code = 'failed-precondition';
+        throw error;
+      }
+      if (!isCompleted) {
+        const error = new Error('Conclua o pedido antes de arquivar.');
+        error.code = 'failed-precondition';
+        throw error;
+      }
+      if (!isPaid) {
+        const error = new Error('Pedido concluído, mas o pagamento ainda está pendente. Quite o pagamento para arquivar.');
+        error.code = 'failed-precondition';
+        throw error;
+      }
+    };
+    assertArchiveEligible(order.data);
+    const version = Number.isSafeInteger(order.data.version) && order.data.version > 0 ? order.data.version : 1;
+    if (!Number.isSafeInteger(args.expectedVersion) || args.expectedVersion !== version) {
+      const error = new Error(`A versão do pedido mudou ou não foi informada. Consulte novamente antes de arquivar (versão atual: ${version}).`);
+      error.code = 'failed-precondition';
+      throw error;
+    }
+    const preview = {
+      orderNumber: order.data.orderNumber || identifier,
+      customerName: order.data.customerName || '',
+      isArchived: true,
+      version,
+    };
+    if (!isConfirmed(args.confirmed)) {
+      return { success: true, status: 'preview', requiresConfirmation: true, preview, message: 'Mostre a prévia do arquivamento e só grave após confirmação explícita.' };
+    }
+    if (typeof db?.runTransaction !== 'function') {
+      const error = new Error('Gravação segura indisponível; o pedido não foi arquivado.');
+      error.code = 'failed-precondition';
+      throw error;
+    }
+    const now = new Date().toISOString();
+    return db.runTransaction(async (transaction) => {
+      const orderRef = db.collection('orders').doc(order.id);
+      const [idempotencySnap, orderSnap] = await Promise.all([
+        transaction.get(idempotency.ref), transaction.get(orderRef),
+      ]);
+      const replay = readIdempotentResult(idempotencySnap, idempotency.payloadHash);
+      if (replay) return replay;
+      if (!orderSnap.exists) {
+        const error = new Error('Pedido não encontrado.');
+        error.code = 'not-found';
+        throw error;
+      }
+      const current = orderSnap.data() || {};
+      if (current.deletedAt || current.isDeleted || !filterOrdersByScope([{ ...current, id: order.id }], scope).length) {
+        const error = new Error('Pedido não encontrado ou sem permissão para arquivá-lo.');
+        error.code = 'not-found';
+        throw error;
+      }
+      const currentVersion = Number.isSafeInteger(current.version) && current.version > 0 ? current.version : 1;
+      if (currentVersion !== version) {
+        const error = new Error('O pedido mudou durante a operação. Consulte novamente e tente outra vez.');
+        error.code = 'failed-precondition';
+        throw error;
+      }
+      assertArchiveEligible(current);
+      transaction.update(orderRef, {
+        isArchived: true,
+        archivedAt: now,
+        archivedBy: scope.uid,
+        version: currentVersion + 1,
+        updatedAt: now,
+      });
+      const response = {
+        success: true,
+        orderNumber: current.orderNumber || identifier,
+        isArchived: true,
+        version: currentVersion + 1,
+        message: 'Pedido arquivado.',
+      };
+      transaction.set(idempotency.ref, { payloadHash: idempotency.payloadHash, result: response, completed: true, createdAt: now });
+      return response;
+    });
+  }
+
+  /** Desarquiva um pedido, restaurando-o para a fila principal. */
+  async executeUnarchiveOrder(args = {}, scope) {
+    requireMcpModulePermission(scope, 'orders', 'edit', 'desarquivar pedidos');
+    const identifier = String(args.orderNumber || '').trim();
+    if (!identifier) {
+      const error = new Error('Informe o número ou ID do pedido.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const db = this.repos.db;
+    let idempotency = null;
+    if (isConfirmed(args.confirmed)) {
+      idempotency = getMcpIdempotencyContext(db, scope, 'unarchive_order', args.idempotencyKey, args);
+      const previous = await idempotency.ref.get();
+      const replay = readIdempotentResult(previous, idempotency.payloadHash);
+      if (replay) return replay;
+    }
+    const order = await this.repos.getScopedOrderDocument(scope, identifier);
+    if (!order || order.data.deletedAt || order.data.isDeleted) {
+      const error = new Error('Pedido não encontrado ou sem permissão para desarquivá-lo.');
+      error.code = 'not-found';
+      throw error;
+    }
+    const version = Number.isSafeInteger(order.data.version) && order.data.version > 0 ? order.data.version : 1;
+    if (!Number.isSafeInteger(args.expectedVersion) || args.expectedVersion !== version) {
+      const error = new Error(`A versão do pedido mudou ou não foi informada. Consulte novamente antes de desarquivar (versão atual: ${version}).`);
+      error.code = 'failed-precondition';
+      throw error;
+    }
+    const preview = {
+      orderNumber: order.data.orderNumber || identifier,
+      customerName: order.data.customerName || '',
+      isArchived: false,
+      version,
+    };
+    if (!isConfirmed(args.confirmed)) {
+      return { success: true, status: 'preview', requiresConfirmation: true, preview, message: 'Mostre a prévia do desarquivamento e só grave após confirmação explícita.' };
+    }
+    if (typeof db?.runTransaction !== 'function') {
+      const error = new Error('Gravação segura indisponível; o pedido não foi desarquivado.');
+      error.code = 'failed-precondition';
+      throw error;
+    }
+    const now = new Date().toISOString();
+    return db.runTransaction(async (transaction) => {
+      const orderRef = db.collection('orders').doc(order.id);
+      const [idempotencySnap, orderSnap] = await Promise.all([
+        transaction.get(idempotency.ref), transaction.get(orderRef),
+      ]);
+      const replay = readIdempotentResult(idempotencySnap, idempotency.payloadHash);
+      if (replay) return replay;
+      if (!orderSnap.exists) {
+        const error = new Error('Pedido não encontrado.');
+        error.code = 'not-found';
+        throw error;
+      }
+      const current = orderSnap.data() || {};
+      if (current.deletedAt || current.isDeleted || !filterOrdersByScope([{ ...current, id: order.id }], scope).length) {
+        const error = new Error('Pedido não encontrado ou sem permissão para desarquivá-lo.');
+        error.code = 'not-found';
+        throw error;
+      }
+      const currentVersion = Number.isSafeInteger(current.version) && current.version > 0 ? current.version : 1;
+      if (currentVersion !== version) {
+        const error = new Error('O pedido mudou durante a operação. Consulte novamente e tente outra vez.');
+        error.code = 'failed-precondition';
+        throw error;
+      }
+      transaction.update(orderRef, {
+        isArchived: false,
+        archivedAt: null,
+        archivedBy: null,
+        version: currentVersion + 1,
+        updatedAt: now,
+      });
+      const response = {
+        success: true,
+        orderNumber: current.orderNumber || identifier,
+        isArchived: false,
+        version: currentVersion + 1,
+        message: 'Pedido desarquivado.',
+      };
       transaction.set(idempotency.ref, { payloadHash: idempotency.payloadHash, result: response, completed: true, createdAt: now });
       return response;
     });
@@ -2503,38 +2862,153 @@ class AiToolsExecutor {
       throw new Error('Nome do cliente é obrigatório para registrar o pedido.');
     }
 
-    const cleanProduct = String(args.productName || args.productSummary || '').trim();
-    if (!cleanProduct) {
-      throw new Error('Nome do produto é obrigatório para registrar o pedido.');
+    if (args.isExchange !== undefined && typeof args.isExchange !== 'boolean') {
+      const error = new Error('O campo isExchange deve ser verdadeiro ou falso.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const isExchange = args.isExchange === true;
+
+    if (args.exchangeNotes !== undefined && args.exchangeNotes !== null && (typeof args.exchangeNotes !== 'string' || args.exchangeNotes.length > 1000)) {
+      const error = new Error('O campo exchangeNotes é inválido ou excede 1000 caracteres.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const cleanExchangeNotes = typeof args.exchangeNotes === 'string' ? (args.exchangeNotes.trim() || null) : null;
+
+    let cleanExchangeItems = null;
+    if (args.exchangeItems !== undefined && args.exchangeItems !== null) {
+      if (!Array.isArray(args.exchangeItems) || args.exchangeItems.length > 10) {
+        const error = new Error('Uma permuta pode ter no máximo 10 itens recebidos.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      cleanExchangeItems = args.exchangeItems.map((exItem) => {
+        const exName = typeof exItem?.name === 'string' ? exItem.name.trim() : '';
+        const exQty = Number(exItem?.quantity);
+        const hasValue = exItem?.value !== undefined && exItem?.value !== null;
+        const exVal = hasValue ? Number(exItem.value) : undefined;
+        if (!exName || exName.length > 200 || !Number.isSafeInteger(exQty) || exQty < 1 || exQty > 10000
+          || (hasValue && (!Number.isFinite(exVal) || exVal < 0 || exVal > 1000000))) {
+          const error = new Error('Confira os itens recebidos na permuta: nome, quantidade e valor precisam ser válidos.');
+          error.code = 'invalid-argument';
+          throw error;
+        }
+        return {
+          name: exName,
+          quantity: exQty,
+          ...(hasValue ? { value: roundMoney(exVal) } : {}),
+        };
+      });
     }
 
-    const rawQuantity = Number(args.quantity);
-    const rawTotalPrice = Number(args.totalPrice);
-    const rawPaidAmount = args.paidAmount === undefined ? 0 : Number(args.paidAmount);
-    if (!Number.isSafeInteger(rawQuantity) || rawQuantity < 1 || rawQuantity > 100000) {
-      const error = new Error('A quantidade deve ser um inteiro entre 1 e 100000.');
-      error.code = 'invalid-argument';
-      throw error;
+    let cleanProduct = '';
+    let cleanQuantity = 0;
+    let cleanTotalPrice = 0;
+    let parsedItemsPricing = null;
+
+    if (args.items !== undefined) {
+      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 50) {
+        const error = new Error('Informe de 1 a 50 itens para o pedido.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      let totalCents = 0;
+      let totalQuantity = 0;
+      const normalizedItems = args.items.map((item) => {
+        const name = typeof item?.name === 'string' ? item.name.trim() : '';
+        const quantity = Number(item?.quantity);
+        if (item?.isGift !== undefined && typeof item.isGift !== 'boolean') {
+          const error = new Error('O campo isGift de um item deve ser verdadeiro ou falso.');
+          error.code = 'invalid-argument';
+          throw error;
+        }
+        const isGift = item?.isGift === true;
+        const unitPrice = isGift
+          ? (item?.unitPrice === undefined || item?.unitPrice === null ? 0 : item.unitPrice)
+          : item?.unitPrice;
+        if (isGift && (typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || Math.round(unitPrice * 100) !== 0)) {
+          const error = new Error('Itens marcados como brinde não podem ter valor monetário.');
+          error.code = 'invalid-argument';
+          throw error;
+        }
+        if (!name || name.length > 300 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000 || typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1000000) {
+          const error = new Error('Cada item precisa de nome (até 300 caracteres), quantidade inteira entre 1 e 10000 e preço unitário válido de até R$ 1.000.000,00.');
+          error.code = 'invalid-argument';
+          throw error;
+        }
+        const unitCents = isGift ? 0 : Math.round(unitPrice * 100);
+        const lineCents = isGift ? 0 : unitCents * quantity;
+        totalCents += lineCents;
+        totalQuantity += quantity;
+        return {
+          name,
+          quantity,
+          unitPrice: unitCents / 100,
+          price: lineCents / 100,
+          ...(isGift ? { isGift: true } : {}),
+        };
+      });
+      if (
+        !isExchange
+        && normalizedItems.some((item) => item.isGift === true)
+        && !normalizedItems.some((item) => !item.isGift && item.unitPrice > 0)
+      ) {
+        const error = new Error('Pedidos com brinde devem ter pelo menos um item cobrado.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      cleanQuantity = totalQuantity;
+      cleanTotalPrice = totalCents / 100;
+      const customName = String(args.productName || args.productSummary || '').trim();
+      cleanProduct = customName
+        ? customName.slice(0, 300)
+        : normalizedItems.map((item) => item.quantity > 1 ? `${item.name} (${item.quantity}x)` : item.name).join(', ').slice(0, 300);
+      parsedItemsPricing = {
+        items: normalizedItems,
+        pricingMode: normalizedItems.length > 1 ? 'items' : 'unit',
+        unitPrice: normalizedItems.length === 1 ? normalizedItems[0].unitPrice : null,
+      };
+    } else {
+      cleanProduct = String(args.productName || args.productSummary || '').trim();
+      if (!cleanProduct) {
+        throw new Error('Nome do produto é obrigatório para registrar o pedido.');
+      }
+      if (cleanProduct.length > 300) {
+        const error = new Error('O nome do produto não pode exceder 300 caracteres.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      const rawQuantity = Number(args.quantity);
+      const rawTotalPrice = Number(args.totalPrice);
+      if (!Number.isSafeInteger(rawQuantity) || rawQuantity < 1 || rawQuantity > 10000) {
+        const error = new Error('A quantidade deve ser um inteiro entre 1 e 10000.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      if (!Number.isFinite(rawTotalPrice) || rawTotalPrice < 0 || rawTotalPrice > 1000000) {
+        const error = new Error('O valor total deve estar entre R$ 0,00 e R$ 1.000.000,00.');
+        error.code = 'invalid-argument';
+        throw error;
+      }
+      cleanQuantity = rawQuantity;
+      cleanTotalPrice = roundMoney(rawTotalPrice);
     }
-    if (!Number.isFinite(rawTotalPrice) || rawTotalPrice < 0 || rawTotalPrice > 10000000) {
-      const error = new Error('O valor total deve estar entre R$ 0,00 e R$ 10.000.000,00.');
-      error.code = 'invalid-argument';
-      throw error;
-    }
-    if (!Number.isFinite(rawPaidAmount) || rawPaidAmount < 0 || rawPaidAmount > rawTotalPrice) {
+
+    const rawPaidAmount = isExchange ? 0 : (args.paidAmount === undefined ? 0 : Number(args.paidAmount));
+    if (!isExchange && (!Number.isFinite(rawPaidAmount) || rawPaidAmount < 0 || rawPaidAmount > cleanTotalPrice)) {
       const error = new Error('O valor pago deve ser não negativo e não pode superar o total do pedido.');
       error.code = 'invalid-argument';
       throw error;
     }
-    const cleanQuantity = rawQuantity;
-    const cleanTotalPrice = roundMoney(rawTotalPrice);
-    const cleanPaidAmount = roundMoney(rawPaidAmount);
-    if ((cleanPaidAmount > 0 || args.paymentMethod !== undefined) && !scope.mcpScopes?.includes('payments:write')) {
+    const cleanPaidAmount = isExchange ? 0 : roundMoney(rawPaidAmount);
+    if (!isExchange && (cleanPaidAmount > 0 || args.paymentMethod !== undefined) && !scope.mcpScopes?.includes('payments:write')) {
       const error = new Error('A permissão Registrar Pagamentos é necessária para informar um pagamento inicial no pedido.');
       error.code = 'permission-denied';
       throw error;
     }
-    const remainingAmount = Math.max(0, Math.round((cleanTotalPrice - cleanPaidAmount) * 100) / 100);
+    const paymentTotalAmount = isExchange ? 0 : cleanTotalPrice;
+    const remainingAmount = isExchange ? 0 : Math.max(0, Math.round((paymentTotalAmount - cleanPaidAmount) * 100) / 100);
 
     // Validação rigorosa de prazo no fuso de Brasília
     const dateValidation = validateAndNormalizeDeliveryDate(args.deliveryDate);
@@ -2568,25 +3042,27 @@ class AiToolsExecutor {
     }
 
     // Determina status e método de pagamento padronizados
-    const normalizedMethod = args.paymentMethod ? normalizePaymentMethod(args.paymentMethod) : null;
-    if (args.paymentMethod !== undefined && args.paymentMethod !== null && String(args.paymentMethod).trim() !== '' && !normalizedMethod) {
+    const normalizedMethod = isExchange ? null : (args.paymentMethod ? normalizePaymentMethod(args.paymentMethod) : null);
+    if (!isExchange && args.paymentMethod !== undefined && args.paymentMethod !== null && String(args.paymentMethod).trim() !== '' && !normalizedMethod) {
       const error = new Error('Forma de pagamento inválida. Utilize PIX, dinheiro, crédito, débito ou transferência.');
       error.code = 'invalid-argument';
       throw error;
     }
-    const effectivePaymentMethod = normalizedMethod || (cleanPaidAmount > 0 ? 'pix' : null);
+    const effectivePaymentMethod = isExchange ? null : (normalizedMethod || (cleanPaidAmount > 0 ? 'pix' : null));
 
     let paymentStatus = 'pending';
-    if (cleanPaidAmount >= cleanTotalPrice && cleanTotalPrice > 0) {
+    if (isExchange) {
+      paymentStatus = 'paid';
+    } else if (cleanPaidAmount >= cleanTotalPrice && cleanTotalPrice > 0) {
       paymentStatus = 'paid';
     } else if (cleanPaidAmount > 0) {
       paymentStatus = 'partial';
     }
 
     // ─── Trava de Alçada e Análise de Risco Financeiro ───
-    const isHighValue = cleanTotalPrice >= 500;
-    const isSuperHighValue = cleanTotalPrice >= 1500;
-    const isZeroDeposit = cleanPaidAmount === 0 && cleanTotalPrice > 0;
+    const isHighValue = !isExchange && cleanTotalPrice >= 500;
+    const isSuperHighValue = !isExchange && cleanTotalPrice >= 1500;
+    const isZeroDeposit = !isExchange && cleanPaidAmount === 0 && cleanTotalPrice > 0;
     const minimumRecommendedDeposit = Math.round(cleanTotalPrice * 0.3 * 100) / 100;
 
     let requiresFinancialApproval = false;
@@ -2636,10 +3112,14 @@ class AiToolsExecutor {
           customerName: cleanCustomer,
           customerPhone: customerPhone || null,
           productName: cleanProduct,
+          ...(parsedItemsPricing ? { items: parsedItemsPricing.items } : {}),
           quantity: cleanQuantity,
-          totalPrice: cleanTotalPrice,
+          totalPrice: paymentTotalAmount,
           paidAmount: cleanPaidAmount,
           remainingAmount,
+          isExchange,
+          ...(cleanExchangeItems ? { exchangeItems: cleanExchangeItems } : {}),
+          ...(cleanExchangeNotes ? { exchangeNotes: cleanExchangeNotes } : {}),
           deliveryDate: rawDate,
           theme: args.theme || null,
           notes: cleanNotes || null,
@@ -2681,7 +3161,7 @@ class AiToolsExecutor {
 
     const customPricing = options?.orderPricing && Array.isArray(options.orderPricing.items) && options.orderPricing.items.length > 0
       ? options.orderPricing
-      : null;
+      : parsedItemsPricing;
     const exactUnitPrice = customPricing
       ? customPricing.unitPrice
       : (cleanQuantity > 0 && Math.round(cleanTotalPrice * 100) % cleanQuantity === 0
@@ -2733,7 +3213,9 @@ class AiToolsExecutor {
           unitPrice: exactUnitPrice,
           price: cleanTotalPrice,
           totalPrice: cleanTotalPrice,
-          isExchange: false,
+          isExchange,
+          exchangeNotes: cleanExchangeNotes,
+          exchangeItems: cleanExchangeItems,
           status: 'pending',
           deliveryDate: rawDate,
           notes: cleanNotes || null,
@@ -2746,7 +3228,7 @@ class AiToolsExecutor {
           payment: {
             status: paymentStatus,
             method: effectivePaymentMethod,
-            totalAmount: cleanTotalPrice,
+            totalAmount: paymentTotalAmount,
             paidAmount: cleanPaidAmount,
             remainingAmount,
             paymentDate: cleanPaidAmount > 0 ? nowIso : null,
@@ -2779,6 +3261,9 @@ class AiToolsExecutor {
           createdAt: serverTimestamp,
           updatedAt: serverTimestamp,
           deletedAt: null,
+          isArchived: false,
+          archivedAt: null,
+          archivedBy: null,
         };
 
         transaction.set(orderRef, newOrderDoc);
@@ -2797,10 +3282,10 @@ class AiToolsExecutor {
           items: orderItems || [],
           pricingMode,
           unitPrice: exactUnitPrice,
-          amount: cleanTotalPrice,
-          isExchange: false,
+          amount: isExchange ? 0 : cleanTotalPrice,
+          isExchange,
           paymentStatus,
-          paidAmount: cleanPaidAmount,
+          paidAmount: isExchange ? 0 : cleanPaidAmount,
           paymentMethod: effectivePaymentMethod,
           date: nowIso,
           deliveryDate: rawDate,
@@ -2812,7 +3297,23 @@ class AiToolsExecutor {
           createdAt: serverTimestamp,
           updatedAt: serverTimestamp,
         });
-        if (customerRef && customerSnap && customerSnap.exists) {
+        if (cleanPaidAmount > 0 && !isExchange) {
+          const eventRef = typeof orderRef.collection === 'function'
+            ? orderRef.collection('paymentEvents').doc()
+            : db.collection(`orders/${orderId}/paymentEvents`).doc();
+          const writeEvent = typeof transaction.create === 'function' ? transaction.create.bind(transaction) : transaction.set.bind(transaction);
+          writeEvent(eventRef, {
+            type: 'payment',
+            amount: cleanPaidAmount,
+            method: effectivePaymentMethod,
+            notes: `Sinal registrado via ${sourceLabel}`,
+            occurredAt: nowIso,
+            actorUid: uid,
+            source: 'createOrder',
+            createdAt: serverTimestamp,
+          });
+        }
+        if (customerRef && !isExchange && customerSnap && customerSnap.exists) {
           const cust = customerSnap.data() || {};
           transaction.set(customerRef, {
             ...cust,
@@ -2848,9 +3349,13 @@ class AiToolsExecutor {
     summaryLines.push(
       `• **Data de Entrega:** ${brDisplayDate} (${dateValidation.diffDays === 0 ? 'Hoje' : dateValidation.diffDays === 1 ? 'Amanhã' : `em ${dateValidation.diffDays} dias`})`
     );
-    summaryLines.push(
-      `• **Financeiro:** Total R$ ${cleanTotalPrice.toFixed(2)} | Sinal pago: R$ ${cleanPaidAmount.toFixed(2)} | Saldo a receber: R$ ${remainingAmount.toFixed(2)}`
-    );
+    if (isExchange) {
+      summaryLines.push(`• **Modalidade:** Permuta / Parceria (sem cobrança financeira)`);
+    } else {
+      summaryLines.push(
+        `• **Financeiro:** Total R$ ${cleanTotalPrice.toFixed(2)} | Sinal pago: R$ ${cleanPaidAmount.toFixed(2)} | Saldo a receber: R$ ${remainingAmount.toFixed(2)}`
+      );
+    }
     summaryLines.push(`• **Fila de Produção:** Etapa Inicial (Design)`);
     if (financialWarning) {
       summaryLines.push(`⚠️ **Aviso Financeiro:** ${financialWarning}`);
@@ -2869,10 +3374,11 @@ class AiToolsExecutor {
       customerPhone: customerPhone || 'Não informado',
       productName: cleanProduct,
       quantity: cleanQuantity,
-      totalPrice: cleanTotalPrice,
+      totalPrice: paymentTotalAmount,
       paidAmount: cleanPaidAmount,
       remainingAmount,
       paymentStatus,
+      isExchange,
       deliveryDate: rawDate,
       status: 'pending',
       requiresFinancialApproval,

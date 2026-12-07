@@ -175,6 +175,8 @@ const TOOL_SCOPE_MAP = {
   update_order: 'orders:update',
   add_order_item: 'orders:update',
   update_order_status: 'orders:update',
+  archive_order: 'orders:update',
+  unarchive_order: 'orders:update',
   update_delivery_details: 'orders:update',
   query_order_payments: 'payments:read',
   register_order_payment: 'payments:write',

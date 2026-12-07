@@ -8,7 +8,7 @@
 **Ambiente de Desenvolvimento:** `https://api.dev.luisices.com.br/chatGptToolsEndpoint`  
 
 **Beta Vercel:** a URL MCP é `https://api.beta.luisices.com.br/mcp`. Clientes conectados antes da migração precisam autorizar novamente devido à mudança do issuer/resource OAuth. Em Dev, `https://api.dev.luisices.com.br/mcp` pode ser encaminhado ao handler MCP Vercel pelo Worker `functions-dev`; com `VERCEL_API_ROUTING_ENABLED=false`, o mesmo gateway mantém o endpoint GCP `chatGptToolsEndpoint`. A identidade Dev permanece separada da Beta.
-**Revisão documental:** 13/11/2026; contratos conferidos contra os registros e executores locais. Isso não comprova publicação remota.
+**Revisão documental:** 07/12/2026; contratos conferidos contra os registros e executores locais. Isso não comprova publicação remota.
 
 ---
 
@@ -31,7 +31,7 @@
    * [9. create_order (Criar e Registrar Pedido Oficial)](#9-create_order)
    * [10. search_gallery_portfolio (Consultar Portfólio/Acervo)](#10-search_gallery_portfolio)
    * [11. get_user_summary (Desempenho de Colaboradores)](#11-get_user_summary)
-   * [Catálogo completo: 31 ferramentas e escopos](#51-catálogo-de-ferramentas-e-escopos)
+   * [Catálogo completo: 33 ferramentas e escopos](#51-catálogo-de-ferramentas-e-escopos)
 6. [Suporte Nativo ao Protocolo MCP (JSON-RPC 2.0)](#6-suporte-nativo-ao-protocolo-mcp-json-rpc-20)
 7. [Tabela de Erros HTTP e Tratamento](#7-tabela-de-erros-http-e-tratamento)
 8. [Massa de Dados Fictícios e Guia de Testes](#8-massa-de-dados-fictícios-e-guia-de-testes)
@@ -42,7 +42,7 @@
 
 O módulo de integração **ChatGPT Actions & MCP** do Luisices transforma a inteligência artificial da OpenAI e de clientes MCP (Cursor, Claude Desktop, assistentes autônomos) em um **copiloto operacional em tempo real** para o ateliê.
 
-Este contrato é distinto do Copiloto interno baseado em Gemini. O Copiloto declara nove ferramentas de chat; o MCP publica 31 ferramentas. Existem capacidades relacionadas, mas os catálogos, argumentos e autorizações não são equivalentes por padrão. Para a lista atual do MCP, consulte a tabela completa da seção 5.1; o endpoint OpenAPI publicado continua sendo a fonte normativa dos schemas de argumentos. Os exemplos desta página usam dados fictícios; os campos de resposta também dependem dos escopos concedidos e podem ser redigidos.
+Este contrato é distinto do Copiloto interno baseado em Gemini. O Copiloto declara nove ferramentas de chat; o MCP publica 33 ferramentas. Existem capacidades relacionadas, mas os catálogos, argumentos e autorizações não são equivalentes por padrão. Para a lista atual do MCP, consulte a tabela completa da seção 5.1; o endpoint OpenAPI publicado continua sendo a fonte normativa dos schemas de argumentos. Os exemplos desta página usam dados fictícios; os campos de resposta também dependem dos escopos concedidos e podem ser redigidos.
 
 A API permite realizar consultas de estoque, fila de produção, relatórios financeiros, cálculo de precificação com margem de lucro, geração de mensagens personalizadas e criação de pedidos oficiais diretamente a partir de comandos em linguagem natural.
 
@@ -620,7 +620,8 @@ Content-Type: application/json
 ### <a id="7-get_order_form"></a>7. `get_order_form` — Obter Formulário Estruturado de Pedido
 
 * **Escopo Requerido:** `orders:draft`
-* **Descrição:** Retorna um formulário limpo em Markdown com a estrutura oficial para coleta guiada dos dados de encomenda junto ao cliente no chat.
+* **Widget MCP App:** `ui://luisices/order-create/v1.html` (anunciado em `tools/list` via `_meta.ui.resourceUri` e `openai/outputTemplate` para criação interativa com múltiplos `items[]`, brindes `isGift`, permuta `isExchange` e pagamento inicial).
+* **Descrição:** Retorna um formulário limpo em Markdown com a estrutura oficial para coleta guiada dos dados de encomenda junto ao cliente no chat e habilita o widget interativo de criação em clientes compatíveis com MCP Apps.
 
 #### Parâmetros de Entrada:
 | Campo | Tipo | Obrigatório | Descrição |
@@ -722,12 +723,16 @@ Content-Type: application/json
 | Campo | Tipo | Obrigatório | Padrão | Descrição |
 | :--- | :--- | :---: | :---: | :--- |
 | `customerName` | `string` | **Sim** | - | Nome do cliente. |
-| `productName` | `string` | **Sim** | - | Nome/descrição do item encomendado. |
-| `quantity` | `integer` | **Sim** | - | Quantidade (mínimo 1). |
-| `totalPrice` | `number` | **Sim** | - | Valor total em R$. |
+| `productName` | `string` | Condicional | - | Nome/descrição do item encomendado (obrigatório quando `items[]` não for informado). |
+| `quantity` | `integer` | Condicional | - | Quantidade (mínimo 1; obrigatório quando `items[]` não for informado). |
+| `totalPrice` | `number` | Condicional | - | Valor total em R$ (obrigatório quando `items[]` não for informado). |
+| `items` | `array` | Condicional | - | Lista de 1 a 50 itens (`{ name, quantity, unitPrice, isGift }`). Quando `isGift: true`, exige `unitPrice === 0` e ao menos um item cobrado quando `!isExchange`. |
+| `isExchange` | `boolean` | Não | `false` | Se `true`, registra o pedido como permuta/parceria (zera `payment` e `salesLedger`, marca `payment.status = "paid"`). |
+| `exchangeItems` | `array` | Não | - | Até 10 itens recebidos em troca na permuta (`{ name, quantity, value? }`). |
+| `exchangeNotes` | `string` | Não | - | Observações ou detalhes da permuta (até 1000 caracteres). |
 | `deliveryDate` | `string` | **Sim** | - | Data de entrega prometida (`AAAA-MM-DD` ou `DD/MM/AAAA`). Datas passadas são recusadas. |
 | `customerPhone` | `string` | Não | - | Telefone do cliente. |
-| `paidAmount` | `number` ou `string` monetária | Não | `0.00` | Valor de entrada/sinal já recebido. Valor maior que zero exige também `payments:write`. |
+| `paidAmount` | `number` ou `string` monetária | Não | `0.00` | Valor de entrada/sinal já recebido. Quando `> 0` (e `!isExchange`), grava evento em `orders/{id}/paymentEvents`; exige também `payments:write`. |
 | `paymentMethod` | `string` | Não | - | Forma de pagamento já recebido. Aceita os valores do schema; informar exige também `payments:write`. |
 | `theme` | `string` | Não | - | Tema ou cores. |
 | `notes` | `string` | Não | - | Instruções especiais de personalização. |
@@ -916,7 +921,7 @@ Este exemplo mostra `team:read` sem `financial:read` nem `payments:read`; por is
 
 ### 5.1 Catálogo de ferramentas e escopos
 
-O servidor publica 31 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em `functions/mcp/openapi.js` e `TOOL_SCOPE_MAP` em `functions/mcp/constants.js`; a autorização efetiva também exige que o perfil e a chave permitam o escopo indicado. O teste `tests/unit/mcp-tool-contract.test.ts` verifica nomes e escopos desta tabela contra esses registros e o dispatcher.
+O servidor publica 33 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em `functions/mcp/openapi.js` e `TOOL_SCOPE_MAP` em `functions/mcp/constants.js`; a autorização efetiva também exige que o perfil e a chave permitam o escopo indicado. O teste `tests/unit/mcp-tool-contract.test.ts` verifica nomes e escopos desta tabela contra esses registros e o dispatcher.
 
 | Ferramenta | Escopo requerido | Descrição / Módulo |
 | :--- | :--- | :--- |
@@ -924,12 +929,14 @@ O servidor publica 31 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `daily_briefing` | `orders:read` | Raio-x operacional de entregas e prazos do dia |
 | `query_delivery_schedule` | `orders:read` | Consultar cronograma consolidado de entregas |
 | `extract_order_draft` | `orders:draft` | Montar rascunho de pedido estruturado |
-| `get_order_form` | `orders:draft` | Obter formulário estruturado para novo pedido |
-| `create_order` | `orders:create` | Criar e registrar pedido oficial (idempotente) |
-| `get_order_edit_form` | `orders:update` | Obter formulário estruturado para edição |
-| `update_order` | `orders:update` | Atualizar dados e valores de um pedido existente |
-| `add_order_item` | `orders:update` | Incluir item em pedido existente |
-| `update_order_status` | `orders:update` | Alterar status na esteira de produção |
+| `get_order_form` | `orders:draft` | Obter formulário estruturado para novo pedido (widget `ui://luisices/order-create/v1.html`) |
+| `create_order` | `orders:create` | Criar e registrar pedido oficial com `items[]`, `isGift`, `isExchange` e idempotência |
+| `get_order_edit_form` | `orders:update` | Obter formulário estruturado para edição (widget `ui://luisices/order-edit/v2.html`) |
+| `update_order` | `orders:update` | Atualizar dados, `items[]` (com `isGift`), `isExchange` e valores de um pedido |
+| `add_order_item` | `orders:update` | Incluir item (inclusive brinde `isGift`) em pedido existente |
+| `update_order_status` | `orders:update` | Alterar status (`pending`, `in-progress`, `completed`, `cancelled` com `cancelReason` opcional e reabertura) |
+| `archive_order` | `orders:update` | Arquivar pedido concluído (`completed`) e pago (`paid`, incluindo permutas) |
+| `unarchive_order` | `orders:update` | Desarquivar pedido, restaurando-o para a fila principal |
 | `update_delivery_details` | `orders:update` | Atualizar informações de entrega/frete |
 | `query_order_payments` | `payments:read` | Consultar pagamentos e histórico de um pedido |
 | `register_order_payment` | `payments:write` | Registrar pagamento recebido para um pedido |
@@ -1057,6 +1064,15 @@ Além das chamadas REST OpenAPI, o endpoint aceita requisições no padrão nati
   }
 }
 ```
+
+---
+
+### 6.3 Widgets Interativos (MCP Apps: `resources/list` e `resources/read`)
+
+O endpoint MCP publica dois recursos HTML (`mimeType: "text/html;profile=mcp-app"`) anunciados em `tools/list` através de `_meta.ui.resourceUri` e `openai/outputTemplate`:
+
+* `ui://luisices/order-create/v1.html` — vinculado a `get_order_form` (requer `orders:draft` ou `orders:create` para listagem/leitura). Permite montar pedidos com múltiplos `items[]`, marcação de brinde (`isGift`), permuta (`isExchange`) e pagamento inicial.
+* `ui://luisices/order-edit/v2.html` — vinculado a `get_order_edit_form` (requer `orders:update` para listagem/leitura). Permite editar itens, brindes, permuta, etapa (`cancelled` com `cancelReason` opcional e reabertura) e acionar `archive_order` / `unarchive_order`.
 
 ---
 
