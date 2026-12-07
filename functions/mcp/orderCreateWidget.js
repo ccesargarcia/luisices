@@ -566,6 +566,22 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
       const args = pendingArgs || preview || {};
       const items = Array.isArray(args.items) ? args.items : [];
       const isExchange = Boolean(args.isExchange);
+      const exchangeItems = isExchange
+        ? (Array.isArray(args.exchangeItems) ? args.exchangeItems : (Array.isArray(preview?.exchangeItems) ? preview.exchangeItems : []))
+        : [];
+      const exchangeNotes = isExchange ? String(args.exchangeNotes || preview?.exchangeNotes || '').trim() : '';
+      const exchangeHtml = isExchange
+        ? ('<h4 style="margin:12px 0 6px">Itens recebidos na permuta</h4><div class="preview-list">' +
+          (exchangeItems.length > 0
+            ? exchangeItems.map((ex) => {
+                const qty = Number(ex.quantity) || 1;
+                const val = ex.value ?? ex.unitPrice;
+                const hasVal = val !== undefined && val !== null && val !== '';
+                return '<article class="preview-item"><strong>' + escapeHtml(ex.name || 'Item') + '</strong><span>' + (hasVal ? money(qty * Number(val)) : 'Sem valor est.') + '</span><small>' + escapeHtml(qty) + ' un.' + (hasVal ? ' × ' + money(val) : '') + '</small></article>';
+              }).join('')
+            : '<div class="preview-item"><strong>Itens recebidos na permuta</strong><span>Nenhum</span></div>') +
+          '</div>')
+        : '';
       const total = isExchange ? 0 : Number(args.totalPrice ?? preview?.totalPrice ?? 0);
       const paid = isExchange ? 0 : Number(args.paidAmount ?? preview?.paidAmount ?? 0);
       const remaining = Math.max(0, Math.round((total - paid) * 100) / 100);
@@ -576,10 +592,12 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
         '<div class="preview-list">' +
           items.map((item) => '<article class="preview-item"><strong>' + escapeHtml(item.name) + (item.isGift ? ' <span class="gift-badge">🎁 Brinde</span>' : '') + '</strong><span>' + (item.isGift ? 'R$ 0,00' : money(item.quantity * item.unitPrice)) + '</span><small>' + escapeHtml(item.quantity) + ' un. × ' + money(item.isGift ? 0 : item.unitPrice) + '</small></article>').join('') +
         '</div>' +
+        exchangeHtml +
         '<div class="summary">' +
           '<span>Entrega</span><strong>' + escapeHtml(args.deliveryDate || '—') + '</strong>' +
           (args.theme ? '<span>Tema</span><strong>' + escapeHtml(args.theme) + '</strong>' : '') +
           (isExchange ? '<span>Modalidade</span><strong>Permuta / Parceria</strong>' : '') +
+          (isExchange && exchangeNotes ? '<span>Observações da permuta</span><strong>' + escapeHtml(exchangeNotes) + '</strong>' : '') +
           '<span>Total</span><strong class="grand-total">' + (isExchange ? 'R$ 0,00 (Permuta)' : money(total)) + '</strong>' +
           (!isExchange ? '<span>Sinal / Pago</span><strong>' + money(paid) + '</strong><span>Saldo restante</span><strong>' + money(remaining) + '</strong>' : '') +
         '</div>' +
