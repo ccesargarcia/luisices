@@ -293,12 +293,19 @@ export class FirebaseUserService {
    * Atualiza dados do perfil (role, permissions, displayName, active).
    */
   async updateUserProfile(uid: string, data: Partial<Omit<UserProfile, 'uid' | 'createdAt' | 'createdBy'>>): Promise<UserSyncResult> {
+    const isEditingSelf = Boolean(auth.currentUser?.uid && auth.currentUser.uid === uid);
+    const sanitizedData: Partial<Omit<UserProfile, 'uid' | 'createdAt' | 'createdBy'>> = { ...data };
+    if (isEditingSelf) {
+      delete sanitizedData.role;
+      delete sanitizedData.active;
+    }
+
     return executeWithGcpFallback(
       'usersAdmin',
-      () => callBetaUsersApi<UserSyncResult>('updateUser', { uid, ...data }),
+      () => callBetaUsersApi<UserSyncResult>('updateUser', { uid, ...sanitizedData }),
       async () => {
         const callable = httpsCallable<Record<string, any>, UserSyncResult>(functions, 'updateUser');
-        const result = await callable({ uid, ...data });
+        const result = await callable({ uid, ...sanitizedData });
         return result.data;
       },
       'updateUser',
