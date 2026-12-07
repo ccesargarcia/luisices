@@ -5,6 +5,7 @@ import { firebaseUserService, DeviceSession } from '../../services/firebaseUserS
 import { firebaseAlexaService } from '../../services/firebaseAlexaService';
 import { deepClonePermission } from '../utils/userPermissions';
 import { sortUsersByDisplayedCreatedAt } from '../utils/userProfileSorting';
+import { buildUserUpdatePayload } from '../utils/userUpdatePayload';
 import { McpProfilePermissions } from '../components/users/McpProfilePermissions';
 import { firebaseMcpService } from '../../services/firebaseMcpService';
 import { subscribeAdminPresence, AdminPresenceSnapshot } from '../../services/adminPresenceService';
@@ -729,7 +730,9 @@ interface UserFormDialogProps {
 }
 
 function UserFormDialog({ open, editingUser, onClose, onSaved }: UserFormDialogProps) {
+  const { user: currentUser } = useAuth();
   const isEdit = !!editingUser;
+  const isEditingSelf = Boolean(isEdit && editingUser && currentUser?.uid && editingUser.uid === currentUser.uid);
   const [displayName, setDisplayName] = useState('');
   const [email,       setEmail]       = useState('');
   const [password,    setPassword]    = useState('');
@@ -829,11 +832,14 @@ function UserFormDialog({ open, editingUser, onClose, onSaved }: UserFormDialogP
     setSaving(true);
     try {
       if (isEdit) {
-        await firebaseUserService.updateUserProfile(editingUser!.uid, {
+        const updatePayload = buildUserUpdatePayload({
+          targetUid: editingUser!.uid,
+          currentUserUid: currentUser?.uid,
           displayName,
           role,
           permissions,
         });
+        await firebaseUserService.updateUserProfile(editingUser!.uid, updatePayload);
         if (alexaDirty) {
           await firebaseAlexaService.setPermission(editingUser!.uid, alexaEnabled, alexaMode);
         }
@@ -909,7 +915,7 @@ function UserFormDialog({ open, editingUser, onClose, onSaved }: UserFormDialogP
           {/* Role */}
           <div className="space-y-1.5">
             <Label>Perfil</Label>
-            <Select value={role} onValueChange={v => applyPreset(v as UserRole)}>
+            <Select value={role} onValueChange={v => applyPreset(v as UserRole)} disabled={isEditingSelf}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
@@ -919,17 +925,22 @@ function UserFormDialog({ open, editingUser, onClose, onSaved }: UserFormDialogP
                 <SelectItem value="funcionario">Funcionário — operação</SelectItem>
               </SelectContent>
             </Select>
+            {isEditingSelf && (
+              <p className="text-xs text-muted-foreground">
+                Seu próprio cargo e status da conta não podem ser alterados nesta tela.
+              </p>
+            )}
           </div>
 
           {/* Shortcut preset buttons */}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="outline" className="min-w-0 whitespace-normal text-left" onClick={() => applyPreset('admin')}>
+            <Button type="button" size="sm" variant="outline" className="min-w-0 whitespace-normal text-left" onClick={() => applyPreset('admin')} disabled={isEditingSelf}>
               <ShieldCheck className="size-3.5 mr-1" /> Preset Admin
             </Button>
-            <Button type="button" size="sm" variant="outline" className="min-w-0 whitespace-normal text-left" onClick={() => applyPreset('user')}>
+            <Button type="button" size="sm" variant="outline" className="min-w-0 whitespace-normal text-left" onClick={() => applyPreset('user')} disabled={isEditingSelf}>
               <User className="size-3.5 mr-1" /> Preset Usuário
             </Button>
-            <Button type="button" size="sm" variant="outline" className="min-w-0 whitespace-normal text-left" onClick={() => applyPreset('funcionario')}>
+            <Button type="button" size="sm" variant="outline" className="min-w-0 whitespace-normal text-left" onClick={() => applyPreset('funcionario')} disabled={isEditingSelf}>
               <User className="size-3.5 mr-1" /> Preset Funcionário
             </Button>
           </div>
