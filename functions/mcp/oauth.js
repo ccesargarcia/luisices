@@ -181,12 +181,17 @@ function getRateLimitEntry(map, bucketKey, windowStart) {
     entry = {
       windowStart,
       leaseRemaining: 0,
+      reservedUpTo: 0,
       syncPromise: null,
     };
     if (map.size >= 2048) map.clear();
     map.set(bucketKey, entry);
   }
   return entry;
+}
+
+function canUseLocalLease(entry, limit) {
+  return entry.leaseRemaining > 0 && entry.reservedUpTo <= limit;
 }
 
 function clearOAuthCaches() {
@@ -203,7 +208,7 @@ function calculateRateLimitReserve(remaining, limit) {
 }
 
 async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
-  const needsFetch = buckets.map(({ entry }) => entry.leaseRemaining <= 0);
+  const needsFetch = buckets.map(({ entry, limit }) => !canUseLocalLease(entry, limit));
   const fetchIndices = [];
   for (let i = 0; i < buckets.length; i += 1) {
     if (needsFetch[i]) fetchIndices.push(i);
@@ -229,17 +234,20 @@ async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
     // o bucket do usuário não é incrementado.
     const writes = exceededIndex === -1 ? buckets.length : exceededIndex;
     const reservedByIndex = new Array(buckets.length).fill(0);
+    const reservedUpToByIndex = new Array(buckets.length).fill(0);
     for (let i = 0; i < writes; i += 1) {
       if (needsFetch[i]) {
         const currentCount = countsByIndex[i];
         const remaining = buckets[i].limit - currentCount;
         const reserve = calculateRateLimitReserve(remaining, buckets[i].limit);
+        const nextCount = currentCount + reserve;
         tx.set(buckets[i].ref, {
-          count: currentCount + reserve,
+          count: nextCount,
           windowStart,
           updatedAt: now,
         });
         reservedByIndex[i] = reserve;
+        reservedUpToByIndex[i] = nextCount;
       }
     }
 
@@ -247,6 +255,7 @@ async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
       allowed: exceededIndex === -1,
       exceededIndex,
       reservedByIndex,
+      reservedUpToByIndex,
       writes,
     };
   });
@@ -256,11 +265,13 @@ async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
     if (i < txResult.writes) {
       if (needsFetch[i]) {
         entry.leaseRemaining = Math.max(0, txResult.reservedByIndex[i] - 1);
+        entry.reservedUpTo = txResult.reservedUpToByIndex[i];
       } else {
         entry.leaseRemaining = Math.max(0, entry.leaseRemaining - 1);
       }
     } else if (i === txResult.exceededIndex) {
       entry.leaseRemaining = 0;
+      entry.reservedUpTo = 0;
     }
     entry.windowStart = windowStart;
   }
@@ -294,7 +305,7 @@ async function consumeSharedRateLimits(db, limits, windowSeconds = 3600) {
       continue;
     }
 
-    if (buckets.every(({ entry }) => entry.leaseRemaining > 0)) {
+    if (buckets.every(({ entry, limit }) => canUseLocalLease(entry, limit))) {
       for (const { entry } of buckets) {
         entry.leaseRemaining -= 1;
       }

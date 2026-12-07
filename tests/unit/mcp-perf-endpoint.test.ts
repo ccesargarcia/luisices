@@ -391,5 +391,52 @@ describe('MCP Endpoint Performance & Zero-Staleness Optimizations', () => {
       expect((await consumeSharedRateLimits(mockDb, limits)).allowed).toBe(true);
       expect(txCount).toBe(2);
     });
+
+    it('não reutiliza lease local de limit=600 quando chamada posterior exige limit=120 e bloqueia na 121ª requisição', async () => {
+      const store = new Map<string, any>();
+      let txCount = 0;
+
+      const mockDb: any = {
+        collection: (name: string) => ({
+          doc: (id: string) => ({ key: `${name}/${id}` }),
+        }),
+        runTransaction: async (work: any) => {
+          txCount += 1;
+          const writes: Array<() => void> = [];
+          const tx = {
+            get: async (ref: { key: string }) => {
+              const val = store.get(ref.key);
+              return { exists: Boolean(val), data: () => (val ? { ...val } : undefined) };
+            },
+            set: (ref: { key: string }, data: any) => writes.push(() => store.set(ref.key, { ...data })),
+          };
+          const res = await work(tx);
+          writes.forEach((fn) => fn());
+          return res;
+        },
+      };
+
+      const highLimit = [{ key: 'mcp-user:u1', limit: 600 }];
+      const lowLimit = [{ key: 'mcp-user:u1', limit: 120 }];
+
+      // 120 requisições sob limit=600 (reserva exatamente até 120 em lotes de 10)
+      for (let i = 0; i < 120; i += 1) {
+        const res = await consumeSharedRateLimits(mockDb, highLimit);
+        expect(res.allowed).toBe(true);
+      }
+
+      // 121ª requisição sob limit=120 deve ser bloqueada
+      const blockedAt121 = await consumeSharedRateLimits(mockDb, lowLimit);
+      expect(blockedAt121).toEqual({ allowed: false, exceededIndex: 0 });
+
+      // Mesmo se uma chamada sob limit=600 reservar além de 120 (deixando leaseRemaining > 0),
+      // uma chamada seguinte sob limit=120 NÃO pode reutilizar o lease local
+      const allowedHigh = await consumeSharedRateLimits(mockDb, highLimit);
+      expect(allowedHigh.allowed).toBe(true);
+      const txBeforeLowCheck = txCount;
+      const blockedAfterHighLease = await consumeSharedRateLimits(mockDb, lowLimit);
+      expect(blockedAfterHighLease).toEqual({ allowed: false, exceededIndex: 0 });
+      expect(txCount).toBe(txBeforeLowCheck + 1);
+    });
   });
 });
