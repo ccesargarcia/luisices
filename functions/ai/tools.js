@@ -4033,21 +4033,33 @@ class AiToolsExecutor {
           try {
             const custMatches = await this.repos.getScopedCustomers(scope, cleanCustName ? { searchTerm: cleanCustName } : {});
             const matches = custMatches.customers || [];
-            const cleanLower = cleanCustName.toLowerCase();
-            const exact = cleanLower
-              ? matches.filter((c) => String(c.name || '').toLowerCase().trim() === cleanLower)
+            const normalizeName = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+            const cleanNormName = normalizeName(cleanCustName);
+            const exactNameMatches = cleanNormName
+              ? matches.filter((c) => normalizeName(c.name) === cleanNormName)
               : [];
-            let candidates = exact.length ? exact : matches;
-            if (cleanCustPhone) {
-              const phoneMatched = candidates.filter((c) => normalizePhone(c.phone) === cleanCustPhone);
-              if (phoneMatched.length > 0) {
-                candidates = phoneMatched;
+            const exactPhoneMatches = cleanCustPhone
+              ? matches.filter((c) => {
+                const cPhone = normalizePhone(c.phone);
+                return Boolean(cPhone) && cPhone === cleanCustPhone;
+              })
+              : [];
+
+            let found = null;
+            if (!custMatches.hasMore) {
+              if (exactPhoneMatches.length === 1) {
+                found = exactPhoneMatches[0];
+              } else if (exactPhoneMatches.length > 1 && exactNameMatches.length === 1) {
+                const intersected = exactPhoneMatches.filter((c) => normalizeName(c.name) === cleanNormName);
+                if (intersected.length === 1) found = intersected[0];
+              } else if (exactNameMatches.length === 1) {
+                const candidate = exactNameMatches[0];
+                const candidatePhone = normalizePhone(candidate.phone);
+                if (!cleanCustPhone || !candidatePhone || candidatePhone === cleanCustPhone) {
+                  found = candidate;
+                }
               }
             }
-            const ambiguous = candidates.length > 1 || Boolean(custMatches.hasMore);
-            const found = !ambiguous && candidates.length === 1
-              ? candidates[0]
-              : (exact.length === 1 ? exact[0] : null);
             if (found) {
               resolvedCustomerId = found.id;
               if (!cleanCustPhone && found.phone) {

@@ -1283,5 +1283,76 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
       expect(found.id).toBe('q-my-tenant');
       expect(found.data.customerName).toBe('Minha Cliente');
     });
+
+    it('não vincula cliente por substring ("Ana" -> "Ana Maria"), mas vincula quando há match exato de telefone', async () => {
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-substr-name', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0950',
+          customerName: 'Ana',
+          customerPhone: '',
+          customerId: null,
+          items: [{ name: 'Topo', quantity: 1, unitPrice: 80 }],
+          totalPrice: 80,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['quotes/q-exact-phone', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0951',
+          customerName: 'Ana',
+          customerPhone: '11977776666',
+          customerId: null,
+          items: [{ name: 'Topo', quantity: 1, unitPrice: 90 }],
+          totalPrice: 90,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['customers/cust-ana-maria', {
+          userId: 'owner',
+          name: 'Ana Maria',
+          phone: '11977776666',
+          totalOrders: 3,
+          totalSpent: 300,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      // 1) Apenas "Ana" sem telefone NÃO deve vincular "Ana Maria"
+      const noLinkRes = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0950',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-no-substring-link',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(noLinkRes.success).toBe(true);
+      expect(records.get(`orders/${noLinkRes.orderId}`)?.customerId).toBeNull();
+      expect(records.get('customers/cust-ana-maria')).toMatchObject({
+        totalOrders: 3,
+        totalSpent: 300,
+      });
+
+      // 2) "Ana" com telefone exato de "Ana Maria" DEVE vincular "cust-ana-maria"
+      const phoneLinkRes = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0951',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-exact-phone-link',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(phoneLinkRes.success).toBe(true);
+      expect(records.get(`orders/${phoneLinkRes.orderId}`)?.customerId).toBe('cust-ana-maria');
+      expect(records.get('customers/cust-ana-maria')).toMatchObject({
+        totalOrders: 4,
+        totalSpent: 390,
+      });
+    });
   });
 });
