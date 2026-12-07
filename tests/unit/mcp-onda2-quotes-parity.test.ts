@@ -901,7 +901,9 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
       expect(records.get('customers/cust-marina')).toMatchObject({
         totalOrders: 2,
         totalSpent: 280,
+        lastOrderDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       });
+      expect(records.get('customers/cust-marina')?.updatedAt).toBeDefined();
       expect(records.get('customers/cust-other-marina')).toMatchObject({
         totalOrders: 5,
         totalSpent: 500,
@@ -1011,6 +1013,86 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
       await expect(dupRepos.getQuoteDocument(fullScope, 'ORC-0600', 'edit')).rejects.toMatchObject({
         code: 'failed-precondition',
       });
+    });
+
+    it('rejeita conversão atômica com invalid-argument quando totalPrice, quantidade total ou número de itens exceder os limites do pedido', async () => {
+      const tooManyItems = Array.from({ length: 11 }, (_, idx) => ({
+        name: `Item ${idx + 1}`,
+        quantity: 1,
+        unitPrice: 10,
+      }));
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-over-total', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0701',
+          customerName: 'Cliente Limite Valor',
+          items: [{ name: 'Evento Gigante', quantity: 2, unitPrice: 600000 }],
+          totalPrice: 1200000,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['quotes/q-over-qty', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0702',
+          customerName: 'Cliente Limite Qtd',
+          items: [{ name: 'Etiqueta', quantity: 10001, unitPrice: 1 }],
+          totalPrice: 10001,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['quotes/q-over-items', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0703',
+          customerName: 'Cliente Limite Itens',
+          items: tooManyItems,
+          totalPrice: 110,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      await expect(executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0701',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p1-limit-total',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+      });
+
+      await expect(executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0702',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p1-limit-qty',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+      });
+
+      await expect(executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0703',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p1-limit-items',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+      });
+
+      expect([...records.keys()].some((k) => k.startsWith('orders/'))).toBe(false);
+      expect([...records.keys()].some((k) => k.startsWith('salesLedger/'))).toBe(false);
+      expect(records.get('quotes/q-over-total')?.status).toBe('sent');
+      expect(records.get('quotes/q-over-qty')?.status).toBe('sent');
+      expect(records.get('quotes/q-over-items')?.status).toBe('sent');
     });
   });
 });

@@ -4145,6 +4145,17 @@ class AiToolsExecutor {
           const orderItems = orderPricing ? orderPricing.items : [];
           const quantity = orderItems.reduce((sum, i) => sum + i.quantity, 0) || 1;
           const price = Math.round((Number(quote.totalPrice) || 0) * 100) / 100;
+          const totalCents = Math.round(price * 100);
+          if (orderItems.length > 10) {
+            const error = new Error('Um pedido convertido pode conter no máximo 10 itens.');
+            error.code = 'invalid-argument';
+            throw error;
+          }
+          if (!Number.isSafeInteger(totalCents) || totalCents < 0 || totalCents > 100000000 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000) {
+            const error = new Error('O total ou a quantidade somada dos itens excede o limite permitido (até 10000 unidades e R$ 1.000.000,00).');
+            error.code = 'invalid-argument';
+            throw error;
+          }
           const isExchange = quote.isExchange === true;
           const productName = rawQuoteItems
             .map((i) => {
@@ -4320,6 +4331,8 @@ class AiToolsExecutor {
             transaction.update(customerRef, {
               totalOrders: currentOrders + 1,
               totalSpent: Math.round((currentSpent + price) * 100) / 100,
+              lastOrderDate: nowIso,
+              updatedAt: serverTimestamp,
             });
           }
 
