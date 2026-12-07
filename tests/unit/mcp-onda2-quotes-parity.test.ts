@@ -12,6 +12,7 @@ if (firebaseApp.getApps().length === 0) {
 const { AiToolsExecutor } = require('../../functions/ai/tools.js');
 const { AiDataRepositories } = require('../../functions/ai/repositories.js');
 const { executeScopedToolByName } = require('../../functions/mcp/endpoint.js');
+const { validateToolArguments } = require('../../functions/mcp/validation.js');
 
 function createInMemoryDb(initialRecords: Array<[string, any]> = []) {
   const records = new Map<string, any>(initialRecords);
@@ -1093,6 +1094,59 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
       expect(records.get('quotes/q-over-total')?.status).toBe('sent');
       expect(records.get('quotes/q-over-qty')?.status).toBe('sent');
       expect(records.get('quotes/q-over-items')?.status).toBe('sent');
+    });
+
+    it('mantém o limite máximo de 20 tags ao converter orçamento com 20 tags existentes e adicionar Aguardando Sinal', async () => {
+      const twentyTags = Array.from({ length: 20 }, (_, i) => ({
+        name: `Tag ${i + 1}`,
+        color: '#6366f1',
+      }));
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-20-tags', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0800',
+          customerName: 'Cliente Muitas Tags',
+          items: [{ name: 'Kit Completo', quantity: 2, unitPrice: 100 }],
+          totalPrice: 200,
+          deliveryDate: '2099-12-28',
+          tags: twentyTags,
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const res = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0800',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-20-tags-limit',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(res.success).toBe(true);
+      const createdOrder = records.get(`orders/${res.orderId}`);
+      expect(Array.isArray(createdOrder?.tags)).toBe(true);
+      expect(createdOrder.tags).toHaveLength(20);
+      expect(createdOrder.tags.some((t: any) => t.name === 'Aguardando Sinal')).toBe(true);
+    });
+
+    it('aceita discount: null na validação de argumentos de update_quote sem erro de parseLocalizedMoney', () => {
+      const validated = validateToolArguments('update_quote', {
+        quoteNumber: 'ORC-0001',
+        discount: null,
+        discountType: null,
+        confirmed: true,
+        idempotencyKey: 'onda2-p2-nullable-discount',
+      });
+
+      expect(validated).toMatchObject({
+        quoteNumber: 'ORC-0001',
+        discount: null,
+        discountType: null,
+        confirmed: true,
+      });
     });
   });
 });

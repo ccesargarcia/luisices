@@ -4206,10 +4206,13 @@ class AiToolsExecutor {
           }
 
           if (isZeroDeposit && !quoteTags.some((t) => t.name.toLowerCase() === 'aguardando sinal')) {
+            if (quoteTags.length >= 20) {
+              quoteTags.splice(19, quoteTags.length - 19);
+            }
             quoteTags.push({ name: 'Aguardando Sinal', color: '#f59e0b' });
           }
 
-          const tags = quoteTags.length > 0 ? quoteTags : null;
+          const tags = quoteTags.length > 0 ? quoteTags.slice(0, 20) : null;
 
           const paymentTotalAmount = isExchange ? 0 : price;
           const normalizedPayment = {

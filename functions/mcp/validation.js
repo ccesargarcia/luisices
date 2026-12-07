@@ -85,7 +85,7 @@ function validateObject(value, schema, path = 'arguments') {
   for (const [key, entry] of Object.entries(value)) {
     if (!Object.prototype.hasOwnProperty.call(properties, key)) invalid(`Campo não permitido: ${path}.${key}.`);
     const propSchema = properties[key];
-    if (propSchema?.['x-accept-localized-money']) {
+    if (propSchema?.['x-accept-localized-money'] && !(propSchema.nullable === true && entry === null)) {
       value[key] = parseLocalizedMoney(entry, `${path}.${key}`);
     }
     // MCP clients in the legacy create_order flow send confirmation flags as strings.
