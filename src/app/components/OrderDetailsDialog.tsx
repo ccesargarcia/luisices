@@ -140,6 +140,65 @@ export function buildDraftEditOrderForNote({
   };
 }
 
+export interface EditPricingState {
+  validProducts: ProductItem[];
+  editPricingChanged: boolean;
+  totalPrice: number;
+}
+
+export function computeEditPricingState({
+  order,
+  editProducts,
+  editProductsBaseline,
+}: {
+  order: Pick<Order, 'price' | 'items'> | null | undefined;
+  editProducts: ProductItem[];
+  editProductsBaseline: ProductItem[];
+}): EditPricingState {
+  const validProducts = editProducts.filter((p) => p.name.trim());
+  const baselineValidCount = editProductsBaseline.filter((p) => p.name.trim()).length;
+  const orderItemsCount = order?.items?.length ?? 0;
+
+  const structuralItemsChanged =
+    editProducts.length !== editProductsBaseline.length ||
+    validProducts.length !== baselineValidCount ||
+    (orderItemsCount > 0 && validProducts.length !== orderItemsCount);
+
+  const editPricingChanged =
+    structuralItemsChanged ||
+    editProducts.some((product, index) =>
+      product.quantity !== editProductsBaseline[index]?.quantity ||
+      product.unitPrice !== editProductsBaseline[index]?.unitPrice ||
+      Boolean(product.isGift) !== Boolean(editProductsBaseline[index]?.isGift)
+    );
+
+  if (!editPricingChanged && order) {
+    return {
+      validProducts,
+      editPricingChanged: false,
+      totalPrice: order.price,
+    };
+  }
+
+  const totalPrice = Number(
+    validProducts
+      .reduce((sum, p) => {
+        if (p.isGift) return sum;
+        const qty = parseFloat(p.quantity) || 0;
+        const unit = parseDecimalMoneyInput(String(p.unitPrice || ''));
+        if (unit === null) return Number.NaN;
+        return sum + qty * unit;
+      }, 0)
+      .toFixed(2)
+  );
+
+  return {
+    validProducts,
+    editPricingChanged: true,
+    totalPrice,
+  };
+}
+
 export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, onDeleteOrder, onToggleArchive, onOrderUpdated, trackingUrl, onTrackingLinkChanged }: OrderDetailsDialogProps) {
   const { user, userProfile, isAdmin, hasPermission } = useAuth();
   const { settings } = useUserSettings();
@@ -194,33 +253,13 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
     cardColor: '',
   });
 
-  const totalPrice = useMemo(() => {
-    // Pedidos antigos guardam somente o total. Os preços unitários reconstruídos
-    // são arredondados para centavos; enquanto o usuário não altera preço ou
-    // quantidade, mantenha o total histórico exato.
-    const pricingUnchanged = editProducts.length === editProductsBaseline.length &&
-      editProducts.every((product, index) =>
-        product.quantity === editProductsBaseline[index]?.quantity &&
-        product.unitPrice === editProductsBaseline[index]?.unitPrice &&
-        Boolean(product.isGift) === Boolean(editProductsBaseline[index]?.isGift)
-      );
-    if (pricingUnchanged && order) return order.price;
-
-    return editProducts.reduce((sum, p) => {
-      if (p.isGift) return sum;
-      const qty = parseFloat(p.quantity) || 0;
-      const unit = parseDecimalMoneyInput(String(p.unitPrice || ''));
-      if (unit === null) return Number.NaN;
-      return sum + qty * unit;
-    }, 0);
-  }, [editProducts, editProductsBaseline, order?.id, order?.price]);
-
-  const editPricingChanged = editProducts.length !== editProductsBaseline.length ||
-    editProducts.some((product, index) =>
-      product.quantity !== editProductsBaseline[index]?.quantity ||
-      product.unitPrice !== editProductsBaseline[index]?.unitPrice ||
-      Boolean(product.isGift) !== Boolean(editProductsBaseline[index]?.isGift)
-    );
+  // Pedidos antigos guardam somente o total. Os preços unitários reconstruídos
+  // são arredondados para centavos; enquanto o usuário não altera preço,
+  // quantidade, brinde ou a estrutura dos itens válidos, mantemos o total histórico exato.
+  const { editPricingChanged, totalPrice } = useMemo(
+    () => computeEditPricingState({ order, editProducts, editProductsBaseline }),
+    [order, editProducts, editProductsBaseline]
+  );
 
   const matchedCustomer = useMemo(() => {
     if (!order) return null;

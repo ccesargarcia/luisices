@@ -10,7 +10,7 @@ vi.mock('../../../src/lib/firebase', () => ({
   realtimeDb: {},
 }));
 
-import { buildDraftEditOrderForNote } from '../../../src/app/components/OrderDetailsDialog';
+import { buildDraftEditOrderForNote, computeEditPricingState } from '../../../src/app/components/OrderDetailsDialog';
 import { Order } from '../../../src/app/types';
 import { buildIllustratedNoteWhatsAppMessage, orderToIllustratedNoteQuote } from '../../../src/app/utils/quoteIllustratedNote';
 
@@ -46,7 +46,7 @@ const baseEditData = {
   notes: '',
 };
 
-describe('buildDraftEditOrderForNote', () => {
+describe('buildDraftEditOrderForNote & computeEditPricingState', () => {
   it('preserva preços autoritativos de order.items quando apenas o nome do item é editado', () => {
     // Simula pedido com desconto/preço autoritativo diferente do unitPrice reconstruído no formulário
     const order = makeOrder({
@@ -56,15 +56,24 @@ describe('buildDraftEditOrderForNote', () => {
         { name: 'Adesivo', quantity: 1, unitPrice: 10, isGift: false },
       ],
     });
+    const editProductsBaseline = [
+      { name: 'Caderno Azul', quantity: '2', unitPrice: '35,00', isGift: false },
+      { name: 'Adesivo', quantity: '1', unitPrice: '10,00', isGift: false },
+    ];
+    const editProducts = [
+      { name: 'Caderno Verde Personalizado', quantity: '2', unitPrice: '35,00', isGift: false },
+      { name: 'Adesivo Fosco', quantity: '1', unitPrice: '10,00', isGift: false },
+    ];
+
+    const pricing = computeEditPricingState({ order, editProducts, editProductsBaseline });
+    expect(pricing.editPricingChanged).toBe(false);
+    expect(pricing.totalPrice).toBe(72);
 
     const draft = buildDraftEditOrderForNote({
       order,
-      editProducts: [
-        { name: 'Caderno Verde Personalizado', quantity: '2', unitPrice: '35,00', isGift: false },
-        { name: 'Adesivo Fosco', quantity: '1', unitPrice: '10,00', isGift: false },
-      ],
-      editPricingChanged: false,
-      totalPrice: 72,
+      editProducts,
+      editPricingChanged: pricing.editPricingChanged,
+      totalPrice: pricing.totalPrice,
       editData: baseEditData,
     });
 
@@ -84,17 +93,27 @@ describe('buildDraftEditOrderForNote', () => {
     expect(noteQuote.items.map((item) => item.unitPrice)).toEqual([31, 10]);
   });
 
-  it('usa validItems e recalcula prévia quando usuário apaga o nome de um item (alteração estrutural)', () => {
+  it('alinha editPricingChanged, totalPrice e prévia da nota quando usuário apaga o nome de um item', () => {
     const order = makeOrder();
+    const editProductsBaseline = [
+      { name: 'Caderno Azul', quantity: '2', unitPrice: '35,00', isGift: false },
+      { name: 'Adesivo', quantity: '1', unitPrice: '10,00', isGift: false },
+    ];
+    const editProducts = [
+      { name: 'Caderno Azul', quantity: '2', unitPrice: '35,00', isGift: false },
+      { name: '   ', quantity: '1', unitPrice: '10,00', isGift: false },
+    ];
+
+    const pricing = computeEditPricingState({ order, editProducts, editProductsBaseline });
+    expect(pricing.editPricingChanged).toBe(true);
+    expect(pricing.totalPrice).toBe(70);
+    expect(pricing.validProducts).toHaveLength(1);
 
     const draft = buildDraftEditOrderForNote({
       order,
-      editProducts: [
-        { name: 'Caderno Azul', quantity: '2', unitPrice: '35,00', isGift: false },
-        { name: '   ', quantity: '1', unitPrice: '10,00', isGift: false },
-      ],
-      editPricingChanged: false,
-      totalPrice: 80,
+      editProducts,
+      editPricingChanged: pricing.editPricingChanged,
+      totalPrice: pricing.totalPrice,
       editData: baseEditData,
     });
 
