@@ -66,6 +66,35 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     expect(writes.filter((entry) => entry.ref.path === 'orders/order1')).toHaveLength(1);
   });
 
+  it('limita as observações do pedido convertido ao contrato de 1.000 caracteres', async () => {
+    const records = new Map([['catalogOrders/c1', {
+      status: 'received', verifiedByServer: true, subtotal: 1, orderCode: 'LJ-001',
+      customerNotes: 'A'.repeat(1000),
+      items: [{ productId: 'p1', productName: 'Caixa', quantity: 1, price: 1, customName: 'Ana' }],
+    }], ['users/u1/metadata/counters', { orderCounter: 0 }]]);
+    const ref = (path) => ({ path, id: path.split('/').pop() });
+    const db = {
+      doc: ref,
+      collection: (name) => ({ doc: (id) => ref(`${name}/${id || 'order1'}`) }),
+      runTransaction: async (fn) => fn({
+        get: async (r) => ({ exists: records.has(r.path), data: () => records.get(r.path) }),
+        set: (r, data) => records.set(r.path, data),
+        update: (r, data) => records.set(r.path, { ...records.get(r.path), ...data }),
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
+    const scope = { uid: 'u1', active: true, mcpScopes: ['store:write', 'orders:create'], permissions: { store: true, orders: { create: true } } };
+    await executor.executeConvertCatalogOrderToOrder({
+      catalogOrderId: 'c1', customerName: 'Cliente', deliveryDate: '2099-01-01', idempotencyKey: 'catalog-convert-long-notes', confirmed: true,
+    }, scope);
+
+    const orderNotes = records.get('orders/order1').notes;
+    expect(orderNotes.length).toBeLessThanOrEqual(1000);
+    expect(orderNotes).toContain('[Origem: Lojinha Online • Código LJ-001]');
+    expect(orderNotes).toContain('Observações do cliente:');
+    expect(records.get('catalogOrders/c1').customerNotes).toHaveLength(1000);
+  });
+
   it('recusa converter mais de 10 itens antes de gravar ou vincular o pedido', async () => {
     const records = new Map([['catalogOrders/c1', {
       status: 'received', verifiedByServer: true, subtotal: 11,

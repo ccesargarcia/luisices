@@ -402,7 +402,12 @@ async function convertCatalogOrder(repos, args, scope) {
     const total = totalCents / 100;
     const productName = items.length === 1 ? items[0].name : `${items[0].name} (+${items.length - 1} itens)`;
     const cleanText = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001F\u007F]+/g, ' ').trim().slice(0, max) : '';
-    const notes = [`[Origem: Lojinha Online • Código ${cleanText(catalog.orderCode || catalogOrderId, 100)}]`, ...catalog.items.map((item, index) => `${index + 1}. ${items[index].name} (${items[index].quantity}x)${cleanText(item.customName, 200) ? ` | Personalização: ${cleanText(item.customName, 200)}` : ''}${cleanText(item.customTheme, 200) ? ` | Tema: ${cleanText(item.customTheme, 200)}` : ''}`), ...(cleanText(catalog.customerNotes, 1000) ? [`Observações do cliente: ${cleanText(catalog.customerNotes, 1000)}`] : [])].join('\n');
+    const customerNotes = cleanText(catalog.customerNotes, 1000);
+    const notes = [
+      `[Origem: Lojinha Online • Código ${cleanText(catalog.orderCode || catalogOrderId, 100)}]`,
+      ...(customerNotes ? [`Observações do cliente: ${customerNotes}`] : []),
+      ...catalog.items.map((item, index) => `${index + 1}. ${items[index].name} (${items[index].quantity}x)${cleanText(item.customName, 200) ? ` | Personalização: ${cleanText(item.customName, 200)}` : ''}${cleanText(item.customTheme, 200) ? ` | Tema: ${cleanText(item.customTheme, 200)}` : ''}`),
+    ].join('\n').slice(0, 1000);
     const payment = { status: 'pending', method: null, totalAmount: total, paidAmount: 0, remainingAmount: total, paymentDate: null, notes: null, history: null };
     const productionSteps = Object.fromEntries(['design', 'approval', 'printing', 'cutting', 'assembly', 'quality-check', 'packaging'].map((step) => [step, { completed: false }]));
     const order = { userId: scope.uid, createdByUid: scope.uid, createdByName: scope.displayName || scope.email || 'MCP', orderNumber, customerName, customerPhone, customerId: customerRef ? args.customerId : null, productName, quantity: totalQuantity, items, pricingMode: items.length === 1 ? 'unit' : 'items', unitPrice: items.length === 1 ? items[0].unitPrice : null, price: total, totalPrice: total, status: 'pending', deliveryDate, notes, payment, isExchange: false, assignedTo: null, assignedToName: null, version: 1, isArchived: false, productionWorkflow: { currentStep: 'design', steps: productionSteps, startedAt: now.toISOString() }, createdAt: now.toISOString(), updatedAt: now.toISOString(), deletedAt: null };
