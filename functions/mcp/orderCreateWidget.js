@@ -161,7 +161,8 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
         const isGift = row.getAttribute('data-is-gift') === 'true';
         const rawUnit = row.querySelector('[data-field="unitPrice"]').value;
         const unitPrice = isGift ? 0 : (rawUnit.trim() === '' ? 0 : parsePrice(rawUnit));
-        return { name, quantity, unitPrice, isGift, rawUnitPrice: isGift ? '0,00' : rawUnit };
+        const prevUnitPrice = row.dataset.prevPrice || '';
+        return { name, quantity, unitPrice, isGift, rawUnitPrice: isGift ? '0,00' : rawUnit, prevUnitPrice };
       });
     }
     function readExchangeRows() {
@@ -189,7 +190,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
       formState.paidAmount = String(data.get('paidAmount') || '');
       const itemRows = readItemRows();
       if (itemRows.length) {
-        formState.items = itemRows.map((r) => ({ name: r.name, quantity: r.quantity || 1, unitPrice: r.rawUnitPrice, isGift: r.isGift }));
+        formState.items = itemRows.map((r) => ({ name: r.name, quantity: r.quantity || 1, unitPrice: r.rawUnitPrice, isGift: r.isGift, prevUnitPrice: r.prevUnitPrice }));
       }
       const exRows = readExchangeRows();
       if (exRows.length) {
@@ -203,7 +204,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
         const displayPrice = isGift ? '0,00' : (typeof item.unitPrice === 'number' ? formatPrice(item.unitPrice) : escapeHtml(item.unitPrice || ''));
         const numericPrice = isGift ? 0 : (parsePrice(item.unitPrice) ?? 0);
         const qty = Number(item.quantity) || 1;
-        return '<article class="item-row" data-is-gift="' + (isGift ? 'true' : 'false') + '">' +
+        return '<article class="item-row" data-is-gift="' + (isGift ? 'true' : 'false') + '" data-prev-price="' + escapeHtml(item.prevUnitPrice || '') + '">' +
           '<div class="item-head"><strong>Item ' + (index + 1) + (isGift ? ' <span class="gift-badge">🎁 Brinde</span>' : '') + '</strong>' +
           '<button class="ghost remove-item" type="button" aria-label="Remover item ' + (index + 1) + '">Remover</button></div>' +
           '<div class="item-fields">' +
@@ -222,7 +223,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
           const rows = readItemRows();
           const idx = Array.from(list.children).indexOf(button.closest('.item-row'));
           rows.splice(idx, 1);
-          renderItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, unitPrice: r.rawUnitPrice, isGift: r.isGift })));
+          renderItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, unitPrice: r.rawUnitPrice, isGift: r.isGift, prevUnitPrice: r.prevUnitPrice })));
           updateSummary();
         });
       });
@@ -240,9 +241,10 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
           } else {
             priceInput.disabled = false;
             priceInput.value = row.dataset.prevPrice && row.dataset.prevPrice !== '0,00' ? row.dataset.prevPrice : '';
+            row.dataset.prevPrice = '';
           }
           const rows = readItemRows();
-          renderItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, unitPrice: r.rawUnitPrice, isGift: r.isGift })));
+          renderItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, unitPrice: r.rawUnitPrice, isGift: r.isGift, prevUnitPrice: r.prevUnitPrice })));
           updateSummary();
         });
       });

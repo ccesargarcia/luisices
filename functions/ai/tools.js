@@ -2984,6 +2984,11 @@ class AiToolsExecutor {
         const lineCents = isGift ? 0 : unitCents * quantity;
         totalCents += lineCents;
         totalQuantity += quantity;
+        if (!Number.isSafeInteger(totalCents) || totalCents > 100000000 || totalQuantity > 10000) {
+          const error = new Error('O total ou a quantidade somada dos itens excede o limite permitido (até 10000 unidades e R$ 1.000.000,00).');
+          error.code = 'invalid-argument';
+          throw error;
+        }
         return {
           name,
           quantity,

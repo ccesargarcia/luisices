@@ -825,5 +825,42 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
         totalSpent: 300,
       });
     });
+
+    it('rejeita create_order quando a soma de múltiplos items[] excede quantidade ou valor agregado máximo', async () => {
+      const { db } = createInMemoryDb();
+      const repos = new AiDataRepositories(db);
+      repos.getScopedCustomers = vi.fn(async () => ({ customers: [] })) as any;
+      const executor = new AiToolsExecutor(repos);
+
+      // Soma de quantidades: 6000 + 4001 = 10001 (> 10000)
+      await expect(executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Cliente Grande Quantidade',
+        deliveryDate: '2099-12-20',
+        items: [
+          { name: 'Item A', quantity: 6000, unitPrice: 1 },
+          { name: 'Item B', quantity: 4001, unitPrice: 1 },
+        ],
+        idempotencyKey: 'onda1-agg-qty-limit-01',
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+        message: expect.stringContaining('limite permitido'),
+      });
+
+      // Soma de valores: 600.000 + 500.000 = 1.100.000 (> 1.000.000)
+      await expect(executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Cliente Alto Valor',
+        deliveryDate: '2099-12-20',
+        items: [
+          { name: 'Item Caro A', quantity: 1, unitPrice: 600000 },
+          { name: 'Item Caro B', quantity: 1, unitPrice: 500000 },
+        ],
+        idempotencyKey: 'onda1-agg-price-limit-01',
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+        message: expect.stringContaining('limite permitido'),
+      });
+    });
   });
 });

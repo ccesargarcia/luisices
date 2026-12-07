@@ -127,7 +127,10 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       return Number.isFinite(num) ? num : null;
     }
     function formatPrice(val) {
-      return Number(val || 0).toFixed(2).replace('.', ',');
+      if (val === '' || val === null || val === undefined) return '0,00';
+      const num = typeof val === 'number' ? val : parsePrice(val);
+      if (num === null) return String(val);
+      return num.toFixed(2).replace('.', ',');
     }
     function isOrderPaid(order) {
       if (!order) return false;
@@ -153,12 +156,14 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const existingIndex = row.dataset.existingIndex === '' ? undefined : Number(row.dataset.existingIndex);
         const get = (field) => row.querySelector('[data-field="' + field + '"]').value;
         const isGift = row.getAttribute('data-is-gift') === 'true';
+        const prevUnitPrice = row.dataset.prevPrice || '';
         return {
           existingIndex,
           name: get('name').trim(),
           quantity: Number(get('quantity')),
           unitPrice: isGift ? 0 : parsePrice(get('unitPrice')),
           isGift,
+          prevUnitPrice,
         };
       });
     }
@@ -194,7 +199,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       list.innerHTML = items.map((item, index) => {
         const isGift = Boolean(item.isGift);
         const unitVal = isGift ? 0 : item.unitPrice;
-        return '<article class="item-row" data-existing-index="' + (item.existingIndex === undefined ? '' : escapeHtml(item.existingIndex)) + '" data-is-gift="' + (isGift ? 'true' : 'false') + '">' +
+        return '<article class="item-row" data-existing-index="' + (item.existingIndex === undefined ? '' : escapeHtml(item.existingIndex)) + '" data-is-gift="' + (isGift ? 'true' : 'false') + '" data-prev-price="' + escapeHtml(item.prevUnitPrice || '') + '">' +
           '<div class="item-head"><strong>Item ' + (index + 1) + (isGift ? ' <span class="gift-badge">🎁 Brinde</span>' : '') + '</strong><button class="ghost remove-item" type="button" aria-label="Remover item ' + (index + 1) + '">Remover</button></div>' +
           '<div class="item-fields"><label>Produto<input data-field="name" maxlength="200" required value="' + escapeHtml(item.name) + '" placeholder="Ex.: Caixa personalizada"></label>' +
           '<label>Quantidade<input data-field="quantity" type="number" min="1" max="10000" step="1" required value="' + escapeHtml(item.quantity) + '"></label>' +
@@ -223,6 +228,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
           } else {
             priceInput.disabled = false;
             priceInput.value = row.dataset.prevPrice && row.dataset.prevPrice !== '0,00' ? row.dataset.prevPrice : '0,00';
+            row.dataset.prevPrice = '';
           }
           renderItems(readItemRows());
           updateItemSummary();
