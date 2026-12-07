@@ -22,6 +22,7 @@ function createInMemoryDb(initialRecords: Array<[string, any]> = []) {
   const makeSnapshot = (path: string) => ({
     id: path.split('/').at(-1)!,
     path,
+    ref: makeDocRef(path),
     exists: records.has(path),
     data: () => records.get(path),
   });
@@ -35,17 +36,21 @@ function createInMemoryDb(initialRecords: Array<[string, any]> = []) {
 
   const makeCollection = (collPath: string): any => ({
     doc: (id?: string) => makeDocRef(`${collPath}/${id || `generated-${++nextId}`}`),
-    where: (_field: string, _op: string, value: string) => ({
+    where: (field: string, _op: string, value: any) => ({
       limit: (_count: number) => ({
-        get: async () => ({
-          docs: [...records.entries()]
+        get: async () => {
+          const docs = [...records.entries()]
             .filter(([path, data]) => {
               if (!path.startsWith(`${collPath}/`)) return false;
               const rest = path.slice(collPath.length + 1);
-              return !rest.includes('/') && data?.orderNumber === value;
+              return !rest.includes('/') && data?.[field] === value;
             })
-            .map(([path]) => makeSnapshot(path)),
-        }),
+            .map(([path]) => makeSnapshot(path));
+          return {
+            empty: docs.length === 0,
+            docs,
+          };
+        },
       }),
     }),
   });
@@ -980,25 +985,30 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
     });
 
     it('converte orçamento aprovado com soma de nomes de itens > 300 chars sem falhar no limite legado', async () => {
-      const { db, records } = createInMemoryDb();
-      const repos = new AiDataRepositories(db);
-      repos.getScopedCustomers = vi.fn(async () => ({ customers: [] })) as any;
       const longItemA = 'Caixa Luxo Personalizada '.repeat(7).slice(0, 160);
       const longItemB = 'Sacola Kraft Decorada '.repeat(8).slice(0, 160);
+      const quoteSeed = {
+        id: 'quote-long-1',
+        userId: 'owner',
+        quoteNumber: 'ORC-2026-0099',
+        customerName: 'Cliente Orçamento Longo',
+        customerPhone: '11999999999',
+        status: 'sent',
+        totalPrice: 200,
+        items: [
+          { name: longItemA, quantity: 2, unitPrice: 50 },
+          { name: longItemB, quantity: 2, unitPrice: 50 },
+        ],
+      };
+      const { db, records } = createInMemoryDb([
+        ['quotes/quote-long-1', quoteSeed],
+      ]);
+      const repos = new AiDataRepositories(db);
+      repos.getScopedCustomers = vi.fn(async () => ({ customers: [] })) as any;
       repos.updateQuoteStatus = vi.fn(async () => ({
         id: 'quote-long-1',
         quoteNumber: 'ORC-2026-0099',
-        quote: {
-          id: 'quote-long-1',
-          quoteNumber: 'ORC-2026-0099',
-          customerName: 'Cliente Orçamento Longo',
-          customerPhone: '11999999999',
-          totalPrice: 200,
-          items: [
-            { name: longItemA, quantity: 2, unitPrice: 50 },
-            { name: longItemB, quantity: 2, unitPrice: 50 },
-          ],
-        },
+        quote: quoteSeed,
       })) as any;
 
       const executor = new AiToolsExecutor(repos);

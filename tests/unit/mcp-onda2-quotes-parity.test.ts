@@ -1,0 +1,713 @@
+import { createRequire } from 'node:module';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const require = createRequire(import.meta.url);
+const backendRequire = createRequire(new URL('../../functions/package.json', import.meta.url));
+
+const firebaseApp = backendRequire('firebase-admin/app');
+if (firebaseApp.getApps().length === 0) {
+  firebaseApp.initializeApp({ projectId: 'demo-luisices-unit' });
+}
+
+const { AiToolsExecutor } = require('../../functions/ai/tools.js');
+const { AiDataRepositories } = require('../../functions/ai/repositories.js');
+const { executeScopedToolByName } = require('../../functions/mcp/endpoint.js');
+
+function createInMemoryDb(initialRecords: Array<[string, any]> = []) {
+  const records = new Map<string, any>(initialRecords);
+  let nextId = 0;
+
+  const makeDocRef = (path: string): any => ({
+    id: path.split('/').at(-1)!,
+    path,
+    get: async () => makeSnapshot(path),
+    set: async (data: any, options?: { merge?: boolean }) => {
+      if (options?.merge && records.has(path)) {
+        records.set(path, { ...records.get(path), ...data });
+      } else {
+        records.set(path, data);
+      }
+    },
+    update: async (data: any) => {
+      const existing = records.get(path) || {};
+      records.set(path, { ...existing, ...data });
+    },
+    collection: (subName: string) => makeCollection(`${path}/${subName}`),
+  });
+
+  const makeSnapshot = (path: string) => ({
+    id: path.split('/').at(-1)!,
+    path,
+    ref: makeDocRef(path),
+    exists: records.has(path),
+    data: () => records.get(path),
+  });
+
+  const makeCollection = (collPath: string): any => ({
+    doc: (id?: string) => makeDocRef(`${collPath}/${id || `generated-${++nextId}`}`),
+    where: (field: string, _op: string, value: any) => ({
+      limit: (_count: number) => ({
+        get: async () => {
+          const docs = [...records.entries()]
+            .filter(([path, data]) => {
+              if (!path.startsWith(`${collPath}/`)) return false;
+              const rest = path.slice(collPath.length + 1);
+              return !rest.includes('/') && data?.[field] === value;
+            })
+            .map(([path]) => makeSnapshot(path));
+          return {
+            empty: docs.length === 0,
+            docs,
+          };
+        },
+      }),
+    }),
+  });
+
+  const db: any = {
+    collection: (name: string) => makeCollection(name),
+    doc: (path: string) => makeDocRef(path),
+    runTransaction: vi.fn(async (callback: (tx: any) => Promise<any>) => {
+      const tx = {
+        get: async (ref: any) => makeSnapshot(ref.path),
+        set: (ref: any, data: any, options?: { merge?: boolean }) => {
+          if (options?.merge && records.has(ref.path)) {
+            records.set(ref.path, { ...records.get(ref.path), ...data });
+          } else {
+            records.set(ref.path, data);
+          }
+        },
+        create: (ref: any, data: any) => {
+          records.set(ref.path, data);
+        },
+        update: (ref: any, data: any) => {
+          const existing = records.get(ref.path) || {};
+          records.set(ref.path, { ...existing, ...data });
+        },
+      };
+      return callback(tx);
+    }),
+  };
+
+  return { db, records };
+}
+
+describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelos', () => {
+  const fullScope = {
+    uid: 'owner',
+    isAdmin: false,
+    permissions: {
+      quotes: { view: true, create: true, edit: true },
+      orders: { view: true, create: true, edit: true },
+      pricing: { view: true, create: true, edit: true },
+    },
+    mcpScopes: ['quotes:read', 'quotes:write', 'orders:create', 'orders:read', 'pricing:models:write'],
+  };
+
+  describe('1. create_quote: múltiplos items[], isGift, discount/discountType, isExchange, entrega/tags e idempotência', () => {
+    let db: any;
+    let records: Map<string, any>;
+    let executor: any;
+
+    beforeEach(() => {
+      ({ db, records } = createInMemoryDb([
+        ['customers/cust-1', { userId: 'owner', name: 'Maria Clara', phone: '11999990000', totalOrders: 2, totalSpent: 150 }],
+      ]));
+      const repos = new AiDataRepositories(db);
+      executor = new AiToolsExecutor(repos);
+    });
+
+    it('cria orçamento com múltiplos items[], brinde isGift, desconto percentual, entrega, condição, tags e idempotência', async () => {
+      const args = {
+        customerName: 'Maria Clara',
+        customerPhone: '11999990000',
+        customerId: 'cust-1',
+        items: [
+          { name: 'Caixa Milk Luxo', quantity: 10, unitPrice: 12.5 },
+          { name: 'Topper Personalizado', quantity: 5, unitPrice: 10 },
+          { name: 'Tag Agradecimento', quantity: 10, unitPrice: 0, isGift: true },
+        ],
+        discount: 10,
+        discountType: 'percent',
+        deliveryDate: '2099-12-20',
+        deliveryType: 'delivery',
+        deliveryAddress: 'Rua das Flores, 123',
+        paymentCondition: '50% entrada + 50% na entrega',
+        tags: ['Festa Infantil', 'VIP'],
+        validUntil: '2099-12-15',
+        status: 'sent',
+        notes: 'Tema Jardim Encantado',
+        idempotencyKey: 'onda2-create-quote-multi-01',
+        confirmed: true,
+      };
+
+      const result = await executeScopedToolByName(executor, 'create_quote', args, fullScope, fullScope.mcpScopes);
+
+      // Subtotal = 125 + 50 + 0 = 175; 10% desconto = 17.50; Total = 157.50
+      expect(result).toMatchObject({
+        success: true,
+        quoteId: 'generated-1',
+        quoteNumber: 'ORC-0001',
+        customerName: 'Maria Clara',
+        totalPrice: 157.5,
+        status: 'sent',
+        isExchange: false,
+      });
+
+      const saved = records.get('quotes/generated-1');
+      expect(saved).toMatchObject({
+        quoteNumber: 'ORC-0001',
+        customerId: 'cust-1',
+        subtotal: 175,
+        discount: 10,
+        discountType: 'percent',
+        discountAmount: 17.5,
+        totalPrice: 157.5,
+        deliveryDate: '2099-12-20',
+        deliveryType: 'delivery',
+        deliveryAddress: 'Rua das Flores, 123',
+        paymentCondition: '50% entrada + 50% na entrega',
+        tags: ['Festa Infantil', 'VIP'],
+        validUntil: '2099-12-15',
+        status: 'sent',
+        isExchange: false,
+      });
+      expect(saved.sentAt).toBeInstanceOf(Date);
+      expect(saved.items).toEqual([
+        { name: 'Caixa Milk Luxo', quantity: 10, unitPrice: 12.5 },
+        { name: 'Topper Personalizado', quantity: 5, unitPrice: 10 },
+        { name: 'Tag Agradecimento', quantity: 10, unitPrice: 0, isGift: true },
+      ]);
+
+      // Replay idempotente
+      const replayed = await executeScopedToolByName(executor, 'create_quote', args, fullScope, fullScope.mcpScopes);
+      expect(replayed).toMatchObject({
+        success: true,
+        quoteId: 'generated-1',
+        quoteNumber: 'ORC-0001',
+        replayed: true,
+      });
+      expect(records.get('users/owner/metadata/quoteCounters')?.quoteCount).toBe(1);
+
+      // Conflito de idempotência ao reutilizar a chave com payload diferente
+      await expect(executeScopedToolByName(executor, 'create_quote', {
+        ...args,
+        notes: 'Outro tema',
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'already-exists',
+      });
+    });
+
+    it('aplica desconto fixo (discountType: fixed) e bloqueia orçamento 100% brinde quando !isExchange', async () => {
+      await expect(executeScopedToolByName(executor, 'create_quote', {
+        customerName: 'Cliente Brinde',
+        items: [{ name: 'Tag Brinde', quantity: 10, unitPrice: 0, isGift: true }],
+        idempotencyKey: 'onda2-quote-all-gift-blocked',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+        message: expect.stringContaining('pelo menos um item cobrado'),
+      });
+
+      await expect(executeScopedToolByName(executor, 'create_quote', {
+        customerName: 'Cliente Brinde Pago',
+        items: [
+          { name: 'Caixa', quantity: 2, unitPrice: 20 },
+          { name: 'Tag Brinde', quantity: 2, unitPrice: 5, isGift: true },
+        ],
+        idempotencyKey: 'onda2-quote-gift-nonzero-blocked',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+        message: expect.stringContaining('brinde não podem ter valor'),
+      });
+
+      const fixedRes = await executeScopedToolByName(executor, 'create_quote', {
+        customerName: 'Ana Paula',
+        items: [{ name: 'Kit Festa', quantity: 2, unitPrice: 60 }],
+        discount: 20,
+        discountType: 'fixed',
+        idempotencyKey: 'onda2-quote-fixed-discount-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(fixedRes.totalPrice).toBe(100);
+      expect(records.get('quotes/generated-1')).toMatchObject({
+        subtotal: 120,
+        discount: 20,
+        discountType: 'fixed',
+        discountAmount: 20,
+        totalPrice: 100,
+      });
+    });
+
+    it('permite orçamento 100% brinde quando isExchange: true e persiste exchangeNotes', async () => {
+      const res = await executeScopedToolByName(executor, 'create_quote', {
+        customerName: 'Parceira Foto',
+        items: [{ name: 'Topo de Bolo Parceria', quantity: 1, unitPrice: 0, isGift: true }],
+        isExchange: true,
+        exchangeNotes: 'Permuta ensaio fotográfico',
+        deliveryType: 'pickup',
+        tags: ['Permuta'],
+        idempotencyKey: 'onda2-quote-exchange-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(res).toMatchObject({
+        success: true,
+        isExchange: true,
+        totalPrice: 0,
+      });
+      expect(records.get('quotes/generated-1')).toMatchObject({
+        isExchange: true,
+        exchangeNotes: 'Permuta ensaio fotográfico',
+        deliveryType: 'pickup',
+        tags: ['Permuta'],
+        totalPrice: 0,
+      });
+    });
+  });
+
+  describe('2. update_quote: prévia, edição válida, bloqueios e idempotência', () => {
+    let db: any;
+    let records: Map<string, any>;
+    let executor: any;
+
+    beforeEach(() => {
+      ({ db, records } = createInMemoryDb([
+        ['quotes/q-draft', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0010',
+          customerName: 'Juliana',
+          customerPhone: '11988887777',
+          items: [{ name: 'Convite', quantity: 10, unitPrice: 5 }],
+          subtotal: 50,
+          discount: 0,
+          discountType: 'percent',
+          discountAmount: 0,
+          totalPrice: 50,
+          status: 'draft',
+          isExchange: false,
+          validUntil: '2099-12-31',
+        }],
+        ['quotes/q-approved', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0011',
+          customerName: 'Marcos',
+          items: [{ name: 'Agenda', quantity: 1, unitPrice: 80 }],
+          totalPrice: 80,
+          status: 'approved',
+        }],
+        ['quotes/q-converted', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0012',
+          customerName: 'Paula',
+          items: [{ name: 'Caderno', quantity: 1, unitPrice: 90 }],
+          totalPrice: 90,
+          status: 'sent',
+          convertedOrderId: 'ord-99',
+        }],
+        ['quotes/q-cancelled', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0013',
+          customerName: 'Lucas',
+          items: [{ name: 'Bloco', quantity: 1, unitPrice: 30 }],
+          totalPrice: 30,
+          status: 'rejected',
+        }],
+      ]));
+      const repos = new AiDataRepositories(db);
+      executor = new AiToolsExecutor(repos);
+    });
+
+    it('gera prévia com confirmed: false e aplica edição válida com recalculo e idempotência', async () => {
+      const preview = await executeScopedToolByName(executor, 'update_quote', {
+        quoteNumber: 'ORC-0010',
+        items: [
+          { name: 'Convite Luxo', quantity: 20, unitPrice: 6 },
+          { name: 'Envelope Brinde', quantity: 20, unitPrice: 0, isGift: true },
+        ],
+        discount: 15,
+        discountType: 'fixed',
+        deliveryType: 'delivery',
+        deliveryAddress: 'Av. Paulista, 1000',
+        tags: ['Urgente'],
+        idempotencyKey: 'onda2-update-quote-01',
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(preview).toMatchObject({
+        success: true,
+        preview: true,
+        requiresConfirmation: true,
+        quoteNumber: 'ORC-0010',
+      });
+      expect(preview.previewData.changes.totalPrice).toBe(105);
+      // Não deve persistir ainda
+      expect(records.get('quotes/q-draft').totalPrice).toBe(50);
+
+      const updateArgs = {
+        quoteNumber: 'ORC-0010',
+        items: [
+          { name: 'Convite Luxo', quantity: 20, unitPrice: 6 },
+          { name: 'Envelope Brinde', quantity: 20, unitPrice: 0, isGift: true },
+        ],
+        discount: 15,
+        discountType: 'fixed',
+        deliveryType: 'delivery',
+        deliveryAddress: 'Av. Paulista, 1000',
+        tags: ['Urgente'],
+        idempotencyKey: 'onda2-update-quote-01',
+        confirmed: true,
+      };
+
+      const updated = await executeScopedToolByName(executor, 'update_quote', updateArgs, fullScope, fullScope.mcpScopes);
+      expect(updated).toMatchObject({
+        success: true,
+        quoteId: 'q-draft',
+        quoteNumber: 'ORC-0010',
+        totalPrice: 105,
+        status: 'draft',
+      });
+      expect(records.get('quotes/q-draft')).toMatchObject({
+        subtotal: 120,
+        discount: 15,
+        discountType: 'fixed',
+        discountAmount: 15,
+        totalPrice: 105,
+        deliveryType: 'delivery',
+        deliveryAddress: 'Av. Paulista, 1000',
+        tags: ['Urgente'],
+      });
+
+      // Replay idempotente
+      const replayed = await executeScopedToolByName(executor, 'update_quote', updateArgs, fullScope, fullScope.mcpScopes);
+      expect(replayed).toMatchObject({
+        success: true,
+        quoteId: 'q-draft',
+        replayed: true,
+      });
+
+      // Conflito de idempotência
+      await expect(executeScopedToolByName(executor, 'update_quote', {
+        ...updateArgs,
+        notes: 'Alteração diferente na mesma chave',
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'already-exists',
+      });
+    });
+
+    it('bloqueia edição de orçamento já aprovado, convertido ou cancelado/rejeitado', async () => {
+      for (const quoteNumber of ['ORC-0011', 'ORC-0012', 'ORC-0013']) {
+        await expect(executeScopedToolByName(executor, 'update_quote', {
+          quoteNumber,
+          notes: 'Tentativa inválida',
+          idempotencyKey: `onda2-update-blocked-${quoteNumber}`,
+          confirmed: true,
+        }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+          code: 'failed-precondition',
+        });
+      }
+    });
+  });
+
+  describe('3. update_quote_status: timestamps, validUntil America/Sao_Paulo e conversão atômica BigInt', () => {
+    it('grava timestamps sentAt, approvedAt, rejectedAt e expiredAt corretamente', async () => {
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-1', { userId: 'owner', quoteNumber: 'ORC-0100', status: 'draft', totalPrice: 100, validUntil: '2099-12-31' }],
+        ['quotes/q-2', { userId: 'owner', quoteNumber: 'ORC-0101', status: 'sent', totalPrice: 100, validUntil: '2099-12-31' }],
+        ['quotes/q-3', { userId: 'owner', quoteNumber: 'ORC-0102', status: 'sent', totalPrice: 100, validUntil: '2099-12-31' }],
+        ['quotes/q-4', { userId: 'owner', quoteNumber: 'ORC-0103', status: 'sent', totalPrice: 100, validUntil: '2099-12-31' }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0100',
+        status: 'sent',
+        idempotencyKey: 'onda2-status-sent-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(records.get('quotes/q-1').sentAt).toBeInstanceOf(Date);
+
+      await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0101',
+        status: 'approved',
+        convertToOrder: false,
+        idempotencyKey: 'onda2-status-approved-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(records.get('quotes/q-2').approvedAt).toBeInstanceOf(Date);
+
+      await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0102',
+        status: 'cancelled',
+        idempotencyKey: 'onda2-status-rejected-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(records.get('quotes/q-3')).toMatchObject({ status: 'rejected' });
+      expect(records.get('quotes/q-3').rejectedAt).toBeInstanceOf(Date);
+
+      await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0103',
+        status: 'expired',
+        idempotencyKey: 'onda2-status-expired-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(records.get('quotes/q-4').expiredAt).toBeInstanceOf(Date);
+    });
+
+    it('rejeita aprovação quando validUntil já expirou no fuso America/Sao_Paulo', async () => {
+      vi.useFakeTimers();
+      try {
+        // 2026-05-10 01:30 UTC == 2026-05-09 22:30 em America/Sao_Paulo
+        vi.setSystemTime(new Date('2026-05-10T01:30:00.000Z'));
+
+        const { db } = createInMemoryDb([
+          ['quotes/q-expired-sp', {
+            userId: 'owner',
+            quoteNumber: 'ORC-0200',
+            status: 'sent',
+            totalPrice: 100,
+            validUntil: '2026-05-08',
+          }],
+          ['quotes/q-today-sp', {
+            userId: 'owner',
+            quoteNumber: 'ORC-0201',
+            status: 'sent',
+            totalPrice: 100,
+            validUntil: '2026-05-09',
+          }],
+        ]);
+        const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+        await expect(executeScopedToolByName(executor, 'update_quote_status', {
+          quoteNumber: 'ORC-0200',
+          status: 'approved',
+          idempotencyKey: 'onda2-expired-sp-01',
+          confirmed: true,
+        }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+          code: 'failed-precondition',
+          message: expect.stringContaining('expirou'),
+        });
+
+        // 2026-05-09 ainda é hoje em America/Sao_Paulo (22:30), então deve permitir
+        const ok = await executeScopedToolByName(executor, 'update_quote_status', {
+          quoteNumber: 'ORC-0201',
+          status: 'approved',
+          idempotencyKey: 'onda2-today-sp-01',
+          confirmed: true,
+        }, fullScope, fullScope.mcpScopes);
+        expect(ok).toMatchObject({ success: true, status: 'approved' });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('converte orçamento atomicamente para pedido com rateio BigInt de desconto, isGift, tags, salesLedger e totalOrders/totalSpent', async () => {
+      const { db, records } = createInMemoryDb([
+        ['customers/cust-vip', {
+          userId: 'owner',
+          name: 'Carla Mendes',
+          phone: '11977776666',
+          totalOrders: 3,
+          totalSpent: 200,
+        }],
+        ['quotes/q-conv', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0300',
+          customerId: 'cust-vip',
+          customerName: 'Carla Mendes',
+          customerPhone: '11977776666',
+          items: [
+            { name: 'Caderno A5', quantity: 1, unitPrice: 10 },
+            { name: 'Planner', quantity: 1, unitPrice: 10 },
+            { name: 'Bloquinho', quantity: 1, unitPrice: 10 },
+            { name: 'Adesivo Brinde', quantity: 5, unitPrice: 0, isGift: true },
+          ],
+          subtotal: 30,
+          discount: 2,
+          discountType: 'fixed',
+          discountAmount: 2,
+          totalPrice: 28,
+          deliveryDate: '2099-12-25',
+          tags: ['VIP', 'Natal'],
+          isExchange: false,
+          status: 'sent',
+          validUntil: '2099-12-20',
+          notes: 'Embalar para presente',
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const res = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0300',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-convert-quote-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(res).toMatchObject({
+        success: true,
+        quoteNumber: 'ORC-0300',
+        status: 'approved',
+        orderCreated: expect.stringMatching(/^#\d{4}-0001$/),
+      });
+
+      const orderDoc = records.get(`orders/${res.orderId}`);
+      const saleDoc = records.get(`salesLedger/${res.orderId}`);
+      const quoteDoc = records.get('quotes/q-conv');
+      const customerDoc = records.get('customers/cust-vip');
+
+      // 2800 centavos divididos igualmente por 3 itens de 1000 => 934, 933, 933 centavos (soma exata = 28.00) + brinde 0
+      expect(orderDoc).toMatchObject({
+        quoteId: 'q-conv',
+        customerId: 'cust-vip',
+        totalPrice: 28,
+        price: 28,
+        isExchange: false,
+        tags: ['VIP', 'Natal'],
+        deliveryDate: '2099-12-25',
+      });
+      expect(orderDoc.items).toEqual([
+        { name: 'Caderno A5', quantity: 1, unitPrice: 9.34, price: 9.34 },
+        { name: 'Planner', quantity: 1, unitPrice: 9.33, price: 9.33 },
+        { name: 'Bloquinho', quantity: 1, unitPrice: 9.33, price: 9.33 },
+        { name: 'Adesivo Brinde', quantity: 5, unitPrice: 0, price: 0, isGift: true },
+      ]);
+      const itemsSumCents = orderDoc.items.reduce((acc: number, item: any) => acc + Math.round(item.price * 100), 0);
+      expect(itemsSumCents).toBe(2800);
+
+      expect(saleDoc).toMatchObject({
+        orderId: res.orderId,
+        amount: 28,
+        isExchange: false,
+        tags: ['VIP', 'Natal'],
+        paymentStatus: 'pending',
+      });
+
+      expect(quoteDoc).toMatchObject({
+        status: 'approved',
+        orderId: res.orderId,
+        convertedOrderId: res.orderId,
+        convertedCustomerId: 'cust-vip',
+      });
+
+      expect(customerDoc).toMatchObject({
+        totalOrders: 4,
+        totalSpent: 228,
+      });
+
+      // Replay idempotente na conversão
+      const replayed = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0300',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-convert-quote-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+      expect(replayed).toMatchObject({
+        success: true,
+        orderId: res.orderId,
+        replayed: true,
+      });
+      expect(records.get('customers/cust-vip').totalOrders).toBe(4);
+    });
+
+    it('converte orçamento isExchange: true zerando cobrança e salesLedger sem incrementar totalOrders/totalSpent', async () => {
+      const { db, records } = createInMemoryDb([
+        ['customers/cust-parceiro', {
+          userId: 'owner',
+          name: 'Parceiro',
+          totalOrders: 1,
+          totalSpent: 100,
+        }],
+        ['quotes/q-ex', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0301',
+          customerId: 'cust-parceiro',
+          customerName: 'Parceiro',
+          items: [{ name: 'Kit Divulgação', quantity: 1, unitPrice: 0, isGift: true }],
+          totalPrice: 0,
+          isExchange: true,
+          tags: ['Parceria'],
+          status: 'sent',
+          validUntil: '2099-12-20',
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const res = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0301',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-convert-exchange-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      const orderDoc = records.get(`orders/${res.orderId}`);
+      const saleDoc = records.get(`salesLedger/${res.orderId}`);
+      expect(orderDoc).toMatchObject({
+        isExchange: true,
+        tags: ['Parceria'],
+        payment: { status: 'paid', totalAmount: 0, paidAmount: 0, remainingAmount: 0 },
+      });
+      expect(saleDoc).toMatchObject({
+        isExchange: true,
+        amount: 0,
+        tags: ['Parceria'],
+        paymentStatus: 'paid',
+      });
+      expect(records.get('customers/cust-parceiro')).toMatchObject({
+        totalOrders: 1,
+        totalSpent: 100,
+      });
+    });
+  });
+
+  describe('4. save_pricing_model com idempotencyKey ativo', () => {
+    it('executa apenas uma vez para a mesma idempotencyKey, faz replay na repetição e rejeita conflito', async () => {
+      const { db, records } = createInMemoryDb();
+      const repos = new AiDataRepositories(db);
+      const saveSpy = vi.fn(async (_scope: any, data: any) => ({
+        id: 'model-123',
+        productName: data.productName,
+      }));
+      repos.savePricingRecipe = saveSpy;
+      const executor = new AiToolsExecutor(repos);
+
+      const args = {
+        productName: 'Caderno Personalizado A5',
+        pricingMethod: 'markup_on_cost',
+        profitMarginPercent: 100,
+        items: [{ supplyName: 'Capa Dura', quantity: 1, unitCost: 12 }],
+        idempotencyKey: 'onda2-save-model-01',
+        confirmed: true,
+      };
+
+      const first = await executeScopedToolByName(executor, 'save_pricing_model', args, fullScope, fullScope.mcpScopes);
+      expect(first).toMatchObject({
+        success: true,
+        modelId: 'model-123',
+        productName: 'Caderno Personalizado A5',
+      });
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+
+      const second = await executeScopedToolByName(executor, 'save_pricing_model', args, fullScope, fullScope.mcpScopes);
+      expect(second).toMatchObject({
+        success: true,
+        modelId: 'model-123',
+        replayed: true,
+      });
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+      expect([...records.keys()].some((k) => k.startsWith('mcpIdempotency/'))).toBe(true);
+
+      await expect(executeScopedToolByName(executor, 'save_pricing_model', {
+        ...args,
+        profitMarginPercent: 150,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'already-exists',
+      });
+    });
+  });
+});

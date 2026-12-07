@@ -31,7 +31,7 @@
    * [9. create_order (Criar e Registrar Pedido Oficial)](#9-create_order)
    * [10. search_gallery_portfolio (Consultar Portfólio/Acervo)](#10-search_gallery_portfolio)
    * [11. get_user_summary (Desempenho de Colaboradores)](#11-get_user_summary)
-   * [Catálogo completo: 33 ferramentas e escopos](#51-catálogo-de-ferramentas-e-escopos)
+   * [Catálogo completo: 34 ferramentas e escopos](#51-catálogo-de-ferramentas-e-escopos)
 6. [Suporte Nativo ao Protocolo MCP (JSON-RPC 2.0)](#6-suporte-nativo-ao-protocolo-mcp-json-rpc-20)
 7. [Tabela de Erros HTTP e Tratamento](#7-tabela-de-erros-http-e-tratamento)
 8. [Massa de Dados Fictícios e Guia de Testes](#8-massa-de-dados-fictícios-e-guia-de-testes)
@@ -42,7 +42,7 @@
 
 O módulo de integração **ChatGPT Actions & MCP** do Luisices transforma a inteligência artificial da OpenAI e de clientes MCP (Cursor, Claude Desktop, assistentes autônomos) em um **copiloto operacional em tempo real** para o ateliê.
 
-Este contrato é distinto do Copiloto interno baseado em Gemini. O Copiloto declara nove ferramentas de chat; o MCP publica 33 ferramentas. Existem capacidades relacionadas, mas os catálogos, argumentos e autorizações não são equivalentes por padrão. Para a lista atual do MCP, consulte a tabela completa da seção 5.1; o endpoint OpenAPI publicado continua sendo a fonte normativa dos schemas de argumentos. Os exemplos desta página usam dados fictícios; os campos de resposta também dependem dos escopos concedidos e podem ser redigidos.
+Este contrato é distinto do Copiloto interno baseado em Gemini. O Copiloto declara nove ferramentas de chat; o MCP publica 34 ferramentas. Existem capacidades relacionadas, mas os catálogos, argumentos e autorizações não são equivalentes por padrão. Para a lista atual do MCP, consulte a tabela completa da seção 5.1; o endpoint OpenAPI publicado continua sendo a fonte normativa dos schemas de argumentos. Os exemplos desta página usam dados fictícios; os campos de resposta também dependem dos escopos concedidos e podem ser redigidos.
 
 A API permite realizar consultas de estoque, fila de produção, relatórios financeiros, cálculo de precificação com margem de lucro, geração de mensagens personalizadas e criação de pedidos oficiais diretamente a partir de comandos em linguagem natural.
 
@@ -204,7 +204,7 @@ A API suporta dois métodos equivalentes de autenticação no cabeçalho `Author
 | `pricing:models:read` | Precificação & Insumos | Consultar modelos e receitas salvas de precificação | Não | Sim |
 | `pricing:models:write` | Precificação & Insumos | Salvar e atualizar receitas e composições salvas | Não | Não |
 | `quotes:read` | Orçamentos | Consultar e pesquisar orçamentos de clientes | Não | Sim |
-| `quotes:write` | Orçamentos | Criar, gerar e atualizar status de orçamentos | Não | Sim |
+| `quotes:write` | Orçamentos | Criar, editar e atualizar status de orçamentos | Não | Sim |
 | `store:read` | Lojinha Virtual | Consultar produtos cadastrados na vitrine online | Não | Sim |
 | `whatsapp:compose` | Atendimento WhatsApp | Gerar textos de mensagens de cobrança e avisos | Não | Sim |
 | `gallery:read` | Galeria & Portfólio | Buscar fotos e modelos do acervo do ateliê | Não | Sim |
@@ -921,7 +921,7 @@ Este exemplo mostra `team:read` sem `financial:read` nem `payments:read`; por is
 
 ### 5.1 Catálogo de ferramentas e escopos
 
-O servidor publica 33 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em `functions/mcp/openapi.js` e `TOOL_SCOPE_MAP` em `functions/mcp/constants.js`; a autorização efetiva também exige que o perfil e a chave permitam o escopo indicado. O teste `tests/unit/mcp-tool-contract.test.ts` verifica nomes e escopos desta tabela contra esses registros e o dispatcher.
+O servidor publica 34 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em `functions/mcp/openapi.js` e `TOOL_SCOPE_MAP` em `functions/mcp/constants.js`; a autorização efetiva também exige que o perfil e a chave permitam o escopo indicado. O teste `tests/unit/mcp-tool-contract.test.ts` verifica nomes e escopos desta tabela contra esses registros e o dispatcher.
 
 | Ferramenta | Escopo requerido | Descrição / Módulo |
 | :--- | :--- | :--- |
@@ -951,15 +951,23 @@ O servidor publica 33 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `list_supplies` | `supplies:read` | Consultar insumos, estoque disponível e custos |
 | `list_pricing_models` | `pricing:models:read` | Consultar receitas salvas de precificação |
 | `get_pricing_model` | `pricing:models:read` | Obter detalhes de um modelo de precificação |
-| `save_pricing_model` | `pricing:models:write` | Criar ou atualizar receita/modelo de precificação |
+| `save_pricing_model` | `pricing:models:write` | Criar ou atualizar receita/modelo de precificação (com suporte a `idempotencyKey`) |
 | `query_quotes` | `quotes:read` | Pesquisar e consultar orçamentos de clientes |
-| `create_quote` | `quotes:write` | Criar e emitir novo orçamento comercial |
-| `update_quote_status` | `quotes:write` | Atualizar status de orçamento (aprovado/recusado) |
+| `create_quote` | `quotes:write` | Criar orçamento com `items[]`, brinde `isGift`, desconto, permuta `isExchange`, entrega/condições e idempotência |
+| `update_quote` | `quotes:write` | Editar orçamento ainda não aprovado, convertido ou cancelado (com prévia, confirmação e idempotência) |
+| `update_quote_status` | `quotes:write` | Atualizar status (`draft`, `sent`, `approved`, `rejected`, `expired`) com timestamps ou converter atomicamente em pedido |
 | `list_store_products` | `store:read` | Consultar produtos disponíveis na vitrine/lojinha |
 | `generate_whatsapp_message` | `whatsapp:compose` | Gerar mensagens para cobrança, aviso ou entrega |
 | `search_gallery_portfolio` | `gallery:read` | Buscar fotos e modelos no acervo da galeria |
 
 Ferramentas que gravam dados devem ser usadas com os campos de prévia, confirmação explícita, controle de versão e/ou idempotência definidos no schema de cada operação. A autorização é validada novamente pelo backend em cada chamada. `create_order` mantém o contrato legado de execução após autorização do host quando `confirmed` está ausente; não se deve inferir que todos os conectores apresentam a mesma tela de confirmação.
+
+#### Regras de Orçamentos, Conversão e Idempotência (Onda 2)
+
+* **Estrutura de Orçamento (`create_quote` e `update_quote`):** Aceita múltiplos `items[]` (1 a 10 itens, com suporte a brinde `isGift: true` exigindo `unitPrice === 0`), `discount` + `discountType` (`percent` ou `fixed`), `isExchange`/`exchangeNotes`, `deliveryDate`, `deliveryType` (`pickup`/`delivery`), `deliveryAddress`, `paymentCondition`, `tags` (até 20), `validUntil` (`AAAA-MM-DD`) e `status` inicial (`draft` ou `sent`). Orçamentos com 100% de itens brinde são bloqueados quando `isExchange` não é `true`.
+* **Edição (`update_quote`):** Exige prévia (`confirmed: false`) e confirmação explícita (`confirmed: true`) com `idempotencyKey`. Bloqueia edição de orçamentos com status `approved`, `rejected`, `cancelled` ou já convertidos em pedido (`orderId` / `convertedOrderId`).
+* **Ciclo de Vida e Conversão Atômica (`update_quote_status`):** Registra timestamps por status (`sentAt`, `approvedAt`, `rejectedAt`, `expiredAt`) e bloqueia aprovação quando `validUntil` já venceu no fuso `America/Sao_Paulo`. Com `status: "approved"` e `convertToOrder: true`, executa transação atômica que aloca descontos proporcionalmente em `BigInt` (centavos) nos itens do pedido, preserva `isExchange` (zerando cobrança) e `tags`, cria o registro correspondente em `salesLedger` e incrementa `totalOrders`/`totalSpent` do cliente vinculado quando não é permuta.
+* **Idempotência:** `create_quote`, `update_quote`, `update_quote_status` e `save_pricing_model` validam `idempotencyKey` (8 a 128 caracteres `[A-Za-z0-9._:-]`), vinculando o recibo em `mcpIdempotency` ao usuário, ferramenta e hash canônico do payload (`replayed: true` em repetição idêntica e erro `already-exists` em reuso com argumentos distintos).
 
 ## 6. Suporte Nativo ao Protocolo MCP (JSON-RPC 2.0)
 
