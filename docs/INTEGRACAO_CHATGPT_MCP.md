@@ -31,7 +31,7 @@
    * [9. create_order (Criar e Registrar Pedido Oficial)](#9-create_order)
    * [10. search_gallery_portfolio (Consultar Portfólio/Acervo)](#10-search_gallery_portfolio)
    * [11. get_user_summary (Desempenho de Colaboradores)](#11-get_user_summary)
-   * [Catálogo completo: 34 ferramentas e escopos](#51-catálogo-de-ferramentas-e-escopos)
+   * [Catálogo completo: 43 ferramentas e escopos](#51-catálogo-de-ferramentas-e-escopos)
 6. [Suporte Nativo ao Protocolo MCP (JSON-RPC 2.0)](#6-suporte-nativo-ao-protocolo-mcp-json-rpc-20)
 7. [Tabela de Erros HTTP e Tratamento](#7-tabela-de-erros-http-e-tratamento)
 8. [Massa de Dados Fictícios e Guia de Testes](#8-massa-de-dados-fictícios-e-guia-de-testes)
@@ -42,7 +42,7 @@
 
 O módulo de integração **ChatGPT Actions & MCP** do Luisices transforma a inteligência artificial da OpenAI e de clientes MCP (Cursor, Claude Desktop, assistentes autônomos) em um **copiloto operacional em tempo real** para o ateliê.
 
-Este contrato é distinto do Copiloto interno baseado em Gemini. O Copiloto declara nove ferramentas de chat; o MCP publica 34 ferramentas. Existem capacidades relacionadas, mas os catálogos, argumentos e autorizações não são equivalentes por padrão. Para a lista atual do MCP, consulte a tabela completa da seção 5.1; o endpoint OpenAPI publicado continua sendo a fonte normativa dos schemas de argumentos. Os exemplos desta página usam dados fictícios; os campos de resposta também dependem dos escopos concedidos e podem ser redigidos.
+Este contrato é distinto do Copiloto interno baseado em Gemini. O Copiloto declara nove ferramentas de chat; o MCP publica 43 ferramentas. Existem capacidades relacionadas, mas os catálogos, argumentos e autorizações não são equivalentes por padrão. Para a lista atual do MCP, consulte a tabela completa da seção 5.1; o endpoint OpenAPI publicado continua sendo a fonte normativa dos schemas de argumentos. Os exemplos desta página usam dados fictícios; os campos de resposta também dependem dos escopos concedidos e podem ser redigidos.
 
 A API permite realizar consultas de estoque, fila de produção, relatórios financeiros, cálculo de precificação com margem de lucro, geração de mensagens personalizadas e criação de pedidos oficiais diretamente a partir de comandos em linguagem natural.
 
@@ -206,6 +206,9 @@ A API suporta dois métodos equivalentes de autenticação no cabeçalho `Author
 | `quotes:read` | Orçamentos | Consultar e pesquisar orçamentos de clientes | Não | Sim |
 | `quotes:write` | Orçamentos | Criar, editar e atualizar status de orçamentos | Não | Sim |
 | `store:read` | Lojinha Virtual | Consultar produtos cadastrados na vitrine online | Não | Sim |
+| `store:write` | Lojinha Virtual | Cadastrar/editar produtos e gerenciar pedidos recebidos; conversão também exige `orders:create` | Não | Não |
+| `products:read` | Produtos Internos | Consultar o catálogo interno autorizado | Não | Sim |
+| `products:write` | Produtos Internos | Cadastrar e editar produtos internos | Não | Não |
 | `whatsapp:compose` | Atendimento WhatsApp | Gerar textos de mensagens de cobrança e avisos | Não | Sim |
 | `gallery:read` | Galeria & Portfólio | Buscar fotos e modelos do acervo do ateliê | Não | Sim |
 
@@ -284,7 +287,7 @@ Accept: application/json
 
 ## 5. Catálogo MCP e exemplos de ferramentas
 
-As 11 subseções abaixo preservam exemplos detalhados de chamada e não representam o catálogo completo. O servidor publica 31 ferramentas. A seção 5.1 lista todas elas com seus escopos; para os argumentos, tipos e limites vigentes, consulte o OpenAPI dinâmico publicado pelo endpoint. Todas as ferramentas executadas via REST são chamadas via método **`POST`** para a URL `/tools/{nome_da_ferramenta}`.
+As 11 subseções abaixo preservam exemplos detalhados de chamada e não representam o catálogo completo. O servidor publica 43 ferramentas. A seção 5.1 lista todas elas com seus escopos; para os argumentos, tipos e limites vigentes, consulte o OpenAPI dinâmico publicado pelo endpoint. Todas as ferramentas executadas via REST são chamadas via método **`POST`** para a URL `/tools/{nome_da_ferramenta}`.
 
 ---
 
@@ -921,7 +924,7 @@ Este exemplo mostra `team:read` sem `financial:read` nem `payments:read`; por is
 
 ### 5.1 Catálogo de ferramentas e escopos
 
-O servidor publica 34 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em `functions/mcp/openapi.js` e `TOOL_SCOPE_MAP` em `functions/mcp/constants.js`; a autorização efetiva também exige que o perfil e a chave permitam o escopo indicado. O teste `tests/unit/mcp-tool-contract.test.ts` verifica nomes e escopos desta tabela contra esses registros e o dispatcher.
+O servidor publica 43 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em `functions/mcp/openapi.js` e `TOOL_SCOPE_MAP` em `functions/mcp/constants.js`; a autorização efetiva também exige que o perfil e a chave permitam o escopo indicado. O teste `tests/unit/mcp-tool-contract.test.ts` verifica nomes e escopos desta tabela contra esses registros e o dispatcher.
 
 | Ferramenta | Escopo requerido | Descrição / Módulo |
 | :--- | :--- | :--- |
@@ -957,10 +960,29 @@ O servidor publica 34 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `update_quote` | `quotes:write` | Editar orçamento ainda não aprovado, convertido ou cancelado (com prévia, confirmação e idempotência) |
 | `update_quote_status` | `quotes:write` | Atualizar status (`draft`, `sent`, `approved`, `rejected`, `expired`) com timestamps ou converter atomicamente em pedido |
 | `list_store_products` | `store:read` | Consultar produtos disponíveis na vitrine/lojinha |
+| `list_products` | `products:read` | Consultar produtos internos; dados de custo não são expostos |
+| `create_product` | `products:write` | Cadastrar produto interno com prévia, confirmação e idempotência |
+| `update_product` | `products:write` | Editar produto interno sob escopo de proprietário/equipe |
+| `create_store_product` | `store:write` | Cadastrar produto de vitrine mantendo `active` e `status` coerentes |
+| `update_store_product` | `store:write` | Editar produto de vitrine e sincronizar estado de publicação |
+| `toggle_store_product_status` | `store:write` | Definir status `active`, `paused` ou `hidden` |
+| `list_catalog_orders` | `store:read` | Consultar pedidos recebidos pela lojinha |
+| `update_catalog_order_status` | `store:write` | Atualizar pedido recebido; pedidos convertidos ficam bloqueados |
+| `convert_catalog_order_to_order` | `store:write` | Requer também `orders:create`; revalida preço legado dentro da transação, cria pedido/ledger e vincula conversão atomicamente |
 | `generate_whatsapp_message` | `whatsapp:compose` | Gerar mensagens para cobrança, aviso ou entrega |
 | `search_gallery_portfolio` | `gallery:read` | Buscar fotos e modelos no acervo da galeria |
 
 Ferramentas que gravam dados devem ser usadas com os campos de prévia, confirmação explícita, controle de versão e/ou idempotência definidos no schema de cada operação. A autorização é validada novamente pelo backend em cada chamada. `create_order` mantém o contrato legado de execução após autorização do host quando `confirmed` está ausente; não se deve inferir que todos os conectores apresentam a mesma tela de confirmação.
+
+#### Paridade MCP com a loja e o catálogo (Onda 3)
+
+* `create_customer` e `update_customer` aceitam `birthday` em `AAAA-MM-DD`, `country` e os status do frontend (`active`, `vip`, `recurring`, `defaulter`, `partner`); telefone é comparado por dígitos e duplicatas acessíveis são bloqueadas.
+* `create_order` e `register_order_payment` aceitam os aliases pt-BR anunciados nos schemas e normalizam para o enum financeiro canônico (incluindo `boleto`/`outro` como forma genérica de transferência). Pagamentos em permuta ou pedido cancelado são bloqueados. Histórico, evento, pedido, ledger e recibo idempotente são escritos na mesma transação.
+* `calculate_artisan_pricing` aplica `paymentFeePercent` explícito ou o percentual configurado no ateliê. O sistema não mantém alíquotas distintas por forma de pagamento; `paymentMethod` identifica o método, sem presumir taxas bancárias.
+* `save_pricing_model` preserva campos de receita do frontend: perdas, modo/percentual/tempo de mão de obra, setup, taxa, kits, unidades e rendimento por folha. Edições parciais mantêm a mão de obra proporcional; quando perdas e taxa são omitidas, usa e persiste as configurações do ateliê. `list_supplies` inclui fornecedor, compra, embalagem, estoque mínimo e necessidade de reposição.
+* Produtos internos usam a coleção `products`; a vitrine usa `storeProducts`. Status da vitrine é gravado em conjunto (`hidden` implica `active: false`; `active` e `paused` implicam `active: true`) e incrementa `storeSettings/public.catalogVersion` na mesma transação para invalidar o cache público.
+* `convert_catalog_order_to_order` exige acesso de loja e `orders:create`. Impede duplicidade, limita a conversão a 10 itens por pedido de produção, revalida preços de pedidos legados sem `verifiedByServer` dentro da transação e grava pedido, ledger, recibo e vínculo no pedido recebido juntos. As observações gravadas no pedido de produção respeitam o limite de 1.000 caracteres; o texto integral do cliente permanece no pedido original da lojinha.
+* Os widgets de orçamento e pagamento foram avaliados e não foram adicionados nesta onda: os schemas MCP publicados já descrevem os campos; os widgets existentes são específicos para criação/edição de pedidos e não devem ser reaproveitados com contratos incompatíveis.
 
 #### Regras de Orçamentos, Conversão e Idempotência (Onda 2)
 

@@ -47,7 +47,7 @@ function normalizePaymentMethod(value) {
     cartao_credito: 'credit', credito: 'credit', credit: 'credit', cartao: 'credit',
     cartao_debito: 'debit', debito: 'debit', debit: 'debit',
     transferencia: 'transfer', transfer: 'transfer',
-    outro: 'transfer', outros: 'transfer', other: 'transfer',
+    boleto: 'transfer', outro: 'transfer', outros: 'transfer', other: 'transfer',
   };
   const alias = String(value || '').trim().toLowerCase();
   return Object.hasOwn(aliases, alias) ? aliases[alias] : null;

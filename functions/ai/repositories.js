@@ -11,6 +11,7 @@ try {
   // Ambiente sem @sentry/node (ex.: Vercel Functions) executa sem span do Sentry.
 }
 const { resolvePaymentAmounts, normalizePaymentMethod } = require('./financialMath');
+const { calculateRecipePricing } = require('./pricing/pricingCalculator');
 
 let FirestoreTimestamp = null;
 try {
@@ -80,6 +81,26 @@ function orderOrdersByCreationDate(query) {
   return query && typeof query.orderBy === 'function'
     ? query.orderBy('createdAt', 'desc')
     : query;
+}
+
+function sanitizeCustomerForAi(id, data = {}) {
+  return {
+    id,
+    name: data.name || data.fullName || 'Cliente',
+    phone: data.phone || data.whatsapp || '',
+    email: data.email || '',
+    city: data.city || '',
+    state: data.state || '',
+    country: data.country || '',
+    birthday: data.birthday || '',
+    status: data.status || 'active',
+    totalOrders: Number(data.totalOrders) || 0,
+    totalSpent: Number(data.totalSpent) || 0,
+    userId: String(data.userId || ''),
+    createdBy: String(data.createdBy || ''),
+    assignedTo: String(data.assignedTo || ''),
+    deletedAt: data.deletedAt || null,
+  };
 }
 
 function sanitizeOrderForAi(id, data = {}) {
@@ -545,21 +566,7 @@ class AiDataRepositories {
         const docs = await readAllPages(() => this.db.collection('customers'), { maxDocs: maxSafetyCeiling });
         for (const d of docs) {
             const data = d.data() || {};
-            rawList.push({
-              id: d.id,
-              name: data.name || data.fullName || 'Cliente',
-              phone: data.phone || data.whatsapp || '',
-              email: data.email || '',
-              city: data.city || '',
-              state: data.state || '',
-              status: data.status || 'active',
-              totalOrders: Number(data.totalOrders) || 0,
-              totalSpent: Number(data.totalSpent) || 0,
-              userId: String(data.userId || ''),
-              createdBy: String(data.createdBy || ''),
-              assignedTo: String(data.assignedTo || ''),
-              deletedAt: data.deletedAt || null,
-            });
+            rawList.push(sanitizeCustomerForAi(d.id, data));
         }
       } else {
         const [userDocs, createdDocs, assignedDocs] = await Promise.all([
@@ -572,21 +579,7 @@ class AiDataRepositories {
         [...userDocs, ...createdDocs, ...assignedDocs].forEach((d) => {
           if (!map.has(d.id)) {
             const data = d.data() || {};
-            map.set(d.id, {
-              id: d.id,
-              name: data.name || data.fullName || 'Cliente',
-              phone: data.phone || data.whatsapp || '',
-              email: data.email || '',
-              city: data.city || '',
-              state: data.state || '',
-              status: data.status || 'active',
-              totalOrders: Number(data.totalOrders) || 0,
-              totalSpent: Number(data.totalSpent) || 0,
-              userId: String(data.userId || ''),
-              createdBy: String(data.createdBy || ''),
-              assignedTo: String(data.assignedTo || ''),
-              deletedAt: data.deletedAt || null,
-            });
+            map.set(d.id, sanitizeCustomerForAi(d.id, data));
           }
         });
         rawList = Array.from(map.values());
@@ -661,6 +654,11 @@ class AiDataRepositories {
           unit: data.unit || 'un',
           unitCost: data.unitCost !== undefined ? Number(data.unitCost) : 0,
           currentStock: data.currentStock !== undefined ? Number(data.currentStock) : 0,
+          supplier: data.supplier || null,
+          packageQuantity: data.packageQuantity !== undefined ? Number(data.packageQuantity) : 0,
+          purchasePrice: data.purchasePrice !== undefined ? Number(data.purchasePrice) : 0,
+          minStock: data.minStock !== undefined ? Number(data.minStock) : 0,
+          needsReorder: data.needsReorder === true,
           active: data.active !== false,
           userId: String(data.userId || ''),
         };
@@ -674,18 +672,26 @@ class AiDataRepositories {
   /**
    * Busca produtos da lojinha
    */
-  async getStoreProducts() {
+  async getStoreProducts({ includeInactive = false } = {}) {
     if (!this.db) return [];
     try {
-      const snap = await this.db.collection('storeProducts').where('active', '!=', false).limit(50).get();
+      const collection = this.db.collection('storeProducts');
+      const query = includeInactive ? collection : collection.where('active', '!=', false);
+      const snap = await query.limit(50).get();
       return snap.docs.map((d) => {
         const data = d.data() || {};
         return {
           id: d.id,
           name: data.name || 'Produto',
           category: data.category || '',
-          price: data.price !== undefined ? Number(data.price) : 0,
+          price: Number(data.price ?? data.unitPrice ?? 0),
           materials: Array.isArray(data.materials) ? data.materials : [],
+          description: typeof data.description === "string" ? data.description : "",
+          leadTimeDays: Number(data.leadTimeDays ?? 5),
+          badge: typeof data.badge === "string" ? data.badge : null,
+          isCustomizable: data.isCustomizable !== false,
+          status: data.status || (data.active === false ? "hidden" : "active"),
+          internalProductId: typeof data.internalProductId === "string" ? data.internalProductId : null,
         };
       });
     } catch (err) {
@@ -879,6 +885,8 @@ class AiDataRepositories {
           category: data.category || 'papelaria_festa',
           pricingMethod: data.pricingMethod || 'markup_on_cost',
           profitMarginPercent: data.profitMarginPercent !== undefined ? Number(data.profitMarginPercent) : 100,
+          laborMode: data.laborMode || 'time',
+          proportionalPercent: data.proportionalPercent !== undefined ? Number(data.proportionalPercent) : 100,
           suggestedUnitPrice: data.suggestedUnitPrice !== undefined ? Number(data.suggestedUnitPrice) : 0,
           items: Array.isArray(data.items) ? data.items : [],
           createdAt: normalizeTimestamp(data.createdAt),
@@ -909,8 +917,17 @@ class AiDataRepositories {
         category: data.category || 'papelaria_festa',
         pricingMethod: data.pricingMethod || 'markup_on_cost',
         profitMarginPercent: data.profitMarginPercent !== undefined ? Number(data.profitMarginPercent) : 100,
+        laborMode: data.laborMode || 'time',
+        proportionalPercent: data.proportionalPercent !== undefined ? Number(data.proportionalPercent) : 100,
         suggestedUnitPrice: data.suggestedUnitPrice !== undefined ? Number(data.suggestedUnitPrice) : 0,
         items: Array.isArray(data.items) ? data.items : [],
+        wasteMarginPercent: Number(data.wasteMarginPercent) || 0,
+        laborMode: data.laborMode || 'time',
+        productionTimeMinutes: Number(data.productionTimeMinutes) || 0,
+        setupTimeMinutes: Number(data.setupTimeMinutes) || 0,
+        paymentFeePercent: Number(data.paymentFeePercent) || 0,
+        isKit: data.isKit === true,
+        kitComponents: Array.isArray(data.kitComponents) ? data.kitComponents : [],
         createdAt: normalizeTimestamp(data.createdAt),
         userId: String(data.userId || ''),
       };
@@ -935,11 +952,73 @@ class AiDataRepositories {
       productName: String(data.productName || 'Composição').trim(),
       category: String(data.category || 'papelaria_festa').trim(),
       pricingMethod: data.pricingMethod === 'margin_on_sale' ? 'margin_on_sale' : 'markup_on_cost',
-      profitMarginPercent: Number(data.profitMarginPercent) || 100,
+      profitMarginPercent: data.profitMarginPercent === undefined ? 100 : Number(data.profitMarginPercent),
       suggestedUnitPrice: Number(data.suggestedUnitPrice) || 0,
-      items: Array.isArray(data.items) ? data.items : [],
+      items: Array.isArray(data.items) ? data.items.map((item) => {
+        const quantityUsed = Number(item.quantityUsed ?? item.quantity);
+        const unitCost = Number(item.unitCost);
+        const name = String(item.name ?? item.supplyName ?? "").trim();
+        const scaledQty = Math.round(quantityUsed * 10000);
+        const scaledCost = Math.round(unitCost * 10000);
+        if (!name || !Number.isSafeInteger(scaledQty) || scaledQty <= 0 || !Number.isSafeInteger(scaledCost) || scaledCost < 0 || !Number.isSafeInteger(scaledQty * scaledCost)) {
+          const error = new Error("Insumo de precificação inválido ou fora dos limites.");
+          error.code = "invalid-argument";
+          throw error;
+        }
+        return { supplyId: item.supplyId || null, name, unit: item.unit || "unidade", quantityUsed, unitCost, totalCost: Math.round(scaledQty * scaledCost / 10000) / 10000, piecesPerSheet: item.piecesPerSheet == null ? null : Number(item.piecesPerSheet) };
+      }) : [],
       updatedAt: new Date(),
       userId: scope.uid || 'system',
+    };
+
+    for (const field of ["wasteMarginPercent", "laborMode", "proportionalPercent", "productionTimeMinutes", "setupTimeMinutes", "paymentFeePercent", "isKit", "kitComponents"]) {
+      if (data[field] !== undefined) recipeData[field] = data[field];
+    }
+
+    const recalculate = async (previous = {}) => {
+      for (const field of ['productName', 'category', 'pricingMethod', 'profitMarginPercent', 'items', 'wasteMarginPercent', 'laborMode', 'proportionalPercent', 'productionTimeMinutes', 'setupTimeMinutes', 'paymentFeePercent', 'isKit', 'kitComponents']) {
+        if (data[field] === undefined && previous[field] !== undefined) recipeData[field] = previous[field];
+      }
+      if (data.items === undefined && Array.isArray(previous.items)) {
+        recipeData.items = previous.items.map((item) => {
+          const quantityUsed = Number(item.quantityUsed ?? item.quantity);
+          const unitCost = Number(item.unitCost);
+          const name = String(item.name ?? item.supplyName ?? '').trim();
+          const scaledQuantity = Math.round(quantityUsed * 10000);
+          const scaledUnitCost = Math.round(unitCost * 10000);
+          const totalCost = item.totalCost == null
+            ? Math.round(scaledQuantity * scaledUnitCost / 10000) / 10000
+            : Number(item.totalCost);
+          if (!name || !Number.isSafeInteger(scaledQuantity) || scaledQuantity <= 0 || !Number.isSafeInteger(scaledUnitCost) || scaledUnitCost < 0 || !Number.isSafeInteger(scaledQuantity * scaledUnitCost) || !Number.isFinite(totalCost) || totalCost < 0) {
+            const error = new Error('Itens salvos na receita estão inválidos e não podem ser recalculados.');
+            error.code = 'failed-precondition';
+            throw error;
+          }
+          return { ...item, supplyId: item.supplyId || null, name, unit: item.unit || 'unidade', quantityUsed, unitCost, totalCost };
+        });
+      }
+      let settings;
+      if (transaction && typeof this.db.doc === 'function') {
+        const settingsSnapshot = await transaction.get(this.db.doc(`pricingSettings/${recipeData.userId}`));
+        settings = settingsSnapshot.exists ? settingsSnapshot.data() : null;
+      } else {
+        settings = await this.getPricingSettings({ ...scope, uid: recipeData.userId });
+      }
+      const calc = calculateRecipePricing({
+        items: recipeData.items,
+        ...(recipeData.wasteMarginPercent !== undefined ? { wasteMarginPercent: recipeData.wasteMarginPercent } : {}),
+        laborMode: recipeData.laborMode ?? previous.laborMode ?? 'time',
+        proportionalPercent: recipeData.proportionalPercent ?? previous.proportionalPercent ?? 100,
+        productionTimeMinutes: recipeData.productionTimeMinutes ?? previous.productionTimeMinutes ?? 0,
+        setupTimeMinutes: recipeData.setupTimeMinutes ?? previous.setupTimeMinutes ?? 0,
+        ...(recipeData.paymentFeePercent !== undefined ? { paymentFeePercent: recipeData.paymentFeePercent } : {}),
+        profitMarginPercent: recipeData.profitMarginPercent,
+        pricingMethod: recipeData.pricingMethod,
+        settings: settings || {},
+      });
+      for (const field of ['materialsCost', 'wasteMarginPercent', 'materialsCostWithWaste', 'hourlyRateApplied', 'proportionalPercent', 'laborCost', 'fixedCostsShare', 'totalUnitCost', 'paymentFeePercent', 'breakevenPrice', 'suggestedUnitPrice', 'batchTiers']) {
+        if (calc[field] !== undefined) recipeData[field] = calc[field];
+      }
     };
 
     if (data.modelId) {
@@ -963,6 +1042,7 @@ class AiDataRepositories {
       }
       // Edições administrativas preservam o proprietário original do modelo.
       recipeData.userId = String(existingData.userId || scope.uid);
+      await recalculate(existingData);
       if (transaction) {
         transaction.set(docRef, recipeData, { merge: true });
       } else {
@@ -971,6 +1051,7 @@ class AiDataRepositories {
       return { id: data.modelId, ...recipeData };
     } else {
       recipeData.createdAt = new Date();
+      await recalculate();
       if (transaction) {
         const docRef = this.db.collection('pricingRecipes').doc();
         transaction.set(docRef, recipeData);
@@ -1499,6 +1580,7 @@ function buildQuoteUpdatePayload(existing, updates = {}, now = new Date()) {
 module.exports = {
   AiDataRepositories,
   sanitizeOrderForAi,
+  sanitizeCustomerForAi,
   normalizeTimestamp,
   validateAndComputeQuoteMath,
   normalizeQuoteTags,

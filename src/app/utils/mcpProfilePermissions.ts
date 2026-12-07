@@ -19,6 +19,9 @@ export const MCP_PROFILE_SCOPES = [
   { id: 'quotes:read', label: 'Consultar orçamentos', module: 'quotes', action: 'view', defaultGranted: true },
   { id: 'quotes:write', label: 'Criar e gerenciar orçamentos', module: 'quotes', action: 'create', defaultGranted: true },
   { id: 'store:read', label: 'Consultar lojinha virtual', module: 'storeProducts', action: 'view', defaultGranted: true },
+  { id: 'products:read', label: 'Consultar produtos internos', module: 'products', action: 'view', defaultGranted: true },
+  { id: 'products:write', label: 'Criar e editar produtos internos', module: 'products', action: 'create', defaultGranted: false },
+  { id: 'store:write', label: 'Gerenciar vitrine e pedidos recebidos', module: 'storeProducts', action: 'create', defaultGranted: false },
   { id: 'financial:read', label: 'Consultar relatórios financeiros', module: 'reports', action: 'view', defaultGranted: false, adminOnly: true },
   { id: 'team:read', label: 'Consultar produtividade da equipe', module: 'users', action: 'view', defaultGranted: false, adminOnly: true },
 ] as const;
@@ -28,6 +31,9 @@ export function canUseMcpScope(scopeId: string, role: UserRole, permissions: Per
   if (!scope) return false;
   if ('adminOnly' in scope && scope.adminOnly && role !== 'admin') return false;
   if (role === 'admin') return true;
+  if ((scopeId === 'store:read' || scopeId === 'store:write') && permissions.store === true) return true;
+  if (scopeId === 'products:write' && typeof permissions.products === 'object') return permissions.products.create === true || permissions.products.edit === true;
+  if (scopeId === 'store:write' && typeof permissions.storeProducts === 'object') return permissions.storeProducts.create === true || permissions.storeProducts.edit === true;
   const permission = permissions[scope.module];
   if (permission === undefined) return false;
   if (typeof permission === 'boolean') return permission;

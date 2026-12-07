@@ -37,7 +37,7 @@ describe('MCP & ChatGPT Plugin / OpenAPI 3.0.3 Specification', () => {
         'calculate_pricing_estimate', 'generate_whatsapp_message', 'get_order_form',
         'extract_order_draft', 'create_order', 'get_order_edit_form', 'update_order', 'add_order_item', 'update_order_status', 'archive_order', 'unarchive_order', 'update_delivery_details', 'query_order_payments',
         'register_order_payment', 'create_customer', 'update_customer', 'search_gallery_portfolio', 'get_user_summary',
-        'calculate_artisan_pricing', 'list_supplies', 'list_pricing_models', 'get_pricing_model', 'save_pricing_model', 'query_quotes', 'create_quote', 'update_quote', 'update_quote_status', 'list_store_products',
+        'calculate_artisan_pricing', 'list_supplies', 'list_pricing_models', 'get_pricing_model', 'save_pricing_model', 'query_quotes', 'create_quote', 'update_quote', 'update_quote_status', 'list_store_products', 'list_products', 'create_product', 'update_product', 'create_store_product', 'update_store_product', 'toggle_store_product_status', 'list_catalog_orders', 'update_catalog_order_status', 'convert_catalog_order_to_order',
       ];
 
       expect(TOOLS_METADATA.map((tool) => tool.name)).toEqual(expectedTools);

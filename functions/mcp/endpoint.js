@@ -195,6 +195,24 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
       return await toolsExecutor.executeUpdateQuoteStatus(args, scope);
     case 'list_store_products':
       return await toolsExecutor.executeListStoreProducts(args, scope);
+    case 'list_products':
+      return await toolsExecutor.executeListProducts(args, scope);
+    case 'create_product':
+      return await toolsExecutor.executeCreateProduct(args, scope);
+    case 'update_product':
+      return await toolsExecutor.executeUpdateProduct(args, scope);
+    case 'create_store_product':
+      return await toolsExecutor.executeCreateStoreProduct(args, scope);
+    case 'update_store_product':
+      return await toolsExecutor.executeUpdateStoreProduct(args, scope);
+    case 'toggle_store_product_status':
+      return await toolsExecutor.executeToggleStoreProductStatus(args, scope);
+    case 'list_catalog_orders':
+      return await toolsExecutor.executeListCatalogOrders(args, scope);
+    case 'update_catalog_order_status':
+      return await toolsExecutor.executeUpdateCatalogOrderStatus(args, scope);
+    case 'convert_catalog_order_to_order':
+      return await toolsExecutor.executeConvertCatalogOrderToOrder(args, scope);
     default:
       throw new Error(`Ferramenta '${toolName}' não implementada.`);
   }
@@ -202,7 +220,15 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
 
 async function executeScopedToolByName(toolsExecutor, toolName, args, scope, scopes = []) {
   const canReadPaymentDetails = scopes.includes('*') || scopes.includes('payments:read') || scopes.includes('financial:read');
+  const additionalRequiredScopes = toolName === 'convert_catalog_order_to_order' ? ['orders:create'] : [];
   traceMcpStep('authorize', () => {
+    for (const additionalScope of additionalRequiredScopes) {
+      if (!scopes.includes('*') && !scopes.includes(additionalScope)) {
+        const error = new Error('A conversão também exige o escopo para criar pedidos de produção.');
+        error.code = 'permission-denied';
+        throw error;
+      }
+    }
     const requiredScope = TOOL_SCOPE_MAP[toolName];
     if (!requiredScope || (!scopes.includes('*') && !scopes.includes(requiredScope))) {
       const error = new Error('Permissão insuficiente para executar esta ferramenta.');

@@ -88,6 +88,7 @@ Orçamentos têm itens, descontos, status, filtro por cliente cadastrado na list
 A estimativa do Copiloto reutiliza o motor de regras com setup rateado pela quantidade. O texto e o card identificam argumentos recebidos, configurações cadastradas e padrões assumidos; um argumento da ferramenta não comprova que foi informado pelo usuário. Zeros explícitos são preservados e argumentos inválidos são recusados. Os detalhes distinguem materiais, personalização, perdas, montagem e setup sem duplicar despesas fixas. Históricos antigos continuam visíveis com adaptação explícita. Não equivale a preço aprovado nem orçamento salvo; o atendente precisa revisar as premissas.
 
 Fontes: [Quotes](../src/app/pages/Quotes.tsx), [Pricing](../src/app/pages/Pricing.tsx), [serviço de precificação](../src/services/firebasePricingService.ts).
+O MCP/ChatGPT também oferece CRUD de produtos internos, gestão da vitrine e consulta/conversão de pedidos da loja com permissões e transações descritas em [Integração MCP](INTEGRACAO_CHATGPT_MCP.md).
 
 ## Loja pública
 
