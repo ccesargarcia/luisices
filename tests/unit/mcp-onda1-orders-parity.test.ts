@@ -1080,5 +1080,53 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       expect(records.get('orders/ord-legacy-paid').isExchange).toBe(false);
       expect(records.get('orders/ord-legacy-signal').isExchange).toBe(false);
     });
+
+    it('preserva paidAmount legado no pedido e no salesLedger quando isExchange: false é enviado sem mudança de modo', async () => {
+      const { db, records } = createInMemoryDb([
+        ['orders/ord-legacy-keep', {
+          orderNumber: '#2026-0703',
+          userId: 'owner',
+          customerName: 'Cliente Legado Preservado',
+          productName: 'Kit Legado',
+          quantity: 1,
+          price: 150,
+          totalPrice: 150,
+          paidAmount: 50,
+          isExchange: false,
+          status: 'in-progress',
+          version: 1,
+        }],
+        ['salesLedger/ord-legacy-keep', {
+          id: 'ord-legacy-keep',
+          orderId: 'ord-legacy-keep',
+          amount: 150,
+          paidAmount: 50,
+          isExchange: false,
+          paymentStatus: 'partial',
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const res = await executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0703',
+        expectedVersion: 1,
+        isExchange: false,
+        notes: 'Observação atualizada sem mexer em pagamento',
+        confirmed: true,
+        idempotencyKey: 'onda1-preserve-legacy-receipts-01',
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(res).toMatchObject({ success: true, version: 2 });
+      expect(records.get('orders/ord-legacy-keep')).toMatchObject({
+        paidAmount: 50,
+        notes: 'Observação atualizada sem mexer em pagamento',
+      });
+      expect(records.get('orders/ord-legacy-keep').payment).toBeUndefined();
+      expect(records.get('salesLedger/ord-legacy-keep')).toMatchObject({
+        paidAmount: 50,
+        paymentStatus: 'partial',
+        amount: 150,
+      });
+    });
   });
 });

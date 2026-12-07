@@ -1994,7 +1994,9 @@ class AiToolsExecutor {
         orderUpdates.pricingMode = updates.items.length > 1 ? 'items' : 'unit';
         orderUpdates.unitPrice = updates.items.length === 1 ? updates.items[0].unitPrice : null;
       }
-      if (requestedPrice !== undefined || updates.isExchange !== undefined) {
+      const isExchangeChanged = updates.isExchange !== undefined && nextIsExchange !== prevIsExchange;
+      const shouldRebuildPayment = requestedPrice !== undefined || isExchangeChanged;
+      if (shouldRebuildPayment) {
         if (requestedPrice !== undefined) orderUpdates.totalPrice = updates.price;
         const payment = current.payment && typeof current.payment === 'object' ? current.payment : {};
         if (nextIsExchange) {
@@ -2008,7 +2010,7 @@ class AiToolsExecutor {
             paymentDate: null,
           };
         } else {
-          const paidAmount = Math.max(0, Number(payment.paidAmount) || 0);
+          const paidAmount = prevPaidCents / 100;
           if (paidAmount > nextPrice) {
             const error = new Error('O novo valor não pode ficar abaixo do total já recebido. Ajuste o valor recebido pelo fluxo financeiro autorizado.');
             error.code = 'failed-precondition';
@@ -2045,7 +2047,7 @@ class AiToolsExecutor {
           saleUpdates.pricingMode = orderUpdates.pricingMode;
           saleUpdates.unitPrice = orderUpdates.unitPrice;
         }
-        if (requestedPrice !== undefined || updates.isExchange !== undefined) {
+        if (shouldRebuildPayment) {
           saleUpdates.isExchange = nextIsExchange;
           saleUpdates.amount = nextIsExchange ? 0 : nextPrice;
           saleUpdates.paymentStatus = orderUpdates.payment.status;
@@ -2053,7 +2055,7 @@ class AiToolsExecutor {
           if (nextIsExchange) saleUpdates.paymentMethod = null;
         }
         transaction.update(saleRef, saleUpdates);
-      } else if (requestedPrice !== undefined || updates.isExchange !== undefined) {
+      } else if (shouldRebuildPayment) {
         const payment = orderUpdates.payment;
         transaction.set(saleRef, {
           id: order.id,
