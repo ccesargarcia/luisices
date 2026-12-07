@@ -392,6 +392,7 @@ describe('Consultas indexadas MCP (createdAt duplo + deliveryDate com fallback)'
         start: new Date('2026-05-01T00:00:00.000-03:00'),
         end: new Date('2026-05-31T23:59:59.999-03:00'),
       },
+      includeMissingCreatedAt: true,
     });
     expect(maySummary.faturamentoRealizado).toBe(400);
     expect(maySummary.totalPedidosValidos).toBe(2);
@@ -469,5 +470,149 @@ describe('Consultas indexadas MCP (createdAt duplo + deliveryDate com fallback)'
       paidAmount: 45,
       remainingAmount: 45,
     });
+  });
+
+  it('executeFinancialSummary preserva excludedMissingCreationDate para period !== "all" com createdAt null/"" sem ler outros meses', async () => {
+    const docs: FakeDoc[] = [
+      {
+        id: 'fin-may-valid',
+        data: () => ({
+          orderNumber: '#701',
+          userId: 'user-1',
+          deletedAt: null,
+          price: 200,
+          paidAmount: 200,
+          status: 'completed',
+          createdAt: makeFakeTimestamp('2026-05-15T14:00:00.000Z'),
+        }),
+      },
+      {
+        id: 'fin-other-month',
+        data: () => ({
+          orderNumber: '#702',
+          userId: 'user-1',
+          deletedAt: null,
+          price: 999,
+          paidAmount: 999,
+          status: 'completed',
+          createdAt: '2026-04-10T12:00:00.000Z',
+        }),
+      },
+      {
+        id: 'fin-missing-null',
+        data: () => ({
+          orderNumber: '#703',
+          userId: 'user-1',
+          assignedTo: 'user-1', // presente em duas partições para validar deduplicação
+          deletedAt: null,
+          price: 150,
+          paidAmount: 50,
+          status: 'pending',
+          createdAt: null,
+        }),
+      },
+      {
+        id: 'fin-missing-empty',
+        data: () => ({
+          orderNumber: '#704',
+          createdBy: 'user-1',
+          userId: 'other-owner',
+          deletedAt: null,
+          price: 300,
+          paidAmount: 100,
+          status: 'completed',
+          createdAt: '',
+        }),
+      },
+      {
+        id: 'fin-missing-cancelled',
+        data: () => ({
+          orderNumber: '#705',
+          userId: 'user-1',
+          deletedAt: null,
+          price: 400,
+          paidAmount: 0,
+          status: 'cancelled',
+          createdAt: null,
+        }),
+      },
+      {
+        id: 'fin-missing-deleted',
+        data: () => ({
+          orderNumber: '#706',
+          userId: 'user-1',
+          deletedAt: '2026-05-16T10:00:00.000Z',
+          price: 500,
+          paidAmount: 0,
+          status: 'pending',
+          createdAt: '',
+        }),
+      },
+    ];
+
+    const { db } = createOrdersFirestoreMock(docs);
+    const repos = new AiDataRepositories(db);
+    const executor = new AiToolsExecutor(repos);
+    const userScope = getCallerScope('user-1', { role: 'user', active: true });
+
+    const summary = await executor.executeFinancialSummary({ period: '2026-05' }, userScope);
+    expect(summary.faturamentoRealizado).toBe(200);
+    expect(summary.totalPedidosValidos).toBe(1);
+    expect(summary.excludedMissingCreationDate).toBe(2);
+    expect(summary.selectionDateField).toBe('createdAt');
+
+    const allSummary = await executor.executeFinancialSummary({ period: 'all' }, userScope);
+    expect(allSummary.excludedMissingCreationDate).toBe(0);
+  });
+
+  it('executeFinancialSummary preserva excludedMissingCreationDate no fallback FAILED_PRECONDITION', async () => {
+    const docs: FakeDoc[] = [
+      {
+        id: 'fb-may',
+        data: () => ({
+          orderNumber: '#801',
+          userId: 'admin-1',
+          deletedAt: null,
+          price: 120,
+          paidAmount: 120,
+          status: 'completed',
+          createdAt: makeFakeTimestamp('2026-05-20T12:00:00.000Z'),
+        }),
+      },
+      {
+        id: 'fb-missing-null',
+        data: () => ({
+          orderNumber: '#802',
+          userId: 'admin-1',
+          deletedAt: null,
+          price: 80,
+          paidAmount: 0,
+          status: 'pending',
+          createdAt: null,
+        }),
+      },
+      {
+        id: 'fb-missing-cancelled',
+        data: () => ({
+          orderNumber: '#803',
+          userId: 'admin-1',
+          deletedAt: null,
+          price: 50,
+          paidAmount: 0,
+          status: 'cancelled',
+          createdAt: '',
+        }),
+      },
+    ];
+
+    const { db } = createOrdersFirestoreMock(docs, { failOnCreatedAtRangeIndex: true });
+    const repos = new AiDataRepositories(db);
+    const executor = new AiToolsExecutor(repos);
+    const adminScope = getCallerScope('admin-1', { role: 'admin', active: true });
+
+    const summary = await executor.executeFinancialSummary({ period: '2026-05' }, adminScope);
+    expect(summary.faturamentoRealizado).toBe(120);
+    expect(summary.totalPedidosValidos).toBe(1);
+    expect(summary.excludedMissingCreationDate).toBe(1);
   });
 });

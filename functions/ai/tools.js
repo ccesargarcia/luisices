@@ -466,7 +466,7 @@ class AiToolsExecutor {
       && startDate instanceof Date && !Number.isNaN(startDate.getTime())
       && endDate instanceof Date && !Number.isNaN(endDate.getTime());
     const ordersOptions = useCreatedAtRange
-      ? { skipCache: true, createdAtRange: { start: startDate, end: endDate } }
+      ? { skipCache: true, createdAtRange: { start: startDate, end: endDate }, includeMissingCreatedAt: true }
       : { skipCache: true };
 
     const needsTeamLookup = Boolean(scope.isAdmin && validatedArgs.userIdentifier);
@@ -567,7 +567,7 @@ class AiToolsExecutor {
       selectionDateField: period === 'all' ? null : 'createdAt',
       paymentDateBasis: 'not_available',
       paymentScopeNotice: 'Pagamentos acumulados nos pedidos selecionados, inclusive registrados depois do período. Esta consulta não apura entradas de caixa por data de recebimento.',
-      excludedMissingCreationDate: period === 'all' ? 0 : orders.filter((o) => !o.isDeleted && !Number.isFinite(new Date(o.createdAt || NaN).getTime())).length,
+      excludedMissingCreationDate: period === 'all' ? 0 : orders.filter((o) => !o.isDeleted && o.status !== 'cancelled' && !Number.isFinite(new Date(o.createdAt || NaN).getTime())).length,
       faturamentoRealizado: Number(realizedRevenue.toFixed(2)),
       volumeTotalEmitido: Number(grossIssuedVolume.toFixed(2)),
       totalRecebido: Number(totalReceived.toFixed(2)),

@@ -229,10 +229,12 @@ class AiDataRepositories {
       !Number.isNaN(rangeEnd.getTime())
     );
 
+    const includeMissingCreatedAt = Boolean(hasCreatedAtRange && options.includeMissingCreatedAt);
     const isPartialAllowed = options.allowPartial ?? (options.maxLimit ? true : false);
     const useCache = options.skipCache !== true;
     const rangeKey = hasCreatedAtRange ? `:${rangeStart.toISOString()}..${rangeEnd.toISOString()}` : '';
-    const cacheKey = `${scope?.isAdmin ? 'admin' : (scope?.uid || 'anon')}:${options.maxLimit || 'full'}:${isPartialAllowed ? 'partial' : 'complete'}${rangeKey}`;
+    const missingKey = includeMissingCreatedAt ? ':with-missing' : '';
+    const cacheKey = `${scope?.isAdmin ? 'admin' : (scope?.uid || 'anon')}:${options.maxLimit || 'full'}:${isPartialAllowed ? 'partial' : 'complete'}${rangeKey}${missingKey}`;
     const cached = SCOPED_ORDERS_CACHE.get(cacheKey);
     if (useCache && cached && cached.expiresAt > Date.now()) {
       return cached.data;
@@ -247,6 +249,11 @@ class AiDataRepositories {
       return orderOrdersByCreationDate(
         baseQuery.where('createdAt', '>=', startVal).where('createdAt', '<=', endVal)
       );
+    };
+
+    const buildMissingCreatedAtQuery = (baseQuery, missingVal) => {
+      if (typeof baseQuery.where !== 'function') return baseQuery;
+      return baseQuery.where('createdAt', '==', missingVal);
     };
 
     try {
@@ -275,27 +282,73 @@ class AiDataRepositories {
           }),
         ]);
 
-        let allSnapshots;
-        if (scope.isAdmin) {
-          const [tsDocs, isoDocs] = await runDualPartition(
-            'admin',
-            () => this.db.collection('orders').where('deletedAt', '==', null),
-            maxSafetyCeiling,
-          );
-          allSnapshots = [...tsDocs, ...isoDocs];
-        } else {
-          const [ownerPair, assignedPair, createdPair] = await Promise.all([
-            runDualPartition('owner', () => this.db.collection('orders').where('userId', '==', scope.uid).where('deletedAt', '==', null), linkedQueryCeiling),
-            runDualPartition('assignee', () => this.db.collection('orders').where('assignedTo', '==', scope.uid).where('deletedAt', '==', null), linkedQueryCeiling),
-            runDualPartition('creator', () => this.db.collection('orders').where('createdBy', '==', scope.uid).where('deletedAt', '==', null), linkedQueryCeiling),
+        const runMissingPartition = (partitionName, baseFactory, maxDocs) => {
+          if (!includeMissingCreatedAt) return Promise.resolve([[], []]);
+          return Promise.all([
+            traceMcpStep('firestore.orders_read', () => readAllPages(
+              () => buildMissingCreatedAtQuery(baseFactory(), null),
+              { maxDocs, allowPartial: isPartialAllowed },
+            ), {
+              'db.system': 'firestore',
+              'mcp.query.partition': `${partitionName}:missing_null`,
+              'mcp.query.max_documents': maxDocs,
+            }),
+            traceMcpStep('firestore.orders_read', () => readAllPages(
+              () => buildMissingCreatedAtQuery(baseFactory(), ''),
+              { maxDocs, allowPartial: isPartialAllowed },
+            ), {
+              'db.system': 'firestore',
+              'mcp.query.partition': `${partitionName}:missing_empty`,
+              'mcp.query.max_documents': maxDocs,
+            }),
           ]);
-          allSnapshots = [...ownerPair.flat(), ...assignedPair.flat(), ...createdPair.flat()];
+        };
+
+        let rangeSnapshots;
+        let missingSnapshots;
+        if (scope.isAdmin) {
+          const adminFactory = () => this.db.collection('orders').where('deletedAt', '==', null);
+          const [[tsDocs, isoDocs], [nullDocs, emptyDocs]] = await Promise.all([
+            runDualPartition('admin', adminFactory, maxSafetyCeiling),
+            runMissingPartition('admin', adminFactory, maxSafetyCeiling),
+          ]);
+          rangeSnapshots = [...tsDocs, ...isoDocs];
+          missingSnapshots = [...nullDocs, ...emptyDocs];
+        } else {
+          const ownerFactory = () => this.db.collection('orders').where('userId', '==', scope.uid).where('deletedAt', '==', null);
+          const assigneeFactory = () => this.db.collection('orders').where('assignedTo', '==', scope.uid).where('deletedAt', '==', null);
+          const creatorFactory = () => this.db.collection('orders').where('createdBy', '==', scope.uid).where('deletedAt', '==', null);
+          const [
+            ownerPair,
+            assignedPair,
+            createdPair,
+            ownerMissing,
+            assignedMissing,
+            createdMissing,
+          ] = await Promise.all([
+            runDualPartition('owner', ownerFactory, linkedQueryCeiling),
+            runDualPartition('assignee', assigneeFactory, linkedQueryCeiling),
+            runDualPartition('creator', creatorFactory, linkedQueryCeiling),
+            runMissingPartition('owner', ownerFactory, linkedQueryCeiling),
+            runMissingPartition('assignee', assigneeFactory, linkedQueryCeiling),
+            runMissingPartition('creator', creatorFactory, linkedQueryCeiling),
+          ]);
+          rangeSnapshots = [...ownerPair.flat(), ...assignedPair.flat(), ...createdPair.flat()];
+          missingSnapshots = [...ownerMissing.flat(), ...assignedMissing.flat(), ...createdMissing.flat()];
         }
 
         const map = new Map();
-        allSnapshots.forEach((d) => {
+        rangeSnapshots.forEach((d) => {
           if (!map.has(d.id)) {
             map.set(d.id, sanitizeOrderForAi(d.id, d.data()));
+          }
+        });
+        missingSnapshots.forEach((d) => {
+          if (!map.has(d.id)) {
+            const sanitized = sanitizeOrderForAi(d.id, d.data());
+            if (sanitized.status !== 'cancelled') {
+              map.set(d.id, sanitized);
+            }
           }
         });
         rawDocs = Array.from(map.values());
@@ -328,12 +381,15 @@ class AiDataRepositories {
     } catch (err) {
       if (hasCreatedAtRange && isFailedPreconditionError(err)) {
         console.warn('[getScopedOrders] Índice composto indisponível (FAILED_PRECONDITION); aplicando fallback em memória:', err.message);
-        const fallbackOrders = await this.getScopedOrders(scope, { ...options, createdAtRange: undefined });
+        const fallbackOrders = await this.getScopedOrders(scope, { ...options, createdAtRange: undefined, includeMissingCreatedAt: false });
         const startMs = rangeStart.getTime();
         const endMs = rangeEnd.getTime();
         const filteredFallback = fallbackOrders.filter((o) => {
           const t = o.createdAt ? new Date(o.createdAt).getTime() : NaN;
-          return Number.isFinite(t) && t >= startMs && t <= endMs;
+          if (Number.isFinite(t)) {
+            return t >= startMs && t <= endMs;
+          }
+          return includeMissingCreatedAt && o.status !== 'cancelled';
         });
         if (useCache) {
           SCOPED_ORDERS_CACHE.set(cacheKey, {
