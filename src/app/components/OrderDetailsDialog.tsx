@@ -175,6 +175,7 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
       });
     const totalQty = validItems.reduce((sum, item) => sum + item.quantity, 0) || 1;
     const resolvedPrice = Number.isFinite(totalPrice) ? totalPrice : (order?.price ?? 0);
+    const useOriginalPricing = !editPricingChanged && Boolean(order);
 
     return {
       id: order?.id,
@@ -184,16 +185,16 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
       customerName: editData.customerName.trim() || order?.customerName || 'Cliente',
       customerPhone: editData.customerPhone.trim() || order?.customerPhone || '',
       productName: validItems.map((i) => i.name).join(', ') || order?.productName || 'Itens do pedido',
-      quantity: totalQty,
-      price: resolvedPrice,
-      items: validItems,
+      quantity: useOriginalPricing ? order!.quantity : totalQty,
+      price: useOriginalPricing ? order!.price : resolvedPrice,
+      items: useOriginalPricing ? order!.items : validItems,
       status: editData.status,
       deliveryDate: editData.deliveryDate,
       isExchange: editData.isExchange,
       notes: editData.notes.trim() || undefined,
       createdAt: order?.createdAt,
     };
-  }, [editProducts, totalPrice, order, matchedCustomer?.id, editData]);
+  }, [editProducts, editPricingChanged, totalPrice, order, matchedCustomer?.id, editData]);
 
   const canPreviewEditIllustratedNote = useMemo(() => {
     if (editData.isExchange) return false;
