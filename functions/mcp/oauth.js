@@ -181,7 +181,7 @@ function calculateRateLimitReserve(remaining, limit) {
   return Math.min(RATE_LIMIT_LEASE_BATCH, remaining);
 }
 
-async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
+async function acquireRateLimitLeasesTransaction(db, buckets, windowStart, windowMs = 3600 * 1000, stateMap = null) {
   const needsFetch = buckets.map(({ entry, limit }) => !canUseLocalLease(entry, limit));
   const fetchIndices = [];
   for (let i = 0; i < buckets.length; i += 1) {
@@ -189,7 +189,12 @@ async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
   }
 
   const txResult = await db.runTransaction(async (tx) => {
-    const now = Date.now();
+    const attemptNow = Date.now();
+    const attemptWindowStart = Math.floor(attemptNow / windowMs) * windowMs;
+    if (attemptWindowStart !== windowStart) {
+      return { windowRolledOver: true, nextNow: attemptNow };
+    }
+
     const snapshots = await Promise.all(fetchIndices.map((i) => tx.get(buckets[i].ref)));
     const countsByIndex = new Array(buckets.length).fill(0);
     fetchIndices.forEach((bucketIndex, snapIdx) => {
@@ -218,7 +223,7 @@ async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
         tx.set(buckets[i].ref, {
           count: nextCount,
           windowStart,
-          updatedAt: now,
+          updatedAt: attemptNow,
         });
         reservedByIndex[i] = reserve;
         reservedUpToByIndex[i] = nextCount;
@@ -226,6 +231,7 @@ async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
     }
 
     return {
+      windowRolledOver: false,
       allowed: exceededIndex === -1,
       exceededIndex,
       reservedByIndex,
@@ -234,8 +240,22 @@ async function acquireRateLimitLeasesTransaction(db, buckets, windowStart) {
     };
   });
 
+  if (txResult?.windowRolledOver) {
+    if (stateMap) {
+      for (const { bucketKey, entry } of buckets) {
+        if (stateMap.get(bucketKey) === entry) {
+          stateMap.delete(bucketKey);
+        }
+      }
+    }
+    return txResult;
+  }
+
   for (let i = 0; i < buckets.length; i += 1) {
-    const { entry, limit } = buckets[i];
+    const { bucketKey, entry, limit } = buckets[i];
+    if (entry.windowStart !== windowStart || (stateMap && stateMap.get(bucketKey) !== entry)) {
+      continue;
+    }
     if (i < txResult.writes) {
       if (needsFetch[i]) {
         entry.leaseRemaining = Math.max(0, txResult.reservedByIndex[i] - 1);
@@ -262,22 +282,25 @@ async function consumeSharedRateLimits(db, limits, windowSeconds = 3600) {
 
   const stateMap = getRateLimitMapForDb(db);
   const windowMs = windowSeconds * 1000;
+  let currentNow = Date.now();
 
   while (true) {
-    const now = Date.now();
-    const windowStart = Math.floor(now / windowMs) * windowMs;
+    const windowStart = Math.floor(currentNow / windowMs) * windowMs;
     const buckets = limits.map(({ key, limit }) => {
       const keyHash = crypto.createHash('sha256').update(String(key)).digest('hex');
+      const bucketKey = `${windowSeconds}:${keyHash}`;
       return {
+        bucketKey,
         limit,
         ref: db.collection('oauthRateLimits').doc(keyHash),
-        entry: getRateLimitEntry(stateMap, `${windowSeconds}:${keyHash}`, windowStart),
+        entry: getRateLimitEntry(stateMap, bucketKey, windowStart),
       };
     });
 
     const pendingSyncs = [...new Set(buckets.map(({ entry }) => entry.syncPromise).filter(Boolean))];
     if (pendingSyncs.length > 0) {
       await Promise.all(pendingSyncs.map((p) => p.catch(() => {})));
+      currentNow = Date.now();
       continue;
     }
 
@@ -288,12 +311,17 @@ async function consumeSharedRateLimits(db, limits, windowSeconds = 3600) {
       return { allowed: true, exceededIndex: -1 };
     }
 
-    const txPromise = acquireRateLimitLeasesTransaction(db, buckets, windowStart);
+    const txPromise = acquireRateLimitLeasesTransaction(db, buckets, windowStart, windowMs, stateMap);
     for (const { entry } of buckets) {
       entry.syncPromise = txPromise;
     }
     try {
-      return await txPromise;
+      const result = await txPromise;
+      if (result?.windowRolledOver) {
+        currentNow = result.nextNow;
+        continue;
+      }
+      return result;
     } finally {
       for (const { entry } of buckets) {
         if (entry.syncPromise === txPromise) {
