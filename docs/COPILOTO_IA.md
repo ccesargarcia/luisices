@@ -30,7 +30,7 @@ Alterar somente o prompt não modifica uma resposta que o handler monta diretame
 | `daily_briefing` | Resumir atrasos, entregas do dia, produção e pendências | Não calcula capacidade da equipe nem agenda tarefas |
 | `get_user_summary` | Consultar equipe e desempenho de um colaborador | Ferramenta disponibilizada apenas a administradores |
 | `get_financial_summary` | Resumo de pedidos por período e colaborador autorizado | Usa pedidos; período seleciona `createdAt`, não datas dos pagamentos (exceto todo o histórico, sem filtro de datas) |
-| `query_orders_view` | Buscar pedidos por cliente, número, produto e status | Resultado limitado; não altera status, atribuição ou pagamento |
+| `query_orders_view` | Buscar pedidos por cliente, número, produto, status e status de pagamento (`all`, `paid`, `pending`, `partial`, `unpaid`) | Resultado limitado; não altera status, atribuição ou pagamento |
 | `search_gallery_portfolio` | Localizar referências reais na galeria autorizada | Não gera imagem nova nem envia arquivos ao cliente |
 
 O chat retorna `reply`, `orderDraft`, `whatsappDraft`, `pricingEstimate` e/ou `galleryItems`, conforme a operação. Os botões da UI executam passos posteriores: um rascunho exibido não significa pedido salvo ou mensagem enviada.

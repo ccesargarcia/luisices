@@ -290,19 +290,20 @@ As 11 subseções abaixo preservam exemplos detalhados de chamada e não represe
 
 ### <a id="1-query_orders_view"></a>1. `query_orders_view` — Consultar Fila de Pedidos & Produção
 
-* **Escopo Requerido:** `orders:read`
-* **Descrição:** Consulta a fila de pedidos cadastrados com suporte a filtros por status, busca por texto ou intervalo de datas de entrega.
+* **Escopo Requerido:** `orders:read` (e `payments:read` ou `financial:read` para filtrar por `paymentStatus` diferente de `"all"`)
+* **Descrição:** Consulta a fila de pedidos cadastrados com suporte a filtros por status, status de pagamento, busca por texto ou intervalo de datas de entrega.
 
 #### Parâmetros de Entrada (`application/json`):
 | Campo | Tipo | Obrigatório | Padrão | Descrição |
 | :--- | :--- | :---: | :---: | :--- |
 | `status` | `string` | Não | `"todos"` | Enums: `"todos"`, `"pendente"`, `"em_producao"`, `"concluido"`, `"entregue"`, `"atrasado"`. |
+| `paymentStatus` | `string` | Não | `"all"` | Enums: `"all"`, `"paid"`, `"pending"`, `"partial"`, `"unpaid"` (`"unpaid"` inclui pendentes e parciais, inclusive pedidos concluídos). Requer `payments:read` ou `financial:read` quando diferente de `"all"`. |
 | `searchTerm` | `string` | Não | - | Filtra por nome do cliente, número do pedido (ex: `#2026-0042`) ou produto. |
 | `startDate` | `string` | Não | - | Data inicial de entrega no formato `AAAA-MM-DD`. |
 | `endDate` | `string` | Não | - | Data final de entrega no formato `AAAA-MM-DD`. |
 | `limit` | `integer` | Não | `15` | Máximo de registros retornados (limite máximo: 50). |
 
-Sem `payments:read` ou `financial:read`, os campos financeiros do pedido são omitidos. A ferramenta respeita o acesso do perfil aos próprios pedidos e aos pedidos compartilhados com ele.
+Sem `payments:read` ou `financial:read`, os campos financeiros do pedido são omitidos e o filtro `paymentStatus` diferente de `"all"` é bloqueado. A ferramenta respeita o acesso do perfil aos próprios pedidos e aos pedidos compartilhados com ele.
 
 #### Exemplo de Requisição HTTP:
 ```http

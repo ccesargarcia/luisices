@@ -627,9 +627,29 @@ class AiToolsExecutor {
    */
   async executeQueryOrdersView(args = {}, scope) {
     const limit = Math.min(Math.max(Number(args.limit) || TOOL_LIMITS.ORDERS_PAGE_LIMIT, 1), 50);
+    const requestedPaymentStatus = args.paymentStatus == null
+      ? 'all'
+      : String(args.paymentStatus).toLowerCase().trim();
+    if (!['all', 'paid', 'pending', 'partial', 'unpaid'].includes(requestedPaymentStatus)) {
+      const error = new Error('Status de pagamento inválido para consulta de pedidos.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    if (requestedPaymentStatus !== 'all' && Array.isArray(scope?.mcpScopes)) {
+      const canReadPaymentDetails = scope.mcpScopes.includes('*')
+        || scope.mcpScopes.includes('payments:read')
+        || scope.mcpScopes.includes('financial:read');
+      if (!canReadPaymentDetails) {
+        const error = new Error('Permissão insuficiente: filtrar por status de pagamento requer o escopo payments:read ou financial:read.');
+        error.code = 'permission-denied';
+        throw error;
+      }
+    }
+
     // Otimização de performance: busca apenas a janela necessária no Firestore
     const hasStatusFilter = args.status && !['all', 'todos'].includes(String(args.status).toLowerCase().trim());
-    const hasHistoryFilter = Boolean(args.searchTerm || args.startDate || args.endDate || hasStatusFilter);
+    const hasPaymentStatusFilter = requestedPaymentStatus !== 'all';
+    const hasHistoryFilter = Boolean(args.searchTerm || args.startDate || args.endDate || hasStatusFilter || hasPaymentStatusFilter);
     const searchTerm = String(args.searchTerm || '').trim();
     const exactOrderNumber = /^#[A-Za-z0-9][A-Za-z0-9-]*$/.test(searchTerm) && !args.startDate && !args.endDate;
     const maxLimit = hasHistoryFilter ? 5000 : Math.max(limit * 2, 50);
@@ -674,6 +694,32 @@ class AiToolsExecutor {
       filtered = filtered.filter((o) => o.deliveryDate && o.deliveryDate < today && !['completed', 'cancelled'].includes(o.status));
     } else if (requestedStatus !== 'all') {
       filtered = filtered.filter((o) => o.status === requestedStatus);
+    }
+
+    if (requestedPaymentStatus !== 'all') {
+      const getNormalizedPaymentStatus = (order) => {
+        const raw = order?.paymentStatus ?? order?.payment?.status;
+        if (raw != null && String(raw).trim() !== '') {
+          return String(raw).toLowerCase().trim();
+        }
+        const totalPrice = Number(order?.totalPrice ?? order?.price ?? order?.payment?.totalAmount ?? 0) || 0;
+        const paidAmount = Number(order?.paidAmount ?? order?.payment?.paidAmount ?? 0) || 0;
+        if (totalPrice > 0 && paidAmount >= totalPrice) return 'paid';
+        if (paidAmount > 0) return 'partial';
+        return 'pending';
+      };
+
+      if (requestedPaymentStatus === 'unpaid') {
+        filtered = filtered.filter((o) => {
+          const normalizedPayment = getNormalizedPaymentStatus(o);
+          const remaining = Number(o?.remainingAmount ?? o?.payment?.remainingAmount ?? 0);
+          return normalizedPayment === 'pending'
+            || normalizedPayment === 'partial'
+            || (Number.isFinite(remaining) && remaining > 0);
+        });
+      } else {
+        filtered = filtered.filter((o) => getNormalizedPaymentStatus(o) === requestedPaymentStatus);
+      }
     }
 
     const startDate = args.startDate ? String(args.startDate).trim() : '';

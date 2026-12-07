@@ -195,10 +195,22 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
 }
 
 async function executeScopedToolByName(toolsExecutor, toolName, args, scope, scopes = []) {
+  const canReadPaymentDetails = scopes.includes('*') || scopes.includes('payments:read') || scopes.includes('financial:read');
   traceMcpStep('authorize', () => {
     const requiredScope = TOOL_SCOPE_MAP[toolName];
     if (!requiredScope || (!scopes.includes('*') && !scopes.includes(requiredScope))) {
       const error = new Error('Permissão insuficiente para executar esta ferramenta.');
+      error.code = 'permission-denied';
+      throw error;
+    }
+    if (
+      toolName === 'query_orders_view'
+      && args?.paymentStatus !== undefined
+      && args?.paymentStatus !== null
+      && String(args.paymentStatus).toLowerCase().trim() !== 'all'
+      && !canReadPaymentDetails
+    ) {
+      const error = new Error('Permissão insuficiente: filtrar por status de pagamento requer o escopo payments:read ou financial:read.');
       error.code = 'permission-denied';
       throw error;
     }
@@ -207,7 +219,6 @@ async function executeScopedToolByName(toolsExecutor, toolName, args, scope, sco
   const result = await traceMcpStep('execute', () => executeToolByName(toolsExecutor, toolName, args, { ...scope, mcpScopes: scopes }), {
     'mcp.tool': Object.prototype.hasOwnProperty.call(TOOL_SCOPE_MAP, toolName) ? toolName : 'unknown',
   });
-  const canReadPaymentDetails = scopes.includes('payments:read') || scopes.includes('financial:read');
   if (!canReadPaymentDetails && result && typeof result === 'object') {
     const redactOrder = (order) => {
       const { totalPrice, paidAmount, remainingAmount, paymentStatus, ...operationalOrder } = order;
