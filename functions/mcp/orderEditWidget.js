@@ -525,6 +525,21 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       const pricing = preview.pricing;
       app.innerHTML = '<section id="preview"><h3>Confira antes de salvar</h3><p>Pedido ' + escapeHtml(preview.orderNumber || currentOrder?.orderNumber) + ' — ' + escapeHtml(preview.customerName || currentOrder?.customerName) + '</p><div id="preview-content"></div><div class="actions"><button id="back" class="secondary" type="button">Voltar e ajustar</button><button id="confirm" type="button">Confirmar e salvar</button></div><div id="message" role="alert"></div></section>';
       const content = document.getElementById('preview-content');
+      const exPreviewItems = Array.isArray(preview.changes?.exchangeItems)
+        ? preview.changes.exchangeItems
+        : (Array.isArray(pendingUpdate?.exchangeItems) ? pendingUpdate.exchangeItems : null);
+      const exchangeHtml = exPreviewItems !== null
+        ? ('<h4 style="margin:12px 0 6px">Itens recebidos na permuta</h4><div class="preview-list">' +
+          (exPreviewItems.length > 0
+            ? exPreviewItems.map((ex) => {
+                const qty = Number(ex.quantity) || 1;
+                const val = ex.value ?? ex.unitPrice;
+                const hasVal = val !== undefined && val !== null && val !== '';
+                return '<article class="preview-item"><strong>' + escapeHtml(ex.name || 'Item') + '</strong><span>' + (hasVal ? money(qty * Number(val)) : 'Sem valor est.') + '</span><small>' + escapeHtml(qty) + ' un.' + (hasVal ? ' × ' + money(val) : '') + '</small></article>';
+              }).join('')
+            : '<div class="preview-item"><strong>Itens recebidos na permuta</strong><span>Nenhum</span></div>') +
+          '</div>')
+        : '';
       if (pendingToolName === 'archive_order' || pendingToolName === 'unarchive_order') {
         const actionLabel = pendingToolName === 'archive_order' ? 'Arquivar pedido' : 'Desarquivar pedido';
         content.innerHTML = '<div class="preview-item"><span>Ação</span><strong>' + actionLabel + '</strong><span>Pedido</span><strong>' + escapeHtml(preview.orderNumber || currentOrder?.orderNumber) + '</strong></div>';
@@ -547,12 +562,13 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const delta = Math.round((newTotal - oldTotal) * 100) / 100;
         const difference = delta === 0 ? 'O total permanece igual.' : (delta > 0 ? 'Aumento de ' : 'Redução de ') + money(Math.abs(delta)) + '.';
         content.innerHTML = '<h3>Itens atualizados</h3><div class="preview-list">' + cards + removed + '</div>' +
+          exchangeHtml +
           '<div class="summary"><span>Total atual</span><strong>' + money(oldTotal) + '</strong><span>Novo total</span><strong class="grand-total">' + money(newTotal) + '</strong><span>Variação</span><strong class="' + (delta > 0 ? 'delta-up' : delta < 0 ? 'delta-down' : '') + '">' + escapeHtml(difference) + '</strong></div>';
       } else {
         const labels = { customerName: 'Cliente', customerPhone: 'Telefone', productName: 'Produto', quantity: 'Quantidade', deliveryDate: 'Prazo de entrega', theme: 'Tema', notes: 'Observações', isExchange: 'Permuta / Parceria', exchangeNotes: 'Observações da permuta' };
         const rows = Object.entries(preview.changes || {}).filter(([key]) => key !== 'price' && key !== 'items' && key !== 'exchangeItems').map(([key, value]) =>
           '<div class="preview-item"><strong>' + escapeHtml(labels[key] || key) + '</strong><span>' + escapeHtml(value == null ? '—' : typeof value === 'boolean' ? (value ? 'Sim' : 'Não') : String(value)) + '</span></div>').join('');
-        content.innerHTML = '<div class="preview-list">' + rows + '</div>' + (pricing ? '<div class="summary"><span>Novo total</span><strong class="grand-total">' + money(pricing.totalPrice) + '</strong>' + (pricing.unitPrice !== undefined ? '<span>Preço por unidade</span><strong>' + money(pricing.unitPrice) + '</strong>' : '') + '</div>' : '');
+        content.innerHTML = (rows ? '<div class="preview-list">' + rows + '</div>' : '') + exchangeHtml + (pricing ? '<div class="summary"><span>Novo total</span><strong class="grand-total">' + money(pricing.totalPrice) + '</strong>' + (pricing.unitPrice !== undefined ? '<span>Preço por unidade</span><strong>' + money(pricing.unitPrice) + '</strong>' : '') + '</div>' : '');
       }
       document.getElementById('back').onclick = () => renderForm(currentOrder);
       document.getElementById('confirm').onclick = async () => {
