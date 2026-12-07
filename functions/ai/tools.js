@@ -4157,7 +4157,7 @@ class AiToolsExecutor {
             throw error;
           }
           const isExchange = quote.isExchange === true;
-          if (!isExchange && orderItems.some((i) => i.isGift === true) && !orderItems.some((i) => !i.isGift && i.unitPrice > 0)) {
+          if (!isExchange && orderItems.some((i) => i.isGift === true) && !orderItems.some((i) => !i.isGift && i.price > 0)) {
             const error = new Error('Pedidos com brinde devem conter pelo menos um item cobrado com valor positivo (a menos que sejam permuta).');
             error.code = 'invalid-argument';
             throw error;

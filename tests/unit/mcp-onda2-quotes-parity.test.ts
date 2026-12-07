@@ -46,23 +46,33 @@ function createInMemoryDb(initialRecords: Array<[string, any]> = []) {
 
   const makeCollection = (collPath: string): any => ({
     doc: (id?: string) => makeDocRef(`${collPath}/${id || `generated-${++nextId}`}`),
-    where: (field: string, _op: string, value: any) => ({
-      limit: (_count: number) => ({
+    where: (field: string, _op: string, value: any) => {
+      const makeQuery = (count?: number, cursorId?: string): any => ({
+        limit: (nextCount: number) => makeQuery(nextCount, cursorId),
+        startAfter: (cursorDoc: any) => makeQuery(count, cursorDoc?.id),
         get: async () => {
-          const docs = [...records.entries()]
+          let docs = [...records.entries()]
             .filter(([path, data]) => {
               if (!path.startsWith(`${collPath}/`)) return false;
               const rest = path.slice(collPath.length + 1);
               return !rest.includes('/') && data?.[field] === value;
             })
             .map(([path]) => makeSnapshot(path));
+          if (cursorId) {
+            const idx = docs.findIndex((d) => d.id === cursorId);
+            docs = idx >= 0 ? docs.slice(idx + 1) : [];
+          }
+          if (typeof count === 'number') {
+            docs = docs.slice(0, count);
+          }
           return {
             empty: docs.length === 0,
             docs,
           };
         },
-      }),
-    }),
+      });
+      return makeQuery();
+    },
   });
 
   const db: any = {
@@ -1207,6 +1217,71 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         code: 'invalid-argument',
       });
       expect(records.get('quotes/q-gift-100-discount')?.status).toBe('sent');
+    });
+
+    it('aceita conversão com brinde quando subtotal da linha cobrada (price) > 0 mesmo com unitPrice arredondado para 0', async () => {
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-small-unit', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0903',
+          customerName: 'Cliente Volume Alto',
+          items: [
+            { name: 'Adesivo Mini', quantity: 100, unitPrice: 1 },
+            { name: 'Tag Brinde', quantity: 1, unitPrice: 0, isGift: true },
+          ],
+          subtotal: 100,
+          discount: 99.6,
+          discountType: 'fixed',
+          totalPrice: 0.4,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const res = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0903',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-small-unit-price',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(res.success).toBe(true);
+      const createdOrder = records.get(`orders/${res.orderId}`);
+      expect(createdOrder?.items[0]).toMatchObject({
+        name: 'Adesivo Mini',
+        quantity: 100,
+        unitPrice: 0,
+        price: 0.4,
+      });
+    });
+
+    it('encontra orçamento do tenant via quoteNumber mesmo quando mais de 50 outros tenants possuem o mesmo número', async () => {
+      const entries: Array<[string, any]> = [];
+      for (let i = 1; i <= 60; i += 1) {
+        entries.push([`quotes/q-other-${i}`, {
+          userId: `other-tenant-${i}`,
+          quoteNumber: 'ORC-0001',
+          customerName: `Outro ${i}`,
+          status: 'draft',
+        }]);
+      }
+      entries.push(['quotes/q-my-tenant', {
+        userId: 'owner',
+        quoteNumber: 'ORC-0001',
+        customerName: 'Minha Cliente',
+        status: 'draft',
+      }]);
+
+      const { db } = createInMemoryDb(entries);
+      const repos = new AiDataRepositories(db);
+
+      const found = await repos.getQuoteDocument(fullScope, 'ORC-0001', 'edit');
+      expect(found.id).toBe('q-my-tenant');
+      expect(found.data.customerName).toBe('Minha Cliente');
     });
   });
 });
