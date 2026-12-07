@@ -1354,5 +1354,135 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         totalSpent: 390,
       });
     });
+
+    it('rejeita conversão quando customerId vinculado não existe (not-found) ou pertence a outro tenant (permission-denied)', async () => {
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-missing-cust', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0960',
+          customerName: 'Cliente Apagado',
+          customerId: 'cust-deleted',
+          items: [{ name: 'Topo', quantity: 1, unitPrice: 100 }],
+          totalPrice: 100,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['quotes/q-other-cust', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0961',
+          customerName: 'Cliente Outro Tenant',
+          customerId: 'cust-foreign',
+          items: [{ name: 'Topo', quantity: 1, unitPrice: 100 }],
+          totalPrice: 100,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['customers/cust-foreign', {
+          userId: 'other-user',
+          name: 'Cliente Outro Tenant',
+          phone: '11911112222',
+          totalOrders: 2,
+          totalSpent: 200,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      await expect(executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0960',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-missing-cust',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'not-found',
+      });
+
+      await expect(executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0961',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-foreign-cust',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'permission-denied',
+      });
+
+      expect([...records.keys()].some((k) => k.startsWith('orders/'))).toBe(false);
+      expect([...records.keys()].some((k) => k.startsWith('salesLedger/'))).toBe(false);
+      expect(records.get('quotes/q-missing-cust')?.status).toBe('sent');
+      expect(records.get('quotes/q-other-cust')?.status).toBe('sent');
+    });
+
+    it('usa customerId e telefone transacionais quando o orçamento é atualizado concorrentemente entre a pré-leitura e a transação', async () => {
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-concurrent', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0962',
+          customerName: 'Marina Silva',
+          customerPhone: '',
+          customerId: null,
+          items: [{ name: 'Kit Festa', quantity: 1, unitPrice: 150 }],
+          totalPrice: 150,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['customers/cust-old', {
+          userId: 'owner',
+          name: 'Marina Silva',
+          phone: '11988880000',
+          totalOrders: 1,
+          totalSpent: 100,
+        }],
+        ['customers/cust-new', {
+          userId: 'owner',
+          name: 'Marina Nova',
+          phone: '11977779999',
+          totalOrders: 2,
+          totalSpent: 200,
+        }],
+      ]);
+
+      const originalRunTx = db.runTransaction;
+      db.runTransaction = vi.fn(async (cb: (tx: any) => Promise<any>) => {
+        // Simula alteração concorrente no orçamento antes da leitura transacional
+        const current = records.get('quotes/q-concurrent');
+        records.set('quotes/q-concurrent', {
+          ...current,
+          customerId: 'cust-new',
+          customerName: 'Marina Nova',
+        });
+        return originalRunTx(cb);
+      });
+
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+      const res = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0962',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-concurrent-cust',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(res.success).toBe(true);
+      expect(records.get(`orders/${res.orderId}`)).toMatchObject({
+        customerId: 'cust-new',
+        customerName: 'Marina Nova',
+        customerPhone: '5511977779999',
+      });
+      expect(records.get('customers/cust-old')).toMatchObject({
+        totalOrders: 1,
+        totalSpent: 100,
+      });
+      expect(records.get('customers/cust-new')).toMatchObject({
+        totalOrders: 3,
+        totalSpent: 350,
+      });
+    });
   });
 });
