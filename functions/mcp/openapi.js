@@ -30,7 +30,7 @@ const TOOLS_METADATA = [
     name: 'query_orders_view',
     scope: 'orders:read',
     summary: 'Consultar Fila de Pedidos & Produção',
-    description: 'Consulta pedidos por status (em_producao, pendente, concluido, entregue), termo de busca ou data de entrega.',
+    description: 'Consulta pedidos por status (em_producao, pendente, concluido, entregue), status de pagamento, termo de busca ou data de entrega.',
     requestBody: {
       type: 'object',
       properties: {
@@ -38,6 +38,12 @@ const TOOLS_METADATA = [
           type: 'string',
           enum: ['all', 'todos', 'pendente', 'em_producao', 'concluido', 'entregue', 'atrasado'],
           description: 'Filtro por status do pedido. Padrão: todos.',
+        },
+        paymentStatus: {
+          type: 'string',
+          enum: ['all', 'paid', 'pending', 'partial', 'unpaid'],
+          default: 'all',
+          description: 'Filtro opcional por status de pagamento (requer payments:read ou financial:read quando diferente de "all"). "unpaid" retorna pedidos com pagamento pendente ou parcial (incluindo pedidos concluídos). Padrão: "all".',
         },
         searchTerm: {
           type: 'string',
