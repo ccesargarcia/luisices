@@ -191,6 +191,7 @@ class FirebaseStoreProductService {
   async toggleStoreProductActive(id: string, active: boolean): Promise<void> {
     await updateDoc(doc(db, STORE_PRODUCTS_COLLECTION, id), {
       active,
+      status: active ? 'active' : 'hidden',
       updatedAt: Timestamp.now(),
     });
     await this.bumpCatalogVersion();
@@ -231,6 +232,7 @@ class FirebaseStoreProductService {
       for (const id of chunk) {
         batch.update(doc(db, STORE_PRODUCTS_COLLECTION, id), {
           active,
+          status: active ? 'active' : 'hidden',
           updatedAt: now,
         });
       }

@@ -47,6 +47,7 @@ Qualquer alteração na matriz de permissões deve manter paridade estrita entre
 - Todo tool MCP listado em `TOOL_SCOPE_MAP` (`functions/mcp/constants.js`) valida:
   1. Se o token OAuth possui o escopo exigido (ou se o perfil do usuário continua autorizado via `moduleAllowsMcpScope` em `functions/mcp/profilePermissions.js`).
   2. Se o `scope` do usuário possui a permissão do módulo correspondente em `AiToolsExecutor` (`functions/ai/tools.js`), tanto em ferramentas de **escrita** (`create`, `edit`, `delete`) quanto em ferramentas de **leitura/cálculo** (`executeQueryQuotes` -> `quotes.view`; `executeListSupplies`, `executeListPricingModels`, `executeGetPricingModel`, `executeCalculateArtisanPricing` -> `pricing.view`).
+- **Sincronização obrigatória de escopos MCP:** nunca deixe os escopos dessincronizados entre `MCP_SCOPES` (`functions/mcp/constants.js`), discovery OAuth (`functions/mcp/oauth.js`), manifesto `.well-known/ai-plugin.json` (`functions/mcp/endpoint.js` — `auth.scope` deve ser sempre derivado dinamicamente de `MCP_SCOPES`, nunca hardcoded), schema publicado (`functions/mcp/openapi.js`) e documentação (`docs/INTEGRACAO_CHATGPT_MCP.md`).
 
 ### 2.2 Redação Obrigatória de Campos Financeiros (Field-Level Redaction)
 Quando uma requisição MCP **não** possui `financial:read` nem `payments:read`:
