@@ -189,6 +189,8 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
       return await toolsExecutor.executeQueryQuotes(args, scope);
     case 'create_quote':
       return await toolsExecutor.executeCreateQuote(args, scope);
+    case 'update_quote':
+      return await toolsExecutor.executeUpdateQuote(args, scope);
     case 'update_quote_status':
       return await toolsExecutor.executeUpdateQuoteStatus(args, scope);
     case 'list_store_products':

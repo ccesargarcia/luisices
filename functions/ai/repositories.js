@@ -923,13 +923,14 @@ class AiDataRepositories {
   /**
    * Salva ou atualiza um modelo de precificação
    */
-  async savePricingRecipe(scope, data) {
+  async savePricingRecipe(scope, data, options = {}) {
     if (!this.db) throw new Error('Banco de dados não disponível.');
     if (!scope?.uid) {
       const error = new Error('Usuário não autenticado.');
       error.code = 'unauthenticated';
       throw error;
     }
+    const transaction = options?.transaction || null;
     const recipeData = {
       productName: String(data.productName || 'Composição').trim(),
       category: String(data.category || 'papelaria_festa').trim(),
@@ -948,7 +949,7 @@ class AiDataRepositories {
         throw error;
       }
       const docRef = this.db.collection('pricingRecipes').doc(data.modelId);
-      const existing = await docRef.get();
+      const existing = transaction ? await transaction.get(docRef) : await docRef.get();
       if (!existing.exists) {
         const error = new Error('Modelo de precificação não encontrado.');
         error.code = 'not-found';
@@ -962,10 +963,19 @@ class AiDataRepositories {
       }
       // Edições administrativas preservam o proprietário original do modelo.
       recipeData.userId = String(existingData.userId || scope.uid);
-      await docRef.set(recipeData, { merge: true });
+      if (transaction) {
+        transaction.set(docRef, recipeData, { merge: true });
+      } else {
+        await docRef.set(recipeData, { merge: true });
+      }
       return { id: data.modelId, ...recipeData };
     } else {
       recipeData.createdAt = new Date();
+      if (transaction) {
+        const docRef = this.db.collection('pricingRecipes').doc();
+        transaction.set(docRef, recipeData);
+        return { id: docRef.id, ...recipeData };
+      }
       const docRef = await this.db.collection('pricingRecipes').add(recipeData);
       return { id: docRef.id, ...recipeData };
     }
@@ -990,13 +1000,30 @@ class AiDataRepositories {
           quoteNumber: data.quoteNumber || `#ORC-${d.id.slice(-4)}`,
           customerName: data.customerName || 'Cliente',
           customerPhone: data.customerPhone || '',
+          customerId: data.customerId || null,
           productName: data.items?.[0]?.name || data.productName || 'Encomenda',
           items: Array.isArray(data.items) ? data.items : [],
           totalPrice: Number(data.totalPrice) || 0,
+          discount: data.discount ?? null,
+          discountType: data.discountType || null,
           depositPercentage: Number(data.depositPercentage) || 50,
+          paymentCondition: data.paymentCondition || null,
           paymentMethod: data.paymentCondition || data.paymentMethod || 'pix',
+          deliveryDate: data.deliveryDate || null,
+          deliveryType: data.deliveryType || null,
+          deliveryAddress: data.deliveryAddress || null,
+          isExchange: data.isExchange === true,
+          exchangeNotes: data.exchangeNotes || null,
+          tags: Array.isArray(data.tags) ? data.tags : null,
+          notes: data.notes || '',
           status: data.status || 'pending',
           validUntil: normalizeTimestamp(data.validUntil).split('T')[0] || '',
+          orderId: data.orderId || data.convertedOrderId || null,
+          orderNumber: data.orderNumber || data.convertedOrderNumber || null,
+          sentAt: normalizeTimestamp(data.sentAt) || null,
+          approvedAt: normalizeTimestamp(data.approvedAt) || null,
+          rejectedAt: normalizeTimestamp(data.rejectedAt) || null,
+          expiredAt: normalizeTimestamp(data.expiredAt) || null,
           createdAt: normalizeTimestamp(data.createdAt),
           userId: String(data.userId || ''),
         };
@@ -1008,7 +1035,71 @@ class AiDataRepositories {
   }
 
   /**
-   * Cria um novo orçamento
+   * Busca um documento de orçamento por número (#ORC-...) ou ID, validando permissão de edição
+   */
+  async getQuoteDocument(scope, quoteIdentifier, action = 'edit') {
+    if (!this.db) throw new Error('Banco de dados não disponível.');
+    const identifier = String(quoteIdentifier || '').trim();
+    if (!identifier) {
+      const err = new Error('Identificador do orçamento é obrigatório.');
+      err.code = 'invalid-argument';
+      throw err;
+    }
+
+    const canAccessQuote = (data) => {
+      const permObj = scope.permissions?.quotes;
+      const hasPerm = permObj === true || (permObj && typeof permObj === 'object' && permObj[action] === true);
+      const ownerId = String(data?.userId || '');
+      const createdBy = String(data?.createdBy || '');
+      const assignedTo = String(data?.assignedTo || '');
+      const isOwnerOrParticipant = Boolean(scope.uid) && (
+        ownerId === scope.uid || createdBy === scope.uid || assignedTo === scope.uid
+      );
+      return Boolean(scope.isAdmin || isOwnerOrParticipant || (scope.isEmployee && hasPerm));
+    };
+
+    const candidates = [];
+    if (identifier.startsWith('#ORC-') || identifier.startsWith('ORC-')) {
+      const num = identifier.replace(/^#/, '');
+      const snap = await this.db.collection('quotes').where('quoteNumber', '==', num).limit(50).get();
+      if (!snap.empty) {
+        candidates.push(...snap.docs);
+      }
+    }
+
+    if (candidates.length === 0 && !identifier.includes('/')) {
+      const directRef = this.db.collection('quotes').doc(identifier);
+      const directSnap = await directRef.get();
+      if (directSnap.exists) {
+        candidates.push(directSnap);
+      }
+    }
+
+    if (candidates.length === 0) {
+      const err = new Error('Orçamento não encontrado.');
+      err.code = 'not-found';
+      throw err;
+    }
+
+    const accessible = candidates.filter((doc) => canAccessQuote(doc.data() || {}));
+    if (accessible.length === 0) {
+      const err = new Error('Permissão negada para acessar este orçamento.');
+      err.code = 'permission-denied';
+      throw err;
+    }
+
+    if (accessible.length > 1) {
+      const err = new Error('Mais de um orçamento encontrado com este número. Informe o ID do documento para desambiguar.');
+      err.code = 'failed-precondition';
+      throw err;
+    }
+
+    const chosen = accessible[0];
+    return { id: chosen.id, ref: chosen.ref, data: chosen.data() || {} };
+  }
+
+  /**
+   * Cria um novo orçamento (suporta items[] multi-item ou formato legado de item único)
    */
   async createQuote(scope, data) {
     if (!this.db) throw new Error('Banco de dados não disponível.');
@@ -1025,53 +1116,36 @@ class AiDataRepositories {
       quoteNum = `ORC-${Math.floor(1000 + Math.random() * 9000)}`;
     }
 
+    const payload = buildQuoteDocumentPayload(scope, data, quoteNum, now);
+    const docRef = await this.db.collection('quotes').add(payload);
     const nowIso = now.toISOString();
-    const quantity = Math.max(1, Math.round(Number(data.quantity) || 1));
-    const totalPriceCents = Math.max(0, Math.round(((Number(data.totalPrice) || 0) + Number.EPSILON) * 100));
-    const totalPrice = totalPriceCents / 100;
-    const unitPriceCents = Math.ceil(totalPriceCents / quantity);
-    const unitPrice = unitPriceCents / 100;
-    const subtotalCents = quantity * unitPriceCents;
-    const subtotal = subtotalCents / 100;
-    const roundingDiscountCents = subtotalCents - totalPriceCents;
-    const discountAmount = roundingDiscountCents / 100;
-    const validStatuses = new Set(['draft', 'sent']);
-    const initialStatus = validStatuses.has(data.status) ? data.status : 'draft';
-    const productName = String(data.productName || 'Encomenda').trim();
-
-    const quoteData = {
-      quoteNumber: quoteNum,
-      customerName: String(data.customerName || 'Cliente').trim(),
-      customerPhone: String(data.customerPhone || '').trim(),
-      productName,
-      items: [{
-        name: productName,
-        quantity,
-        unitPrice,
-      }],
-      subtotal,
-      discount: roundingDiscountCents > 0 ? discountAmount : null,
-      discountType: roundingDiscountCents > 0 ? 'fixed' : null,
-      discountAmount,
-      deliveryFee: 0,
-      totalPrice,
-      depositPercentage: Number(data.depositPercentage) || 50,
-      // Schema MCP aceita aliases pt-BR (cartao/dinheiro); persiste sempre o enum canônico.
-      paymentMethod: normalizePaymentMethod(data.paymentMethod) || 'pix',
-      status: initialStatus,
-      validUntil: data.validUntil || '',
-      notes: data.notes || '',
-      createdAt: now,
-      updatedAt: now,
-      userId: scope.uid || 'system',
-    };
-
-    const docRef = await this.db.collection('quotes').add(quoteData);
-    return { id: docRef.id, ...quoteData, createdAt: nowIso, updatedAt: nowIso };
+    return { id: docRef.id, ...payload, createdAt: nowIso, updatedAt: nowIso };
   }
 
   /**
-   * Atualiza status do orçamento
+   * Edita um orçamento existente (bloqueando orçamentos convertidos/aprovados/cancelados)
+   */
+  async updateQuote(scope, quoteIdentifier, updates = {}) {
+    if (!this.db) throw new Error('Banco de dados não disponível.');
+    const { id, ref, data } = await this.getQuoteDocument(scope, quoteIdentifier, 'edit');
+    assertQuoteEditable(data);
+
+    const now = new Date();
+    const updatePayload = buildQuoteUpdatePayload(data, updates, now);
+    await ref.update(updatePayload);
+
+    const quoteNumber = data.quoteNumber || `#ORC-${id.slice(-4)}`;
+    return {
+      id,
+      quoteNumber,
+      ...data,
+      ...updatePayload,
+      updatedAt: now.toISOString(),
+    };
+  }
+
+  /**
+   * Atualiza status do orçamento gravando timestamps correspondentes
    */
   async updateQuoteStatus(scope, quoteIdentifier, newStatus) {
     if (!this.db) throw new Error('Banco de dados não disponível.');
@@ -1082,63 +1156,350 @@ class AiDataRepositories {
       err.code = 'invalid-argument';
       throw err;
     }
-    let docRef = null;
-    let docSnap = null;
 
-    if (quoteIdentifier.startsWith('#ORC-') || quoteIdentifier.startsWith('ORC-')) {
-      const num = quoteIdentifier.replace(/^#/, '');
-      const snap = await this.db.collection('quotes').where('quoteNumber', '==', num).limit(1).get();
-      if (!snap.empty) {
-        docSnap = snap.docs[0];
-        docRef = docSnap.ref;
-      }
-    }
-
-    if (!docRef) {
-      docRef = this.db.collection('quotes').doc(quoteIdentifier);
-      docSnap = await docRef.get();
-    }
-
-    if (!docSnap || !docSnap.exists) {
-      const err = new Error('Orçamento não encontrado.');
-      err.code = 'not-found';
-      throw err;
-    }
-
-    const data = docSnap.data();
-    const canEditQuotes = scope.isAdmin || data.userId === scope.uid || (scope.isEmployee && scope.permissions?.quotes?.edit === true);
-    if (!canEditQuotes) {
-      const err = new Error('Permissão negada para alterar este orçamento.');
-      err.code = 'permission-denied';
-      throw err;
-    }
-
+    const { id, ref: docRef, data } = await this.getQuoteDocument(scope, quoteIdentifier, 'edit');
     const now = new Date();
+    const timestampFieldMap = {
+      sent: 'sentAt',
+      approved: 'approvedAt',
+      rejected: 'rejectedAt',
+      expired: 'expiredAt',
+    };
+    const extraTimestamp = timestampFieldMap[normalizedStatus] ? { [timestampFieldMap[normalizedStatus]]: now } : {};
     await docRef.update({
       status: normalizedStatus,
       updatedAt: now,
+      ...extraTimestamp,
     });
 
-    const quoteNumber = data.quoteNumber || `#ORC-${docSnap.id.slice(-4)}`;
+    const quoteNumber = data.quoteNumber || `#ORC-${id.slice(-4)}`;
     return {
-      id: docSnap.id,
+      id,
       quoteNumber,
       status: normalizedStatus,
       previousStatus: data.status,
       updatedAt: now.toISOString(),
       quote: {
-        id: docSnap.id,
+        id,
         ...data,
         quoteNumber,
         status: normalizedStatus,
+        ...extraTimestamp,
         updatedAt: now.toISOString(),
       },
     };
   }
 }
 
+function validateAndComputeQuoteMath(rawItems, rawDiscount = 0, rawDiscountType = 'percent', isExchange = false) {
+  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > 10) {
+    const err = new Error('O orçamento deve ter entre 1 e 10 itens.');
+    err.code = 'invalid-argument';
+    throw err;
+  }
+
+  const items = rawItems.map((item) => {
+    const name = typeof item?.name === 'string' ? item.name.trim() : '';
+    const quantity = Number(item?.quantity);
+    if (item?.isGift !== undefined && typeof item.isGift !== 'boolean') {
+      const err = new Error('O campo isGift de um item deve ser verdadeiro ou falso.');
+      err.code = 'invalid-argument';
+      throw err;
+    }
+    const isGift = item?.isGift === true;
+    const rawPrice = isGift
+      ? (item?.unitPrice === undefined || item?.unitPrice === null ? 0 : Number(item.unitPrice))
+      : Number(item?.unitPrice);
+    if (isGift && (!Number.isFinite(rawPrice) || Math.round(rawPrice * 100) !== 0)) {
+      const err = new Error('Itens marcados como brinde não podem ter valor monetário.');
+      err.code = 'invalid-argument';
+      throw err;
+    }
+    if (
+      !name || name.length > 300
+      || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000
+      || !Number.isFinite(rawPrice) || rawPrice < 0 || rawPrice > 1000000
+      || Math.abs(rawPrice * 100 - Math.round(rawPrice * 100)) > 0.001
+    ) {
+      const err = new Error('Revise os itens do orçamento: nome (até 300 caracteres), quantidade inteira (1 a 10000) e preço unitário válido em centavos são obrigatórios.');
+      err.code = 'invalid-argument';
+      throw err;
+    }
+    const unitPrice = isGift ? 0 : Math.round(rawPrice * 100) / 100;
+    return {
+      name,
+      quantity,
+      unitPrice,
+      ...(isGift ? { isGift: true } : {}),
+    };
+  });
+
+  if (
+    !isExchange
+    && items.some((item) => item.isGift === true)
+    && !items.some((item) => !item.isGift && item.unitPrice > 0)
+  ) {
+    const err = new Error('Orçamentos com brinde devem ter pelo menos um item cobrado, exceto em permutas.');
+    err.code = 'invalid-argument';
+    throw err;
+  }
+
+  const discountVal = rawDiscount === null || rawDiscount === undefined ? 0 : Number(rawDiscount);
+  const discountType = rawDiscountType === null || rawDiscountType === undefined ? 'percent' : String(rawDiscountType).trim();
+  if (
+    !Number.isFinite(discountVal) || discountVal < 0
+    || Math.abs(discountVal * 100 - Math.round(discountVal * 100)) > 0.001
+    || !['percent', 'fixed'].includes(discountType)
+    || (discountType === 'percent' && discountVal > 100)
+  ) {
+    const err = new Error('Desconto inválido. Informe valor não negativo em centavos e tipo "fixed" ou "percent" (até 100%).');
+    err.code = 'invalid-argument';
+    throw err;
+  }
+
+  const subtotalCents = items.reduce((sum, item) => sum + Math.round(item.unitPrice * 100) * item.quantity, 0);
+  const discountBasis = Math.round(discountVal * 100);
+  const discountCents = discountType === 'percent'
+    ? Math.round((subtotalCents * discountBasis) / 10000)
+    : discountBasis;
+
+  if (discountCents > subtotalCents) {
+    const err = new Error('O desconto não pode ser maior que o subtotal do orçamento.');
+    err.code = 'invalid-argument';
+    throw err;
+  }
+
+  const totalCents = subtotalCents - discountCents;
+  const normalizedDiscount = Math.round(discountVal * 100) / 100;
+  return {
+    items,
+    subtotal: subtotalCents / 100,
+    discount: normalizedDiscount > 0 ? normalizedDiscount : null,
+    discountType: normalizedDiscount > 0 ? discountType : null,
+    discountAmount: discountCents / 100,
+    totalPrice: totalCents / 100,
+  };
+}
+
+const DEFAULT_QUOTE_TAG_COLOR = '#6366f1';
+
+function normalizeQuoteTags(rawTags) {
+  if (!Array.isArray(rawTags)) return null;
+  const normalized = [];
+  for (const rawTag of rawTags) {
+    if (typeof rawTag === 'string') {
+      const name = rawTag.trim().slice(0, 50);
+      if (name) {
+        normalized.push({ name, color: DEFAULT_QUOTE_TAG_COLOR });
+      }
+    } else if (rawTag && typeof rawTag === 'object') {
+      const name = String(rawTag.name || '').trim().slice(0, 50);
+      if (name) {
+        const color = typeof rawTag.color === 'string' && rawTag.color.trim()
+          ? rawTag.color.trim()
+          : DEFAULT_QUOTE_TAG_COLOR;
+        normalized.push({ name, color });
+      }
+    }
+    if (normalized.length >= 20) break;
+  }
+  return normalized.length > 0 ? normalized : null;
+}
+
+function buildQuoteDocumentPayload(scope, data, quoteNum, now = new Date()) {
+  const isExchange = data.isExchange === true;
+  const validStatuses = new Set(['draft', 'sent']);
+  const initialStatus = validStatuses.has(data.status) ? data.status : 'draft';
+
+  let items;
+  let subtotal;
+  let discount;
+  let discountType;
+  let discountAmount;
+  let totalPrice;
+  let productName;
+
+  if (Array.isArray(data.items) && data.items.length > 0) {
+    const math = validateAndComputeQuoteMath(
+      data.items,
+      data.discount ?? 0,
+      data.discountType ?? 'percent',
+      isExchange
+    );
+    if (data.totalPrice !== undefined && data.totalPrice !== null) {
+      const providedTotal = Number(data.totalPrice);
+      if (!Number.isFinite(providedTotal) || Math.abs(providedTotal - math.totalPrice) >= 0.005) {
+        const err = new Error('O total informado não confere com os itens e o desconto.');
+        err.code = 'invalid-argument';
+        throw err;
+      }
+    }
+    ({ items, subtotal, discount, discountType, discountAmount, totalPrice } = math);
+    productName = items.map((i) => (i.quantity > 1 ? `${i.name} (${i.quantity}x)` : i.name)).join(', ').slice(0, 300);
+  } else {
+    const quantity = Math.max(1, Math.round(Number(data.quantity) || 1));
+    const totalPriceCents = Math.max(0, Math.round(((Number(data.totalPrice) || 0) + Number.EPSILON) * 100));
+    totalPrice = totalPriceCents / 100;
+    const unitPriceCents = Math.ceil(totalPriceCents / quantity);
+    const unitPrice = unitPriceCents / 100;
+    const subtotalCents = quantity * unitPriceCents;
+    subtotal = subtotalCents / 100;
+    const roundingDiscountCents = subtotalCents - totalPriceCents;
+    discountAmount = roundingDiscountCents / 100;
+    discount = roundingDiscountCents > 0 ? discountAmount : null;
+    discountType = roundingDiscountCents > 0 ? 'fixed' : null;
+    productName = String(data.productName || 'Encomenda').trim();
+    items = [{
+      name: productName,
+      quantity,
+      unitPrice,
+    }];
+  }
+
+  const cleanTags = normalizeQuoteTags(data.tags);
+
+  return {
+    quoteNumber: quoteNum,
+    customerName: String(data.customerName || 'Cliente').trim(),
+    customerPhone: String(data.customerPhone || '').trim(),
+    customerId: data.customerId ? String(data.customerId).trim() : null,
+    productName,
+    items,
+    subtotal,
+    discount,
+    discountType,
+    discountAmount,
+    deliveryFee: 0,
+    totalPrice,
+    depositPercentage: Number(data.depositPercentage) || 50,
+    paymentCondition: data.paymentCondition ? String(data.paymentCondition).trim() : null,
+    // Schema MCP aceita aliases pt-BR (cartao/dinheiro); persiste sempre o enum canônico.
+    paymentMethod: normalizePaymentMethod(data.paymentMethod) || 'pix',
+    deliveryDate: data.deliveryDate ? String(data.deliveryDate).trim() : null,
+    deliveryType: data.deliveryType === 'pickup' || data.deliveryType === 'delivery' ? data.deliveryType : null,
+    deliveryAddress: data.deliveryAddress ? String(data.deliveryAddress).trim() : null,
+    isExchange,
+    exchangeNotes: data.exchangeNotes ? String(data.exchangeNotes).trim() : null,
+    tags: cleanTags,
+    status: initialStatus,
+    ...(initialStatus === 'sent' ? { sentAt: now } : {}),
+    validUntil: data.validUntil ? String(data.validUntil).trim() : '',
+    notes: data.notes ? String(data.notes).trim() : '',
+    orderId: null,
+    orderNumber: null,
+    createdAt: now,
+    updatedAt: now,
+    userId: scope.uid || 'system',
+  };
+}
+
+function assertQuoteEditable(quoteData) {
+  const status = String(quoteData?.status || '').toLowerCase();
+  if (status === 'approved' || quoteData?.orderId || quoteData?.convertedOrderId) {
+    const err = new Error('Não é possível editar um orçamento que já foi aprovado ou convertido em pedido.');
+    err.code = 'failed-precondition';
+    throw err;
+  }
+  if (status === 'rejected' || status === 'cancelled') {
+    const err = new Error('Não é possível editar um orçamento cancelado ou rejeitado.');
+    err.code = 'failed-precondition';
+    throw err;
+  }
+}
+
+function buildQuoteUpdatePayload(existing, updates = {}, now = new Date()) {
+  const nextIsExchange = updates.isExchange !== undefined ? Boolean(updates.isExchange) : Boolean(existing.isExchange);
+  const mathTouched = updates.items !== undefined
+    || updates.discount !== undefined
+    || updates.discountType !== undefined
+    || updates.isExchange !== undefined
+    || updates.totalPrice !== undefined;
+
+  const payload = { updatedAt: now };
+
+  if (updates.customerName !== undefined) {
+    const cleanName = String(updates.customerName || '').trim();
+    if (!cleanName || cleanName.length > 200) {
+      const err = new Error('Nome do cliente inválido (1 a 200 caracteres).');
+      err.code = 'invalid-argument';
+      throw err;
+    }
+    payload.customerName = cleanName;
+  }
+  if (updates.customerPhone !== undefined) {
+    payload.customerPhone = updates.customerPhone === null ? '' : String(updates.customerPhone).trim();
+  }
+  if (updates.customerId !== undefined) {
+    payload.customerId = updates.customerId ? String(updates.customerId).trim() : null;
+  }
+  if (updates.deliveryDate !== undefined) {
+    payload.deliveryDate = updates.deliveryDate ? String(updates.deliveryDate).trim() : null;
+  }
+  if (updates.deliveryType !== undefined) {
+    if (updates.deliveryType !== null && updates.deliveryType !== 'pickup' && updates.deliveryType !== 'delivery') {
+      const err = new Error('Tipo de entrega inválido. Use "pickup" ou "delivery".');
+      err.code = 'invalid-argument';
+      throw err;
+    }
+    payload.deliveryType = updates.deliveryType;
+  }
+  if (updates.deliveryAddress !== undefined) {
+    payload.deliveryAddress = updates.deliveryAddress ? String(updates.deliveryAddress).trim() : null;
+  }
+  if (updates.paymentCondition !== undefined) {
+    payload.paymentCondition = updates.paymentCondition ? String(updates.paymentCondition).trim() : null;
+  }
+  if (updates.isExchange !== undefined) {
+    payload.isExchange = nextIsExchange;
+  }
+  if (updates.exchangeNotes !== undefined) {
+    payload.exchangeNotes = updates.exchangeNotes ? String(updates.exchangeNotes).trim() : null;
+  }
+  if (updates.tags !== undefined) {
+    payload.tags = normalizeQuoteTags(updates.tags);
+  }
+  if (updates.validUntil !== undefined) {
+    payload.validUntil = updates.validUntil ? String(updates.validUntil).trim() : null;
+  }
+  if (updates.notes !== undefined) {
+    payload.notes = updates.notes ? String(updates.notes).trim() : '';
+  }
+
+  if (mathTouched) {
+    const targetItems = updates.items !== undefined ? updates.items : (Array.isArray(existing.items) ? existing.items : []);
+    const targetDiscount = updates.discount !== undefined ? (updates.discount ?? 0) : (existing.discount ?? 0);
+    const targetDiscountType = updates.discountType !== undefined
+      ? (updates.discountType ?? 'percent')
+      : (existing.discountType ?? 'percent');
+
+    const math = validateAndComputeQuoteMath(targetItems, targetDiscount, targetDiscountType, nextIsExchange);
+    if (updates.totalPrice !== undefined && updates.totalPrice !== null) {
+      const providedTotal = Number(updates.totalPrice);
+      if (!Number.isFinite(providedTotal) || Math.abs(providedTotal - math.totalPrice) >= 0.005) {
+        const err = new Error('O total informado não confere com os itens e o desconto.');
+        err.code = 'invalid-argument';
+        throw err;
+      }
+    }
+    payload.items = math.items;
+    payload.subtotal = math.subtotal;
+    payload.discount = math.discount;
+    payload.discountType = math.discountType;
+    payload.discountAmount = math.discountAmount;
+    payload.totalPrice = math.totalPrice;
+    payload.productName = math.items.map((i) => (i.quantity > 1 ? `${i.name} (${i.quantity}x)` : i.name)).join(', ').slice(0, 300);
+  }
+
+  return payload;
+}
+
 module.exports = {
   AiDataRepositories,
   sanitizeOrderForAi,
   normalizeTimestamp,
+  validateAndComputeQuoteMath,
+  normalizeQuoteTags,
+  buildQuoteDocumentPayload,
+  assertQuoteEditable,
+  buildQuoteUpdatePayload,
 };
