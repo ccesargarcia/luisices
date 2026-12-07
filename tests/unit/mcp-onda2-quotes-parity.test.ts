@@ -1148,5 +1148,65 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
         confirmed: true,
       });
     });
+
+    it('trunca notes do pedido convertido para no máximo 1000 caracteres e rejeita pedido não-permuta com brinde zerado por desconto de 100%', async () => {
+      const longNotes = 'A'.repeat(1200);
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-long-notes', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0901',
+          customerName: 'Cliente Notas Longas',
+          items: [{ name: 'Kit Festa', quantity: 1, unitPrice: 120 }],
+          totalPrice: 120,
+          deliveryDate: '2099-12-28',
+          notes: longNotes,
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['quotes/q-gift-100-discount', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0902',
+          customerName: 'Cliente Desconto 100%',
+          items: [
+            { name: 'Caixa Luxo', quantity: 1, unitPrice: 100 },
+            { name: 'Tag Brinde', quantity: 2, unitPrice: 0, isGift: true },
+          ],
+          subtotal: 100,
+          discount: 100,
+          discountType: 'percent',
+          totalPrice: 0,
+          deliveryDate: '2099-12-28',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const okRes = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0901',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-long-notes-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(okRes.success).toBe(true);
+      const createdOrder = records.get(`orders/${okRes.orderId}`);
+      expect(createdOrder?.notes).toHaveLength(1000);
+      expect(createdOrder?.notes.startsWith('Gerado do orçamento ORC-0901\n')).toBe(true);
+
+      await expect(executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0902',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-gift-zero-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'invalid-argument',
+      });
+      expect(records.get('quotes/q-gift-100-discount')?.status).toBe('sent');
+    });
   });
 });

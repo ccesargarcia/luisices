@@ -4157,6 +4157,11 @@ class AiToolsExecutor {
             throw error;
           }
           const isExchange = quote.isExchange === true;
+          if (!isExchange && orderItems.some((i) => i.isGift === true) && !orderItems.some((i) => !i.isGift && i.unitPrice > 0)) {
+            const error = new Error('Pedidos com brinde devem conter pelo menos um item cobrado com valor positivo (a menos que sejam permuta).');
+            error.code = 'invalid-argument';
+            throw error;
+          }
           const productName = rawQuoteItems
             .map((i) => {
               const q = Number(i?.quantity) || 1;
@@ -4226,7 +4231,10 @@ class AiToolsExecutor {
             history: null,
           };
 
-          const notes = [`Gerado do orçamento ${quoteNumber}`, ...(quote.notes ? [quote.notes] : [])].join('\n');
+          const notes = [`Gerado do orçamento ${quoteNumber}`, ...(quote.notes ? [String(quote.notes).trim()] : [])]
+            .filter(Boolean)
+            .join('\n')
+            .slice(0, 1000);
 
           const newOrderDoc = {
             userId: ownerUid,
