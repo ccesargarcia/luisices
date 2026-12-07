@@ -485,5 +485,65 @@ describe('MCP Endpoint Performance & Zero-Staleness Optimizations', () => {
       expect(blockedA).toEqual({ allowed: false, exceededIndex: 0 });
       expect(txCountA).toBe(2);
     });
+
+    it('revalida janela dentro da transação quando retry/atraso atravessa virada de hora sem sobrescrever contador da nova janela', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(3_599_900); // 100ms antes da virada da hora (windowStart = 0)
+
+      const store = new Map<string, any>();
+      const setHistory: Array<{ key: string; data: any }> = [];
+      let txCount = 0;
+
+      const mockDb: any = {
+        collection: (name: string) => ({
+          doc: (id: string) => ({ key: `${name}/${id}` }),
+        }),
+        runTransaction: async (work: any) => {
+          txCount += 1;
+          // Na 1ª transação, simula retry/atraso que atravessa a virada de hora (windowStart = 3_600_000)
+          // e outra instância já gravou count=4 na nova hora
+          if (txCount === 1) {
+            const keyHash = sha256('sha256').update('mcp-key:window_retry_key').digest('hex');
+            store.set(`oauthRateLimits/${keyHash}`, {
+              count: 4,
+              windowStart: 3_600_000,
+              updatedAt: 3_600_050,
+            });
+            vi.setSystemTime(3_600_100);
+          }
+
+          const writes: Array<() => void> = [];
+          const tx = {
+            get: async (ref: { key: string }) => {
+              const val = store.get(ref.key);
+              return { exists: Boolean(val), data: () => (val ? { ...val } : undefined) };
+            },
+            set: (ref: { key: string }, data: any) => {
+              writes.push(() => {
+                setHistory.push({ key: ref.key, data: { ...data } });
+                store.set(ref.key, { ...data });
+              });
+            },
+          };
+          const res = await work(tx);
+          writes.forEach((fn) => fn());
+          return res;
+        },
+      };
+
+      const limits = [{ key: 'mcp-key:window_retry_key', limit: 60 }];
+      const result = await consumeSharedRateLimits(mockDb, limits);
+      expect(result).toEqual({ allowed: true, exceededIndex: -1 });
+      // 1ª transação detectou virada de hora e abortou sem gravar; 2ª transação adquiriu lease na nova janela
+      expect(txCount).toBe(2);
+      expect(setHistory).toHaveLength(1);
+      expect(setHistory[0].data.windowStart).toBe(3_600_000);
+      expect(setHistory[0].data.count).toBe(14); // 4 existentes na nova hora + 10 de lease
+
+      // Próxima requisição na nova hora usa o lease local recém-adquirido (sem nova transação)
+      const nextResult = await consumeSharedRateLimits(mockDb, limits);
+      expect(nextResult).toEqual({ allowed: true, exceededIndex: -1 });
+      expect(txCount).toBe(2);
+    });
   });
 });
