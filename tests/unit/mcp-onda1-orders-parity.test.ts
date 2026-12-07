@@ -1026,5 +1026,59 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       expect(createdOrder.items).toHaveLength(2);
       expect(createdOrder.totalPrice).toBe(200);
     });
+
+    it('bloqueia conversão para permuta em pedidos legados com paidAmount ou signalAmount no nível raiz (sem payment aninhado)', async () => {
+      const { db, records } = createInMemoryDb([
+        ['orders/ord-legacy-paid', {
+          orderNumber: '#2026-0701',
+          userId: 'owner',
+          customerName: 'Cliente Legado Paid',
+          productName: 'Kit Legado',
+          quantity: 1,
+          price: 150,
+          paidAmount: 60,
+          isExchange: false,
+          status: 'in-progress',
+          version: 1,
+        }],
+        ['orders/ord-legacy-signal', {
+          orderNumber: '#2026-0702',
+          userId: 'owner',
+          customerName: 'Cliente Legado Signal',
+          productName: 'Kit Sinal',
+          quantity: 1,
+          price: 150,
+          signalAmount: 45,
+          isExchange: false,
+          status: 'pending',
+          version: 1,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0701',
+        expectedVersion: 1,
+        isExchange: true,
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: expect.stringContaining('pagamento registrado'),
+      });
+
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0702',
+        expectedVersion: 1,
+        isExchange: true,
+        confirmed: true,
+        idempotencyKey: 'onda1-legacy-signal-blocked',
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: expect.stringContaining('pagamento registrado'),
+      });
+
+      expect(records.get('orders/ord-legacy-paid').isExchange).toBe(false);
+      expect(records.get('orders/ord-legacy-signal').isExchange).toBe(false);
+    });
   });
 });

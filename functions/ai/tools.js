@@ -1875,16 +1875,32 @@ class AiToolsExecutor {
       }
       updates.price = totalCents / 100;
     }
+    const getOrderPaidCents = (data = {}) => {
+      const totalPrice = Number(data.price ?? data.totalPrice ?? data.payment?.totalAmount ?? data.totalAmount ?? data.value ?? data.amount ?? 0) || 0;
+      const rawPaid = data.payment?.paidAmount !== undefined && data.payment?.paidAmount !== null
+        ? data.payment.paidAmount
+        : (data.paidAmount !== undefined && data.paidAmount !== null
+          ? data.paidAmount
+          : (data.signalAmount !== undefined && data.signalAmount !== null ? data.signalAmount : 0));
+      const rawStatus = data.payment?.status || data.paymentStatus || '';
+      const fromSummary = resolvePaymentAmounts({
+        totalPrice,
+        paidAmount: Number(rawPaid) || 0,
+        paymentStatus: rawStatus,
+        isExchange: Boolean(data.isExchange),
+      }).paidCents;
+      const directPaidCents = Math.round(Math.max(0, Number(rawPaid) || 0) * 100);
+      return Math.max(fromSummary, directPaidCents);
+    };
     if (!Boolean(order.data.isExchange) && updates.isExchange === true) {
-      const paidAmountCents = Math.round(Math.max(0, Number(order.data.payment?.paidAmount) || 0) * 100);
-      if (paidAmountCents > 0) {
+      if (getOrderPaidCents(order.data) > 0) {
         const error = new Error('Não é possível converter o pedido para permuta enquanto houver pagamento registrado. Estorne ou zere o pagamento antes.');
         error.code = 'failed-precondition';
         throw error;
       }
     }
     if (requestedPrice !== undefined && !effectiveIsExchange) {
-      const alreadyPaid = Math.max(0, Number(order.data.payment?.paidAmount) || 0);
+      const alreadyPaid = getOrderPaidCents(order.data) / 100;
       if (alreadyPaid > updates.price) {
         const error = new Error('O novo valor não pode ficar abaixo do total já recebido. Ajuste o valor recebido pelo fluxo financeiro autorizado.');
         error.code = 'failed-precondition';
@@ -1959,7 +1975,7 @@ class AiToolsExecutor {
       const nextPrice = requestedPrice !== undefined ? updates.price : prevPrice;
       const prevIsExchange = Boolean(current.isExchange);
       const nextIsExchange = updates.isExchange !== undefined ? Boolean(updates.isExchange) : prevIsExchange;
-      const prevPaidCents = Math.round(Math.max(0, Number(current.payment?.paidAmount) || 0) * 100);
+      const prevPaidCents = getOrderPaidCents(current);
       if (!prevIsExchange && nextIsExchange && prevPaidCents > 0) {
         const error = new Error('Não é possível converter o pedido para permuta enquanto houver pagamento registrado. Estorne ou zere o pagamento antes.');
         error.code = 'failed-precondition';
