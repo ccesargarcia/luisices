@@ -83,6 +83,27 @@ it('usa e persiste perdas e taxa padrão quando os percentuais são omitidos', a
   expect(saved).toMatchObject({ wasteMarginPercent: 10, paymentFeePercent: 5, materialsCostWithWaste: 11, suggestedUnitPrice: 11.58 });
 });
 
+it('normaliza itens legados antes de recalcular edição parcial', async () => {
+  const modelRef = { id: 'r-legacy' };
+  const settingsRef = { id: 'settings' };
+  const transaction = {
+    get: vi.fn(async (ref) => ref === settingsRef
+      ? { exists: true, data: () => ({ defaultWasteMarginPercent: 0, defaultPaymentFeePercent: 0 }) }
+      : { exists: true, data: () => ({
+          userId: 'u', productName: 'Papel', pricingMethod: 'markup_on_cost', profitMarginPercent: 0,
+          wasteMarginPercent: 0, paymentFeePercent: 0, items: [{ supplyName: 'Folha', quantity: 2, unitCost: 5 }],
+        }) }),
+    set: vi.fn(),
+  };
+  const db = { collection: () => ({ doc: () => modelRef }), doc: () => settingsRef };
+  const repos = new AiDataRepositories(db);
+  await repos.savePricingRecipe({ uid: 'u' }, { modelId: 'r-legacy', category: 'Papelaria' }, { transaction });
+  expect(transaction.set).toHaveBeenCalledWith(modelRef, expect.objectContaining({
+    items: [expect.objectContaining({ name: 'Folha', quantityUsed: 2, unitCost: 5, totalCost: 10 })],
+    materialsCost: 10, suggestedUnitPrice: 10,
+  }), { merge: true });
+});
+
 it('mantém custo fracionário de insumo sem arredondar cada linha para centavos', async () => {
   let saved: any;
   const db = { collection: () => ({ add: async (data) => { saved = data; return { id: 'r1' }; } }), doc: () => ({ get: async () => ({ exists: false }) }) };

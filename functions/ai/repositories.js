@@ -979,6 +979,24 @@ class AiDataRepositories {
       for (const field of ['productName', 'category', 'pricingMethod', 'profitMarginPercent', 'items', 'wasteMarginPercent', 'laborMode', 'proportionalPercent', 'productionTimeMinutes', 'setupTimeMinutes', 'paymentFeePercent', 'isKit', 'kitComponents']) {
         if (data[field] === undefined && previous[field] !== undefined) recipeData[field] = previous[field];
       }
+      if (data.items === undefined && Array.isArray(previous.items)) {
+        recipeData.items = previous.items.map((item) => {
+          const quantityUsed = Number(item.quantityUsed ?? item.quantity);
+          const unitCost = Number(item.unitCost);
+          const name = String(item.name ?? item.supplyName ?? '').trim();
+          const scaledQuantity = Math.round(quantityUsed * 10000);
+          const scaledUnitCost = Math.round(unitCost * 10000);
+          const totalCost = item.totalCost == null
+            ? Math.round(scaledQuantity * scaledUnitCost / 10000) / 10000
+            : Number(item.totalCost);
+          if (!name || !Number.isSafeInteger(scaledQuantity) || scaledQuantity <= 0 || !Number.isSafeInteger(scaledUnitCost) || scaledUnitCost < 0 || !Number.isSafeInteger(scaledQuantity * scaledUnitCost) || !Number.isFinite(totalCost) || totalCost < 0) {
+            const error = new Error('Itens salvos na receita estão inválidos e não podem ser recalculados.');
+            error.code = 'failed-precondition';
+            throw error;
+          }
+          return { ...item, supplyId: item.supplyId || null, name, unit: item.unit || 'unidade', quantityUsed, unitCost, totalCost };
+        });
+      }
       let settings;
       if (transaction && typeof this.db.doc === 'function') {
         const settingsSnapshot = await transaction.get(this.db.doc(`pricingSettings/${recipeData.userId}`));
