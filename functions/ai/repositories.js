@@ -1046,39 +1046,56 @@ class AiDataRepositories {
       throw err;
     }
 
-    let docRef = null;
-    let docSnap = null;
+    const canAccessQuote = (data) => {
+      const permObj = scope.permissions?.quotes;
+      const hasPerm = permObj === true || (permObj && typeof permObj === 'object' && permObj[action] === true);
+      const ownerId = String(data?.userId || '');
+      const createdBy = String(data?.createdBy || '');
+      const assignedTo = String(data?.assignedTo || '');
+      const isOwnerOrParticipant = Boolean(scope.uid) && (
+        ownerId === scope.uid || createdBy === scope.uid || assignedTo === scope.uid
+      );
+      return Boolean(scope.isAdmin || isOwnerOrParticipant || (scope.isEmployee && hasPerm));
+    };
+
+    const candidates = [];
     if (identifier.startsWith('#ORC-') || identifier.startsWith('ORC-')) {
       const num = identifier.replace(/^#/, '');
-      const snap = await this.db.collection('quotes').where('quoteNumber', '==', num).limit(1).get();
+      const snap = await this.db.collection('quotes').where('quoteNumber', '==', num).limit(50).get();
       if (!snap.empty) {
-        docSnap = snap.docs[0];
-        docRef = docSnap.ref;
+        candidates.push(...snap.docs);
       }
     }
 
-    if (!docRef) {
-      docRef = this.db.collection('quotes').doc(identifier);
-      docSnap = await docRef.get();
+    if (candidates.length === 0 && !identifier.includes('/')) {
+      const directRef = this.db.collection('quotes').doc(identifier);
+      const directSnap = await directRef.get();
+      if (directSnap.exists) {
+        candidates.push(directSnap);
+      }
     }
 
-    if (!docSnap || !docSnap.exists) {
+    if (candidates.length === 0) {
       const err = new Error('Orçamento não encontrado.');
       err.code = 'not-found';
       throw err;
     }
 
-    const data = docSnap.data() || {};
-    const permObj = scope.permissions?.quotes;
-    const hasPerm = permObj === true || (permObj && typeof permObj === 'object' && permObj[action] === true);
-    const canAccess = scope.isAdmin || data.userId === scope.uid || (scope.isEmployee && hasPerm);
-    if (!canAccess) {
+    const accessible = candidates.filter((doc) => canAccessQuote(doc.data() || {}));
+    if (accessible.length === 0) {
       const err = new Error('Permissão negada para acessar este orçamento.');
       err.code = 'permission-denied';
       throw err;
     }
 
-    return { id: docSnap.id, ref: docRef, data };
+    if (accessible.length > 1) {
+      const err = new Error('Mais de um orçamento encontrado com este número. Informe o ID do documento para desambiguar.');
+      err.code = 'failed-precondition';
+      throw err;
+    }
+
+    const chosen = accessible[0];
+    return { id: chosen.id, ref: chosen.ref, data: chosen.data() || {} };
   }
 
   /**

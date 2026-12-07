@@ -838,4 +838,179 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
       });
     });
   });
+
+  describe('5. Regressões P2 PR #307: resolução de cliente, recibo antes de validação de data e escopo por quoteNumber', () => {
+    it('resolve customerId/telefone e atualiza totalOrders/totalSpent na conversão atômica quando quote.customerId está ausente', async () => {
+      const { db, records } = createInMemoryDb([
+        ['quotes/q-no-cust', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0500',
+          customerName: 'Marina Silva',
+          customerPhone: '',
+          customerId: null,
+          items: [{ name: 'Topo de Bolo', quantity: 2, unitPrice: 90 }],
+          totalPrice: 180,
+          deliveryDate: '2099-12-25',
+          status: 'sent',
+          validUntil: '2099-12-20',
+          isExchange: false,
+        }],
+        ['customers/cust-marina', {
+          userId: 'owner',
+          name: 'Marina Silva',
+          phone: '11988887777',
+          totalOrders: 1,
+          totalSpent: 100,
+        }],
+        ['customers/cust-other-marina', {
+          userId: 'other-user',
+          name: 'Marina Silva',
+          phone: '11911112222',
+          totalOrders: 5,
+          totalSpent: 500,
+        }],
+      ]);
+      const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+      const res = await executeScopedToolByName(executor, 'update_quote_status', {
+        quoteNumber: 'ORC-0500',
+        status: 'approved',
+        convertToOrder: true,
+        idempotencyKey: 'onda2-p2-cust-res-01',
+        confirmed: true,
+      }, fullScope, fullScope.mcpScopes);
+
+      expect(res).toMatchObject({
+        success: true,
+        quoteNumber: 'ORC-0500',
+        status: 'approved',
+        orderId: expect.any(String),
+        orderCreated: expect.stringMatching(/^#\d{4}-0001$/),
+      });
+
+      expect(records.get(`orders/${res.orderId}`)).toMatchObject({
+        customerId: 'cust-marina',
+        customerPhone: '5511988887777',
+      });
+      expect(records.get(`salesLedger/${res.orderId}`)).toMatchObject({
+        customerId: 'cust-marina',
+      });
+      expect(records.get('quotes/q-no-cust')).toMatchObject({
+        convertedCustomerId: 'cust-marina',
+      });
+      expect(records.get('customers/cust-marina')).toMatchObject({
+        totalOrders: 2,
+        totalSpent: 280,
+      });
+      expect(records.get('customers/cust-other-marina')).toMatchObject({
+        totalOrders: 5,
+        totalSpent: 500,
+      });
+    });
+
+    it('retorna recibo idempotente em create_quote e update_quote mesmo após virada do dia (deliveryDate no passado)', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date('2026-06-10T15:00:00.000Z'));
+        const { db } = createInMemoryDb([
+          ['quotes/q-rollover', {
+            userId: 'owner',
+            quoteNumber: 'ORC-0510',
+            customerName: 'Lucas Andrade',
+            items: [{ name: 'Kit Adesivos', quantity: 10, unitPrice: 10 }],
+            subtotal: 100,
+            discount: 0,
+            discountType: null,
+            totalPrice: 100,
+            deliveryDate: '2026-06-15',
+            status: 'draft',
+            isExchange: false,
+          }],
+        ]);
+        const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+        const createArgs = {
+          customerName: 'Lucas Andrade',
+          items: [{ name: 'Caderno A5', quantity: 2, unitPrice: 50 }],
+          deliveryDate: '2026-06-10',
+          idempotencyKey: 'onda2-p2-rollover-create',
+          confirmed: true,
+        };
+        const created = await executeScopedToolByName(executor, 'create_quote', createArgs, fullScope, fullScope.mcpScopes);
+        expect(created.success).toBe(true);
+
+        const updateArgs = {
+          quoteNumber: 'ORC-0510',
+          deliveryDate: '2026-06-10',
+          idempotencyKey: 'onda2-p2-rollover-update',
+          confirmed: true,
+        };
+        const updated = await executeScopedToolByName(executor, 'update_quote', updateArgs, fullScope, fullScope.mcpScopes);
+        expect(updated.success).toBe(true);
+
+        // Virada do dia: 2026-06-10 agora é passado
+        vi.setSystemTime(new Date('2026-06-11T15:00:00.000Z'));
+
+        const replayedCreate = await executeScopedToolByName(executor, 'create_quote', createArgs, fullScope, fullScope.mcpScopes);
+        expect(replayedCreate).toMatchObject({
+          success: true,
+          quoteId: created.quoteId,
+          quoteNumber: created.quoteNumber,
+          replayed: true,
+        });
+
+        const replayedUpdate = await executeScopedToolByName(executor, 'update_quote', updateArgs, fullScope, fullScope.mcpScopes);
+        expect(replayedUpdate).toMatchObject({
+          success: true,
+          quoteId: 'q-rollover',
+          quoteNumber: 'ORC-0510',
+          replayed: true,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('escopa lookup por quoteNumber em getQuoteDocument antes de selecionar o primeiro match e exige desambiguação', async () => {
+      const { db } = createInMemoryDb([
+        ['quotes/q-other', {
+          userId: 'other-user',
+          quoteNumber: 'ORC-0600',
+          customerName: 'Cliente Outro',
+          totalPrice: 100,
+          status: 'draft',
+        }],
+        ['quotes/q-owner', {
+          userId: 'owner',
+          quoteNumber: 'ORC-0600',
+          customerName: 'Cliente Owner',
+          totalPrice: 200,
+          status: 'draft',
+        }],
+      ]);
+      const repos = new AiDataRepositories(db);
+
+      const resolved = await repos.getQuoteDocument(fullScope, 'ORC-0600', 'edit');
+      expect(resolved.id).toBe('q-owner');
+      expect(resolved.data.customerName).toBe('Cliente Owner');
+
+      const thirdUserScope = {
+        uid: 'third-user',
+        isAdmin: false,
+        permissions: { quotes: { view: true, edit: true } },
+      };
+      await expect(repos.getQuoteDocument(thirdUserScope, 'ORC-0600', 'edit')).rejects.toMatchObject({
+        code: 'permission-denied',
+      });
+
+      const { db: dupDb } = createInMemoryDb([
+        ['quotes/q-owner-1', { userId: 'owner', quoteNumber: 'ORC-0600', status: 'draft' }],
+        ['quotes/q-owner-2', { userId: 'owner', quoteNumber: 'ORC-0600', status: 'draft' }],
+      ]);
+      const dupRepos = new AiDataRepositories(dupDb);
+      await expect(dupRepos.getQuoteDocument(fullScope, 'ORC-0600', 'edit')).rejects.toMatchObject({
+        code: 'failed-precondition',
+      });
+    });
+  });
 });

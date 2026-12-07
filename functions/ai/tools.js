@@ -3702,6 +3702,20 @@ class AiToolsExecutor {
       }
     }
 
+    const db = this.repos?.db;
+    if (isConfirmed(args.confirmed) && args.idempotencyKey && db) {
+      const earlyIdempotency = getMcpIdempotencyContext(
+        db,
+        scope,
+        'create_quote',
+        args.idempotencyKey,
+        { ...args, confirmed: true }
+      );
+      const existingReceipt = await earlyIdempotency.ref.get();
+      const earlyReplay = readIdempotentResult(existingReceipt, earlyIdempotency.payloadHash);
+      if (earlyReplay) return { ...earlyReplay, replayed: true };
+    }
+
     const normalizedArgs = { ...args, customerName: cleanCustomer };
     if (args.deliveryDate !== undefined && args.deliveryDate !== null && String(args.deliveryDate).trim() !== '') {
       normalizedArgs.deliveryDate = validateAndNormalizeDeliveryDate(args.deliveryDate).deliveryDate;
@@ -3744,7 +3758,6 @@ class AiToolsExecutor {
       };
     }
 
-    const db = this.repos?.db;
     if (db && typeof db.runTransaction === 'function') {
       const uid = scope.uid || 'system';
       const idempotency = getMcpIdempotencyContext(db, scope, 'create_quote', args.idempotencyKey, { ...args, confirmed: true });
@@ -3827,6 +3840,20 @@ class AiToolsExecutor {
       throw error;
     }
 
+    const db = this.repos?.db;
+    if (isConfirmed(args.confirmed) && args.idempotencyKey && db) {
+      const earlyIdempotency = getMcpIdempotencyContext(
+        db,
+        scope,
+        'update_quote',
+        args.idempotencyKey,
+        { ...args, confirmed: true }
+      );
+      const existingReceipt = await earlyIdempotency.ref.get();
+      const earlyReplay = readIdempotentResult(existingReceipt, earlyIdempotency.payloadHash);
+      if (earlyReplay) return { ...earlyReplay, replayed: true };
+    }
+
     const normalizedArgs = { ...args };
     if (args.deliveryDate !== undefined && args.deliveryDate !== null && String(args.deliveryDate).trim() !== '') {
       normalizedArgs.deliveryDate = validateAndNormalizeDeliveryDate(args.deliveryDate).deliveryDate;
@@ -3860,7 +3887,6 @@ class AiToolsExecutor {
       };
     }
 
-    const db = this.repos?.db;
     if (db && typeof db.runTransaction === 'function') {
       const idempotency = getMcpIdempotencyContext(db, scope, 'update_quote', args.idempotencyKey, { ...args, confirmed: true });
       const { ref: quoteRef } = await this.repos.getQuoteDocument(scope, identifier, 'edit');
@@ -3972,15 +3998,66 @@ class AiToolsExecutor {
       const idempotency = getMcpIdempotencyContext(db, scope, 'update_quote_status', args.idempotencyKey, { ...args, confirmed: true });
       const identifier = String(args.quoteNumber || '').trim();
       let quoteRef = null;
-      if (identifier.startsWith('#ORC-') || identifier.startsWith('ORC-')) {
-        const num = identifier.replace(/^#/, '');
-        const snap = await db.collection('quotes').where('quoteNumber', '==', num).limit(1).get();
-        if (!snap.empty) {
-          quoteRef = snap.docs[0].ref;
+      let preQuoteData = null;
+      if (typeof this.repos?.getQuoteDocument === 'function') {
+        const foundQuote = await this.repos.getQuoteDocument(scope, identifier, 'edit');
+        quoteRef = foundQuote.ref;
+        preQuoteData = foundQuote.data;
+      } else {
+        if (identifier.startsWith('#ORC-') || identifier.startsWith('ORC-')) {
+          const num = identifier.replace(/^#/, '');
+          const snap = await db.collection('quotes').where('quoteNumber', '==', num).limit(50).get();
+          if (!snap.empty) {
+            quoteRef = snap.docs[0].ref;
+            preQuoteData = snap.docs[0].data() || {};
+          }
+        }
+        if (!quoteRef) {
+          quoteRef = db.collection('quotes').doc(identifier);
         }
       }
-      if (!quoteRef) {
-        quoteRef = db.collection('quotes').doc(identifier);
+
+      let resolvedCustomerId = null;
+      let resolvedCustomerPhone = '';
+      if (
+        normalizedStatus === 'approved'
+        && args.convertToOrder
+        && preQuoteData
+        && !preQuoteData.customerId
+        && !preQuoteData.convertedCustomerId
+        && typeof this.repos?.getScopedCustomers === 'function'
+      ) {
+        const cleanCustName = String(preQuoteData.customerName || '').trim();
+        const cleanCustPhone = normalizePhone(preQuoteData.customerPhone || '');
+        if (cleanCustName || cleanCustPhone) {
+          try {
+            const custMatches = await this.repos.getScopedCustomers(scope, cleanCustName ? { searchTerm: cleanCustName } : {});
+            const matches = custMatches.customers || [];
+            const cleanLower = cleanCustName.toLowerCase();
+            const exact = cleanLower
+              ? matches.filter((c) => String(c.name || '').toLowerCase().trim() === cleanLower)
+              : [];
+            let candidates = exact.length ? exact : matches;
+            if (cleanCustPhone) {
+              const phoneMatched = candidates.filter((c) => normalizePhone(c.phone) === cleanCustPhone);
+              if (phoneMatched.length > 0) {
+                candidates = phoneMatched;
+              }
+            }
+            const ambiguous = candidates.length > 1 || Boolean(custMatches.hasMore);
+            const found = !ambiguous && candidates.length === 1
+              ? candidates[0]
+              : (exact.length === 1 ? exact[0] : null);
+            if (found) {
+              resolvedCustomerId = found.id;
+              if (!cleanCustPhone && found.phone) {
+                resolvedCustomerPhone = normalizePhone(found.phone);
+              }
+            }
+          } catch (_cErr) {
+            // Ignora falha na resolução automática de cliente
+          }
+        }
       }
 
       const now = new Date();
@@ -4051,7 +4128,7 @@ class AiToolsExecutor {
           }
 
           const ownerUid = typeof quote.userId === 'string' && quote.userId ? quote.userId : scope.uid;
-          const customerId = quote.customerId || quote.convertedCustomerId || null;
+          const customerId = quote.customerId || quote.convertedCustomerId || resolvedCustomerId || null;
           const customerRef = customerId ? db.collection('customers').doc(String(customerId)) : null;
           const counterRef = db.doc(`users/${ownerUid}/metadata/counters`);
 
@@ -4144,7 +4221,7 @@ class AiToolsExecutor {
             createdByName: scope.displayName || scope.email || sourceLabel,
             orderNumber,
             customerName: String(quote.customerName || 'Cliente').trim(),
-            customerPhone: String(quote.customerPhone || '').trim(),
+            customerPhone: String(quote.customerPhone || resolvedCustomerPhone || '').trim(),
             customerId,
             productName,
             quantity,
