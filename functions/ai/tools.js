@@ -461,12 +461,16 @@ class AiToolsExecutor {
     const validatedArgs = typeof args === 'object' && args !== null ? args : { period: String(args || 'month') };
     const period = validatedArgs.period || 'month';
 
-    let orders = await this.repos.getScopedOrders(scope, { skipCache: true });
+    const needsTeamLookup = Boolean(scope.isAdmin && validatedArgs.userIdentifier);
+    const [initialOrders, team] = await Promise.all([
+      this.repos.getScopedOrders(scope, { skipCache: true }),
+      needsTeamLookup ? this.repos.getTeamMembers() : Promise.resolve(null),
+    ]);
+    let orders = initialOrders;
 
     // Filtro por colaborador específico (apenas admin pode auditar outro colaborador)
-    if (scope.isAdmin && validatedArgs.userIdentifier) {
+    if (needsTeamLookup) {
       const term = String(validatedArgs.userIdentifier).trim().toLowerCase();
-      const team = await this.repos.getTeamMembers();
       let target = team.find(
         (m) =>
           m.name.toLowerCase().includes(term) ||
@@ -818,14 +822,21 @@ class AiToolsExecutor {
    * Ferramenta 4: Consulta de Clientes
    */
   async executeQueryCustomers(args = {}, scope) {
-    let customersResult = await this.repos.getScopedCustomers(scope, args);
+    const hasExplicitUserIdentifier = Boolean(args.userIdentifier);
+    const [customersResult, prefetchedTeam, prefetchedOrders] = hasExplicitUserIdentifier
+      ? await Promise.all([
+          this.repos.getScopedCustomers(scope, args),
+          this.repos.getTeamMembers(),
+          this.repos.getScopedOrders(scope, { skipCache: true }),
+        ])
+      : [await this.repos.getScopedCustomers(scope, args), null, null];
 
     // Se a busca tradicional retornou vazio ou se foi explicitado um colaborador (userIdentifier),
     // verifica se o termo de busca refere-se a um membro da equipe para listar os clientes atendidos por ele através dos pedidos!
     const userIdentifier = args.userIdentifier || args.searchTerm;
     if (userIdentifier && (customersResult.customers.length === 0 || args.userIdentifier)) {
       const term = String(userIdentifier).trim().toLowerCase();
-      const team = await this.repos.getTeamMembers();
+      const team = prefetchedTeam ?? await this.repos.getTeamMembers();
       const matchedMember = team.find((m) =>
         m.name.toLowerCase().includes(term) ||
         m.email.toLowerCase().includes(term) ||
@@ -836,7 +847,7 @@ class AiToolsExecutor {
 
       if (matchedMember || args.userIdentifier) {
         const uid = matchedMember ? String(matchedMember.uid) : term;
-        const allOrders = await this.repos.getScopedOrders(scope, { skipCache: true });
+        const allOrders = prefetchedOrders ?? await this.repos.getScopedOrders(scope, { skipCache: true });
         const collaboratorOrders = allOrders.filter((o) =>
           o.userId === uid ||
           o.createdBy === uid ||
@@ -1217,16 +1228,22 @@ class AiToolsExecutor {
       return { authorized: false, message: 'Acesso restrito a administradores.' };
     }
 
-    const team = await this.repos.getTeamMembers();
     const identifier = String(args.userIdentifier || '').trim().toLowerCase();
 
     if (!identifier) {
+      const team = await this.repos.getTeamMembers();
       return {
         authorized: true,
         isList: true,
         members: team,
       };
     }
+
+    const [team, allScopedOrders, customersResult] = await Promise.all([
+      this.repos.getTeamMembers(),
+      this.repos.getScopedOrders(scope, { skipCache: true }),
+      this.repos.getScopedCustomers(scope),
+    ]);
 
     let target = team.find(
       (m) =>
@@ -1236,8 +1253,6 @@ class AiToolsExecutor {
         identifier.includes(m.email.toLowerCase()) ||
         (m.email && identifier.includes(m.email.toLowerCase().split('@')[0]))
     );
-
-    const allScopedOrders = await this.repos.getScopedOrders(scope, { skipCache: true });
 
     if (!target) {
       const matchingOrder = allScopedOrders.find(
@@ -1269,7 +1284,6 @@ class AiToolsExecutor {
 
     const uid = String(target.uid);
     const orders = allScopedOrders.filter((o) => o.userId === uid || o.createdBy === uid || o.assignedTo === uid);
-    const customersResult = await this.repos.getScopedCustomers(scope);
 
     // Consolida clientes atendidos tanto pela coleção de clientes quanto diretamente pelos pedidos
     const customerMap = new Map();
@@ -2482,18 +2496,23 @@ class AiToolsExecutor {
     const dateValidation = validateAndNormalizeDeliveryDate(args.deliveryDate);
     const rawDate = dateValidation.deliveryDate;
 
-    // Busca cliente na base
+    // Busca cliente na base (uma única consulta para telefone e vínculo de customerId)
     let customerPhone = normalizePhone(args.customerPhone || '');
     let customerId = null;
     try {
-      const identity = await this.resolveCustomerIdentity(cleanCustomer, customerPhone, scope);
-      if (identity && identity.phone) {
-        customerPhone = identity.phone;
-      }
       const custMatches = await this.repos.getScopedCustomers(scope, { searchTerm: cleanCustomer });
-      const found = (custMatches.customers || []).find(
-        (c) => String(c.name || '').toLowerCase().trim() === cleanCustomer.toLowerCase()
-      );
+      const matches = custMatches.customers || [];
+      const cleanLower = cleanCustomer.toLowerCase();
+      const exact = matches.filter((c) => String(c.name || '').toLowerCase().trim() === cleanLower);
+      let candidates = exact.length ? exact : matches;
+      if (customerPhone) {
+        candidates = candidates.filter((c) => normalizePhone(c.phone) === customerPhone);
+      }
+      const ambiguous = candidates.length > 1 || Boolean(custMatches.hasMore);
+      if (customerPhone.length < 12 && !ambiguous && candidates[0]?.phone) {
+        customerPhone = normalizePhone(candidates[0].phone) || customerPhone;
+      }
+      const found = exact[0];
       if (found) {
         customerId = found.id;
         if (!customerPhone && found.phone) {

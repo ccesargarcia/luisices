@@ -30,9 +30,30 @@ const {
   handleOAuthRevoke,
 } = require('./oauth');
 const { TOOL_SCOPE_MAP, MCP_SCOPES } = require('./constants');
-const { buildOpenApiSchema, TOOLS_METADATA } = require('./openapi');
-const { validateToolArguments } = require('./validation');
-const { createMcpAiServices } = require('./aiServices');
+
+let validationModule = null;
+function getValidationModule() {
+  if (!validationModule) {
+    validationModule = require('./validation');
+  }
+  return validationModule;
+}
+
+let openApiModule = null;
+function getOpenApiModule() {
+  if (!openApiModule) {
+    openApiModule = require('./openapi');
+  }
+  return openApiModule;
+}
+
+let aiServicesModule = null;
+function getAiServicesModule() {
+  if (!aiServicesModule) {
+    aiServicesModule = require('./aiServices');
+  }
+  return aiServicesModule;
+}
 let ORIGIN_SECRET = null;
 try {
   ({ ORIGIN_SECRET } = require('../common/secrets'));
@@ -182,7 +203,7 @@ async function executeScopedToolByName(toolsExecutor, toolName, args, scope, sco
       throw error;
     }
   });
-  traceMcpStep('validate', () => validateToolArguments(toolName, args));
+  traceMcpStep('validate', () => getValidationModule().validateToolArguments(toolName, args));
   const result = await traceMcpStep('execute', () => executeToolByName(toolsExecutor, toolName, args, { ...scope, mcpScopes: scopes }), {
     'mcp.tool': Object.prototype.hasOwnProperty.call(TOOL_SCOPE_MAP, toolName) ? toolName : 'unknown',
   });
@@ -298,6 +319,7 @@ function recordMcpAuditLog(db, {
 let sharedMcpServices = null;
 function getSharedMcpServices(db) {
   if (!sharedMcpServices) {
+    const { createMcpAiServices } = getAiServicesModule();
     sharedMcpServices = createMcpAiServices({ firestore: db });
   }
   return sharedMcpServices;
@@ -502,6 +524,7 @@ const chatGptToolsEndpoint = onRequest(
         allowedScopes = authResult.keyData.scopes || [];
       }
 
+      const { buildOpenApiSchema } = getOpenApiModule();
       const schema = buildOpenApiSchema(baseUrl, allowedScopes);
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       // This schema can be filtered by the caller's OAuth scopes. Never let a
@@ -752,6 +775,7 @@ const chatGptToolsEndpoint = onRequest(
         if (!authResult.success) return respondMcpAuthFailure(authResult);
         const allowedScopes = authResult.keyData.scopes || [];
 
+        const { TOOLS_METADATA } = getOpenApiModule();
         const filteredTools = TOOLS_METADATA.filter((tool) => {
           if (allowedScopes.includes('*')) return true;
           return allowedScopes.includes(tool.scope);
@@ -995,7 +1019,7 @@ const chatGptToolsEndpoint = onRequest(
       // 5. Execução Segura da Ferramenta no Núcleo de IA
       let args;
       try {
-        args = traceMcpStep('validate_request', () => validateToolArguments(toolName, req.body));
+        args = traceMcpStep('validate_request', () => getValidationModule().validateToolArguments(toolName, req.body));
       } catch (validationError) {
         return res.status(400).json({ error: 'INVALID_ARGUMENT', message: publicErrorMessage(validationError) });
       }
