@@ -12,6 +12,39 @@ try {
 }
 const { resolvePaymentAmounts, normalizePaymentMethod } = require('./financialMath');
 
+let FirestoreTimestamp = null;
+try {
+  ({ Timestamp: FirestoreTimestamp } = require('firebase-admin/firestore'));
+} catch {
+  // Ambiente sem firebase-admin/firestore usa fallback compatível com Timestamp.
+}
+
+function toFirestoreTimestamp(date) {
+  if (FirestoreTimestamp && typeof FirestoreTimestamp.fromDate === 'function') {
+    return FirestoreTimestamp.fromDate(date);
+  }
+  const ms = date.getTime();
+  return {
+    seconds: Math.floor(ms / 1000),
+    nanoseconds: (ms % 1000) * 1000000,
+    toDate: () => new Date(ms),
+  };
+}
+
+function isFailedPreconditionError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').toLowerCase();
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === 'failed-precondition' ||
+    code === 'failed_precondition' ||
+    err.code === 9 ||
+    msg.includes('failed_precondition') ||
+    msg.includes('failed-precondition') ||
+    msg.includes('requires an index')
+  );
+}
+
 function normalizeTimestamp(val) {
   if (!val) return '';
   if (typeof val === 'object' && typeof val.toDate === 'function') {
@@ -184,9 +217,22 @@ class AiDataRepositories {
   async getScopedOrders(scope, options = {}) {
     if (!this.db) return [];
 
+    const rangeStart = options.createdAtRange?.start instanceof Date
+      ? options.createdAtRange.start
+      : (options.createdAtRange?.start ? new Date(options.createdAtRange.start) : null);
+    const rangeEnd = options.createdAtRange?.end instanceof Date
+      ? options.createdAtRange.end
+      : (options.createdAtRange?.end ? new Date(options.createdAtRange.end) : null);
+    const hasCreatedAtRange = Boolean(
+      rangeStart && rangeEnd &&
+      !Number.isNaN(rangeStart.getTime()) &&
+      !Number.isNaN(rangeEnd.getTime())
+    );
+
     const isPartialAllowed = options.allowPartial ?? (options.maxLimit ? true : false);
     const useCache = options.skipCache !== true;
-    const cacheKey = `${scope?.isAdmin ? 'admin' : (scope?.uid || 'anon')}:${options.maxLimit || 'full'}:${isPartialAllowed ? 'partial' : 'complete'}`;
+    const rangeKey = hasCreatedAtRange ? `:${rangeStart.toISOString()}..${rangeEnd.toISOString()}` : '';
+    const cacheKey = `${scope?.isAdmin ? 'admin' : (scope?.uid || 'anon')}:${options.maxLimit || 'full'}:${isPartialAllowed ? 'partial' : 'complete'}${rangeKey}`;
     const cached = SCOPED_ORDERS_CACHE.get(cacheKey);
     if (useCache && cached && cached.expiresAt > Date.now()) {
       return cached.data;
@@ -196,8 +242,64 @@ class AiDataRepositories {
     const maxSafetyCeiling = options.maxLimit || 5000;
     const linkedQueryCeiling = Math.ceil(maxSafetyCeiling / 3);
 
+    const buildRangeQuery = (baseQuery, startVal, endVal) => {
+      if (typeof baseQuery.where !== 'function') return orderOrdersByCreationDate(baseQuery);
+      return orderOrdersByCreationDate(
+        baseQuery.where('createdAt', '>=', startVal).where('createdAt', '<=', endVal)
+      );
+    };
+
     try {
-      if (scope.isAdmin) {
+      if (hasCreatedAtRange) {
+        const tsStart = toFirestoreTimestamp(rangeStart);
+        const tsEnd = toFirestoreTimestamp(rangeEnd);
+        const isoStart = rangeStart.toISOString();
+        const isoEnd = rangeEnd.toISOString();
+
+        const runDualPartition = (partitionName, baseFactory, maxDocs) => Promise.all([
+          traceMcpStep('firestore.orders_read', () => readAllPages(
+            () => buildRangeQuery(baseFactory(), tsStart, tsEnd),
+            { maxDocs, allowPartial: isPartialAllowed },
+          ), {
+            'db.system': 'firestore',
+            'mcp.query.partition': `${partitionName}:timestamp`,
+            'mcp.query.max_documents': maxDocs,
+          }),
+          traceMcpStep('firestore.orders_read', () => readAllPages(
+            () => buildRangeQuery(baseFactory(), isoStart, isoEnd),
+            { maxDocs, allowPartial: isPartialAllowed },
+          ), {
+            'db.system': 'firestore',
+            'mcp.query.partition': `${partitionName}:iso`,
+            'mcp.query.max_documents': maxDocs,
+          }),
+        ]);
+
+        let allSnapshots;
+        if (scope.isAdmin) {
+          const [tsDocs, isoDocs] = await runDualPartition(
+            'admin',
+            () => this.db.collection('orders').where('deletedAt', '==', null),
+            maxSafetyCeiling,
+          );
+          allSnapshots = [...tsDocs, ...isoDocs];
+        } else {
+          const [ownerPair, assignedPair, createdPair] = await Promise.all([
+            runDualPartition('owner', () => this.db.collection('orders').where('userId', '==', scope.uid).where('deletedAt', '==', null), linkedQueryCeiling),
+            runDualPartition('assignee', () => this.db.collection('orders').where('assignedTo', '==', scope.uid).where('deletedAt', '==', null), linkedQueryCeiling),
+            runDualPartition('creator', () => this.db.collection('orders').where('createdBy', '==', scope.uid).where('deletedAt', '==', null), linkedQueryCeiling),
+          ]);
+          allSnapshots = [...ownerPair.flat(), ...assignedPair.flat(), ...createdPair.flat()];
+        }
+
+        const map = new Map();
+        allSnapshots.forEach((d) => {
+          if (!map.has(d.id)) {
+            map.set(d.id, sanitizeOrderForAi(d.id, d.data()));
+          }
+        });
+        rawDocs = Array.from(map.values());
+      } else if (scope.isAdmin) {
         const docs = await traceMcpStep('firestore.orders_read', () => readAllPages(
           () => orderOrdersByCreationDate(this.db.collection('orders').where('deletedAt', '==', null)),
           { maxDocs: maxSafetyCeiling, allowPartial: isPartialAllowed },
@@ -224,6 +326,23 @@ class AiDataRepositories {
         rawDocs = Array.from(map.values());
       }
     } catch (err) {
+      if (hasCreatedAtRange && isFailedPreconditionError(err)) {
+        console.warn('[getScopedOrders] Índice composto indisponível (FAILED_PRECONDITION); aplicando fallback em memória:', err.message);
+        const fallbackOrders = await this.getScopedOrders(scope, { ...options, createdAtRange: undefined });
+        const startMs = rangeStart.getTime();
+        const endMs = rangeEnd.getTime();
+        const filteredFallback = fallbackOrders.filter((o) => {
+          const t = o.createdAt ? new Date(o.createdAt).getTime() : NaN;
+          return Number.isFinite(t) && t >= startMs && t <= endMs;
+        });
+        if (useCache) {
+          SCOPED_ORDERS_CACHE.set(cacheKey, {
+            data: filteredFallback,
+            expiresAt: Date.now() + SCOPED_ORDERS_TTL_MS,
+          });
+        }
+        return filteredFallback;
+      }
       console.warn('[getScopedOrders] Erro ao consultar orders:', err.message);
       throw new Error(`Falha ao acessar o banco de pedidos: ${err.message}`);
     }
@@ -244,6 +363,67 @@ class AiDataRepositories {
     }
 
     return filtered;
+  }
+
+  /**
+   * Busca pedidos por janela de deliveryDate usando os índices compostos (deletedAt, deliveryDate),
+   * com fallback automático em FAILED_PRECONDITION para getScopedOrders + filtro em memória.
+   */
+  async getScopedOrdersByDeliveryDate(scope, { startDate, endDate, limit } = {}) {
+    if (!this.db) return [];
+
+    const queryLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const sortOrders = (list) => list.sort((a, b) =>
+      String(a.deliveryDate || '').localeCompare(String(b.deliveryDate || '')) ||
+      String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''))
+    );
+
+    const buildDeliveryQuery = (baseQuery) => baseQuery
+      .where('deletedAt', '==', null)
+      .where('deliveryDate', '>=', startDate)
+      .where('deliveryDate', '<=', endDate)
+      .orderBy('deliveryDate', 'asc')
+      .limit(queryLimit);
+
+    try {
+      const ordersCol = this.db.collection('orders');
+      let snapshots;
+      if (scope.isAdmin) {
+        snapshots = [await traceMcpStep('firestore.orders_delivery_read', () => buildDeliveryQuery(ordersCol).get(), {
+          'db.system': 'firestore',
+          'mcp.query.partition': 'admin',
+          'mcp.query.limit': queryLimit,
+        })];
+      } else {
+        snapshots = await Promise.all([
+          traceMcpStep('firestore.orders_delivery_read', () => buildDeliveryQuery(ordersCol.where('userId', '==', scope.uid)).get(), { 'db.system': 'firestore', 'mcp.query.partition': 'owner', 'mcp.query.limit': queryLimit }),
+          traceMcpStep('firestore.orders_delivery_read', () => buildDeliveryQuery(ordersCol.where('assignedTo', '==', scope.uid)).get(), { 'db.system': 'firestore', 'mcp.query.partition': 'assignee', 'mcp.query.limit': queryLimit }),
+          traceMcpStep('firestore.orders_delivery_read', () => buildDeliveryQuery(ordersCol.where('createdBy', '==', scope.uid)).get(), { 'db.system': 'firestore', 'mcp.query.partition': 'creator', 'mcp.query.limit': queryLimit }),
+        ]);
+      }
+
+      const docsById = new Map();
+      snapshots.flatMap((snap) => snap?.docs || []).forEach((doc) => {
+        if (!docsById.has(doc.id)) {
+          docsById.set(doc.id, sanitizeOrderForAi(doc.id, doc.data()));
+        }
+      });
+
+      const scoped = filterOrdersByScope(Array.from(docsById.values()), scope)
+        .filter((o) => !o.isDeleted && o.deliveryDate && o.deliveryDate >= startDate && o.deliveryDate <= endDate);
+
+      return sortOrders(scoped);
+    } catch (err) {
+      if (isFailedPreconditionError(err)) {
+        console.warn('[getScopedOrdersByDeliveryDate] Índice composto indisponível (FAILED_PRECONDITION); aplicando fallback em memória:', err.message);
+        const allOrders = await this.getScopedOrders(scope, { skipCache: true });
+        const filtered = filterOrdersByScope(allOrders, scope)
+          .filter((o) => !o.isDeleted && o.deliveryDate && o.deliveryDate >= startDate && o.deliveryDate <= endDate);
+        return sortOrders(filtered).slice(0, queryLimit);
+      }
+      console.warn('[getScopedOrdersByDeliveryDate] Erro ao consultar agenda:', err.message);
+      throw new Error(`Falha ao consultar agenda de entregas: ${err.message}`);
+    }
   }
 
   /** Busca um pedido por ID ou número e valida a posse antes de devolvê-lo. */

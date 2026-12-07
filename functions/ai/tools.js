@@ -460,10 +460,18 @@ class AiToolsExecutor {
   async executeFinancialSummary(args = {}, scope) {
     const validatedArgs = typeof args === 'object' && args !== null ? args : { period: String(args || 'month') };
     const period = validatedArgs.period || 'month';
+    const interval = getPeriodInterval(period);
+    const { startDate, endDate } = interval;
+    const useCreatedAtRange = period !== 'all'
+      && startDate instanceof Date && !Number.isNaN(startDate.getTime())
+      && endDate instanceof Date && !Number.isNaN(endDate.getTime());
+    const ordersOptions = useCreatedAtRange
+      ? { skipCache: true, createdAtRange: { start: startDate, end: endDate } }
+      : { skipCache: true };
 
     const needsTeamLookup = Boolean(scope.isAdmin && validatedArgs.userIdentifier);
     const [initialOrders, team] = await Promise.all([
-      this.repos.getScopedOrders(scope, { skipCache: true }),
+      this.repos.getScopedOrders(scope, ordersOptions),
       needsTeamLookup ? this.repos.getTeamMembers() : Promise.resolve(null),
     ]);
     let orders = initialOrders;
@@ -521,9 +529,6 @@ class AiToolsExecutor {
         };
       }
     }
-
-    const interval = getPeriodInterval(period);
-    const { startDate, endDate } = interval;
 
     const filtered = orders.filter((o) => {
       if (o.isDeleted) return false;
@@ -768,24 +773,17 @@ class AiToolsExecutor {
     }
     const status = args.status || 'all';
     const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
-    const db = this.repos.db;
-    if (!db) throw new Error('Banco de dados indisponível.');
-    const baseQuery = () => db.collection('orders').where('deliveryDate', '>=', startDate).where('deliveryDate', '<=', endDate).orderBy('deliveryDate', 'asc');
     const queryLimit = 100;
-    let snapshots;
-    if (scope.isAdmin) {
-      snapshots = [await baseQuery().limit(queryLimit).get()];
-    } else {
-      snapshots = await Promise.all(['userId', 'assignedTo', 'createdBy'].map((field) =>
-        baseQuery().where(field, '==', scope.uid).limit(queryLimit).get()
-      ));
-    }
-    const docsById = new Map();
-    snapshots.flatMap((snapshot) => snapshot.docs || []).forEach((doc) => docsById.set(doc.id, doc));
+    const fetched = await this.repos.getScopedOrdersByDeliveryDate(scope, {
+      startDate,
+      endDate,
+      limit: queryLimit,
+    });
     const statusAliases = { pending: 'pending', pendente: 'pending', received: 'pending', recebido: 'pending', in_contact: 'pending', 'in-progress': 'in-progress', in_progress: 'in-progress', em_producao: 'in-progress', 'em produção': 'in-progress', 'em producao': 'in-progress', 'em-andamento': 'in-progress', em_andamento: 'in-progress', producao: 'in-progress', produção: 'in-progress', completed: 'completed', concluido: 'completed', concluído: 'completed', delivered: 'completed', entregue: 'completed', pronto: 'completed', finished: 'completed', cancelled: 'cancelled', canceled: 'cancelled', cancelado: 'cancelled', cancelada: 'cancelled' };
-    const authorized = filterOrdersByScope(Array.from(docsById.values(), (doc) => ({ ...(doc.data() || {}), id: doc.id })), scope)
+    const authorized = filterOrdersByScope(fetched, scope)
+      .filter((order) => !order.isDeleted)
       .filter((order) => String(order.deliveryDate || '').slice(0, 10) >= startDate && String(order.deliveryDate || '').slice(0, 10) <= endDate)
-      .filter((order) => status === 'all' || statusAliases[String(order.status || 'pending').toLowerCase().trim()] === status)
+      .filter((order) => status === 'all' || statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] === status)
       .sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)) || String(a.orderNumber).localeCompare(String(b.orderNumber)));
     const canReadPayments = scope.mcpScopes?.includes('payments:read') || scope.mcpScopes?.includes('financial:read');
     const orders = authorized.slice(0, limit).map((order) => ({
@@ -794,7 +792,7 @@ class AiToolsExecutor {
       productName: order.productName,
       quantity: order.quantity,
       deliveryDate: String(order.deliveryDate || '').slice(0, 10),
-      status: statusAliases[String(order.status || 'pending').toLowerCase().trim()] || 'unknown',
+      status: statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] || 'unknown',
       ...(canReadPayments ? { totalPrice: order.totalPrice, paidAmount: order.paidAmount, remainingAmount: order.remainingAmount } : {}),
     }));
     return {
@@ -802,7 +800,7 @@ class AiToolsExecutor {
       endDate,
       orders,
       totalFound: authorized.length,
-      hasMore: authorized.length > limit || snapshots.some((snapshot) => (snapshot.docs || []).length === queryLimit),
+      hasMore: authorized.length > limit || fetched.length >= queryLimit,
     };
   }
 
