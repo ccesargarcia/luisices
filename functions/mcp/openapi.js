@@ -821,6 +821,7 @@ const TOOLS_METADATA = [
         profitMarginPercent: { type: 'number', minimum: 0, maximum: 1000, default: 100 },
         wasteMarginPercent: { type: 'number', minimum: 0, maximum: 1000 },
         laborMode: { type: 'string', enum: ['time', 'proportional'] },
+        proportionalPercent: { type: 'number', minimum: 0, maximum: 1000, description: 'Percentual de mão de obra calculado sobre os materiais quando laborMode=proportional.' },
         productionTimeMinutes: { type: 'number', minimum: 0, maximum: 60000 },
         setupTimeMinutes: { type: 'number', minimum: 0, maximum: 60000 },
         paymentFeePercent: { type: 'number', minimum: 0, maximum: 100 },

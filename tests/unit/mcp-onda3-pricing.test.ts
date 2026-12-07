@@ -48,6 +48,26 @@ it('preserva modelo parcial e lê configuração dentro da transação', async (
   expect(transaction.set).toHaveBeenCalledWith(modelRef, expect.objectContaining({ productName: 'Original', isKit: true, materialsCost: 4, suggestedUnitPrice: 4, kitComponents: expect.any(Array) }), { merge: true });
 });
 
+it('preserva percentual proporcional e custos ao atualizar parcialmente uma receita', async () => {
+  const modelRef = { id: 'r-proportional' };
+  const settingsRef = { id: 'settings' };
+  const transaction = {
+    get: vi.fn(async (ref) => ref === settingsRef
+      ? { exists: true, data: () => ({}) }
+      : { exists: true, data: () => ({
+          userId: 'u', productName: 'Convite', pricingMethod: 'markup_on_cost', profitMarginPercent: 0,
+          laborMode: 'proportional', proportionalPercent: 25, items: [{ name: 'Papel', unit: 'folha', unitCost: 10, quantityUsed: 1, totalCost: 10 }],
+        }) }),
+    set: vi.fn(),
+  };
+  const db = { collection: () => ({ doc: () => modelRef }), doc: () => settingsRef };
+  const repos = new AiDataRepositories(db);
+  await repos.savePricingRecipe({ uid: 'u' }, { modelId: 'r-proportional', category: 'Convites' }, { transaction });
+  expect(transaction.set).toHaveBeenCalledWith(modelRef, expect.objectContaining({
+    laborMode: 'proportional', proportionalPercent: 25, laborCost: 2.5, totalUnitCost: 12.5,
+  }), { merge: true });
+});
+
 it('mantém custo fracionário de insumo sem arredondar cada linha para centavos', async () => {
   let saved: any;
   const db = { collection: () => ({ add: async (data) => { saved = data; return { id: 'r1' }; } }), doc: () => ({ get: async () => ({ exists: false }) }) };

@@ -44,6 +44,13 @@ function requireCatalogOrderPermission(scope, label) {
   fail('permission-denied', `Você não possui permissão para ${label}.`);
 }
 
+function bumpCatalogVersion(db, transaction) {
+  const settingsRef = typeof db.doc === 'function'
+    ? db.doc('storeSettings/public')
+    : db.collection('storeSettings').doc('public');
+  transaction.set(settingsRef, { catalogVersion: Date.now() }, { merge: true });
+}
+
 function cleanString(value, max, label, { required = false } = {}) {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'string') fail('invalid-argument', `${label} deve ser texto.`);
@@ -220,6 +227,7 @@ async function createStoreProduct(repos, args, scope) {
     const replay = readIdempotentResult(previous, idempotency.payloadHash);
     if (replay) return replay;
     tx.set(ref, payload);
+    bumpCatalogVersion(db, tx);
     const result = { success: true, productId: ref.id, status, active: payload.active };
     tx.set(idempotency.ref, { completed: true, payloadHash: idempotency.payloadHash, result, createdAt: now });
     return result;
@@ -230,11 +238,8 @@ async function updateStoreProduct(repos, args, scope) {
   requireStorePermission(scope, 'edit', 'editar produtos da vitrine');
   const productId = idFrom(args.productId, 'ID do produto');
   if (args.confirmed !== true) return { success: true, status: 'preview', requiresConfirmation: true, preview: { productId }, message: 'Prévia pronta. Confirme para salvar.' };
-  const ref = repos.db.collection('storeProducts').doc(productId);
-  const snap = await ref.get();
-  if (!snap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
-  const current = snap.data() || {};
-  if (!scope.isAdmin && scope.permissions?.store !== true && current.userId && current.userId !== scope.uid) fail('permission-denied', 'Produto da vitrine fora do escopo desta conta.');
+  const db = repos.db;
+  const ref = db.collection('storeProducts').doc(productId);
   const updates = {};
   for (const field of ['name', 'price', 'category', 'description', 'imageUrl', 'leadTimeDays', 'badge', 'isCustomizable', 'order', 'internalProductId']) {
     if (args[field] === undefined) continue;
@@ -259,8 +264,13 @@ async function updateStoreProduct(repos, args, scope) {
   }
   if (!Object.keys(updates).length) fail('invalid-argument', 'Informe ao menos um campo para atualizar.');
   updates.updatedAt = new Date();
-  await ref.update(updates);
-  return { success: true, productId, ...(updates.status ? { status: updates.status, active: updates.active } : {}) };
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
+    tx.update(ref, updates);
+    bumpCatalogVersion(db, tx);
+    return { success: true, productId, ...(updates.status ? { status: updates.status, active: updates.active } : {}) };
+  });
 }
 
 async function toggleStoreProductStatus(repos, args, scope) {
@@ -269,13 +279,15 @@ async function toggleStoreProductStatus(repos, args, scope) {
   const status = normalizedStatus(args.status);
   if (!status) fail('invalid-argument', 'Status deve ser active, paused ou hidden.');
   if (args.confirmed !== true) return { success: true, status: 'preview', requiresConfirmation: true, preview: { productId, status }, message: 'Prévia pronta. Confirme para alterar o status.' };
-  const ref = repos.db.collection('storeProducts').doc(productId);
-  const snap = await ref.get();
-  if (!snap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
-  const current = snap.data() || {};
-  if (!scope.isAdmin && scope.permissions?.store !== true && current.userId && current.userId !== scope.uid) fail('permission-denied', 'Produto da vitrine fora do escopo desta conta.');
-  await ref.update({ status, active: status !== 'hidden', updatedAt: new Date() });
-  return { success: true, productId, status, active: status !== 'hidden' };
+  const db = repos.db;
+  const ref = db.collection('storeProducts').doc(productId);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
+    tx.update(ref, { status, active: status !== 'hidden', updatedAt: new Date() });
+    bumpCatalogVersion(db, tx);
+    return { success: true, productId, status, active: status !== 'hidden' };
+  });
 }
 
 async function listCatalogOrders(repos, args, scope) {

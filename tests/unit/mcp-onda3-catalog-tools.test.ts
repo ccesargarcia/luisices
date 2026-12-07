@@ -34,6 +34,7 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     expect(result).toMatchObject({ success: true, status: 'hidden', active: false });
     expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).toMatchObject({ status: 'hidden', active: false, userId: 'u' });
     expect(writes.some((entry) => entry.ref.name === 'mcpIdempotency')).toBe(true);
+    expect(writes.find((entry) => entry.ref.name === 'storeSettings')?.data.catalogVersion).toEqual(expect.any(Number));
   });
 
   it('converte preço legado dentro da transação e marca o pedido como convertido uma única vez', async () => {
@@ -83,15 +84,24 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     await expect(executor.executeUpdateProduct({ productId: 'p1', unitPrice: 2.555, confirmed: true }, { uid: 'u', active: true, permissions: { products: { edit: true } } })).rejects.toMatchObject({ code: 'invalid-argument' });
   });
 
-  it('sincroniza active e status em atualização e alternância da vitrine', async () => {
-    let saved;
-    const ref = { get: async () => ({ exists: true, data: () => ({ userId: 'u', status: 'active', active: true }) }), update: async (data) => { saved = data; } };
-    const executor = new AiToolsExecutor({ db: { collection: () => ({ doc: () => ref }) } });
+  it('permite edição delegada e sincroniza status/cache em atualização e alternância da vitrine', async () => {
+    const writes = [];
+    const product = { userId: 'outro-usuario', status: 'active', active: true };
+    const db = {
+      collection: (name) => ({ doc: (id) => ({ name, id }) }),
+      runTransaction: async (fn) => fn({
+        get: async () => ({ exists: true, data: () => product }),
+        update: (_ref, data) => { writes.push({ name: 'storeProducts', data }); Object.assign(product, data); },
+        set: (ref, data) => writes.push({ name: ref.name, data }),
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
     const scope = { uid: 'u', active: true, permissions: { storeProducts: { edit: true } } };
     await executor.executeUpdateStoreProduct({ productId: 's1', status: 'paused', confirmed: true }, scope);
-    expect(saved).toMatchObject({ status: 'paused', active: true });
+    expect(writes.find((entry) => entry.name === 'storeProducts')?.data).toMatchObject({ status: 'paused', active: true });
     await executor.executeToggleStoreProductStatus({ productId: 's1', status: 'hidden', confirmed: true }, scope);
-    expect(saved).toMatchObject({ status: 'hidden', active: false });
+    expect(writes.filter((entry) => entry.name === 'storeProducts').at(-1)?.data).toMatchObject({ status: 'hidden', active: false });
+    expect(writes.filter((entry) => entry.name === 'storeSettings')).toHaveLength(2);
   });
 
   it('bloqueia alteração do status de pedido já convertido', async () => {

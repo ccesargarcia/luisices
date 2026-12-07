@@ -885,6 +885,8 @@ class AiDataRepositories {
           category: data.category || 'papelaria_festa',
           pricingMethod: data.pricingMethod || 'markup_on_cost',
           profitMarginPercent: data.profitMarginPercent !== undefined ? Number(data.profitMarginPercent) : 100,
+          laborMode: data.laborMode || 'time',
+          proportionalPercent: data.proportionalPercent !== undefined ? Number(data.proportionalPercent) : 100,
           suggestedUnitPrice: data.suggestedUnitPrice !== undefined ? Number(data.suggestedUnitPrice) : 0,
           items: Array.isArray(data.items) ? data.items : [],
           createdAt: normalizeTimestamp(data.createdAt),
@@ -915,6 +917,8 @@ class AiDataRepositories {
         category: data.category || 'papelaria_festa',
         pricingMethod: data.pricingMethod || 'markup_on_cost',
         profitMarginPercent: data.profitMarginPercent !== undefined ? Number(data.profitMarginPercent) : 100,
+        laborMode: data.laborMode || 'time',
+        proportionalPercent: data.proportionalPercent !== undefined ? Number(data.proportionalPercent) : 100,
         suggestedUnitPrice: data.suggestedUnitPrice !== undefined ? Number(data.suggestedUnitPrice) : 0,
         items: Array.isArray(data.items) ? data.items : [],
         wasteMarginPercent: Number(data.wasteMarginPercent) || 0,
@@ -967,12 +971,12 @@ class AiDataRepositories {
       userId: scope.uid || 'system',
     };
 
-    for (const field of ["wasteMarginPercent", "laborMode", "productionTimeMinutes", "setupTimeMinutes", "paymentFeePercent", "isKit", "kitComponents"]) {
+    for (const field of ["wasteMarginPercent", "laborMode", "proportionalPercent", "productionTimeMinutes", "setupTimeMinutes", "paymentFeePercent", "isKit", "kitComponents"]) {
       if (data[field] !== undefined) recipeData[field] = data[field];
     }
 
     const recalculate = async (previous = {}) => {
-      for (const field of ['productName', 'category', 'pricingMethod', 'profitMarginPercent', 'items']) {
+      for (const field of ['productName', 'category', 'pricingMethod', 'profitMarginPercent', 'items', 'wasteMarginPercent', 'laborMode', 'proportionalPercent', 'productionTimeMinutes', 'setupTimeMinutes', 'paymentFeePercent', 'isKit', 'kitComponents']) {
         if (data[field] === undefined && previous[field] !== undefined) recipeData[field] = previous[field];
       }
       let settings;
@@ -986,6 +990,7 @@ class AiDataRepositories {
         items: recipeData.items,
         wasteMarginPercent: recipeData.wasteMarginPercent ?? previous.wasteMarginPercent ?? 0,
         laborMode: recipeData.laborMode ?? previous.laborMode ?? 'time',
+        proportionalPercent: recipeData.proportionalPercent ?? previous.proportionalPercent ?? 100,
         productionTimeMinutes: recipeData.productionTimeMinutes ?? previous.productionTimeMinutes ?? 0,
         setupTimeMinutes: recipeData.setupTimeMinutes ?? previous.setupTimeMinutes ?? 0,
         paymentFeePercent: recipeData.paymentFeePercent ?? previous.paymentFeePercent ?? 0,
@@ -993,7 +998,7 @@ class AiDataRepositories {
         pricingMethod: recipeData.pricingMethod,
         settings: settings || {},
       });
-      for (const field of ['materialsCost', 'materialsCostWithWaste', 'hourlyRateApplied', 'laborCost', 'fixedCostsShare', 'totalUnitCost', 'breakevenPrice', 'suggestedUnitPrice', 'batchTiers']) {
+      for (const field of ['materialsCost', 'materialsCostWithWaste', 'hourlyRateApplied', 'proportionalPercent', 'laborCost', 'fixedCostsShare', 'totalUnitCost', 'breakevenPrice', 'suggestedUnitPrice', 'batchTiers']) {
         if (calc[field] !== undefined) recipeData[field] = calc[field];
       }
     };
