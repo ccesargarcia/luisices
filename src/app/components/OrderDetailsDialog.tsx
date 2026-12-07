@@ -67,6 +67,79 @@ const statusLabels = {
   cancelled: 'Cancelado',
 };
 
+export interface BuildDraftEditOrderForNoteParams {
+  order: Order | null;
+  editProducts: ProductItem[];
+  editPricingChanged: boolean;
+  totalPrice: number;
+  editData: Pick<OrderEditState, 'customerName' | 'customerPhone' | 'status' | 'deliveryDate' | 'isExchange' | 'notes'>;
+  matchedCustomerId?: string;
+}
+
+export function buildDraftEditOrderForNote({
+  order,
+  editProducts,
+  editPricingChanged,
+  totalPrice,
+  editData,
+  matchedCustomerId,
+}: BuildDraftEditOrderForNoteParams): Partial<Order> {
+  const validItems: OrderItem[] = editProducts
+    .filter((p) => p.name.trim())
+    .map((p) => {
+      const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
+      const unit = p.isGift ? 0 : (parseDecimalMoneyInput(String(p.unitPrice || '')) ?? 0);
+      return {
+        name: p.name.trim(),
+        quantity: qty,
+        unitPrice: unit,
+        isGift: Boolean(p.isGift),
+      };
+    });
+
+  const totalQty = validItems.reduce((sum, item) => sum + item.quantity, 0) || 1;
+  const hasOrderItems = Boolean(order?.items && order.items.length > 0);
+  const sameItemCountAsOrder = hasOrderItems && validItems.length === order!.items!.length;
+  const itemCountChangedInOrderItems = hasOrderItems && validItems.length !== order!.items!.length;
+  const useOriginalPricing = !editPricingChanged && Boolean(order) && !itemCountChangedInOrderItems;
+
+  const validItemsTotal = Number(
+    validItems
+      .reduce((sum, item) => sum + (item.isGift ? 0 : item.quantity * item.unitPrice), 0)
+      .toFixed(2)
+  );
+  const resolvedPrice = itemCountChangedInOrderItems && !editPricingChanged
+    ? validItemsTotal
+    : (Number.isFinite(totalPrice) ? totalPrice : (order?.price ?? 0));
+
+  const resolvedItems: OrderItem[] | null | undefined = useOriginalPricing
+    ? (sameItemCountAsOrder
+        ? order!.items!.map((item, index) => ({
+            ...item,
+            name: validItems[index].name,
+          }))
+        : order!.items)
+    : validItems;
+
+  return {
+    id: order?.id,
+    orderNumber: order?.orderNumber?.trim() || 'PEDIDO',
+    userId: order?.userId,
+    customerId: order?.customerId || matchedCustomerId,
+    customerName: editData.customerName.trim() || order?.customerName || 'Cliente',
+    customerPhone: editData.customerPhone.trim() || order?.customerPhone || '',
+    productName: validItems.map((i) => i.name).join(', ') || order?.productName || 'Itens do pedido',
+    quantity: useOriginalPricing ? order!.quantity : totalQty,
+    price: useOriginalPricing ? order!.price : resolvedPrice,
+    items: resolvedItems,
+    status: editData.status,
+    deliveryDate: editData.deliveryDate,
+    isExchange: editData.isExchange,
+    notes: editData.notes.trim() || undefined,
+    createdAt: order?.createdAt,
+  };
+}
+
 export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, onDeleteOrder, onToggleArchive, onOrderUpdated, trackingUrl, onTrackingLinkChanged }: OrderDetailsDialogProps) {
   const { user, userProfile, isAdmin, hasPermission } = useAuth();
   const { settings } = useUserSettings();
@@ -160,41 +233,14 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
 
   const customerEmail = matchedCustomer?.email || '';
 
-  const draftEditOrderForNote = useMemo<Partial<Order>>(() => {
-    const validItems: OrderItem[] = editProducts
-      .filter((p) => p.name.trim())
-      .map((p) => {
-        const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
-        const unit = p.isGift ? 0 : (parseDecimalMoneyInput(String(p.unitPrice || '')) ?? 0);
-        return {
-          name: p.name.trim(),
-          quantity: qty,
-          unitPrice: unit,
-          isGift: Boolean(p.isGift),
-        };
-      });
-    const totalQty = validItems.reduce((sum, item) => sum + item.quantity, 0) || 1;
-    const resolvedPrice = Number.isFinite(totalPrice) ? totalPrice : (order?.price ?? 0);
-    const useOriginalPricing = !editPricingChanged && Boolean(order);
-
-    return {
-      id: order?.id,
-      orderNumber: order?.orderNumber || (order?.id ? `#${order.id}` : 'PEDIDO'),
-      userId: order?.userId,
-      customerId: order?.customerId || matchedCustomer?.id,
-      customerName: editData.customerName.trim() || order?.customerName || 'Cliente',
-      customerPhone: editData.customerPhone.trim() || order?.customerPhone || '',
-      productName: validItems.map((i) => i.name).join(', ') || order?.productName || 'Itens do pedido',
-      quantity: useOriginalPricing ? order!.quantity : totalQty,
-      price: useOriginalPricing ? order!.price : resolvedPrice,
-      items: useOriginalPricing ? order!.items : validItems,
-      status: editData.status,
-      deliveryDate: editData.deliveryDate,
-      isExchange: editData.isExchange,
-      notes: editData.notes.trim() || undefined,
-      createdAt: order?.createdAt,
-    };
-  }, [editProducts, editPricingChanged, totalPrice, order, matchedCustomer?.id, editData]);
+  const draftEditOrderForNote = useMemo<Partial<Order>>(() => buildDraftEditOrderForNote({
+    order,
+    editProducts,
+    editPricingChanged,
+    totalPrice,
+    editData,
+    matchedCustomerId: matchedCustomer?.id,
+  }), [editProducts, editPricingChanged, totalPrice, order, matchedCustomer?.id, editData]);
 
   const canPreviewEditIllustratedNote = useMemo(() => {
     if (editData.isExchange) return false;
