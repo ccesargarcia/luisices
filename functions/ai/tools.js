@@ -7,6 +7,7 @@ const { calculateRecipePricing, calculateHourlyRate, DEFAULT_PRICING_SETTINGS } 
 const { sanitizeCollaboratorInfo, filterOrdersByScope } = require('./authorization');
 const { resolvePaymentAmounts, sumPaymentCents, normalizePaymentMethod } = require('./financialMath');
 const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
+const catalogTools = require('./catalogTools');
 
 function getBusinessDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -1036,9 +1037,14 @@ class AiToolsExecutor {
     const laborTimeMinutes = batchLaborMinutes ?? read('laborTimeMinutes', 15, null, 0, 60000);
     inputs.laborTimeMinutes = { value: laborTimeMinutes, source: batchLaborMinutes !== undefined ? 'argument' : (args.laborTimeMinutes !== undefined ? 'argument' : 'default'), label: labels.laborTimeMinutes, argumentFields: ['laborHours', 'laborTimeMinutes'].filter((key) => args[key] !== undefined) };
     const setupTimeMinutes = read('setupTimeMinutes', 0, null, 0, 600000);
-    const profitMarginPercent = targetMargin ?? read('profitMarginPercent', studioSettings.defaultProfitMarginPercent, 'defaultProfitMarginPercent', 0, 95);
+    const profitMarginPercent = targetMargin ?? read('profitMarginPercent', studioSettings.defaultProfitMarginPercent, 'defaultProfitMarginPercent', 0, args.pricingMode === 'markup' ? 1000 : 95);
     if (targetMargin !== undefined) inputs.profitMarginPercent = { value: targetMargin, source: 'argument', label: labels.profitMarginPercent, argumentFields: ['targetMarginPercent'] };
     const paymentFeePercent = read('paymentFeePercent', studioSettings.defaultPaymentFeePercent, 'defaultPaymentFeePercent', 0, 100);
+    if (args.paymentMethod !== undefined) {
+      const method = normalizePaymentMethod(args.paymentMethod);
+      if (!method) { const error = new Error('Forma de pagamento inválida.'); error.code = 'invalid-argument'; throw error; }
+      inputs.paymentMethod = { value: method, source: 'argument', label: 'Forma de pagamento prevista (não há taxas distintas cadastradas por método)' };
+    }
     const wasteMarginPercent = read('wasteMarginPercent', studioSettings.defaultWasteMarginPercent, 'defaultWasteMarginPercent', 0, 1000);
     const sourceLabels = { argument: 'argumento recebido pela ferramenta (origem humana não comprovada)', configuration: 'configuração cadastrada', default: 'padrão assumido' };
     const assumptions = Object.values(inputs).map((input) => `${input.label}: ${input.value} — ${sourceLabels[input.source]}${input.invalidConfiguration ? ' (configuração inválida substituída)' : ''}.`);
@@ -2565,8 +2571,8 @@ class AiToolsExecutor {
   /** Cria um cliente com campos permitidos e confirmação explícita. */
   async executeCreateCustomer(args = {}, scope) {
     requireMcpModulePermission(scope, 'customers', 'create', 'cadastrar clientes');
-    const fields = ['name', 'phone', 'email', 'street', 'number', 'complement', 'city', 'state', 'zipCode', 'notes'];
-    const limits = { name: 200, phone: 50, email: 254, street: 200, number: 30, complement: 100, city: 100, state: 50, zipCode: 20, notes: 1000 };
+    const fields = ['name', 'phone', 'email', 'street', 'number', 'complement', 'city', 'state', 'zipCode', 'country', 'birthday', 'status', 'notes'];
+    const limits = { name: 200, phone: 50, email: 254, street: 200, number: 30, complement: 100, city: 100, state: 50, zipCode: 20, country: 100, birthday: 10, status: 20, notes: 1000 };
     const customer = {};
     for (const field of fields) {
       if (args[field] === undefined) continue;
@@ -2574,6 +2580,8 @@ class AiToolsExecutor {
       const value = args[field].trim();
       if (field === 'name' && !value) throw new Error('Nome do cliente é obrigatório.');
       if (field === 'email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new Error('Informe um e-mail válido.');
+      if (field === 'birthday' && value && !isValidDateOnly(value)) { const error = new Error('Informe uma data de aniversário válida em AAAA-MM-DD.'); error.code = 'invalid-argument'; throw error; }
+      if (field === 'status' && !['active', 'vip', 'recurring', 'defaulter', 'partner'].includes(value)) { const error = new Error('Categoria de cliente inválida.'); error.code = 'invalid-argument'; throw error; }
       customer[field] = value;
     }
     if (!customer.name) throw new Error('Nome do cliente é obrigatório.');
@@ -2620,8 +2628,8 @@ class AiToolsExecutor {
     requireMcpModulePermission(scope, 'customers', 'edit', 'editar clientes');
     const customerId = String(args.customerId || '').trim();
     if (!customerId || customerId.includes('/')) throw new Error('Informe um ID de cliente válido.');
-    const fields = ['name', 'phone', 'email', 'street', 'number', 'complement', 'city', 'state', 'zipCode', 'notes'];
-    const limits = { name: 200, phone: 50, email: 254, street: 200, number: 30, complement: 100, city: 100, state: 50, zipCode: 20, notes: 1000 };
+    const fields = ['name', 'phone', 'email', 'street', 'number', 'complement', 'city', 'state', 'zipCode', 'country', 'birthday', 'status', 'notes'];
+    const limits = { name: 200, phone: 50, email: 254, street: 200, number: 30, complement: 100, city: 100, state: 50, zipCode: 20, country: 100, birthday: 10, status: 20, notes: 1000 };
     const updates = {};
     for (const field of fields) {
       if (args[field] === undefined) continue;
@@ -2629,6 +2637,8 @@ class AiToolsExecutor {
       const value = args[field].trim();
       if (field === 'name' && !value) throw new Error('O nome do cliente não pode ficar vazio.');
       if (field === 'email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new Error('Informe um e-mail válido.');
+      if (field === 'birthday' && value && !isValidDateOnly(value)) { const error = new Error('Informe uma data de aniversário válida em AAAA-MM-DD.'); error.code = 'invalid-argument'; throw error; }
+      if (field === 'status' && !['active', 'vip', 'recurring', 'defaulter', 'partner'].includes(value)) { const error = new Error('Categoria de cliente inválida.'); error.code = 'invalid-argument'; throw error; }
       updates[field] = value;
     }
     if (!Object.keys(updates).length) throw new Error('Informe pelo menos um campo para alterar.');
@@ -2694,7 +2704,8 @@ class AiToolsExecutor {
   async executeRegisterOrderPayment(args = {}, scope) {
     requireMcpModulePermission(scope, 'orders', 'edit', 'registrar pagamentos');
     const identifier = String(args.orderNumber || '').trim();
-    const amount = roundMoney(args.amount);
+    const amountCents = Math.round((Number(args.amount) + Number.EPSILON) * 100);
+    const amount = amountCents / 100;
     const method = normalizePaymentMethod(args.method);
     const idempotencyKey = String(args.idempotencyKey || '').trim();
     if (!identifier) throw new Error('Informe o número ou ID do pedido.');
@@ -2707,19 +2718,23 @@ class AiToolsExecutor {
     const order = await this.repos.getScopedOrderDocument(scope, identifier);
     if (!order || order.data.deletedAt || order.data.isDeleted) throw new Error('Pedido não encontrado ou sem permissão.');
     const currentPayment = order.data.payment || {};
-    const totalAmount = roundMoney(currentPayment.totalAmount ?? order.data.price ?? order.data.totalPrice ?? 0);
-    const paidAmount = roundMoney(currentPayment.paidAmount ?? order.data.paidAmount ?? 0);
-    const remainingAmount = Math.max(0, roundMoney(totalAmount - paidAmount));
+    const totalCents = Math.round(Number(currentPayment.totalAmount ?? order.data.price ?? order.data.totalPrice ?? 0) * 100);
+    const paidCents = Math.round(Number(currentPayment.paidAmount ?? order.data.paidAmount ?? 0) * 100);
+    const remainingCents = Math.max(0, totalCents - paidCents);
+    const paidAmount = paidCents / 100;
+    const remainingAmount = remainingCents / 100;
     if (!isConfirmed(args.confirmed)) {
-      if (amount > remainingAmount) throw new Error(`O pagamento supera o saldo do pedido (R$ ${remainingAmount.toFixed(2)}). Consulte os pagamentos antes de tentar novamente.`);
+      if (!Number.isSafeInteger(totalCents) || !Number.isSafeInteger(paidCents) || totalCents < 0 || paidCents < 0 || paidCents > totalCents) { const error = new Error('Os valores financeiros do pedido são inválidos.'); error.code = 'failed-precondition'; throw error; }
+      if (order.data.isExchange === true || order.data.status === 'cancelled') { const error = new Error('Não é possível registrar pagamento em pedido de permuta ou cancelado.'); error.code = 'failed-precondition'; throw error; }
+      if (amountCents > remainingCents) throw new Error(`O pagamento supera o saldo do pedido (R$ ${remainingAmount.toFixed(2)}). Consulte os pagamentos antes de tentar novamente.`);
       const preview = {
         orderNumber: order.data.orderNumber || identifier,
         customerName: order.data.customerName || '',
         amount,
         method,
         currentPaidAmount: paidAmount,
-        newPaidAmount: roundMoney(paidAmount + amount),
-        remainingAfterPayment: roundMoney(remainingAmount - amount),
+        newPaidAmount: (paidCents + amountCents) / 100,
+        remainingAfterPayment: (remainingCents - amountCents) / 100,
         notes,
       };
       return { success: true, status: 'preview', requiresConfirmation: true, preview, message: 'Prévia pronta. Mostre o valor, pedido e forma de pagamento ao usuário; só registre após confirmação explícita.' };
@@ -2751,8 +2766,6 @@ class AiToolsExecutor {
         throw new Error('Pedido não encontrado ou sem permissão.');
       }
       const payment = current.payment || {};
-      const liveTotal = roundMoney(payment.totalAmount ?? current.price ?? current.totalPrice ?? 0);
-      const livePaid = roundMoney(payment.paidAmount ?? current.paidAmount ?? 0);
       const history = Array.isArray(payment.history) ? payment.history : [];
       const duplicate = history.find((entry) => entry?.idempotencyKey === idempotencyKey);
       if (duplicate) {
@@ -2765,10 +2778,17 @@ class AiToolsExecutor {
         transaction.set(idempotency.ref, { payloadHash: idempotency.payloadHash, result: response, completed: true, createdAt: paymentEntry.date });
         return { response };
       }
-      const liveRemaining = Math.max(0, roundMoney(liveTotal - livePaid));
-      if (amount > liveRemaining) throw new Error(`O pagamento supera o saldo do pedido (R$ ${liveRemaining.toFixed(2)}). Consulte os pagamentos antes de tentar novamente.`);
-      const newPaid = roundMoney(livePaid + amount);
-      const status = newPaid >= liveTotal && liveTotal > 0 ? 'paid' : 'partial';
+      if (current.isExchange === true || current.status === 'cancelled') { const error = new Error('Não é possível registrar pagamento em pedido de permuta ou cancelado.'); error.code = 'failed-precondition'; throw error; }
+      const liveTotalCents = Math.round(Number(payment.totalAmount ?? current.price ?? current.totalPrice ?? 0) * 100);
+      const livePaidCents = Math.round(Number(payment.paidAmount ?? current.paidAmount ?? 0) * 100);
+      if (!Number.isSafeInteger(liveTotalCents) || !Number.isSafeInteger(livePaidCents) || liveTotalCents < 0 || livePaidCents < 0 || livePaidCents > liveTotalCents) { const error = new Error('Os valores financeiros do pedido são inválidos.'); error.code = 'failed-precondition'; throw error; }
+      const liveTotal = liveTotalCents / 100;
+      const liveRemainingCents = Math.max(0, liveTotalCents - livePaidCents);
+      const liveRemaining = liveRemainingCents / 100;
+      if (amountCents > liveRemainingCents) throw new Error(`O pagamento supera o saldo do pedido (R$ ${liveRemaining.toFixed(2)}). Consulte os pagamentos antes de tentar novamente.`);
+      const newPaidCents = livePaidCents + amountCents;
+      const newPaid = newPaidCents / 100;
+      const status = newPaidCents >= liveTotalCents && liveTotalCents > 0 ? 'paid' : 'partial';
       const newHistory = [...history, paymentEntry];
       const updatedPayment = {
         ...payment,
@@ -2776,7 +2796,7 @@ class AiToolsExecutor {
         method,
         totalAmount: liveTotal,
         paidAmount: newPaid,
-        remainingAmount: roundMoney(liveTotal - newPaid),
+        remainingAmount: (liveTotalCents - newPaidCents) / 100,
         paymentDate: paymentEntry.date,
         history: newHistory,
       };
@@ -3464,6 +3484,8 @@ class AiToolsExecutor {
 
   async executeCalculateArtisanPricing(args = {}, scope) {
     requireMcpModuleReadPermission(scope, 'pricing', 'calcular precificação');
+    const paymentMethod = args.paymentMethod === undefined ? null : normalizePaymentMethod(args.paymentMethod);
+    if (args.paymentMethod !== undefined && !paymentMethod) { const error = new Error('Forma de pagamento inválida.'); error.code = 'invalid-argument'; throw error; }
     const productName = String(args.productName || 'Encomenda').trim();
     const quantity = args.quantity === undefined ? 1 : Number(args.quantity);
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000) {
@@ -3518,6 +3540,8 @@ class AiToolsExecutor {
       laborTimeMinutes: laborTimeMinutes / quantity,
       profitMarginPercent: selectedPercent,
       pricingMode,
+      ...(paymentMethod ? { paymentMethod } : {}),
+      ...(args.paymentFeePercent !== undefined ? { paymentFeePercent: args.paymentFeePercent } : {}),
       ...(args.hourlyRate !== undefined ? { hourlyRate: args.hourlyRate } : {}),
     }, scope);
     const totalCost = Math.round(estimate.unitCost * quantity * 100) / 100;
@@ -3546,10 +3570,12 @@ class AiToolsExecutor {
       depositAmount,
       remainingAmount,
       itemBreakdown,
+      paymentMethod,
       paymentFeePercent: estimate.inputs.paymentFeePercent.value,
+      paymentFeeSource: estimate.inputs.paymentFeePercent.source,
       breakdown: estimate.breakdown,
       assumptions: estimate.assumptions,
-      formattedSummary: `💰 **Precificação calculada para "${productName}" (${quantity} un):**\n• Custo total de insumos e mão de obra: R$ ${totalCost.toFixed(2)}\n• Preço final sugerido (${pricingMode === 'markup' ? `Markup ${markupPercent}%` : `Margem ${profitMarginPercent}%`}): R$ ${suggestedTotalPrice.toFixed(2)} (R$ ${unitPrice.toFixed(2)}/un)\n• Sinal (${depositPct}%): R$ ${depositAmount.toFixed(2)} | Saldo restante: R$ ${remainingAmount.toFixed(2)}\n• Taxa de pagamento: ${estimate.inputs.paymentFeePercent.value}% (configuração do ateliê)`,
+      formattedSummary: `💰 **Precificação calculada para "${productName}" (${quantity} un):**\n• Custo total de insumos e mão de obra: R$ ${totalCost.toFixed(2)}\n• Preço final sugerido (${pricingMode === 'markup' ? `Markup ${markupPercent}%` : `Margem ${profitMarginPercent}%`}): R$ ${suggestedTotalPrice.toFixed(2)} (R$ ${unitPrice.toFixed(2)}/un)\n• Sinal (${depositPct}%): R$ ${depositAmount.toFixed(2)} | Saldo restante: R$ ${remainingAmount.toFixed(2)}\n• Taxa de pagamento: ${estimate.inputs.paymentFeePercent.value}% (fonte: ${estimate.inputs.paymentFeePercent.source}; confirme a taxa aplicável à forma escolhida)`,
     };
   }
 
@@ -3603,7 +3629,7 @@ class AiToolsExecutor {
   }
 
   async executeSavePricingModel(args = {}, scope) {
-    requireMcpModulePermission(scope, 'pricing', 'create', 'salvar modelos de precificação');
+    requireMcpModulePermission(scope, 'pricing', args.modelId ? 'edit' : 'create', 'salvar modelos de precificação');
     if (!isConfirmed(args.confirmed)) {
       return {
         success: true,
@@ -4515,21 +4541,18 @@ class AiToolsExecutor {
     };
   }
 
+  async executeListProducts(args = {}, scope) { return catalogTools.listProducts(this.repos, args, scope); }
+  async executeCreateProduct(args = {}, scope) { return catalogTools.createProduct(this.repos, args, scope); }
+  async executeUpdateProduct(args = {}, scope) { return catalogTools.updateProduct(this.repos, args, scope); }
+  async executeCreateStoreProduct(args = {}, scope) { return catalogTools.createStoreProduct(this.repos, args, scope); }
+  async executeUpdateStoreProduct(args = {}, scope) { return catalogTools.updateStoreProduct(this.repos, args, scope); }
+  async executeToggleStoreProductStatus(args = {}, scope) { return catalogTools.toggleStoreProductStatus(this.repos, args, scope); }
+  async executeListCatalogOrders(args = {}, scope) { return catalogTools.listCatalogOrders(this.repos, args, scope); }
+  async executeUpdateCatalogOrderStatus(args = {}, scope) { return catalogTools.updateCatalogOrderStatus(this.repos, args, scope); }
+  async executeConvertCatalogOrderToOrder(args = {}, scope) { return catalogTools.convertCatalogOrder(this.repos, args, scope); }
+
   async executeListStoreProducts(args = {}, scope) {
-    const products = await this.repos.getStoreProducts();
-    const searchTerm = String(args.searchTerm || '').toLowerCase().trim();
-    let filtered = products;
-    if (searchTerm) {
-      filtered = products.filter((p) => p.name.toLowerCase().includes(searchTerm) || p.category.toLowerCase().includes(searchTerm));
-    }
-    const limit = Math.min(50, Math.max(1, Number(args.limit) || 20));
-    const result = filtered.slice(0, limit);
-    return {
-      success: true,
-      totalCount: filtered.length,
-      products: result,
-      formattedSummary: `🛒 Encontrados ${result.length} produtos na loja virtual:\n` + result.map((p) => `• ${p.name} - R$ ${p.price.toFixed(2)}`).join('\n'),
-    };
+    return catalogTools.listStoreProducts(this.repos, args, scope);
   }
 }
 

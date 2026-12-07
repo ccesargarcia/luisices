@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { AiToolsExecutor } = require('../../functions/ai/tools.js');
+
+describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
+  it('bloqueia lista de produtos sem permissão de leitura', async () => {
+    const executor = new AiToolsExecutor({ db: { collection: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }) } });
+    await expect(executor.executeListProducts({}, { uid: 'u', active: true, permissions: {} })).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it('não amplia a permissão de produtos da vitrine para ler ou alterar pedidos recebidos', async () => {
+    const executor = new AiToolsExecutor({ db: { collection: () => { throw new Error('acesso ao banco não deve ocorrer'); } } });
+    const scope = { uid: 'funcionario', active: true, permissions: { storeProducts: { view: true, edit: true } } };
+    await expect(executor.executeListCatalogOrders({}, scope)).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(executor.executeUpdateCatalogOrderStatus({ catalogOrderId: 'c1', status: 'in_contact', idempotencyKey: 'catalog-status-2', confirmed: true }, scope)).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(executor.executeConvertCatalogOrderToOrder({ catalogOrderId: 'c1', customerName: 'Cliente', deliveryDate: '2099-01-01', idempotencyKey: 'catalog-convert-2', confirmed: true }, { ...scope, mcpScopes: ['store:write', 'orders:create'], permissions: { ...scope.permissions, orders: { create: true } } })).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it('cria produto de vitrine com active e status coerentes e idempotência', async () => {
+    const writes = [];
+    const db = {
+      collection: (name) => ({ doc: (id) => ({ name, id }) }),
+      runTransaction: async (fn) => fn({
+        get: async () => ({ exists: false }),
+        set: (ref, data) => writes.push({ ref, data }),
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
+    const result = await executor.executeCreateStoreProduct({
+      name: 'Cartão', price: 3.5, status: 'hidden', idempotencyKey: 'store-create-01', confirmed: true,
+    }, { uid: 'u', active: true, permissions: { store: true } });
+    expect(result).toMatchObject({ success: true, status: 'hidden', active: false });
+    expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).toMatchObject({ status: 'hidden', active: false, userId: 'u' });
+    expect(writes.some((entry) => entry.ref.name === 'mcpIdempotency')).toBe(true);
+  });
+
+  it('converte preço legado dentro da transação e marca o pedido como convertido uma única vez', async () => {
+    const records = new Map([
+      ['catalogOrders/c1', { status: 'received', verifiedByServer: false, subtotal: 1, items: [{ productId: 'p1', productName: 'Caixa', quantity: 2, price: 0.5, customName: 'Ana' }] }],
+      ['storeProducts/p1', { name: 'Caixa', price: 12.5 }],
+      ['users/u1/metadata/counters', { orderCounter: 4 }],
+    ]);
+    const writes = [];
+    const ref = (path) => ({ path, id: path.split('/').pop() });
+    const db = {
+      doc: ref,
+      collection: (name) => ({ doc: (id) => ref(name + '/' + (id || 'order1')) }),
+      runTransaction: async (fn) => fn({
+        get: async (r) => ({ exists: records.has(r.path), data: () => records.get(r.path) }),
+        set: (r, data) => { writes.push({ type: 'set', ref: r, data }); records.set(r.path, data); },
+        update: (r, data) => { writes.push({ type: 'update', ref: r, data }); records.set(r.path, { ...records.get(r.path), ...data }); },
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
+    const scope = { uid: 'u1', active: true, mcpScopes: ['store:write', 'orders:create'], permissions: { store: true, orders: { create: true } } };
+    const args = { catalogOrderId: 'c1', customerName: 'Cliente', customerPhone: '', deliveryDate: '2099-01-01', idempotencyKey: 'catalog-convert-1', confirmed: true };
+    const result = await executor.executeConvertCatalogOrderToOrder(args, scope);
+    expect(result).toMatchObject({ success: true, totalPrice: 25 });
+    expect(records.get('orders/order1')).toMatchObject({ price: 25, items: [{ unitPrice: 12.5, price: 25 }] });
+    expect(records.get('salesLedger/order1')).toMatchObject({ amount: 25 });
+    expect(records.get('catalogOrders/c1')).toMatchObject({ status: 'converted', convertedOrderId: 'order1' });
+    expect(records.get('orders/order1').notes).toContain('Personalização: Ana');
+    expect(writes.filter((entry) => entry.ref.path === 'orders/order1')).toHaveLength(1);
+  });
+  it('cria produto interno com proprietário e recibo idempotente', async () => {
+    const writes = [];
+    const db = { collection: (name) => ({ doc: (id) => ({ name, id: id || 'p1' }) }), runTransaction: async (fn) => fn({ get: async () => ({ exists: false }), set: (ref, data) => writes.push({ ref, data }) }) };
+    const executor = new AiToolsExecutor({ db });
+    const result = await executor.executeCreateProduct({ name: 'Planner', unitPrice: 10, idempotencyKey: 'product-create-1', confirmed: true }, { uid: 'u', active: true, permissions: { products: { create: true } } });
+    expect(result.product).toMatchObject({ name: 'Planner', unitPrice: 10 });
+    expect(writes.find((entry) => entry.ref.name === 'products').data.userId).toBe('u');
+    expect(writes.filter((entry) => entry.ref.name === 'mcpIdempotency')).toHaveLength(1);
+  });
+
+  it('edita produto interno no tenant e rejeita preço com fração de centavo', async () => {
+    let saved;
+    const ref = { get: async () => ({ exists: true, data: () => ({ userId: 'u', name: 'Planner' }) }), update: async (data) => { saved = data; } };
+    const executor = new AiToolsExecutor({ db: { collection: () => ({ doc: () => ref }) } });
+    await executor.executeUpdateProduct({ productId: 'p1', unitPrice: 12.5, confirmed: true }, { uid: 'u', active: true, permissions: { products: { edit: true } } });
+    expect(saved.unitPrice).toBe(12.5);
+    await expect(executor.executeUpdateProduct({ productId: 'p1', unitPrice: 2.555, confirmed: true }, { uid: 'u', active: true, permissions: { products: { edit: true } } })).rejects.toMatchObject({ code: 'invalid-argument' });
+  });
+
+  it('sincroniza active e status em atualização e alternância da vitrine', async () => {
+    let saved;
+    const ref = { get: async () => ({ exists: true, data: () => ({ userId: 'u', status: 'active', active: true }) }), update: async (data) => { saved = data; } };
+    const executor = new AiToolsExecutor({ db: { collection: () => ({ doc: () => ref }) } });
+    const scope = { uid: 'u', active: true, permissions: { storeProducts: { edit: true } } };
+    await executor.executeUpdateStoreProduct({ productId: 's1', status: 'paused', confirmed: true }, scope);
+    expect(saved).toMatchObject({ status: 'paused', active: true });
+    await executor.executeToggleStoreProductStatus({ productId: 's1', status: 'hidden', confirmed: true }, scope);
+    expect(saved).toMatchObject({ status: 'hidden', active: false });
+  });
+
+  it('bloqueia alteração do status de pedido já convertido', async () => {
+    const records = new Map([['catalogOrders/c1', { status: 'converted', convertedOrderId: 'o1' }]]);
+    const ref = (path) => ({ path, id: path.split('/').pop() });
+    const db = { collection: (name) => ({ doc: (id) => ref(name + '/' + id) }), runTransaction: async (fn) => fn({ get: async (r) => ({ exists: records.has(r.path), data: () => records.get(r.path) }), set: () => {}, update: () => { throw new Error('não deveria atualizar'); } }) };
+    const executor = new AiToolsExecutor({ db });
+    await expect(executor.executeUpdateCatalogOrderStatus({ catalogOrderId: 'c1', status: 'cancelled', idempotencyKey: 'catalog-status-1', confirmed: true }, { uid: 'u', active: true, permissions: { store: true } })).rejects.toMatchObject({ code: 'failed-precondition' });
+  });
+
+});

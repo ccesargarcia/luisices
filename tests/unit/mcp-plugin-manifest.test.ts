@@ -101,7 +101,7 @@ describe('Manifesto .well-known/ai-plugin.json do endpoint MCP', () => {
     const expectedScopes = Object.values(MCP_SCOPES).map((s: any) => s.id);
     const manifestScopes = String(manifest.auth?.scope || '').split(' ').filter(Boolean);
 
-    expect(expectedScopes).toHaveLength(20);
+    expect(expectedScopes).toHaveLength(23);
     expect(manifestScopes).toEqual(expectedScopes);
     expect(manifest.auth.scope).toBe(expectedScopes.join(' '));
 
