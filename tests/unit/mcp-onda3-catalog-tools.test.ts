@@ -61,9 +61,48 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     expect(result).toMatchObject({ success: true, totalPrice: 25 });
     expect(records.get('orders/order1')).toMatchObject({ price: 25, items: [{ unitPrice: 12.5, price: 25 }] });
     expect(records.get('salesLedger/order1')).toMatchObject({ amount: 25 });
+    expect(records.get('orders/order1').createdAt).toBeInstanceOf(Date);
+    expect(records.get('orders/order1').updatedAt).toBeInstanceOf(Date);
+    expect(records.get('salesLedger/order1').createdAt).toBeInstanceOf(Date);
+    expect(records.get('salesLedger/order1').updatedAt).toBeInstanceOf(Date);
     expect(records.get('catalogOrders/c1')).toMatchObject({ status: 'converted', convertedOrderId: 'order1' });
     expect(records.get('orders/order1').notes).toContain('Personalização: Ana');
     expect(writes.filter((entry) => entry.ref.path === 'orders/order1')).toHaveLength(1);
+  });
+
+  it('aplica o filtro de status antes do limite para incluir pedidos correspondentes mais antigos', async () => {
+    const events = [];
+    const docs = [
+      { id: 'new-converted', data: () => ({ status: 'converted', createdAt: new Date('2026-12-02') }) },
+      { id: 'old-received', data: () => ({ status: 'received', createdAt: new Date('2026-12-01') }) },
+    ];
+    const db = {
+      collection: () => ({
+        where(field, operator, value) {
+          events.push(['where', field, operator, value]);
+          return this;
+        },
+        orderBy(field, direction) {
+          events.push(['orderBy', field, direction]);
+          return this;
+        },
+        limit(value) {
+          events.push(['limit', value]);
+          return this;
+        },
+        async get() {
+          const statusEvent = events.find(([kind]) => kind === 'where');
+          const limitEvent = events.find(([kind]) => kind === 'limit');
+          const matchingDocs = statusEvent ? docs.filter((doc) => doc.data()[statusEvent[1]] === statusEvent[3]) : docs;
+          return { docs: matchingDocs.slice(0, limitEvent[1]) };
+        },
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
+    const result = await executor.executeListCatalogOrders({ status: 'received', limit: 1 }, { uid: 'u', active: true, permissions: { store: true } });
+
+    expect(result.orders.map((order) => order.id)).toEqual(['old-received']);
+    expect(events.map(([kind]) => kind)).toEqual(['where', 'orderBy', 'limit']);
   });
 
   it('limita as observações do pedido convertido ao contrato de 1.000 caracteres', async () => {

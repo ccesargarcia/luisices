@@ -292,12 +292,14 @@ async function toggleStoreProductStatus(repos, args, scope) {
 
 async function listCatalogOrders(repos, args, scope) {
   requireCatalogOrderPermission(scope, 'consultar pedidos da lojinha');
-  const snap = await repos.db.collection('catalogOrders').orderBy('createdAt', 'desc').limit(Math.min(100, Math.max(1, Number(args.limit) || 30))).get();
-  let orders = snap.docs.map((doc) => {
+  const limit = Math.min(100, Math.max(1, Number(args.limit) || 30));
+  let query = repos.db.collection('catalogOrders');
+  if (args.status && args.status !== 'all') query = query.where('status', '==', args.status);
+  const snap = await query.orderBy('createdAt', 'desc').limit(limit).get();
+  const orders = snap.docs.map((doc) => {
     const data = doc.data() || {};
     return { id: doc.id, orderCode: data.orderCode || doc.id, items: Array.isArray(data.items) ? data.items : [], customerNotes: data.customerNotes || '', subtotal: Number(data.subtotal) || 0, status: data.status || 'received', createdAt: data.createdAt || null, updatedAt: data.updatedAt || null, convertedOrderId: data.convertedOrderId || null, verifiedByServer: data.verifiedByServer === true };
   });
-  if (args.status && args.status !== 'all') orders = orders.filter((order) => order.status === args.status);
   return { success: true, totalCount: orders.length, orders };
 }
 
@@ -410,8 +412,8 @@ async function convertCatalogOrder(repos, args, scope) {
     ].join('\n').slice(0, 1000);
     const payment = { status: 'pending', method: null, totalAmount: total, paidAmount: 0, remainingAmount: total, paymentDate: null, notes: null, history: null };
     const productionSteps = Object.fromEntries(['design', 'approval', 'printing', 'cutting', 'assembly', 'quality-check', 'packaging'].map((step) => [step, { completed: false }]));
-    const order = { userId: scope.uid, createdByUid: scope.uid, createdByName: scope.displayName || scope.email || 'MCP', orderNumber, customerName, customerPhone, customerId: customerRef ? args.customerId : null, productName, quantity: totalQuantity, items, pricingMode: items.length === 1 ? 'unit' : 'items', unitPrice: items.length === 1 ? items[0].unitPrice : null, price: total, totalPrice: total, status: 'pending', deliveryDate, notes, payment, isExchange: false, assignedTo: null, assignedToName: null, version: 1, isArchived: false, productionWorkflow: { currentStep: 'design', steps: productionSteps, startedAt: now.toISOString() }, createdAt: now.toISOString(), updatedAt: now.toISOString(), deletedAt: null };
-    const ledger = { id: orderRef.id, orderId: orderRef.id, orderNumber, userId: scope.uid, customerName, customerPhone, customerId: customerRef ? args.customerId : null, productName, quantity: totalQuantity, amount: total, paymentStatus: 'pending', paidAmount: 0, paymentMethod: null, date: now.toISOString(), deliveryDate, status: 'pending', createdAt: now.toISOString(), updatedAt: now.toISOString(), isDeletedFromOrders: false };
+    const order = { userId: scope.uid, createdByUid: scope.uid, createdByName: scope.displayName || scope.email || 'MCP', orderNumber, customerName, customerPhone, customerId: customerRef ? args.customerId : null, productName, quantity: totalQuantity, items, pricingMode: items.length === 1 ? 'unit' : 'items', unitPrice: items.length === 1 ? items[0].unitPrice : null, price: total, totalPrice: total, status: 'pending', deliveryDate, notes, payment, isExchange: false, assignedTo: null, assignedToName: null, version: 1, isArchived: false, productionWorkflow: { currentStep: 'design', steps: productionSteps, startedAt: now.toISOString() }, createdAt: now, updatedAt: now, deletedAt: null };
+    const ledger = { id: orderRef.id, orderId: orderRef.id, orderNumber, userId: scope.uid, customerName, customerPhone, customerId: customerRef ? args.customerId : null, productName, quantity: totalQuantity, amount: total, paymentStatus: 'pending', paidAmount: 0, paymentMethod: null, date: now.toISOString(), deliveryDate, status: 'pending', createdAt: now, updatedAt: now, isDeletedFromOrders: false };
     tx.set(counterRef, { orderCounter: oldCounter + 1 }, { merge: true });
     tx.set(orderRef, order);
     tx.set(ledgerRef, ledger);
