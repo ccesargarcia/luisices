@@ -21,6 +21,9 @@ describe('classificação financeira de pedido removido', () => {
     expect(isSaleFinanciallyVoided(sale({ status: 'completed', paymentStatus: 'paid', paidAmount: 100 }))).toBe(false);
     expect(isSaleFinanciallyVoided(sale({ paymentStatus: 'partial', paidAmount: 25 }))).toBe(false);
     expect(isSaleFinanciallyVoided(sale({ isExchange: true }))).toBe(false);
+  });
+
+  it('respeita a decisão negativa explícita mesmo quando os campos legados parecem não pagos', () => {
     expect(isSaleFinanciallyVoided(sale({ isFinanciallyVoided: false }))).toBe(false);
   });
 

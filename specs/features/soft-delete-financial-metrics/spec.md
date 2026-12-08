@@ -50,6 +50,7 @@ Foi observado em Dev que um pedido pendente, sem pagamento e removido da operaç
 - **CA-5 (RF-6):** repetir a exclusão não altera novamente o documento do cliente nem o ledger.
 - **CA-6:** Dev e Beta exibem as mesmas métricas para o mesmo conjunto de dados; Produção permanece inalterada.
 - **CA-7:** tentativa de gravar `isFinanciallyVoided` diretamente pelo SDK do cliente é negada pelas Rules.
+- **CA-8:** quando o backend mantém o registro financeiro por pagamento, permuta ou divergência/inconsistência, grava `isFinanciallyVoided=false`; esse valor explícito prevalece sobre a inferência legada.
 
 ## Requisitos não funcionais e integridade
 

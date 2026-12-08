@@ -101,7 +101,9 @@ async function handleSoftDeleteOrder(request, firestore = getFirestore()) {
     if (saleSnap.exists) {
       transaction.update(saleRef, {
         isDeletedFromOrders: true,
-        ...(financiallyVoided ? { isFinanciallyVoided: true } : {}),
+        // Persiste também a decisão negativa para impedir que a regra de legado
+        // classifique como anulada uma venda que o servidor preservou por cautela.
+        isFinanciallyVoided: financiallyVoided,
         updatedAt: now,
       });
     }

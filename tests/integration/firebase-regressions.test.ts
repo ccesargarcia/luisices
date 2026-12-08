@@ -405,7 +405,7 @@ describe('Pedidos e ledger atômicos', () => {
 
     const preservedSale = (await getDoc(doc(client.db, 'salesLedger', 'delete-with-ledger'))).data();
     expect(preservedSale).toMatchObject({ amount: 100, paidAmount: 25, userId: 'owner' });
-    expect(preservedSale?.isFinanciallyVoided).toBeUndefined();
+    expect(preservedSale?.isFinanciallyVoided).toBe(false);
   });
 
   it('soft delete ajusta estatísticas uma única vez na transação do servidor', async () => {
@@ -459,7 +459,7 @@ describe('Pedidos e ledger atômicos', () => {
       .toMatchObject({ totalOrders: 0, totalSpent: 0 });
   });
 
-  it('não anula nem desconta estatísticas de pedido com pagamento, mesmo se marcado pendente', async () => {
+  it('persiste decisão negativa e preserva métricas quando pedido e ledger divergem sobre pagamento', async () => {
     await seed('userProfiles/owner', {
       ...profile('owner'),
       permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
@@ -474,7 +474,7 @@ describe('Pedidos e ledger atômicos', () => {
     });
     await seed('salesLedger/delete-partial', {
       userId: 'owner', orderId: 'delete-partial', customerId: 'customer-partial',
-      amount: 100, paidAmount: 25, paymentStatus: 'pending', status: 'pending', isDeletedFromOrders: false,
+      amount: 100, paidAmount: 0, paymentStatus: 'pending', status: 'pending', isDeletedFromOrders: false,
     });
 
     asUser('owner');
@@ -482,10 +482,10 @@ describe('Pedidos e ledger atômicos', () => {
 
     expect((await getDoc(doc(client.db, 'salesLedger', 'delete-partial'))).data()).toMatchObject({
       amount: 100,
-      paidAmount: 25,
+      paidAmount: 0,
       isDeletedFromOrders: true,
+      isFinanciallyVoided: false,
     });
-    expect((await getDoc(doc(client.db, 'salesLedger', 'delete-partial'))).data()?.isFinanciallyVoided).toBeUndefined();
     expect((await getDoc(doc(client.db, 'customers', 'customer-partial'))).data())
       .toMatchObject({ totalOrders: 1, totalSpent: 100 });
   });
