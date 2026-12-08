@@ -16,7 +16,7 @@ const { TOOLS_METADATA } = require('../../functions/mcp/openapi.js');
 const { TOOL_SCOPE_MAP } = require('../../functions/mcp/constants.js');
 const { ORDER_CREATE_WIDGET_HTML, ORDER_CREATE_WIDGET_URI } = require('../../functions/mcp/orderCreateWidget.js');
 const { ORDER_EDIT_WIDGET_HTML } = require('../../functions/mcp/orderEditWidget.js');
-const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI, buildQuoteDraftModel } = require('../../functions/mcp/quoteWidget.js');
+const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI, buildQuoteDraftModel, buildQuoteTagsFromInput } = require('../../functions/mcp/quoteWidget.js');
 const { PAYMENT_WIDGET_HTML, PAYMENT_WIDGET_URI } = require('../../functions/mcp/paymentWidget.js');
 const { ORDER_LIST_WIDGET_HTML, ORDER_LIST_WIDGET_URI } = require('../../functions/mcp/orderListWidget.js');
 const { formatToolResultText } = require('../../functions/mcp/presentation.js');
@@ -73,14 +73,25 @@ describe('widgets MCP Luisices mobile', () => {
     expect(QUOTE_WIDGET_HTML).toContain('model=buildQuoteDraftModel(model,pendingArgs);renderForm(model)');
   });
 
+  it('mostra nomes de tags existentes e preserva seus objetos e cores ao salvar edição', () => {
+    const tags = [{ name: 'VIP', color: 'rgb(2 132 199)' }, { name: 'Urgente', color: 'rgb(220 38 38)' }];
+    expect(buildQuoteTagsFromInput(tags, 'VIP, Urgente')).toEqual(tags);
+    expect(buildQuoteTagsFromInput(tags, 'VIP, Nova')).toEqual([
+      tags[0],
+      'Nova',
+    ]);
+    expect(QUOTE_WIDGET_HTML).toContain('tag=>typeof tag===\'string\'?tag:tag?.name||\'\'');
+    expect(QUOTE_WIDGET_HTML).toContain('buildQuoteTagsFromInput(model.quote.tags,fd.get(\'tags\'))');
+  });
+
   it('associa os formulários de orçamento e pagamento aos escopos de escrita já existentes', () => {
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_quote_form')).toMatchObject({ scope: 'quotes:write' });
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_order_payment_form')).toMatchObject({ scope: 'payments:write' });
     expect(TOOL_SCOPE_MAP.get_quote_form).toBe('quotes:write');
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
     expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v4.html');
-    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v4.html');
-    expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v3.html');
+    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v5.html');
+    expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v4.html');
     expect(ORDER_LIST_WIDGET_URI).toBe('ui://luisices/order-list/v2.html');
   });
 
@@ -167,8 +178,8 @@ describe('widgets MCP Luisices mobile', () => {
       const authModule = require(authPath);
       vi.spyOn(authModule, 'validateMcpRequest').mockResolvedValue({
         success: true,
-        keyData: { keyId: 'key-1', userId: 'owner-1', scopes: ['orders:draft'] },
-        scope: { uid: 'owner-1', isAdmin: false, mcpScopes: ['orders:draft'] },
+        keyData: { keyId: 'key-1', userId: 'owner-1', scopes: ['orders:draft', 'quotes:write'] },
+        scope: { uid: 'owner-1', isAdmin: false, permissions: { quotes: { edit: true } }, mcpScopes: ['orders:draft', 'quotes:write'] },
         keyHash: createHash('sha256').update('unit-test-token').digest('hex'),
       });
 
@@ -277,6 +288,34 @@ describe('widgets MCP Luisices mobile', () => {
         deliveryDate: '2026-12-20',
         notes: 'Tema Safari',
       });
+
+      const quoteEditRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        {
+          method: 'POST',
+          path: '/mcp',
+          headers: {},
+          body: {
+            jsonrpc: '2.0',
+            id: 100,
+            method: 'tools/call',
+            params: {
+              name: 'update_quote',
+              arguments: {
+                quoteNumber: 'quote-doc-id',
+                tags: [{ name: 'VIP', color: 'rgb(2 132 199)' }],
+                idempotencyKey: 'quote-tag-object-key',
+                confirmed: false,
+              },
+            },
+          },
+        },
+        quoteEditRes,
+      );
+
+      expect(quoteEditRes.statusCode).toBe(200);
+      expect(quoteEditRes.body.error?.code).not.toBe(-32602);
+      expect(quoteEditRes.body.error?.message || '').not.toContain('arguments.tags[0] deve ser texto');
     } finally {
       delete require.cache[endpointPath];
       if (savedEndpointCache) require.cache[endpointPath] = savedEndpointCache;
@@ -329,8 +368,9 @@ describe('widgets MCP Luisices mobile', () => {
     const order = { orderNumber: '#2026-0042', customerName: 'Cliente', price: 100, paidAmount: 35, status: 'pending', userId: 'owner-1' };
     const executor = new AiToolsExecutor({ getScopedOrderDocument: async () => ({ id: 'order-1', data: order }) });
     await expect(executor.executeGetOrderPaymentForm({ orderNumber: order.orderNumber }, formScope)).resolves.toMatchObject({
-      state: 'registering-payment', order: { orderNumber: order.orderNumber, totalAmount: 100, paidAmount: 35, remainingAmount: 65 },
+      state: 'registering-payment', order: { id: 'order-1', orderNumber: order.orderNumber, totalAmount: 100, paidAmount: 35, remainingAmount: 65 },
     });
+    expect(PAYMENT_WIDGET_HTML).toContain('orderNumber:order.id||order.orderNumber');
     const exchangeExecutor = new AiToolsExecutor({ getScopedOrderDocument: async () => ({ id: 'order-1', data: { ...order, isExchange: true } }) });
     await expect(exchangeExecutor.executeGetOrderPaymentForm({ orderNumber: order.orderNumber }, formScope)).resolves.toMatchObject({ order: { isExchange: true } });
   });

@@ -955,7 +955,7 @@ O servidor publica 45 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `unarchive_order` | `orders:update` | Desarquivar pedido, restaurando-o para a fila principal |
 | `update_delivery_details` | `orders:update` | Atualizar informações de entrega/frete |
 | `query_order_payments` | `payments:read` | Consultar pagamentos e histórico de um pedido |
-| `get_order_payment_form` | `payments:write` | Abrir formulário de registro de pagamento (widget `ui://luisices/payment-register/v3.html`) |
+| `get_order_payment_form` | `payments:write` | Abrir formulário de registro de pagamento (widget `ui://luisices/payment-register/v4.html`) |
 | `register_order_payment` | `payments:write` | Registrar pagamento recebido para um pedido |
 | `query_customers` | `customers:read` | Buscar clientes e contatos no sistema |
 | `get_customer_history` | `customers:read` | Obter histórico detalhado de compras do cliente |
@@ -969,7 +969,7 @@ O servidor publica 45 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `list_pricing_models` | `pricing:models:read` | Consultar receitas salvas de precificação |
 | `get_pricing_model` | `pricing:models:read` | Obter detalhes de um modelo de precificação |
 | `save_pricing_model` | `pricing:models:write` | Criar ou atualizar receita/modelo de precificação (com suporte a `idempotencyKey`) |
-| `get_quote_form` | `quotes:write` | Abrir formulário para criar ou editar um orçamento (widget `ui://luisices/quote-form/v4.html`) |
+| `get_quote_form` | `quotes:write` | Abrir formulário para criar ou editar um orçamento (widget `ui://luisices/quote-form/v5.html`) |
 | `query_quotes` | `quotes:read` | Pesquisar e consultar orçamentos de clientes |
 | `create_quote` | `quotes:write` | Criar orçamento com `items[]`, brinde `isGift`, desconto, permuta `isExchange`, entrega/condições e idempotência |
 | `update_quote` | `quotes:write` | Editar orçamento ainda não aprovado, convertido ou cancelado (com prévia, confirmação e idempotência) |
@@ -1002,7 +1002,7 @@ Ferramentas que gravam dados devem ser usadas com os campos de prévia, confirma
 #### Regras de Orçamentos, Conversão e Idempotência (Onda 2)
 
 * **Estrutura de Orçamento (`create_quote` e `update_quote`):** Aceita múltiplos `items[]` (1 a 10 itens, com suporte a brinde `isGift: true` exigindo `unitPrice === 0`), `discount` + `discountType` (`percent` ou `fixed`), `isExchange`/`exchangeNotes`, `deliveryDate`, `deliveryType` (`pickup`/`delivery`), `deliveryAddress`, `paymentCondition`, `tags` (até 20), `validUntil` (`AAAA-MM-DD`) e `status` inicial (`draft` ou `sent`). Orçamentos com 100% de itens brinde são bloqueados quando `isExchange` não é `true`.
-* **Edição (`update_quote`):** Exige prévia (`confirmed: false`) e confirmação explícita (`confirmed: true`) com `idempotencyKey`. Bloqueia edição de orçamentos com status `approved`, `rejected`, `cancelled` ou já convertidos em pedido (`orderId` / `convertedOrderId`).
+* **Edição (`update_quote`):** Exige prévia (`confirmed: false`) e confirmação explícita (`confirmed: true`) com `idempotencyKey`. Aceita tags como nomes em texto ou objetos `{ name, color }`, permitindo que o widget preserve as cores já cadastradas. Bloqueia edição de orçamentos com status `approved`, `rejected`, `cancelled` ou já convertidos em pedido (`orderId` / `convertedOrderId`).
 * **Ciclo de Vida e Conversão Atômica (`update_quote_status`):** Registra timestamps por status (`sentAt`, `approvedAt`, `rejectedAt`, `expiredAt`) e bloqueia aprovação quando `validUntil` já venceu no fuso `America/Sao_Paulo`. Com `status: "approved"` e `convertToOrder: true`, executa transação atômica que aloca descontos proporcionalmente em `BigInt` (centavos) nos itens do pedido, preserva `isExchange` (zerando cobrança) e `tags`, cria o registro correspondente em `salesLedger` e incrementa `totalOrders`/`totalSpent` do cliente vinculado quando não é permuta.
 * **Idempotência:** `create_quote`, `update_quote`, `update_quote_status` e `save_pricing_model` validam `idempotencyKey` (8 a 128 caracteres `[A-Za-z0-9._:-]`), vinculando o recibo em `mcpIdempotency` ao usuário, ferramenta e hash canônico do payload (`replayed: true` em repetição idêntica e erro `already-exists` em reuso com argumentos distintos).
 
@@ -1118,8 +1118,8 @@ O endpoint MCP publica cinco recursos HTML (`mimeType: "text/html;profile=mcp-ap
 
 * `ui://luisices/order-create/v4.html` — vinculado a `get_order_form` (requer `orders:draft` ou `orders:create` para listagem/leitura). Permite montar pedidos com múltiplos `items[]`, marcação de brinde (`isGift`), permuta (`isExchange`) e pagamento inicial.
 * `ui://luisices/order-edit/v4.html` — vinculado a `get_order_edit_form` (requer `orders:update` para listagem/leitura). Permite editar itens, brindes, permuta, etapa (`cancelled` com `cancelReason` opcional e reabertura) e acionar `archive_order` / `unarchive_order`.
-* `ui://luisices/quote-form/v4.html` — vinculado a `get_quote_form` (requer `quotes:write`). Omissão de `quoteNumber` abre criação; informá-lo carrega orçamento editável no escopo do usuário. Permite revisar itens, brindes, desconto, permuta, entrega, validade e tags. Na edição, a mutação usa o ID resolvido do documento, mantendo o número do orçamento para exibição; voltar da prévia restaura os campos preenchidos. `create_quote` / `update_quote` são chamados primeiro em prévia e só gravam após confirmação no widget.
-* `ui://luisices/payment-register/v3.html` — vinculado a `get_order_payment_form` (requer `payments:write`). Mostra total, recebido e saldo autorizado do pedido, coleta valor/forma/observação e exige confirmação explícita antes de chamar `register_order_payment`.
+* `ui://luisices/quote-form/v5.html` — vinculado a `get_quote_form` (requer `quotes:write`). Omissão de `quoteNumber` abre criação; informá-lo carrega orçamento editável no escopo do usuário. Permite revisar itens, brindes, desconto, permuta, entrega, validade e tags. Na edição, a mutação usa o ID resolvido do documento, mantendo o número do orçamento para exibição; voltar da prévia restaura os campos preenchidos e tags existentes mantêm nomes e cores. `create_quote` / `update_quote` são chamados primeiro em prévia e só gravam após confirmação no widget.
+* `ui://luisices/payment-register/v4.html` — vinculado a `get_order_payment_form` (requer `payments:write`). Mostra total, recebido e saldo autorizado do pedido, coleta valor/forma/observação e exige confirmação explícita antes de chamar `register_order_payment`. O widget usa o ID resolvido do documento para registrar pagamento sem ambiguidade entre números sequenciais repetidos.
 * `ui://luisices/order-list/v2.html` — vinculado a `query_orders_view` (requer `orders:read`). Exibe os resultados em cartões responsivos, com status, cliente, produto, quantidade, entrega e valor somente quando a resposta autorizada inclui dados financeiros. Não oferece ações de escrita e mantém o resultado estruturado/textual para clientes sem suporte a widgets.
 
 O formulário de edição de pedido também cobre inclusão e remoção de itens (até 10). As demais ferramentas de consulta e mudança simples de status continuam no formato textual, pois não precisam de um formulário de coleta de dados. Os widgets de cotação e pagamento executam somente as ferramentas já autorizadas e mantêm a validação, o RBAC, as regras financeiras e a idempotência no backend.
