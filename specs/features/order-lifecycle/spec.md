@@ -48,6 +48,7 @@ Esses fluxos podem criar ou complementar pedidos, mas têm contratos próprios e
 - **RF-9 — Repetição segura:** criação reutilizada com mesmo usuário, chave e hash do comando retorna o pedido existente sem duplicar efeitos; comando diferente ou chave de outro usuário não é sucesso. Edição com `operationId` usa recibo durável vinculado ao usuário, pedido e hash.
 - **RF-10 — Resultado incerto:** timeout ou falha de transporte pode deixar a operação em estado desconhecido. A interface preserva payload e identificador na sessão do mesmo navegador/aba e oferece confirmação/retry pela Function. Não há garantia de retomada após limpar a sessão ou em outro dispositivo.
 - **RF-11 — Remoção operacional:** `softDeleteOrder` valida sessão, perfil, ownership/atribuição e `orders.delete` (ou `archivedOrders.delete` quando aplicável) no servidor. Pedido, marcador `salesLedger.isDeletedFromOrders` e eventual redução das estatísticas do cliente são escritos numa transação idempotente; repetição não reaplica os efeitos.
+- **RF-12 — Anulação financeira:** pedidos pendentes sem recebimento podem receber `salesLedger.isFinanciallyVoided=true` ao serem removidos. Esse marcador é distinto de `isDeletedFromOrders`; métricas ignoram o registro anulado, mas o ledger é mantido para auditoria. Pedido pago, parcialmente pago ou com ledger divergente não é anulado.
 
 ## Critérios de aceitação do baseline
 
@@ -62,6 +63,7 @@ Esses fluxos podem criar ou complementar pedidos, mas têm contratos próprios e
 - **CA-9 (RF-5):** pedido concluído só é arquivado conforme a ação e preferências de interface; a documentação não deve afirmar que o autoarquivamento roda como tarefa autônoma no servidor.
 - **CA-10 (RF-11):** sessão revogada/inativa, pedido de outro tenant ou ausência de permissão impedem a remoção; falha de qualquer gravação mantém pedido, ledger e estatísticas sem alterações parciais.
 - **CA-11 (RF-11):** repetir a remoção já concluída não altera novamente contagem nem total gasto do cliente.
+- **CA-12 (RF-12):** remover um pedido pendente não pago exclui seu valor das métricas comerciais; remover pedido pago/concluído preserva sua contribuição histórica.
 
 ## Requisitos não funcionais e integridade
 

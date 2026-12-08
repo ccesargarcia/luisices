@@ -9,6 +9,7 @@ import { SaleRecord, LedgerPeriod, Tag } from '../app/types';
 import { firebaseLedgerService, getSalesLedgerQuery, getSalesLedgerDateRangeQuery } from '../services/firebaseLedgerService';
 import { getReportDateRange } from '../app/utils/reportDateRange';
 import { calculatePaymentBalance } from '../app/utils/financialMath';
+import { isSaleFinanciallyVoided } from '../app/utils/saleFinancialDisposition';
 
 export interface DateRange {
   start: Date;
@@ -198,6 +199,7 @@ export function useSalesLedger(options?: {
   // Vendas filtradas por período e equipe
   const salesInPeriod = useMemo(() => {
     return teamFilteredSales.filter((sale) => {
+      if (isSaleFinanciallyVoided(sale)) return false;
       const d = new Date(sale.date);
       return d >= dateRange.start && d <= dateRange.end;
     });
@@ -250,7 +252,7 @@ export function useSalesLedger(options?: {
 
   // Métricas históricas globais (todo o histórico da empresa, descartando cancelados)
   const allTimeStats = useMemo(() => {
-    const validAllTime = teamFilteredSales.filter((s) => s.status !== 'cancelled');
+    const validAllTime = teamFilteredSales.filter((s) => !isSaleFinanciallyVoided(s) && s.status !== 'cancelled');
     const totalAllTimeRevenue = validAllTime
       .filter((s) => s.status === 'completed')
       .reduce((sum, s) => sum + (s.amount || 0), 0);
