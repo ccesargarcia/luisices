@@ -668,7 +668,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       );
       const tools = toolsRes.body.result.tools as Array<any>;
       expect(tools.find((t) => t.name === 'get_quote_form')._meta['openai/outputTemplate']).toBe('ui://luisices/quote-form/v5.html');
-      expect(tools.find((t) => t.name === 'get_order_payment_form')._meta['openai/outputTemplate']).toBe('ui://luisices/payment-register/v4.html');
+      expect(tools.find((t) => t.name === 'get_order_payment_form')._meta['openai/outputTemplate']).toBe('ui://luisices/payment-register/v5.html');
 
       const listRes = createMockRes();
       await endpointWithMockAuth.chatGptToolsEndpoint(
@@ -677,9 +677,9 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       );
       const resources = listRes.body.result.resources as Array<any>;
       expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/quote-form/v5.html');
-      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/payment-register/v4.html');
+      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/payment-register/v5.html');
 
-      for (const uri of ['ui://luisices/quote-form/v5.html', 'ui://luisices/payment-register/v4.html']) {
+      for (const uri of ['ui://luisices/quote-form/v5.html', 'ui://luisices/payment-register/v5.html']) {
         const readRes = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 16, method: 'resources/read', params: { uri } } },
@@ -697,7 +697,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       }
 
       activeScopes = ['quotes:read', 'payments:read'];
-      for (const uri of ['ui://luisices/quote-form/v5.html', 'ui://luisices/payment-register/v4.html']) {
+      for (const uri of ['ui://luisices/quote-form/v5.html', 'ui://luisices/payment-register/v5.html']) {
         const denied = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 17, method: 'resources/read', params: { uri } } },
