@@ -91,7 +91,7 @@ describe('widgets MCP Luisices mobile', () => {
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
     expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v4.html');
     expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v5.html');
-    expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v4.html');
+    expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v5.html');
     expect(ORDER_LIST_WIDGET_URI).toBe('ui://luisices/order-list/v2.html');
   });
 
@@ -371,6 +371,8 @@ describe('widgets MCP Luisices mobile', () => {
       state: 'registering-payment', order: { id: 'order-1', orderNumber: order.orderNumber, totalAmount: 100, paidAmount: 35, remainingAmount: 65 },
     });
     expect(PAYMENT_WIDGET_HTML).toContain('orderNumber:order.id||order.orderNumber');
+    expect(PAYMENT_WIDGET_HTML).toContain('renderForm({order},pendingArgs)');
+    expect(PAYMENT_WIDGET_HTML).toContain('values?.notes||\'\'');
     const exchangeExecutor = new AiToolsExecutor({ getScopedOrderDocument: async () => ({ id: 'order-1', data: { ...order, isExchange: true } }) });
     await expect(exchangeExecutor.executeGetOrderPaymentForm({ orderNumber: order.orderNumber }, formScope)).resolves.toMatchObject({ order: { isExchange: true } });
   });
