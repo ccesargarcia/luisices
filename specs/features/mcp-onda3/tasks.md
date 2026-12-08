@@ -8,6 +8,7 @@
 - [x] Executar typecheck, lint, suíte unitária e revisar o diff antes do commit e PR.
 - [x] Reaplicar o visual mobile aprovado aos widgets de criação/edição de pedido.
 - [x] Adicionar widgets de orçamento e pagamento usando escopos existentes e confirmação no servidor.
+- [x] Preservar o ID do documento do orçamento nas edições e restaurar os dados ao retornar da prévia.
 - [x] Atualizar referências de ferramentas/recursos na documentação e manter as expectativas existentes do catálogo MCP sincronizadas.
 - [x] Validar sintaxe JavaScript dos módulos de widget e executar `npm run typecheck`.
 - [x] Alinhar os widgets às diretrizes atuais do ChatGPT Apps: tema do host, modos inline/tela cheia e versão dos URIs para atualização do cache.
