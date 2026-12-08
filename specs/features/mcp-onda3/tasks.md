@@ -13,5 +13,5 @@
 - [x] Alinhar os widgets às diretrizes atuais do ChatGPT Apps: tema do host, modos inline/tela cheia e versão dos URIs para atualização do cache.
 - [x] Exibir `query_orders_view` em cartões responsivos de leitura, com o escopo `orders:read` existente e fallback textual/estruturado.
 - [x] Forçar altura mínima dos campos e botões dos widgets para manter legibilidade no CSS do host; versionar os URIs visuais.
-- [ ] Publicar em Dev e revisar os quatro fluxos no ChatGPT mobile, incluindo tema claro/escuro, modo de exibição, dimensões dos campos e confirmação.
-- [ ] Publicar em Dev e revisar também a lista de pedidos no ChatGPT mobile, verificando truncamento, status e campos financeiros conforme escopo.
+- [x] Publicar em Dev; workflows Firebase Functions, Vercel, Worker de preview e purge de cache MCP concluíram.
+- [ ] Revisar no ChatGPT mobile os formulários e a lista de pedidos, incluindo tema, dimensões, confirmação, truncamento, status e visibilidade financeira por escopo.
