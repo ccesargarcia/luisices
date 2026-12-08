@@ -2,7 +2,7 @@
  * Gerador Dinâmico da Especificação OpenAPI 3.0.3 para Plugins ChatGPT.
  */
 
-const { TOOL_SCOPE_MAP, MCP_SCOPES } = require('./constants');
+const { TOOL_SCOPE_MAP, MCP_SCOPES, getAcceptedToolScopes } = require('./constants');
 
 const MONEY_TEXT_PATTERN = '^(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[,.]\\d{1,2})?|[,.]\\d{1,2})$';
 
@@ -251,7 +251,7 @@ const TOOLS_METADATA = [
     name: 'get_order_form',
     scope: 'orders:draft',
     summary: 'Obter Formulário Estruturado de Pedido',
-    description: 'Retorna o modelo de formulário padronizado em Markdown para coleta guiada dos dados do cliente e do pedido de papelaria personalizada.',
+    description: 'Ao iniciar a criação de um novo pedido sem todos os dados confirmados, chame sempre esta ferramenta para abrir o widget oficial (com múltiplos itens, brinde, permuta, WhatsApp, tags e pagamento) em vez de improvisar formulário próprio. Pré-preenche os dados já informados na conversa.',
     requestBody: {
       type: 'object',
       properties: {
@@ -260,10 +260,25 @@ const TOOLS_METADATA = [
           maxLength: 200,
           description: 'Nome do cliente se já informado.',
         },
+        customerPhone: {
+          type: 'string',
+          maxLength: 50,
+          description: 'Telefone ou WhatsApp do cliente se já informado.',
+        },
         productCategory: {
           type: 'string',
           maxLength: 100,
           description: 'Categoria opcional do produto (ex: "caixas_milk", "festa_infantil", "convites", "corporativo").',
+        },
+        deliveryDate: {
+          type: 'string',
+          maxLength: 10,
+          description: 'Data prometida de entrega (AAAA-MM-DD), se já informada.',
+        },
+        notes: {
+          type: 'string',
+          maxLength: 2000,
+          description: 'Observações ou tema do pedido se já informados.',
         },
       },
     },
@@ -322,7 +337,7 @@ const TOOLS_METADATA = [
     name: 'create_order',
     scope: 'orders:create',
     summary: 'Criar e Registrar Novo Pedido no Sistema',
-    description: 'Mostre uma prévia e peça confirmação explícita antes de registrar. Só informe sucesso quando o pedido tiver sido salvo. Se repetir a chamada após uma falha, preserve os dados enviados. Não mencione os mecanismos internos usados para evitar duplicidade. Não envie paidAmount nem paymentMethod salvo se o usuário disser explicitamente que já recebeu um sinal. Aceita múltiplos itens em items[] (com suporte a brinde isGift) ou o formato legado productName + quantity + totalPrice. Suporta permuta (isExchange). Gera número sequencial (#AAAA-0001), calcula o saldo e define o status como pendente.',
+    description: 'Se o usuário iniciar a criação de um novo pedido sem todos os dados confirmados, chame primeiro get_order_form para abrir o widget oficial (com múltiplos itens, brinde, permuta, WhatsApp, tags e pagamento) em vez de improvisar formulário próprio. Mostre uma prévia e peça confirmação explícita antes de registrar. Só informe sucesso quando o pedido tiver sido salvo. Se repetir a chamada após uma falha, preserve os dados enviados. Não mencione os mecanismos internos usados para evitar duplicidade. Não envie paidAmount nem paymentMethod salvo se o usuário disser explicitamente que já recebeu um sinal. Aceita múltiplos itens em items[] (com suporte a brinde isGift) ou o formato legado productName + quantity + totalPrice. Suporta permuta (isExchange). Gera número sequencial (#AAAA-0001), calcula o saldo e define o status como pendente.',
     requestBodyExample: {
       customerName: 'Maria Silva',
       productName: '30 Caixas Milk Personalizadas',
@@ -621,6 +636,17 @@ const TOOLS_METADATA = [
     },
   },
   {
+    name: 'get_order_payment_form',
+    scope: 'payments:write',
+    summary: 'Abrir formulário de pagamento',
+    description: 'Carrega o pedido autorizado e abre um formulário para informar valor, forma de pagamento e observação. O registro exige revisão e confirmação explícita.',
+    requestBody: {
+      type: 'object',
+      required: ['orderNumber'],
+      properties: { orderNumber: { type: 'string', minLength: 1, maxLength: 100, description: 'Número mostrado ao usuário ou ID do pedido.' } },
+    },
+  },
+  {
     name: 'register_order_payment',
     scope: 'payments:write',
     summary: 'Registrar Pagamento Recebido',
@@ -848,6 +874,16 @@ const TOOLS_METADATA = [
     },
   },
   {
+    name: 'get_quote_form',
+    scope: 'quotes:write',
+    summary: 'Abrir formulário de orçamento',
+    description: 'Abre um formulário para criar um orçamento ou, quando quoteNumber for informado, editar um orçamento ainda editável. A gravação sempre passa por prévia e confirmação.',
+    requestBody: {
+      type: 'object',
+      properties: { quoteNumber: { type: 'string', maxLength: 100, description: 'Número ou ID do orçamento para editar. Omita para criar um novo.' } },
+    },
+  },
+  {
     name: 'query_quotes',
     scope: 'quotes:read',
     summary: 'Consultar Orçamentos Enviados',
@@ -954,7 +990,26 @@ const TOOLS_METADATA = [
         paymentCondition: { type: 'string', maxLength: 300, nullable: true },
         isExchange: { type: 'boolean' },
         exchangeNotes: { type: 'string', maxLength: 1000, nullable: true },
-        tags: { type: 'array', maxItems: 20, nullable: true, items: { type: 'string', maxLength: 50 } },
+        tags: {
+          type: 'array',
+          maxItems: 20,
+          nullable: true,
+          items: {
+            anyOf: [
+              { type: 'string', maxLength: 50 },
+              {
+                type: 'object',
+                required: ['name'],
+                additionalProperties: false,
+                properties: {
+                  name: { type: 'string', minLength: 1, maxLength: 50 },
+                  color: { type: 'string', maxLength: 100 },
+                },
+              },
+            ],
+          },
+          description: 'Tags como nomes de texto ou objetos { name, color } para preservar a cor de tags existentes.',
+        },
         validUntil: { type: 'string', maxLength: 10, nullable: true, description: 'Validade no formato AAAA-MM-DD.' },
         notes: { type: 'string', maxLength: 2000, nullable: true },
         idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
@@ -1065,16 +1120,27 @@ function buildOpenApiSchema(baseUrl, allowedScopes = null) {
   const filteredTools = TOOLS_METADATA.filter((tool) => {
     if (!allowedScopes) return true;
     if (allowedScopes.includes('*')) return true;
-    const requiredScopes = Array.isArray(tool.requiredScopes) ? tool.requiredScopes : [tool.scope];
-    return requiredScopes.every((scope) => allowedScopes.includes(scope));
+    if (Array.isArray(tool.requiredScopes) && tool.requiredScopes.length > 0) {
+      return tool.requiredScopes.every((scope) => allowedScopes.includes(scope));
+    }
+    const acceptedScopes = getAcceptedToolScopes(tool.name);
+    if (acceptedScopes.length > 0) {
+      return acceptedScopes.some((scope) => allowedScopes.includes(scope));
+    }
+    return allowedScopes.includes(tool.scope);
   });
 
   filteredTools.forEach((tool) => {
+    const acceptedScopes = getAcceptedToolScopes(tool.name);
+    const scopeLabel = Array.isArray(tool.requiredScopes) && tool.requiredScopes.length > 0
+      ? tool.requiredScopes.join(' + ')
+      : (acceptedScopes.length > 1 ? acceptedScopes.join(' ou ') : (acceptedScopes[0] || tool.scope));
+
     paths[`/tools/${tool.name}`] = {
       post: {
         operationId: tool.name,
         summary: tool.summary,
-        description: `${tool.description} (Escopo necessário: ${(tool.requiredScopes || [tool.scope]).join(' + ')})`,
+        description: `${tool.description} (Escopo necessário: ${scopeLabel})`,
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: Boolean(tool.requestBody && Array.isArray(tool.requestBody.required) && tool.requestBody.required.length > 0),

@@ -29,7 +29,9 @@ const {
   handleOAuthToken,
   handleOAuthRevoke,
 } = require('./oauth');
-const { TOOL_SCOPE_MAP, MCP_SCOPES } = require('./constants');
+const { TOOL_SCOPE_MAP, MCP_SCOPES, getAcceptedToolScopes } = require('./constants');
+const { QUOTE_WIDGET_URI } = require('./quoteWidget');
+const { PAYMENT_WIDGET_URI } = require('./paymentWidget');
 
 let validationModule = null;
 function getValidationModule() {
@@ -165,6 +167,8 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
       return await toolsExecutor.executeUpdateDeliveryDetails(args, scope);
     case 'query_order_payments':
       return await toolsExecutor.executeQueryOrderPayments(args, scope);
+    case 'get_order_payment_form':
+      return await toolsExecutor.executeGetOrderPaymentForm(args, scope);
     case 'register_order_payment':
       return await toolsExecutor.executeRegisterOrderPayment(args, scope);
     case 'create_customer':
@@ -187,6 +191,8 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
       return await toolsExecutor.executeSavePricingModel(args, scope);
     case 'query_quotes':
       return await toolsExecutor.executeQueryQuotes(args, scope);
+    case 'get_quote_form':
+      return await toolsExecutor.executeGetQuoteForm(args, scope);
     case 'create_quote':
       return await toolsExecutor.executeCreateQuote(args, scope);
     case 'update_quote':
@@ -229,8 +235,8 @@ async function executeScopedToolByName(toolsExecutor, toolName, args, scope, sco
         throw error;
       }
     }
-    const requiredScope = TOOL_SCOPE_MAP[toolName];
-    if (!requiredScope || (!scopes.includes('*') && !scopes.includes(requiredScope))) {
+    const acceptedScopes = getAcceptedToolScopes(toolName);
+    if (acceptedScopes.length === 0 || (!scopes.includes('*') && !acceptedScopes.some((s) => scopes.includes(s)))) {
       const error = new Error('Permissão insuficiente para executar esta ferramenta.');
       error.code = 'permission-denied';
       throw error;
@@ -320,6 +326,28 @@ function getOrderSourceFromCredential(keyData) {
   if (keyData?.orderSource === 'chatgpt-mcp') return 'chatgpt-mcp';
   return 'mcp-external';
 }
+
+function isUiCapableMcpRequest(req, rpcParams) {
+  const meta = rpcParams?._meta;
+  if (meta && typeof meta === 'object') {
+    if (meta['openai/userAgent'] || meta['openai/subject'] || meta.ui) {
+      return true;
+    }
+  }
+  if (rpcParams?.capabilities?.extensions?.['io.modelcontextprotocol/ui']) {
+    return true;
+  }
+  const userAgent = String(req?.headers?.['user-agent'] || req?.headers?.['User-Agent'] || '').toLowerCase();
+  return userAgent.includes('openai') || userAgent.includes('chatgpt');
+}
+
+const TOOL_WIDGET_URIS = {
+  get_order_edit_form: 'ui://luisices/order-edit/v4.html',
+  get_order_form: 'ui://luisices/order-create/v4.html',
+  get_quote_form: QUOTE_WIDGET_URI,
+  get_order_payment_form: PAYMENT_WIDGET_URI,
+  query_orders_view: 'ui://luisices/order-list/v2.html',
+};
 
 /**
  * Registra log de auditoria assíncrono para observabilidade do MCP e ChatGPT
@@ -821,6 +849,10 @@ const chatGptToolsEndpoint = onRequest(
         const { TOOLS_METADATA } = getOpenApiModule();
         const filteredTools = TOOLS_METADATA.filter((tool) => {
           if (allowedScopes.includes('*')) return true;
+          const acceptedScopes = getAcceptedToolScopes(tool.name);
+          if (acceptedScopes.length > 0) {
+            return acceptedScopes.some((s) => allowedScopes.includes(s));
+          }
           return allowedScopes.includes(tool.scope);
         });
 
@@ -834,13 +866,28 @@ const chatGptToolsEndpoint = onRequest(
               inputSchema: { ...(t.requestBody || { type: 'object', properties: {} }), additionalProperties: false },
               ...(t.name === 'get_order_edit_form' ? {
                 _meta: {
-                  ui: { resourceUri: 'ui://luisices/order-edit/v2.html' },
-                  'openai/outputTemplate': 'ui://luisices/order-edit/v2.html',
+                  ui: { resourceUri: 'ui://luisices/order-edit/v4.html' },
+                  'openai/outputTemplate': 'ui://luisices/order-edit/v4.html',
                 },
               } : t.name === 'get_order_form' ? {
                 _meta: {
-                  ui: { resourceUri: 'ui://luisices/order-create/v1.html' },
-                  'openai/outputTemplate': 'ui://luisices/order-create/v1.html',
+                  ui: { resourceUri: 'ui://luisices/order-create/v4.html' },
+                  'openai/outputTemplate': 'ui://luisices/order-create/v4.html',
+                },
+              } : t.name === 'get_quote_form' ? {
+                _meta: {
+                  ui: { resourceUri: QUOTE_WIDGET_URI },
+                  'openai/outputTemplate': QUOTE_WIDGET_URI,
+                },
+              } : t.name === 'get_order_payment_form' ? {
+                _meta: {
+                  ui: { resourceUri: PAYMENT_WIDGET_URI },
+                  'openai/outputTemplate': PAYMENT_WIDGET_URI,
+                },
+              } : t.name === 'query_orders_view' ? {
+                _meta: {
+                  ui: { resourceUri: 'ui://luisices/order-list/v2.html' },
+                  'openai/outputTemplate': 'ui://luisices/order-list/v2.html',
                 },
               } : {}),
             })),
@@ -848,7 +895,7 @@ const chatGptToolsEndpoint = onRequest(
         });
       }
 
-      // MCP Apps: widgets de formulário de criação e edição de pedido.
+      // MCP Apps: widgets de pedido, orçamento e registro de pagamento.
       if (method === 'resources/list') {
         const authResult = await validateMcpRequest(req, db);
         if (!authResult.success) return respondMcpAuthFailure(authResult);
@@ -856,7 +903,7 @@ const chatGptToolsEndpoint = onRequest(
         const resources = [];
         if (scopes.includes('*') || scopes.includes('orders:update')) {
           resources.push({
-            uri: 'ui://luisices/order-edit/v2.html',
+            uri: 'ui://luisices/order-edit/v4.html',
             name: 'Formulário de edição de pedido',
             description: 'Formulário interativo para revisar o pedido, editar produtos, quantidades e preços unitários e conferir o total antes de salvar.',
             mimeType: 'text/html;profile=mcp-app',
@@ -864,9 +911,33 @@ const chatGptToolsEndpoint = onRequest(
         }
         if (scopes.includes('*') || scopes.includes('orders:draft') || scopes.includes('orders:create')) {
           resources.push({
-            uri: 'ui://luisices/order-create/v1.html',
+            uri: 'ui://luisices/order-create/v4.html',
             name: 'Formulário de criação de pedido',
             description: 'Formulário interativo para criar um novo pedido com múltiplos itens, brindes, permuta e pagamento inicial.',
+            mimeType: 'text/html;profile=mcp-app',
+          });
+        }
+        if (scopes.includes('*') || scopes.includes('quotes:write')) {
+          resources.push({
+            uri: QUOTE_WIDGET_URI,
+            name: 'Formulário de orçamento',
+            description: 'Formulário interativo para criar ou editar um orçamento e revisar os dados antes de confirmar.',
+            mimeType: 'text/html;profile=mcp-app',
+          });
+        }
+        if (scopes.includes('*') || scopes.includes('payments:write')) {
+          resources.push({
+            uri: PAYMENT_WIDGET_URI,
+            name: 'Formulário de registro de pagamento',
+            description: 'Formulário para informar e revisar um pagamento recebido antes do registro.',
+            mimeType: 'text/html;profile=mcp-app',
+          });
+        }
+        if (scopes.includes('*') || scopes.includes('orders:read')) {
+          resources.push({
+            uri: 'ui://luisices/order-list/v2.html',
+            name: 'Lista de pedidos',
+            description: 'Resumo responsivo e somente para consulta dos pedidos retornados pela busca, respeitando os dados financeiros autorizados.',
             mimeType: 'text/html;profile=mcp-app',
           });
         }
@@ -877,7 +948,7 @@ const chatGptToolsEndpoint = onRequest(
         const authResult = await validateMcpRequest(req, db);
         if (!authResult.success) return respondMcpAuthFailure(authResult);
         const scopes = authResult.keyData.scopes || [];
-        if (params.uri === 'ui://luisices/order-edit/v2.html') {
+        if (params.uri === 'ui://luisices/order-edit/v4.html') {
           if (!scopes.includes('*') && !scopes.includes('orders:update')) {
             return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de edição.' } });
           }
@@ -886,10 +957,13 @@ const chatGptToolsEndpoint = onRequest(
             uri: params.uri,
             mimeType: 'text/html;profile=mcp-app',
             text: ORDER_EDIT_WIDGET_HTML,
-            _meta: { ui: { prefersBorder: true } },
+            _meta: {
+              ui: { prefersBorder: true, domain: new URL(baseUrl).origin },
+              'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'] },
+            },
           }] } });
         }
-        if (params.uri === 'ui://luisices/order-create/v1.html') {
+        if (params.uri === 'ui://luisices/order-create/v4.html') {
           if (!scopes.includes('*') && !scopes.includes('orders:draft') && !scopes.includes('orders:create')) {
             return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de criação.' } });
           }
@@ -899,7 +973,39 @@ const chatGptToolsEndpoint = onRequest(
             uri: params.uri,
             mimeType: 'text/html;profile=mcp-app',
             text: html,
-            _meta: { ui: { prefersBorder: true } },
+            _meta: {
+              ui: { prefersBorder: true, domain: new URL(baseUrl).origin },
+              'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'] },
+            },
+          }] } });
+        }
+        if (params.uri === QUOTE_WIDGET_URI) {
+          if (!scopes.includes('*') && !scopes.includes('quotes:write')) {
+            return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de orçamento.' } });
+          }
+          const { QUOTE_WIDGET_HTML } = require('./quoteWidget');
+          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{ uri: params.uri, mimeType: 'text/html;profile=mcp-app', text: QUOTE_WIDGET_HTML, _meta: { ui: { prefersBorder: true, domain: new URL(baseUrl).origin }, 'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'] } } }] } });
+        }
+        if (params.uri === PAYMENT_WIDGET_URI) {
+          if (!scopes.includes('*') && !scopes.includes('payments:write')) {
+            return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de pagamento.' } });
+          }
+          const { PAYMENT_WIDGET_HTML } = require('./paymentWidget');
+          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{ uri: params.uri, mimeType: 'text/html;profile=mcp-app', text: PAYMENT_WIDGET_HTML, _meta: { ui: { prefersBorder: true, domain: new URL(baseUrl).origin }, 'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'] } } }] } });
+        }
+        if (params.uri === 'ui://luisices/order-list/v2.html') {
+          if (!scopes.includes('*') && !scopes.includes('orders:read')) {
+            return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar a lista de pedidos.' } });
+          }
+          const { ORDER_LIST_WIDGET_HTML } = require('./orderListWidget');
+          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{
+            uri: params.uri,
+            mimeType: 'text/html;profile=mcp-app',
+            text: ORDER_LIST_WIDGET_HTML,
+            _meta: {
+              ui: { prefersBorder: true, domain: new URL(baseUrl).origin },
+              'openai/ui': { availableDisplayModes: ['inline'] },
+            },
           }] } });
         }
         return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Recurso MCP não encontrado.' } });
@@ -917,7 +1023,8 @@ const chatGptToolsEndpoint = onRequest(
 
         const { keyData, scope, keyHash } = authResult;
         const requiredScope = TOOL_SCOPE_MAP[toolName];
-        if (!requiredScope) {
+        const acceptedScopes = getAcceptedToolScopes(toolName);
+        if (!requiredScope || acceptedScopes.length === 0) {
           return res.status(200).json({
             jsonrpc: '2.0',
             id: rpcId,
@@ -929,7 +1036,7 @@ const chatGptToolsEndpoint = onRequest(
         }
 
         const keyScopes = keyData.scopes || [];
-        const hasScope = keyScopes.includes('*') || keyScopes.includes(requiredScope);
+        const hasScope = keyScopes.includes('*') || acceptedScopes.some((s) => keyScopes.includes(s));
         if (!hasScope) {
           return res.status(200).json({
             jsonrpc: '2.0',
@@ -941,7 +1048,8 @@ const chatGptToolsEndpoint = onRequest(
           });
         }
 
-        const scopeDef = Object.values(MCP_SCOPES).find((s) => s.id === requiredScope);
+        const matchedScope = acceptedScopes.find((s) => keyScopes.includes(s)) || requiredScope;
+        const scopeDef = Object.values(MCP_SCOPES).find((s) => s.id === matchedScope);
         if (scopeDef?.requiresAdmin && !scope.isAdmin) {
           return res.status(200).json({
             jsonrpc: '2.0',
@@ -972,6 +1080,20 @@ const chatGptToolsEndpoint = onRequest(
             orderNumber: result?.orderNumber || null,
           });
 
+          const widgetUri = TOOL_WIDGET_URIS[toolName] || null;
+          const hasUiWidget = Boolean(widgetUri) && isUiCapableMcpRequest(req, params);
+          const structuredContent = (() => {
+            if (!result || typeof result !== 'object') return { result };
+            if (toolName === 'get_order_form' && hasUiWidget) {
+              const { formMarkdown: _omittedFormMarkdown, ...widgetResult } = result;
+              return {
+                ...widgetResult,
+                instructions: 'Use o widget interativo exibido para preencher e confirmar o pedido.',
+              };
+            }
+            return result;
+          })();
+
           return res.status(200).json({
             jsonrpc: '2.0',
             id: rpcId,
@@ -979,10 +1101,10 @@ const chatGptToolsEndpoint = onRequest(
               content: [
                 {
                   type: 'text',
-                  text: formatToolResultText(toolName, result),
+                  text: formatToolResultText(toolName, result, { hasUiWidget }),
                 },
               ],
-              structuredContent: result && typeof result === 'object' ? result : { result },
+              structuredContent,
               isError: false,
             },
           });
@@ -1054,7 +1176,8 @@ const chatGptToolsEndpoint = onRequest(
 
       // 2. Validação se a ferramenta existe no catálogo do sistema
       const requiredScope = TOOL_SCOPE_MAP[toolName];
-      if (!requiredScope) {
+      const acceptedScopes = getAcceptedToolScopes(toolName);
+      if (!requiredScope || acceptedScopes.length === 0) {
         return res.status(404).json({
           error: 'TOOL_NOT_FOUND',
           message: `Ferramenta '${toolName}' não reconhecida pelo sistema Luisices.`,
@@ -1063,10 +1186,10 @@ const chatGptToolsEndpoint = onRequest(
 
       // 3. Validação Granular de Escopo da Chave
       const keyScopes = keyData.scopes || [];
-      const hasScope = keyScopes.includes('*') || keyScopes.includes(requiredScope);
+      const hasScope = keyScopes.includes('*') || acceptedScopes.some((s) => keyScopes.includes(s));
       if (!hasScope) {
         const scopeInfo = Object.values(MCP_SCOPES).find((s) => s.id === requiredScope);
-        const keyHasScope = requestedKeyScopes?.includes('*') || requestedKeyScopes?.includes(requiredScope);
+        const keyHasScope = requestedKeyScopes?.includes('*') || acceptedScopes.some((s) => requestedKeyScopes?.includes(s));
         if (keyHasScope) {
           return res.status(403).json({
             error: 'PROFILE_SCOPE_PERMISSION_DENIED',
@@ -1080,7 +1203,8 @@ const chatGptToolsEndpoint = onRequest(
       }
 
       // 4. Validação Granular de Restrição por Papel (ex: DRE financeiro apenas para admin)
-      const scopeDef = Object.values(MCP_SCOPES).find((s) => s.id === requiredScope);
+      const matchedScope = acceptedScopes.find((s) => keyScopes.includes(s)) || requiredScope;
+      const scopeDef = Object.values(MCP_SCOPES).find((s) => s.id === matchedScope);
       if (scopeDef?.requiresAdmin && !scope.isAdmin) {
         return res.status(403).json({
           error: 'ADMIN_REQUIRED',

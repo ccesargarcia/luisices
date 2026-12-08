@@ -82,8 +82,21 @@ function humanizeValue(value, key) {
   return value;
 }
 
-function formatToolResultText(toolName, result) {
-  if (toolName === 'get_order_form' && result?.formMarkdown) return result.formMarkdown;
+function formatToolResultText(toolName, result, options = {}) {
+  if (toolName === 'get_order_form') {
+    if (!options?.hasUiWidget && result?.formMarkdown) {
+      return result.formMarkdown;
+    }
+    return 'Formulário interativo de novo pedido exibido no cartão acima.';
+  }
+
+  if (toolName === 'query_orders_view' && options?.hasUiWidget === true && Array.isArray(result?.orders)) {
+    const totalFound = result.totalFound ?? result.orders.length;
+    if (result.orders.length === 0) {
+      return '🔎 Nenhum pedido encontrado.';
+    }
+    return `🔎 ${totalFound} pedido(s) exibido(s) no cartão acima.`;
+  }
 
   if (toolName === 'get_order_edit_form' && result?.order) {
     const order = result.order;

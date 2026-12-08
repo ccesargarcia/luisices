@@ -182,6 +182,7 @@ const TOOL_SCOPE_MAP = {
   unarchive_order: 'orders:update',
   update_delivery_details: 'orders:update',
   query_order_payments: 'payments:read',
+  get_order_payment_form: 'payments:write',
   register_order_payment: 'payments:write',
   query_customers: 'customers:read',
   get_customer_history: 'customers:read',
@@ -197,6 +198,7 @@ const TOOL_SCOPE_MAP = {
   get_pricing_model: 'pricing:models:read',
   save_pricing_model: 'pricing:models:write',
   query_quotes: 'quotes:read',
+  get_quote_form: 'quotes:write',
   create_quote: 'quotes:write',
   update_quote: 'quotes:write',
   update_quote_status: 'quotes:write',
@@ -213,6 +215,18 @@ const TOOL_SCOPE_MAP = {
   generate_whatsapp_message: 'whatsapp:compose',
   search_gallery_portfolio: 'gallery:read',
 };
+
+const TOOL_ACCEPTED_SCOPES_MAP = {
+  get_order_form: ['orders:create', 'orders:draft'],
+};
+
+function getAcceptedToolScopes(toolName) {
+  if (Object.prototype.hasOwnProperty.call(TOOL_ACCEPTED_SCOPES_MAP, toolName)) {
+    return TOOL_ACCEPTED_SCOPES_MAP[toolName];
+  }
+  const primaryScope = TOOL_SCOPE_MAP[toolName];
+  return primaryScope ? [primaryScope] : [];
+}
 
 const COLLECTIONS = {
   SETTINGS: 'integrationSettings',
@@ -231,6 +245,8 @@ const DEFAULT_RATE_LIMIT_PER_HOUR = 60;
 module.exports = {
   MCP_SCOPES,
   TOOL_SCOPE_MAP,
+  TOOL_ACCEPTED_SCOPES_MAP,
+  getAcceptedToolScopes,
   COLLECTIONS,
   CACHE_TTL_MS,
   DEFAULT_RATE_LIMIT_PER_HOUR,

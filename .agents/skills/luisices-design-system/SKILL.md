@@ -110,3 +110,14 @@ All visible copy across pages, navigation, modals, help docs, and buttons must s
   * **`Central de Ajuda & Guia do Ateliê`** instead of `Central de Ajuda & Manual Operacional`.
   * **`Conexão dos Serviços (Avançado)`** instead of `Roteamento de Backend (Vercel ↔ GCP)` in admin headings (keep technical provider details in helper text).
   * **Title Case consistency in navigation:** e.g., `Links de Acompanhamento` (not `Links de acompanhamento`).
+
+## Widgets MCP Apps no ChatGPT
+
+Before changing an MCP widget, check the current [ChatGPT UI guide](https://developers.openai.com/plugins/build/chatgpt-ui), [UI guidelines](https://developers.openai.com/plugins/concepts/ui-guidelines), and [troubleshooting guide](https://developers.openai.com/plugins/deploy/troubleshooting). These surfaces run inside ChatGPT's sandboxed iframe and must follow both the Luisices brand and the host's layout/theme contract.
+
+* **Version every visual resource:** treat `ui://` resource URIs as cache keys. When HTML, CSS, JavaScript, layout, or interaction changes, publish a new URI version and update `tools/list`, `resources/list`, `resources/read`, tests, and documentation together. Do not expect a cache purge to invalidate ChatGPT's widget cache.
+* **Choose the right display mode:** compact summaries and one-step actions may remain inline. Multi-step forms and editing flows should declare `inline` and `fullscreen` in resource metadata (`_meta["openai/ui"].availableDisplayModes`) and `ui/initialize` (`appCapabilities.availableDisplayModes`), then request fullscreen only when `hostContext.availableDisplayModes` confirms support. Keep a usable inline fallback.
+* **Respect ChatGPT's visual system:** do not force dark mode or replace host backgrounds/text with a fully branded palette. Use ChatGPT/MCP Apps CSS theme tokens with system color fallbacks; reserve Luisices color for primary accents, badges, and brand details. Consider `@openai/apps-sdk-ui` when its components fit the project.
+* **Design for the available mobile area:** use responsive widths and intrinsic height; avoid fixed heights, nested scrolling, horizontal overflow, hover-only controls, and dense multi-step inline forms. Inline cards should stay focused, avoid deep navigation, and use no more than two primary actions at the bottom. Keep touch targets at least 44 px.
+* **Preserve a non-UI path:** the MCP tool result must remain useful if the host does not render the widget. Use the shared MCP Apps bridge for initialization and tool calls; declare only the CSP domains the widget actually needs.
+* **Verify the real host:** unit tests can verify resource metadata, cache-busting URIs, bridge messages, and responsive CSS, but they do not prove ChatGPT rendering. After deployment, inspect the widget in ChatGPT mobile and desktop, confirm the selected display mode, theme, field sizing, scrolling, and the review/confirmation flow.
