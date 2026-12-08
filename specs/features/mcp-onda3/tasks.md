@@ -12,6 +12,7 @@
 - [x] Preservar objetos e cores de tags em edições de orçamento; manter o ID do pedido no fluxo de pagamento e versionar os widgets de orçamento/pagamento como v5/v4 após review.
 - [x] Aceitar strings e objetos `{ name, color }` na validação MCP de tags de `update_quote`; cobrir a chamada real `tools/call` com tags existentes.
 - [x] Restaurar valor, forma de pagamento e observação ao voltar da prévia de pagamento e versionar o URI do widget como v5.
+- [x] Omitir data de entrega passada sem alteração ao editar orçamento; enviar `null` somente ao limpar a data e versionar o widget de orçamento como v6.
 - [x] Atualizar referências de ferramentas/recursos na documentação e manter as expectativas existentes do catálogo MCP sincronizadas.
 - [x] Validar sintaxe JavaScript dos módulos de widget e executar `npm run typecheck`.
 - [x] Alinhar os widgets às diretrizes atuais do ChatGPT Apps: tema do host, modos inline/tela cheia e versão dos URIs para atualização do cache.
