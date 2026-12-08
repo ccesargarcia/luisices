@@ -256,24 +256,30 @@ describe('widgets MCP Luisices mobile', () => {
     }
   });
 
-  it('não duplica linhas detalhadas em query_orders_view quando há pedidos no widget', () => {
-    const withOrders = formatToolResultText('query_orders_view', {
+  it('não duplica linhas detalhadas em query_orders_view quando há widget, mas preserva lista para clientes sem widget', () => {
+    const payload = {
       totalFound: 3,
       orders: [
         { orderNumber: '#2026-0001', customerName: 'Ana', productName: 'Topo de Bolo', totalPrice: 80, status: 'pending' },
         { orderNumber: '#2026-0002', customerName: 'Bia', productName: 'Caixas Milk', totalPrice: 120, status: 'in-progress' },
         { orderNumber: '#2026-0003', customerName: 'Cris', productName: 'Convites', totalPrice: 95, status: 'completed' },
       ],
-    });
-    expect(withOrders).toBe('🔎 3 pedido(s) exibido(s) no cartão acima.');
-    expect(withOrders).not.toContain('Ana');
-    expect(withOrders).not.toContain('Topo de Bolo');
-    expect(withOrders).not.toContain('•');
+    };
+    const withOrdersWidget = formatToolResultText('query_orders_view', payload, { hasUiWidget: true });
+    expect(withOrdersWidget).toBe('🔎 3 pedido(s) exibido(s) no cartão acima.');
+    expect(withOrdersWidget).not.toContain('Ana');
+    expect(withOrdersWidget).not.toContain('Topo de Bolo');
+    expect(withOrdersWidget).not.toContain('•');
+
+    const withOrdersRest = formatToolResultText('query_orders_view', payload);
+    expect(withOrdersRest).toContain('3 pedidos encontrados');
+    expect(withOrdersRest).toContain('Ana');
+    expect(withOrdersRest).toContain('Topo de Bolo');
 
     const emptyOrders = formatToolResultText('query_orders_view', {
       totalFound: 0,
       orders: [],
-    });
+    }, { hasUiWidget: true });
     expect(emptyOrders).toBe('🔎 Nenhum pedido encontrado.');
   });
 

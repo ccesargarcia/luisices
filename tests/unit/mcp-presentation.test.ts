@@ -44,7 +44,7 @@ describe('MCP response presentation', () => {
     expect(customersText).not.toContain('Cliente 4');
     expect(customersText).not.toContain('private-page-token');
 
-    const ordersText = formatToolResultText('query_orders_view', {
+    const ordersPayload = {
       totalFound: 5,
       orders: Array.from({ length: 5 }, (_, index) => ({
         orderNumber: `#2030-000${index + 1}`,
@@ -52,9 +52,15 @@ describe('MCP response presentation', () => {
         productName: 'Topo de bolo',
         status: 'pending',
       })),
-    });
-    expect(ordersText).toBe('🔎 5 pedido(s) exibido(s) no cartão acima.');
-    expect(ordersText).not.toContain('Cliente 1');
+    };
+    const ordersNonWidgetText = formatToolResultText('query_orders_view', ordersPayload);
+    expect(ordersNonWidgetText).toContain('5 pedidos encontrados');
+    expect(ordersNonWidgetText).toContain('Cliente 1');
+    expect(ordersNonWidgetText).not.toContain('Cliente 4');
+
+    const ordersWidgetText = formatToolResultText('query_orders_view', ordersPayload, { hasUiWidget: true });
+    expect(ordersWidgetText).toBe('🔎 5 pedido(s) exibido(s) no cartão acima.');
+    expect(ordersWidgetText).not.toContain('Cliente 1');
   });
 
   it('confirms successful mutations briefly and never prints technical fields', () => {

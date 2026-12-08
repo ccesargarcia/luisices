@@ -339,6 +339,14 @@ function isUiCapableMcpRequest(req, rpcParams) {
   return userAgent.includes('openai') || userAgent.includes('chatgpt');
 }
 
+const TOOL_WIDGET_URIS = {
+  get_order_edit_form: 'ui://luisices/order-edit/v4.html',
+  get_order_form: 'ui://luisices/order-create/v4.html',
+  get_quote_form: 'ui://luisices/quote-form/v3.html',
+  get_order_payment_form: 'ui://luisices/payment-register/v3.html',
+  query_orders_view: 'ui://luisices/order-list/v2.html',
+};
+
 /**
  * Registra log de auditoria assíncrono para observabilidade do MCP e ChatGPT
  */
@@ -1064,10 +1072,11 @@ const chatGptToolsEndpoint = onRequest(
             orderNumber: result?.orderNumber || null,
           });
 
-          const hasUiWidget = toolName === 'get_order_form' && isUiCapableMcpRequest(req, params);
+          const widgetUri = TOOL_WIDGET_URIS[toolName] || null;
+          const hasUiWidget = Boolean(widgetUri) && isUiCapableMcpRequest(req, params);
           const structuredContent = (() => {
             if (!result || typeof result !== 'object') return { result };
-            if (hasUiWidget) {
+            if (toolName === 'get_order_form' && hasUiWidget) {
               const { formMarkdown: _omittedFormMarkdown, ...widgetResult } = result;
               return {
                 ...widgetResult,

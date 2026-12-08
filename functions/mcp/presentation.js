@@ -90,7 +90,7 @@ function formatToolResultText(toolName, result, options = {}) {
     return 'Formulário interativo de novo pedido exibido no cartão acima.';
   }
 
-  if (toolName === 'query_orders_view' && Array.isArray(result?.orders)) {
+  if (toolName === 'query_orders_view' && options?.hasUiWidget === true && Array.isArray(result?.orders)) {
     const totalFound = result.totalFound ?? result.orders.length;
     if (result.orders.length === 0) {
       return '🔎 Nenhum pedido encontrado.';
