@@ -178,8 +178,8 @@ describe('widgets MCP Luisices mobile', () => {
       const authModule = require(authPath);
       vi.spyOn(authModule, 'validateMcpRequest').mockResolvedValue({
         success: true,
-        keyData: { keyId: 'key-1', userId: 'owner-1', scopes: ['orders:draft'] },
-        scope: { uid: 'owner-1', isAdmin: false, mcpScopes: ['orders:draft'] },
+        keyData: { keyId: 'key-1', userId: 'owner-1', scopes: ['orders:draft', 'quotes:write'] },
+        scope: { uid: 'owner-1', isAdmin: false, permissions: { quotes: { edit: true } }, mcpScopes: ['orders:draft', 'quotes:write'] },
         keyHash: createHash('sha256').update('unit-test-token').digest('hex'),
       });
 
@@ -288,6 +288,34 @@ describe('widgets MCP Luisices mobile', () => {
         deliveryDate: '2026-12-20',
         notes: 'Tema Safari',
       });
+
+      const quoteEditRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        {
+          method: 'POST',
+          path: '/mcp',
+          headers: {},
+          body: {
+            jsonrpc: '2.0',
+            id: 100,
+            method: 'tools/call',
+            params: {
+              name: 'update_quote',
+              arguments: {
+                quoteNumber: 'quote-doc-id',
+                tags: [{ name: 'VIP', color: 'rgb(2 132 199)' }],
+                idempotencyKey: 'quote-tag-object-key',
+                confirmed: false,
+              },
+            },
+          },
+        },
+        quoteEditRes,
+      );
+
+      expect(quoteEditRes.statusCode).toBe(200);
+      expect(quoteEditRes.body.error?.code).not.toBe(-32602);
+      expect(quoteEditRes.body.error?.message || '').not.toContain('arguments.tags[0] deve ser texto');
     } finally {
       delete require.cache[endpointPath];
       if (savedEndpointCache) require.cache[endpointPath] = savedEndpointCache;

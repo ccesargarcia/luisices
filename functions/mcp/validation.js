@@ -46,6 +46,20 @@ function validateValue(value, schema, path) {
     if (schema.nullable) return;
     invalid(`${path} não pode ser nulo.`);
   }
+  if (Array.isArray(schema.anyOf)) {
+    let matches = false;
+    for (const candidate of schema.anyOf) {
+      try {
+        validateValue(value, candidate, path);
+        matches = true;
+        break;
+      } catch (error) {
+        if (error?.code !== 'invalid-argument') throw error;
+      }
+    }
+    if (!matches) invalid(`${path} não corresponde a nenhum formato permitido.`);
+    return;
+  }
   if (schema['x-accept-localized-money']) {
     if (typeof value !== 'number' || !Number.isFinite(value)) invalid(`${path} deve ser um valor monetário válido.`);
   } else if (schema.type === 'string') {

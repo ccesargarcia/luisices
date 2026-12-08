@@ -990,7 +990,26 @@ const TOOLS_METADATA = [
         paymentCondition: { type: 'string', maxLength: 300, nullable: true },
         isExchange: { type: 'boolean' },
         exchangeNotes: { type: 'string', maxLength: 1000, nullable: true },
-        tags: { type: 'array', maxItems: 20, nullable: true, items: { type: 'string', maxLength: 50 } },
+        tags: {
+          type: 'array',
+          maxItems: 20,
+          nullable: true,
+          items: {
+            anyOf: [
+              { type: 'string', maxLength: 50 },
+              {
+                type: 'object',
+                required: ['name'],
+                additionalProperties: false,
+                properties: {
+                  name: { type: 'string', minLength: 1, maxLength: 50 },
+                  color: { type: 'string', maxLength: 100 },
+                },
+              },
+            ],
+          },
+          description: 'Tags como nomes de texto ou objetos { name, color } para preservar a cor de tags existentes.',
+        },
         validUntil: { type: 'string', maxLength: 10, nullable: true, description: 'Validade no formato AAAA-MM-DD.' },
         notes: { type: 'string', maxLength: 2000, nullable: true },
         idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
