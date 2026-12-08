@@ -1,6 +1,21 @@
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
-const QUOTE_WIDGET_URI = 'ui://luisices/quote-form/v3.html';
+const QUOTE_WIDGET_URI = 'ui://luisices/quote-form/v4.html';
+function buildQuoteDraftModel(model, pendingArgs) {
+  const quote = { ...(model?.quote || {}) };
+  const draftFields = [
+    'customerName', 'customerPhone', 'customerId', 'items', 'discount', 'discountType',
+    'deliveryDate', 'deliveryType', 'deliveryAddress', 'validUntil', 'paymentCondition',
+    'depositPercentage', 'paymentMethod', 'isExchange', 'exchangeNotes', 'tags', 'notes',
+  ];
+  for (const field of draftFields) {
+    if (Object.prototype.hasOwnProperty.call(pendingArgs || {}, field)) {
+      quote[field] = pendingArgs[field];
+    }
+  }
+  return { ...model, quote };
+}
+
 const QUOTE_WIDGET_HTML = `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orçamento Luisices</title>
 <style>
@@ -21,6 +36,7 @@ const QUOTE_WIDGET_HTML = `<!doctype html>
 <body><main><h2 id="title">Orçamento</h2><p id="subtitle">Carregando os dados autorizados…</p><div id="app" class="stack" aria-live="polite"></div></main>
 <script>
   const app=document.getElementById('app'), subtitle=document.getElementById('subtitle'), pending=new Map(); let requestId=0, model=null, pendingArgs=null, busy=false;
+  ${buildQuoteDraftModel.toString()}
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const money=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v)||0);
   const key=()=>globalThis.crypto?.randomUUID?.()||('quote-'+Date.now()+'-'+Math.random().toString(36).slice(2,12));
@@ -46,7 +62,7 @@ const QUOTE_WIDGET_HTML = `<!doctype html>
     const tags=String(fd.get('tags')||'').split(',').map(s=>s.trim()).filter(Boolean);if(tags.length>20)throw Error('O orçamento aceita até 20 tags.');
     const a={customerName:String(fd.get('customerName')||'').trim(),customerPhone:String(fd.get('customerPhone')||''),customerId:model.quote.customerId||undefined,items,discount,discountType:fd.get('discountType'),deliveryType:fd.get('deliveryType'),isExchange:fd.get('isExchange')==='on',tags,confirmed:false,idempotencyKey:key()};
     if(model.mode==='edit'){
-      a.quoteNumber=model.quote.quoteNumber||model.quote.id;a.deliveryDate=fd.get('deliveryDate')||null;a.validUntil=fd.get('validUntil')||null;a.deliveryAddress=fd.get('deliveryAddress')||null;a.paymentCondition=fd.get('paymentCondition')||null;a.exchangeNotes=fd.get('exchangeNotes')||null;a.notes=fd.get('notes')||null;
+      a.quoteNumber=model.quote.id||model.quote.quoteNumber;a.deliveryDate=fd.get('deliveryDate')||null;a.validUntil=fd.get('validUntil')||null;a.deliveryAddress=fd.get('deliveryAddress')||null;a.paymentCondition=fd.get('paymentCondition')||null;a.exchangeNotes=fd.get('exchangeNotes')||null;a.notes=fd.get('notes')||null;
     }else{
       const depositPercentage=Number(fd.get('depositPercentage'));if(!Number.isFinite(depositPercentage)||depositPercentage<0||depositPercentage>100)throw Error('A entrada deve estar entre 0% e 100%.');
       a.deliveryDate=fd.get('deliveryDate')||undefined;a.validUntil=fd.get('validUntil')||undefined;a.deliveryAddress=fd.get('deliveryAddress')||undefined;a.paymentCondition=fd.get('paymentCondition')||undefined;a.exchangeNotes=fd.get('exchangeNotes')||undefined;a.notes=fd.get('notes')||undefined;a.paymentMethod=fd.get('paymentMethod');
@@ -59,11 +75,11 @@ const QUOTE_WIDGET_HTML = `<!doctype html>
     const p=r.previewData||r.preview||{},changes=p.changes||{},items=Array.isArray(changes.items)?changes.items:(Array.isArray(p.items)?p.items:pendingArgs.items),total=changes.totalPrice??p.totalPrice??r.totalPrice??model.quote.totalPrice??0;
     const discount=changes.discount??p.discount??pendingArgs.discount,discountType=changes.discountType??p.discountType??pendingArgs.discountType,discountText=discountType==='percent'?String(discount)+'%':money(discount);
     app.innerHTML='<section class="section"><h3>Confira o orçamento</h3><div class="preview-row"><span>Cliente</span><strong>'+esc(changes.customerName||p.customerName||pendingArgs.customerName)+'</strong></div>'+items.map(i=>'<div class="preview-row"><span>'+esc(i.name)+' · '+esc(i.quantity)+' un. × '+money(i.unitPrice)+'</span><strong>'+money(Number(i.quantity)*Number(i.unitPrice))+'</strong></div>').join('')+'<div class="preview-row"><span>Desconto</span><strong>'+esc(discountText)+'</strong></div><div class="preview-row"><span>Total</span><strong>'+money(total)+'</strong></div><div class="notice" style="margin-top:14px">Nada será gravado até você confirmar.</div><div id="message" role="alert"></div><div class="actions" style="margin-top:14px"><button class="primary" id="confirm">Confirmar e salvar</button><button id="back">Voltar para editar</button></div></section>';
-    document.getElementById('back').onclick=()=>renderForm(model);document.getElementById('confirm').onclick=confirmSave;
+    document.getElementById('back').onclick=()=>{model=buildQuoteDraftModel(model,pendingArgs);renderForm(model)};document.getElementById('confirm').onclick=confirmSave;
   }
   async function confirmSave(){if(!pendingArgs||busy)return;busy=true;const b=document.getElementById('confirm');b.disabled=true;try{const r=dataOf(await call(model.mode==='edit'?'update_quote':'create_quote',{...pendingArgs,confirmed:true}));app.innerHTML='<section class="section"><h3>Orçamento salvo</h3><p>'+esc(r.quoteNumber||r.message||'Concluído')+'</p></section>';subtitle.textContent='O orçamento foi salvo no Luisices.'}catch(e){showError(e.message);b.disabled=false}finally{busy=false}}
   window.addEventListener('message',e=>{if(e.source!==parent)return;const m=e.data;if(!m||m.jsonrpc!=='2.0')return;if(m.id!==undefined&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(m.error.message||'Falha MCP')):p.resolve(m.result)}else if(m.method==='ui/notifications/tool-result'){const d=m.params?.structuredContent||m.params;if(d?.mode)renderForm(d);else if(d?.state)renderForm({mode:d.state==='editing'?'edit':'create',quote:d.quote||{}})}});
   rpc('ui/initialize',{appInfo:{name:'luisices-quote-form',version:'3.0.0'},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'}).then(async initResult=>{parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');if(initResult?.hostContext?.availableDisplayModes?.includes('fullscreen')){try{await rpc('ui/request-display-mode',{mode:'fullscreen'})}catch(_){}}}).catch(e=>{app.textContent=e.message});
 </script></body></html>`;
 
-module.exports = { QUOTE_WIDGET_URI, QUOTE_WIDGET_HTML };
+module.exports = { QUOTE_WIDGET_URI, QUOTE_WIDGET_HTML, buildQuoteDraftModel };

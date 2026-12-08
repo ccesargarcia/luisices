@@ -16,7 +16,7 @@ const { TOOLS_METADATA } = require('../../functions/mcp/openapi.js');
 const { TOOL_SCOPE_MAP } = require('../../functions/mcp/constants.js');
 const { ORDER_CREATE_WIDGET_HTML, ORDER_CREATE_WIDGET_URI } = require('../../functions/mcp/orderCreateWidget.js');
 const { ORDER_EDIT_WIDGET_HTML } = require('../../functions/mcp/orderEditWidget.js');
-const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI } = require('../../functions/mcp/quoteWidget.js');
+const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI, buildQuoteDraftModel } = require('../../functions/mcp/quoteWidget.js');
 const { PAYMENT_WIDGET_HTML, PAYMENT_WIDGET_URI } = require('../../functions/mcp/paymentWidget.js');
 const { ORDER_LIST_WIDGET_HTML, ORDER_LIST_WIDGET_URI } = require('../../functions/mcp/orderListWidget.js');
 const { formatToolResultText } = require('../../functions/mcp/presentation.js');
@@ -44,13 +44,42 @@ const formScope = {
 };
 
 describe('widgets MCP Luisices mobile', () => {
+  it('mantém o ID resolvido do orçamento para mutações e restaura o rascunho ao voltar da prévia', () => {
+    const original = {
+      mode: 'edit',
+      quote: { id: 'quote-document-id', quoteNumber: 'ORC-0001', customerName: 'Nome inicial', items: [] },
+    };
+    const pendingArgs = {
+      quoteNumber: 'quote-document-id',
+      customerName: 'Nome revisado',
+      items: [{ name: 'Novo item', quantity: 2, unitPrice: 14.5 }],
+      deliveryDate: '2026-12-20',
+      tags: ['Urgente'],
+      idempotencyKey: 'widget-preview-only-key',
+    };
+
+    const restored = buildQuoteDraftModel(original, pendingArgs);
+
+    expect(restored.quote).toMatchObject({
+      id: 'quote-document-id',
+      quoteNumber: 'ORC-0001',
+      customerName: 'Nome revisado',
+      items: [{ name: 'Novo item', quantity: 2, unitPrice: 14.5 }],
+      deliveryDate: '2026-12-20',
+      tags: ['Urgente'],
+    });
+    expect(restored.quote).not.toHaveProperty('idempotencyKey');
+    expect(QUOTE_WIDGET_HTML).toContain('a.quoteNumber=model.quote.id||model.quote.quoteNumber');
+    expect(QUOTE_WIDGET_HTML).toContain('model=buildQuoteDraftModel(model,pendingArgs);renderForm(model)');
+  });
+
   it('associa os formulários de orçamento e pagamento aos escopos de escrita já existentes', () => {
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_quote_form')).toMatchObject({ scope: 'quotes:write' });
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_order_payment_form')).toMatchObject({ scope: 'payments:write' });
     expect(TOOL_SCOPE_MAP.get_quote_form).toBe('quotes:write');
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
     expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v4.html');
-    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v3.html');
+    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v4.html');
     expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v3.html');
     expect(ORDER_LIST_WIDGET_URI).toBe('ui://luisices/order-list/v2.html');
   });
@@ -315,7 +344,7 @@ describe('widgets MCP Luisices mobile', () => {
     expect(ORDER_LIST_WIDGET_HTML).not.toMatch(/overflow-x|overflow:\s*auto/i);
     expect(ORDER_LIST_WIDGET_HTML).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(ORDER_LIST_WIDGET_HTML).toContain("availableDisplayModes:['inline']");
-    const script = ORDER_LIST_WIDGET_HTML.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = ORDER_LIST_WIDGET_HTML.match(/<script>([\s\S]*?)<\/script>/i)?.[1];
     expect(script).toBeTruthy();
     expect(() => new vm.Script(script!)).not.toThrow();
   });
@@ -326,7 +355,7 @@ describe('widgets MCP Luisices mobile', () => {
       expect(html).toContain('var(--color-background-primary, Canvas)');
       expect(html).toContain('ui/initialize');
       expect(html).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-      const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+      const script = html.match(/<script>([\s\S]*?)<\/script>/i)?.[1];
       expect(script).toBeTruthy();
       expect(() => new vm.Script(script!)).not.toThrow();
     }
