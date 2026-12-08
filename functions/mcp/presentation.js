@@ -83,7 +83,17 @@ function humanizeValue(value, key) {
 }
 
 function formatToolResultText(toolName, result) {
-  if (toolName === 'get_order_form' && result?.formMarkdown) return result.formMarkdown;
+  if (toolName === 'get_order_form') {
+    return 'Formulário interativo de novo pedido exibido no cartão acima.';
+  }
+
+  if (toolName === 'query_orders_view' && Array.isArray(result?.orders)) {
+    const totalFound = result.totalFound ?? result.orders.length;
+    if (result.orders.length === 0) {
+      return '🔎 Nenhum pedido encontrado.';
+    }
+    return `🔎 ${totalFound} pedido(s) exibido(s) no cartão acima.`;
+  }
 
   if (toolName === 'get_order_edit_form' && result?.order) {
     const order = result.order;

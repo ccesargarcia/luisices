@@ -251,7 +251,7 @@ const TOOLS_METADATA = [
     name: 'get_order_form',
     scope: 'orders:draft',
     summary: 'Obter Formulário Estruturado de Pedido',
-    description: 'Retorna o modelo de formulário padronizado em Markdown para coleta guiada dos dados do cliente e do pedido de papelaria personalizada.',
+    description: 'Abre o formulário interativo no widget para preencher os dados do cliente, itens, entrega e pagamento de um novo pedido.',
     requestBody: {
       type: 'object',
       properties: {

@@ -560,8 +560,8 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       const listTool = tools.find((t) => t.name === 'query_orders_view');
 
       expect(createFormTool._meta).toEqual({
-        ui: { resourceUri: 'ui://luisices/order-create/v3.html' },
-        'openai/outputTemplate': 'ui://luisices/order-create/v3.html',
+        ui: { resourceUri: 'ui://luisices/order-create/v4.html' },
+        'openai/outputTemplate': 'ui://luisices/order-create/v4.html',
       });
       expect(editFormTool._meta).toEqual({
         ui: { resourceUri: 'ui://luisices/order-edit/v4.html' },
@@ -623,10 +623,10 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       const resources = listRes.body.result.resources as Array<any>;
       expect(resources.map((r) => r.uri)).toEqual([
         'ui://luisices/order-edit/v4.html',
-        'ui://luisices/order-create/v3.html',
+        'ui://luisices/order-create/v4.html',
       ]);
 
-      for (const uri of ['ui://luisices/order-create/v3.html', 'ui://luisices/order-edit/v4.html']) {
+      for (const uri of ['ui://luisices/order-create/v4.html', 'ui://luisices/order-edit/v4.html']) {
         const readRes = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 12, method: 'resources/read', params: { uri } } },
