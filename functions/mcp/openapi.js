@@ -2,7 +2,7 @@
  * Gerador Dinâmico da Especificação OpenAPI 3.0.3 para Plugins ChatGPT.
  */
 
-const { TOOL_SCOPE_MAP, MCP_SCOPES } = require('./constants');
+const { TOOL_SCOPE_MAP, MCP_SCOPES, getAcceptedToolScopes } = require('./constants');
 
 const MONEY_TEXT_PATTERN = '^(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:[,.]\\d{1,2})?|[,.]\\d{1,2})$';
 
@@ -1101,16 +1101,27 @@ function buildOpenApiSchema(baseUrl, allowedScopes = null) {
   const filteredTools = TOOLS_METADATA.filter((tool) => {
     if (!allowedScopes) return true;
     if (allowedScopes.includes('*')) return true;
-    const requiredScopes = Array.isArray(tool.requiredScopes) ? tool.requiredScopes : [tool.scope];
-    return requiredScopes.every((scope) => allowedScopes.includes(scope));
+    if (Array.isArray(tool.requiredScopes) && tool.requiredScopes.length > 0) {
+      return tool.requiredScopes.every((scope) => allowedScopes.includes(scope));
+    }
+    const acceptedScopes = getAcceptedToolScopes(tool.name);
+    if (acceptedScopes.length > 0) {
+      return acceptedScopes.some((scope) => allowedScopes.includes(scope));
+    }
+    return allowedScopes.includes(tool.scope);
   });
 
   filteredTools.forEach((tool) => {
+    const acceptedScopes = getAcceptedToolScopes(tool.name);
+    const scopeLabel = Array.isArray(tool.requiredScopes) && tool.requiredScopes.length > 0
+      ? tool.requiredScopes.join(' + ')
+      : (acceptedScopes.length > 1 ? acceptedScopes.join(' ou ') : (acceptedScopes[0] || tool.scope));
+
     paths[`/tools/${tool.name}`] = {
       post: {
         operationId: tool.name,
         summary: tool.summary,
-        description: `${tool.description} (Escopo necessário: ${(tool.requiredScopes || [tool.scope]).join(' + ')})`,
+        description: `${tool.description} (Escopo necessário: ${scopeLabel})`,
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: Boolean(tool.requestBody && Array.isArray(tool.requestBody.required) && tool.requestBody.required.length > 0),

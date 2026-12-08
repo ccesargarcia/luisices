@@ -436,4 +436,13 @@ describe('widgets MCP Luisices mobile', () => {
       vi.restoreAllMocks();
     }
   });
+
+  it('inclui /tools/get_order_form no buildOpenApiSchema quando allowedScopes possui apenas orders:create', () => {
+    const { buildOpenApiSchema } = require('../../functions/mcp/openapi.js');
+    const schema = buildOpenApiSchema('https://api.dev.luisices.com.br', ['orders:create']);
+    expect(schema.paths['/tools/get_order_form']).toBeDefined();
+    expect(schema.paths['/tools/get_order_form'].post.description).toContain('Escopo necessário: orders:create ou orders:draft');
+    expect(schema.paths['/tools/create_order']).toBeDefined();
+    expect(schema.paths['/tools/convert_catalog_order_to_order']).toBeUndefined();
+  });
 });
