@@ -6,7 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { getBytes, ref, uploadBytes } from 'firebase/storage';
 
 let env: RulesTestEnvironment;
@@ -96,6 +96,26 @@ beforeEach(async () => {
 });
 
 describe('Red-Team / Audit Regressions — storage.rules & firestore.rules', () => {
+  it('[ALTO] firestore.rules bloqueia alteração direta do ledger, agregados de cliente e resumos por proprietário sem permissão', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.doc('userProfiles/owner-finance-limited').set({
+        role: 'user', active: true, permissions: { orders: { view: false, create: false, edit: false, delete: false }, customers: { edit: true } },
+      });
+      await db.doc('orders/finance-record').set({ userId: 'owner-finance-limited', status: 'pending', price: 100 });
+      await db.doc('salesLedger/finance-record').set({ userId: 'owner-finance-limited', orderId: 'finance-record', amount: 100, customerName: 'Nome original' });
+      await db.doc('customers/finance-customer').set({ userId: 'owner-finance-limited', name: 'Cliente', totalOrders: 1, totalSpent: 100 });
+      await db.doc('salesMonthlySummaries/owner-finance-limited_2026-12').set({ userId: 'owner-finance-limited', totalRevenue: 100 });
+    });
+    const ownerDb = env.authenticatedContext('owner-finance-limited', { auth_time: 1 }).firestore();
+    await assertFails(getDoc(doc(ownerDb as any, 'salesLedger/finance-record')));
+    await assertFails(updateDoc(doc(ownerDb as any, 'salesLedger/finance-record'), { customerName: 'Nome alterado' }));
+    await assertFails(deleteDoc(doc(ownerDb as any, 'salesLedger/finance-record')));
+    await assertFails(updateDoc(doc(ownerDb as any, 'customers/finance-customer'), { totalSpent: 0, totalOrders: 0 }));
+    await assertFails(updateDoc(doc(ownerDb as any, 'salesMonthlySummaries/owner-finance-limited_2026-12'), { totalRevenue: 0 }));
+    await assertFails(setDoc(doc(ownerDb as any, 'salesMonthlySummaries/owner-finance-limited_2027-01'), { userId: 'owner-finance-limited', totalRevenue: 500 }));
+  });
+
   it('[ALTO] storage.rules ownerHasPerm deve ser deny-by-default quando módulo não existe em permissions', async () => {
     const minimalStorage = env.authenticatedContext('minimal-user').storage();
 

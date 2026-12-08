@@ -6,6 +6,7 @@ Cada subpasta representa uma mudança coesa em andamento ou concluída. Este cat
 |---|---|---|---|
 | [mcp-onda3](mcp-onda3/spec.md) | Paridade MCP — Onda 3 | Implementação concluída; PR pendente | Typecheck, lint e suíte unitária completos aprovados; nenhum deploy executado. |
 | [order-lifecycle](order-lifecycle/spec.md) | Ciclo interno do pedido | Pronta (baseline) | Contrato atual de pedidos para orientar specs de mudanças futuras. |
+| [security-financial-write-authorization](security-financial-write-authorization/spec.md) | Integridade do ledger, agregados e remoção operacional | Em andamento | Restringe escritas financeiras diretas e torna o soft delete transacional; validação em Emulator e PR pendentes. |
 | [order-card-click-area](order-card-click-area/spec.md) | Área clicável do card de pedido | Em andamento | Correção publicada em DEV/Beta (`44532002744`, `44532002584`); confirmação autenticada do usuário pendente. |
 | [document-validation-and-session-isolation](document-validation-and-session-isolation/spec.md) | CNPJ alfanumérico no SuperFrete e isolamento do estado de clientes por sessão | Concluída | Validação de documentos alinhada ao padrão da Receita Federal e limpeza de dados ao trocar de sessão. |
 | [public-store-checkout](public-store-checkout/spec.md) | Checkout público da loja | Pronta (baseline) | Vitrine, validação server-side, gestão e conversão para pedido interno. |

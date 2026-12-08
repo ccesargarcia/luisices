@@ -33,6 +33,7 @@
     "updateComplexOrder",
     "createOrder"
   ],
+  "./orders/softDeleteOrder": ["softDeleteOrder"],
   "./orders/tracking": [
     "createOrderTrackingLink",
     "listOrderTrackingLinks",

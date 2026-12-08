@@ -1130,6 +1130,30 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
       await assertFails(updateDoc(doc(employeeDb, 'salesLedger/order-1'), { amount: 1 }));
     });
 
+    it('permite proprietário com orders.edit alterar campo operacional permitido no ledger', async () => {
+      await env.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().doc('salesLedger/order-1').set({
+          id: 'order-1',
+          orderId: 'order-1',
+          userId: 'owner',
+          amount: baseOrder.price,
+          quantity: baseOrder.quantity,
+          paymentStatus: baseOrder.payment.status,
+          paidAmount: baseOrder.payment.paidAmount,
+          paymentMethod: baseOrder.payment.method,
+          isExchange: false,
+          notes: baseOrder.notes,
+        });
+      });
+
+      const ownerDb = dbFor('owner');
+      const saleRef = doc(ownerDb, 'salesLedger/order-1');
+      await assertSucceeds(updateDoc(saleRef, { notes: 'Observação atualizada' }));
+      const savedLedger = await getDoc(saleRef);
+      expect(savedLedger.data()?.notes).toBe('Observação atualizada');
+      expect(savedLedger.data()?.amount).toBe(baseOrder.price);
+    });
+
     it('permite leitura ao funcionário atribuído, mas nega edição sem a permissão orders.edit', async () => {
       const orderId = 'order-assigned-without-edit';
       await env.withSecurityRulesDisabled(async (context) => {

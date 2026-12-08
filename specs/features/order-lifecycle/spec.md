@@ -47,6 +47,7 @@ Esses fluxos podem criar ou complementar pedidos, mas têm contratos próprios e
 - **RF-8 — Histórico de pagamento:** eventos em `orders/{orderId}/paymentEvents` são gravados pelo backend e append-only para o cliente. `payment.history` permanece como espelho compatível com relatórios legados; os dados históricos não foram migrados retroativamente para a subcoleção.
 - **RF-9 — Repetição segura:** criação reutilizada com mesmo usuário, chave e hash do comando retorna o pedido existente sem duplicar efeitos; comando diferente ou chave de outro usuário não é sucesso. Edição com `operationId` usa recibo durável vinculado ao usuário, pedido e hash.
 - **RF-10 — Resultado incerto:** timeout ou falha de transporte pode deixar a operação em estado desconhecido. A interface preserva payload e identificador na sessão do mesmo navegador/aba e oferece confirmação/retry pela Function. Não há garantia de retomada após limpar a sessão ou em outro dispositivo.
+- **RF-11 — Remoção operacional:** `softDeleteOrder` valida sessão, perfil, ownership/atribuição e `orders.delete` (ou `archivedOrders.delete` quando aplicável) no servidor. Pedido, marcador `salesLedger.isDeletedFromOrders` e eventual redução das estatísticas do cliente são escritos numa transação idempotente; repetição não reaplica os efeitos.
 
 ## Critérios de aceitação do baseline
 
@@ -59,6 +60,8 @@ Esses fluxos podem criar ou complementar pedidos, mas têm contratos próprios e
 - **CA-7 (RF-8):** evento de pagamento não pode ser criado/editado/excluído pelo cliente; leitura segue o mesmo escopo de acesso ao pedido.
 - **CA-8 (RF-9, RF-10):** retry de comando idêntico usa a mesma chave/operação e não duplica os efeitos; payload diferente com a mesma chave/operação produz conflito, e o cliente não inicia silenciosamente uma nova criação enquanto a tentativa anterior está incerta.
 - **CA-9 (RF-5):** pedido concluído só é arquivado conforme a ação e preferências de interface; a documentação não deve afirmar que o autoarquivamento roda como tarefa autônoma no servidor.
+- **CA-10 (RF-11):** sessão revogada/inativa, pedido de outro tenant ou ausência de permissão impedem a remoção; falha de qualquer gravação mantém pedido, ledger e estatísticas sem alterações parciais.
+- **CA-11 (RF-11):** repetir a remoção já concluída não altera novamente contagem nem total gasto do cliente.
 
 ## Requisitos não funcionais e integridade
 
@@ -80,7 +83,7 @@ Esses fluxos podem criar ou complementar pedidos, mas têm contratos próprios e
 ## Dados e contratos afetados
 
 - Firestore: `orders/{orderId}`, `salesLedger/{orderId}`, `orders/{orderId}/paymentEvents/{eventId}`, `orders/{orderId}/operationReceipts/{operationId}`, `users/{uid}/metadata/counters`, `customers/{customerId}`.
-- Callables: `createOrder` e `updateComplexOrder`; os contratos públicos de argumentos, respostas, autenticação e gateway devem ser preservados.
+- Callables: `createOrder`, `updateComplexOrder` e `softDeleteOrder`; o gateway `POST /api/order-tracking` despacha a ação de soft delete para o mesmo core transacional.
 - Campos relevantes: itens/pricing, `payment`, `isExchange`, `status`, `productionWorkflow`, `version`, `idempotencyKey`, `operationId`, `customerId`, `assignedTo`, `isArchived` e timestamps.
 - Estados TypeScript observados: pedido `pending | in-progress | completed | cancelled`; pagamento `pending | partial | paid`; etapas `design`, `approval`, `printing`, `cutting`, `assembly`, `quality-check`, `packaging`.
 
@@ -89,7 +92,8 @@ Esses fluxos podem criar ou complementar pedidos, mas têm contratos próprios e
 - **Confirmado:** criação financeira autoritativa usa Cloud Function e Admin SDK; Rules negam criação direta.
 - **Confirmado:** operações transacionais não cobrem uploads, baixa de estoque ou vínculo de galeria.
 - **Confirmado:** status do pedido e etapas de produção são representações distintas.
-- **Em aberto:** esta baseline não consolida todos os nomes e exceções de permissões para exclusão/soft-delete, importação em lote e fluxos de integrações; consulte os arquivos de domínio antes de alterar esses comportamentos.
+- **Confirmado nesta mudança:** exclusão física do ledger e escrita de totais agregados de cliente via SDK ficam bloqueadas para usuários não administradores; atualização comum do ledger exige `orders.edit` e campos permitidos. Resumos mensais são somente leitura para proprietários.
+- **Em aberto:** importação em lote e permissões específicas de integrações continuam com contratos próprios; consulte os arquivos de domínio antes de alterá-los.
 - **Em aberto:** a publicação remota das Functions, Rules e gateway deve ser verificada no ambiente antes de qualquer release; código local não comprova deployment.
 
 ## Validação

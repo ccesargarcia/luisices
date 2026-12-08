@@ -40,7 +40,6 @@ import {
 } from 'lucide-react';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
-import { firebaseCustomerService } from '../../services/firebaseCustomerService';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { openWhatsAppForExchange, generateExchangeSummaryMessage, openWhatsApp } from '../utils/whatsapp';
@@ -252,11 +251,7 @@ export function Exchanges() {
 
   const handleDeleteOrder = async (orderId: string) => {
     try {
-      const order = orders.find(o => o.id === orderId);
       await firebaseOrderService.deleteOrder(orderId);
-      if (!order?.isExchange && order?.customerId && order.price && order.status === 'pending' && (!order.payment || order.payment.status === 'pending')) {
-        await firebaseCustomerService.decrementCustomerStats(order.customerId, order.price).catch(() => {});
-      }
       setDetailsOpen(false);
       setSelectedOrder(null);
     } catch {

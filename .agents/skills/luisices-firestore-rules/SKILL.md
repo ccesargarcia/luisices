@@ -114,3 +114,11 @@ npm run test:integration
 ```
 
 All tests must pass with 0 failures before deploying rules to Firebase.
+
+### 7. Pedidos, ledger e agregados financeiros
+
+- isOwner(userId) confirma identidade e sessão ativa; não equivale à permissão do módulo. Em regras de salesLedger e salesMonthlySummaries, confira separadamente leitura, edição e exclusão contra a permissão de pedidos ou relatórios escolhida para o produto. Não deixe um ramo amplo de proprietário ignorar o controle de ação.
+- Os testes do Emulator de 2026-12-08 reproduziram que um proprietário sem orders.view/edit/delete podia ler salesLedger, alterar um campo descritivo e excluí-lo; também podia editar salesMonthlySummaries. Uma branch de remediação agora restringe essas ações; não assuma que a regra está publicada sem conferir o ambiente.
+- customers.totalOrders e customers.totalSpent são agregados derivados. A branch moveu o decremento do soft delete para a transação server-side; os fluxos autoritativos de criação/edição também usam Functions/Admin SDK. O fallback de gravação do cliente em firebaseOrderService existe exclusivamente em MODE=test e falha nas Rules atuais fora desse modo. Antes de qualquer novo caminho cliente gravar agregados, mova-o para operação autoritativa, atômica e idempotente.
+- Preserve orders/{id}/paymentEvents como append-only pelo cliente: leitura segue a autorização do pedido; escrita permanece exclusiva das operações server-side. Cubra dono, funcionário atribuído, usuário sem permissão e outro tenant.
+- Após qualquer mudança, teste no Emulator: leitura, edição não financeira, adulteração financeira e exclusão do ledger; leitura e escrita de resumo mensal; tentativa de adulterar agregados do cliente; criação, edição, pagamento, permuta, backfill e soft delete normal/idempotente. Execute também testes unitários de segurança e typecheck. Verifique logs de limite de 1.000 expressões mesmo quando o teste de negação passa.

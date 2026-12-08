@@ -1,6 +1,6 @@
 # Modelagem de ameaças — Luisices
 
-**Data da revisão:** 26/10/2026
+**Data da revisão:** 08/12/2026
 **Branch observada:** `develop`
 **Tipo de revisão:** análise estática do repositório; não foi feita avaliação de produção, teste de invasão ou auditoria da configuração do Google Cloud/Cloudflare.
 **Público:** responsável pelo produto, desenvolvimento e revisão técnica.
@@ -118,18 +118,18 @@ Esses controles foram observados em código. A presença no repositório não pr
 ### T3 — Manipulação ou remoção de `salesLedger` pelo cliente
 
 - **STRIDE:** adulteração, negação de autoria.
-- **Cenário:** as regras permitem `create`/`update` do ledger sob condições de proprietário/admin/funcionário e permitem `delete` ao proprietário ou admin. A validação espelha campos financeiros do pedido em certas operações, mas a existência de acesso de escrita direta deve ser avaliada contra o propósito de histórico financeiro e reconciliação.
-- **Impacto:** relatórios ou trilhas podem ficar incompletos ou incoerentes se campos não financeiros puderem ser alterados, ou se uma venda puder ser apagada sem apagar o pedido.
-- **Prioridade:** alta para integridade financeira.
-- **Ações:** decidir quais campos de ledger realmente precisam de edição pelo navegador; mover campos financeiros e eventos para escrita exclusiva das Functions; restringir `affectedKeys`; bloquear exclusão física ou substituí-la por marcação auditada; adicionar testes de adulteração e exclusão.
+- **Cenário comprovado no Emulator antes da correção local:** um proprietário sem permissão de pedidos conseguia alterar campos descritivos do ledger e apagar o documento; o acesso direto a resumos e agregados também era possível em certos campos.
+- **Correção preparada nesta branch:** leitura de ledger exige `orders.view`; escrita de proprietário exige `orders.create` (criação/backfill espelhado) ou `orders.edit` (allowlist de campos); exclusão física fica restrita ao administrador. O soft delete operacional agora grava pedido, marca ledger e ajusta estatísticas em transação de servidor, com autorização e sessão verificadas novamente.
+- **Prioridade:** mitigação de código local; não prova publicação em Dev/Beta/Produção.
+- **Validação local (08/12/2026):** `npm run test:integration` passou no Emulator; os testes focados de pedidos/regras passaram 126 casos e o core transacional foi coberto. A tentativa autorizada do proprietário com `orders.edit` foi incluída e passou. O Emulator também registrou que algumas tentativas negativas de atualização do ledger esgotam o teto de 1.000 avaliações CEL; continuam negadas, mas esse log não prova que a condição RBAC foi a causa da negação. A revisão independente e o CI da PR continuam pendentes; não afirmar mitigação remota.
 
 ### T4 — Alteração de agregados financeiros de cliente
 
 - **STRIDE:** adulteração.
-- **Cenário:** a regra de `customers` permite atualização a usuários com permissão de edição, desde que o documento continue válido; revisar se `totalSpent` e `totalOrders` podem ser alterados diretamente, embora sejam atualizados como agregados pelo backend.
-- **Impacto:** relatórios e métricas do cliente deixam de corresponder aos pedidos.
-- **Prioridade:** média/alta.
-- **Ações:** tratar agregados como campos somente do backend; usar allowlist de campos mutáveis no update; validar recomputação e migração dos dados existentes antes de alterar regras.
+- **Cenário comprovado no Emulator antes da correção local:** um usuário com `customers.edit` conseguia sobrescrever `totalSpent` e `totalOrders`.
+- **Correção preparada nesta branch:** alterações diretas desses agregados são recusadas para perfis não administradores; os fluxos de criação/edição de pedidos continuam podendo atualizá-los pelo Admin SDK nas Functions.
+- **Prioridade:** mitigação de código local; não prova publicação remota.
+- **Validação local (08/12/2026):** Emulator Suite passou; testes unitários e de integração de pedidos passaram, incluindo ajuste idempotente de agregados. Revisão independente e CI da PR continuam pendentes. Não prova publicação remota.
 
 ### T5 — Exposição de arquivos por caminhos públicos
 

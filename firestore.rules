@@ -785,7 +785,7 @@ service cloud.firestore {
 
       allow read: if request.auth != null && (
         (resource != null && (
-          ('userId' in resource.data && isOwner(resource.data.userId))
+          ('userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('orders', 'view'))
           || isAdmin()
           || ('assignedTo' in resource.data && isAssignedEmployee(resource.data.assignedTo) && userHasPerm('orders', 'view'))
         ))
@@ -804,7 +804,8 @@ service cloud.firestore {
         ))
       );
       allow create: if (
-        ('userId' in request.resource.data && isOwner(request.resource.data.userId))
+        ('userId' in request.resource.data && isOwner(request.resource.data.userId)
+          && userHasPerm('orders', 'create'))
         || isAdmin()
         || canCreateThroughAssignedOrder()
       ) && isValidSaleRecord(request.resource.data)
@@ -815,33 +816,31 @@ service cloud.firestore {
           && 'userId' in resource.data
           && 'userId' in request.resource.data
           && request.resource.data.userId == resource.data.userId
-          && isOwner(resource.data.userId))
+          && isOwner(resource.data.userId)
+          && userHasPerm('orders', 'edit')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'orderNumber', 'assignedTo', 'assignedToName', 'customerId', 'customerName',
+            'customerPhone', 'productName', 'quantity', 'amount', 'isExchange', 'status',
+            'deliveryDate', 'notes', 'tags', 'paymentStatus', 'paidAmount', 'paymentMethod',
+            'isDeletedFromOrders', 'updatedAt'
+          ])
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isDeletedFromOrders']))
         || canUpdateThroughAssignedOrder()
       ) && isValidSaleRecord(request.resource.data)
         && financialLedgerUpdateMatchesOrder();
-      allow delete: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId))
-        || isAdmin();
+      allow delete: if isAdmin();
     }
 
     // Regras para resumos mensais consolidados de vendas (salesMonthlySummaries)
     match /salesMonthlySummaries/{summaryId} {
       allow read: if request.auth != null && (
         (resource != null && (
-          ('userId' in resource.data && isOwner(resource.data.userId))
+          ('userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('orders', 'view'))
           || isAdmin()
         ))
-        || (resource == null && (isAdmin() || isActiveUser()))
+        || (resource == null && (isAdmin() || (isActiveUser() && userHasPerm('orders', 'view'))))
       );
-      allow create: if ('userId' in request.resource.data && isOwner(request.resource.data.userId)) || isAdmin();
-      allow update: if isAdmin() || (
-        resource != null
-        && 'userId' in resource.data
-        && 'userId' in request.resource.data
-        && request.resource.data.userId == resource.data.userId
-        && isOwner(resource.data.userId)
-      );
-      allow delete: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId))
-        || isAdmin();
+      allow create, update, delete: if isAdmin();
     }
 
     // Regras para clientes (customers)
@@ -860,6 +859,7 @@ service cloud.firestore {
         || (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('customers', 'edit'))
         || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'customers', 'edit'))
       ) && isUserIdUnchanged(resource.data, request.resource.data)
+        && (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['totalSpent', 'totalOrders']))
         && isValidCustomer(request.resource.data);
       allow delete: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('customers', 'delete'))
         || isAdmin()
