@@ -619,7 +619,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       }
     });
     rpc('ui/initialize', {
-      appInfo: { name: 'luisices-order-edit', version: '3.0.0' },
+      appInfo: { name: 'luisices-order-edit', version: '4.0.0' },
       appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
       protocolVersion: '2026-01-26',
     }).then(async (initResult) => {

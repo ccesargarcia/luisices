@@ -23,11 +23,13 @@ const MCP_WIDGET_THEME_CSS = `
   p, small, .item-fields label, .switch-copy small, .preview-item small, .summary span { color: var(--muted); }
   form { gap: 14px; }
   label { color: var(--text); font-size: 14px; line-height: 1.45; }
-  input, textarea, select {
-    min-width: 0; min-height: 46px; padding: 11px 12px;
+  input:not([type="checkbox"]), textarea, select {
+    display: block; min-width: 0; width: 100%; height: auto !important;
+    min-height: 48px !important; padding: 11px 12px !important;
     border: 1px solid var(--border); border-radius: 12px;
-    background: var(--surface); color: var(--text); font: inherit;
+    background: var(--surface); color: var(--text); font: inherit; line-height: 1.4;
   }
+  textarea { min-height: 72px !important; }
   input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   input:focus-visible, textarea:focus-visible, select:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
   input:disabled { background: var(--surface-raised); color: var(--muted); opacity: 1; }
@@ -38,7 +40,7 @@ const MCP_WIDGET_THEME_CSS = `
   .summary { border-color: var(--border); background: var(--surface-raised); }
   .summary .grand-total, .summary strong, .gift-badge { color: var(--accent); }
   .gift-badge { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
-  button { min-height: 46px; padding: 11px 16px; border-radius: 12px; background: var(--accent); color: var(--accent-text); font: inherit; font-weight: 700; }
+  button { min-height: 46px !important; padding: 11px 16px !important; border-radius: 12px; background: var(--accent); color: var(--accent-text); font: inherit; font-weight: 700; }
   button.secondary, button.add { border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); }
   button.ghost { min-height: 44px; color: var(--danger); }
   button.danger { background: var(--danger); color: var(--color-text-on-danger, Canvas); }

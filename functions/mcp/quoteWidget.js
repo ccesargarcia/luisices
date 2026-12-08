@@ -1,6 +1,6 @@
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
-const QUOTE_WIDGET_URI = 'ui://luisices/quote-form/v2.html';
+const QUOTE_WIDGET_URI = 'ui://luisices/quote-form/v3.html';
 const QUOTE_WIDGET_HTML = `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orçamento Luisices</title>
 <style>
@@ -63,7 +63,7 @@ const QUOTE_WIDGET_HTML = `<!doctype html>
   }
   async function confirmSave(){if(!pendingArgs||busy)return;busy=true;const b=document.getElementById('confirm');b.disabled=true;try{const r=dataOf(await call(model.mode==='edit'?'update_quote':'create_quote',{...pendingArgs,confirmed:true}));app.innerHTML='<section class="section"><h3>Orçamento salvo</h3><p>'+esc(r.quoteNumber||r.message||'Concluído')+'</p></section>';subtitle.textContent='O orçamento foi salvo no Luisices.'}catch(e){showError(e.message);b.disabled=false}finally{busy=false}}
   window.addEventListener('message',e=>{if(e.source!==parent)return;const m=e.data;if(!m||m.jsonrpc!=='2.0')return;if(m.id!==undefined&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(m.error.message||'Falha MCP')):p.resolve(m.result)}else if(m.method==='ui/notifications/tool-result'){const d=m.params?.structuredContent||m.params;if(d?.mode)renderForm(d);else if(d?.state)renderForm({mode:d.state==='editing'?'edit':'create',quote:d.quote||{}})}});
-  rpc('ui/initialize',{appInfo:{name:'luisices-quote-form',version:'2.0.0'},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'}).then(async initResult=>{parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');if(initResult?.hostContext?.availableDisplayModes?.includes('fullscreen')){try{await rpc('ui/request-display-mode',{mode:'fullscreen'})}catch(_){}}}).catch(e=>{app.textContent=e.message});
+  rpc('ui/initialize',{appInfo:{name:'luisices-quote-form',version:'3.0.0'},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'}).then(async initResult=>{parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');if(initResult?.hostContext?.availableDisplayModes?.includes('fullscreen')){try{await rpc('ui/request-display-mode',{mode:'fullscreen'})}catch(_){}}}).catch(e=>{app.textContent=e.message});
 </script></body></html>`;
 
 module.exports = { QUOTE_WIDGET_URI, QUOTE_WIDGET_HTML };

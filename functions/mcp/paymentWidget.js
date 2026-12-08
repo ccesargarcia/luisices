@@ -1,6 +1,6 @@
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
-const PAYMENT_WIDGET_URI = 'ui://luisices/payment-register/v2.html';
+const PAYMENT_WIDGET_URI = 'ui://luisices/payment-register/v3.html';
 const PAYMENT_WIDGET_HTML = `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Registrar pagamento</title>
 <style>
@@ -22,7 +22,7 @@ const PAYMENT_WIDGET_HTML = `<!doctype html>
   function label(v){return ({pix:'PIX',cash:'Dinheiro',dinheiro:'Dinheiro',credit:'Crédito',cartao_credito:'Cartão de crédito',debit:'Débito',cartao_debito:'Cartão de débito',transfer:'Transferência',transferencia:'Transferência',boleto:'Boleto',other:'Outro',outro:'Outro'})[v]||v}
   async function confirmSave(){if(!pendingArgs||busy)return;busy=true;const b=document.getElementById('confirm');b.disabled=true;try{const r=dataOf(await call('register_order_payment',{...pendingArgs,confirmed:true}));app.innerHTML='<section class="card"><h3>Pagamento registrado</h3><p>'+esc(r.orderNumber||order.orderNumber)+' · saldo restante '+money(r.remainingAmount)+'</p></section>';subtitle.textContent='O histórico financeiro foi atualizado.'}catch(e){error(e.message);b.disabled=false}finally{busy=false}}
   window.addEventListener('message',e=>{if(e.source!==parent)return;const m=e.data;if(!m||m.jsonrpc!=='2.0')return;if(m.id!==undefined&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(m.error.message||'Falha MCP')):p.resolve(m.result)}else if(m.method==='ui/notifications/tool-result'){const d=m.params?.structuredContent||m.params;if(d?.order)renderForm(d)}});
-  rpc('ui/initialize',{appInfo:{name:'luisices-payment-register',version:'2.0.0'},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'}).then(async initResult=>{parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');if(initResult?.hostContext?.availableDisplayModes?.includes('fullscreen')){try{await rpc('ui/request-display-mode',{mode:'fullscreen'})}catch(_){}}}).catch(e=>{app.textContent=e.message});
+  rpc('ui/initialize',{appInfo:{name:'luisices-payment-register',version:'3.0.0'},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'}).then(async initResult=>{parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');if(initResult?.hostContext?.availableDisplayModes?.includes('fullscreen')){try{await rpc('ui/request-display-mode',{mode:'fullscreen'})}catch(_){}}}).catch(e=>{app.textContent=e.message});
 </script></body></html>`;
 
 module.exports = { PAYMENT_WIDGET_URI, PAYMENT_WIDGET_HTML };

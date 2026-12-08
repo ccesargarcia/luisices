@@ -10,6 +10,7 @@ const { ORDER_CREATE_WIDGET_HTML } = require('../../functions/mcp/orderCreateWid
 const { ORDER_EDIT_WIDGET_HTML } = require('../../functions/mcp/orderEditWidget.js');
 const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI } = require('../../functions/mcp/quoteWidget.js');
 const { PAYMENT_WIDGET_HTML, PAYMENT_WIDGET_URI } = require('../../functions/mcp/paymentWidget.js');
+const { ORDER_LIST_WIDGET_HTML, ORDER_LIST_WIDGET_URI } = require('../../functions/mcp/orderListWidget.js');
 
 const formScope = {
   uid: 'owner-1',
@@ -24,8 +25,9 @@ describe('widgets MCP Luisices mobile', () => {
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_order_payment_form')).toMatchObject({ scope: 'payments:write' });
     expect(TOOL_SCOPE_MAP.get_quote_form).toBe('quotes:write');
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
-    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v2.html');
-    expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v2.html');
+    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v3.html');
+    expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v3.html');
+    expect(ORDER_LIST_WIDGET_URI).toBe('ui://luisices/order-list/v2.html');
   });
 
   it('abre criação de orçamento sem ler nem gravar dados', async () => {
@@ -59,17 +61,36 @@ describe('widgets MCP Luisices mobile', () => {
     await expect(exchangeExecutor.executeGetOrderPaymentForm({ orderNumber: order.orderNumber }, formScope)).resolves.toMatchObject({ order: { isExchange: true } });
   });
 
-  it('usa tokens do host, declara tela cheia e mantém scripts válidos nos quatro widgets', () => {
-    const widgets = [ORDER_CREATE_WIDGET_HTML, ORDER_EDIT_WIDGET_HTML, QUOTE_WIDGET_HTML, PAYMENT_WIDGET_HTML];
+  it('apresenta a consulta de pedidos em cartões sem ações de escrita ou overflow horizontal', () => {
+    expect(ORDER_LIST_WIDGET_HTML).toContain('ui/notifications/tool-result');
+    expect(ORDER_LIST_WIDGET_HTML).toContain('pedidos encontrados');
+    expect(ORDER_LIST_WIDGET_HTML).toContain('totalPrice');
+    expect(ORDER_LIST_WIDGET_HTML).toContain('hasMore');
+    expect(ORDER_LIST_WIDGET_HTML).not.toContain('tools/call');
+    expect(ORDER_LIST_WIDGET_HTML).not.toMatch(/overflow-x|overflow:\s*auto/i);
+    expect(ORDER_LIST_WIDGET_HTML).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    expect(ORDER_LIST_WIDGET_HTML).toContain("availableDisplayModes:['inline']");
+    const script = ORDER_LIST_WIDGET_HTML.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    expect(script).toBeTruthy();
+    expect(() => new vm.Script(script!)).not.toThrow();
+  });
+
+  it('usa tokens do host, declara os modos suportados e mantém scripts válidos nos cinco widgets', () => {
+    const widgets = [ORDER_CREATE_WIDGET_HTML, ORDER_EDIT_WIDGET_HTML, QUOTE_WIDGET_HTML, PAYMENT_WIDGET_HTML, ORDER_LIST_WIDGET_HTML];
     for (const html of widgets) {
       expect(html).toContain('var(--color-background-primary, Canvas)');
-      expect(html).toMatch(/availableDisplayModes:\s*\['inline',\s*'fullscreen'\]/);
-      expect(html).toContain('ui/request-display-mode');
       expect(html).toContain('ui/initialize');
       expect(html).not.toMatch(/#[0-9a-f]{3,8}\b/i);
       const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
       expect(script).toBeTruthy();
       expect(() => new vm.Script(script!)).not.toThrow();
     }
+    for (const html of [ORDER_CREATE_WIDGET_HTML, ORDER_EDIT_WIDGET_HTML, QUOTE_WIDGET_HTML, PAYMENT_WIDGET_HTML]) {
+      expect(html).toMatch(/availableDisplayModes:\s*\['inline',\s*'fullscreen'\]/);
+      expect(html).toContain('ui/request-display-mode');
+    }
+    expect(ORDER_LIST_WIDGET_HTML).toContain("availableDisplayModes:['inline']");
+    expect(widgets[0]).toContain('min-height: 48px !important');
+    expect(widgets[0]).toContain('min-height: 46px !important');
   });
 });
