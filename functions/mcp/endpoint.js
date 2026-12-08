@@ -1050,6 +1050,19 @@ const chatGptToolsEndpoint = onRequest(
             orderNumber: result?.orderNumber || null,
           });
 
+          const hasUiWidget = toolName === 'get_order_form';
+          const structuredContent = (() => {
+            if (!result || typeof result !== 'object') return { result };
+            if (toolName === 'get_order_form') {
+              const { formMarkdown: _omittedFormMarkdown, ...widgetResult } = result;
+              return {
+                ...widgetResult,
+                instructions: 'Use o widget interativo exibido para preencher e confirmar o pedido.',
+              };
+            }
+            return result;
+          })();
+
           return res.status(200).json({
             jsonrpc: '2.0',
             id: rpcId,
@@ -1057,10 +1070,10 @@ const chatGptToolsEndpoint = onRequest(
               content: [
                 {
                   type: 'text',
-                  text: formatToolResultText(toolName, result),
+                  text: formatToolResultText(toolName, result, { hasUiWidget }),
                 },
               ],
-              structuredContent: result && typeof result === 'object' ? result : { result },
+              structuredContent,
               isError: false,
             },
           });

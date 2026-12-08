@@ -1,8 +1,16 @@
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 const require = createRequire(import.meta.url);
+const backendRequire = createRequire(new URL('../../functions/package.json', import.meta.url));
+const firebaseApp = backendRequire('firebase-admin/app');
+if (firebaseApp.getApps().length === 0) {
+  firebaseApp.initializeApp({ projectId: 'demo-luisices-unit' });
+}
+
 const { AiToolsExecutor } = require('../../functions/ai/tools.js');
 const { TOOLS_METADATA } = require('../../functions/mcp/openapi.js');
 const { TOOL_SCOPE_MAP } = require('../../functions/mcp/constants.js');
@@ -12,6 +20,21 @@ const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI } = require('../../functions/mcp/quo
 const { PAYMENT_WIDGET_HTML, PAYMENT_WIDGET_URI } = require('../../functions/mcp/paymentWidget.js');
 const { ORDER_LIST_WIDGET_HTML, ORDER_LIST_WIDGET_URI } = require('../../functions/mcp/orderListWidget.js');
 const { formatToolResultText } = require('../../functions/mcp/presentation.js');
+
+function createMockRes() {
+  const res: any = new EventEmitter();
+  res.statusCode = 200;
+  res.headers = {};
+  res.body = undefined;
+  res.setHeader = (key: string, value: string) => { res.headers[key.toLowerCase()] = value; return res; };
+  res.getHeader = (key: string) => res.headers[key.toLowerCase()];
+  res.removeHeader = (key: string) => { delete res.headers[key.toLowerCase()]; };
+  res.status = (code: number) => { res.statusCode = code; return res; };
+  res.json = (body: unknown) => { res.body = body; res.emit('finish'); return res; };
+  res.send = (body: unknown) => { res.body = body; res.emit('finish'); return res; };
+  res.end = (body?: unknown) => { if (body !== undefined) res.body = body; res.emit('finish'); return res; };
+  return res;
+}
 
 const formScope = {
   uid: 'owner-1',
@@ -40,7 +63,7 @@ describe('widgets MCP Luisices mobile', () => {
     });
   });
 
-  it('retorna prefill estruturado em executeGetOrderForm sem formulário legado 1..11 e sem duplicar texto', async () => {
+  it('preserva formMarkdown para clientes não-widget, publica prefill completo no schema e omite formMarkdown no MCP tools/call', async () => {
     const executor = new AiToolsExecutor({});
     const result = await executor.executeGetOrderForm(
       {
@@ -69,11 +92,135 @@ describe('widgets MCP Luisices mobile', () => {
         notes: 'Tema Safari',
       },
     });
-    expect(result.formMarkdown).toBeUndefined();
-    expect(result.instructions).toContain('widget interativo');
-    expect(formatToolResultText('get_order_form', result)).toBe('Formulário interativo de novo pedido exibido no cartão acima.');
+    expect(result.formMarkdown).toContain('1. **Nome do Cliente:** Maria Silva');
+    expect(result.formMarkdown).toContain('2. **Telefone / WhatsApp:** 11999999999');
+    expect(result.formMarkdown).toContain('6. **Data de Entrega / Data da Festa:** 2026-12-20');
+    expect(result.formMarkdown).toContain('11. **Observações & Acabamentos:** Tema Safari');
+    expect(result.instructions).toContain('Markdown');
+    expect(formatToolResultText('get_order_form', result)).toBe(result.formMarkdown);
+    expect(formatToolResultText('get_order_form', result, { hasUiWidget: true })).toBe('Formulário interativo de novo pedido exibido no cartão acima.');
     expect(ORDER_CREATE_WIDGET_HTML).toContain('data.prefill || data.draft || data.order || data');
     expect(ORDER_CREATE_WIDGET_HTML).toContain('src.productCategory');
+
+    const orderFormMeta = TOOLS_METADATA.find((tool: any) => tool.name === 'get_order_form');
+    expect(orderFormMeta?.requestBody?.properties).toMatchObject({
+      customerName: { type: 'string' },
+      customerPhone: { type: 'string' },
+      productCategory: { type: 'string' },
+      deliveryDate: { type: 'string' },
+      notes: { type: 'string' },
+    });
+
+    const endpointPath = require.resolve('../../functions/mcp/endpoint.js');
+    const authPath = require.resolve('../../functions/mcp/auth.js');
+    const firestoreModule = backendRequire('firebase-admin/firestore');
+    const savedEndpointCache = require.cache[endpointPath];
+    const savedAuthCache = require.cache[authPath];
+
+    try {
+      const mockDb: any = {
+        collection: () => ({
+          doc: () => ({
+            update: async () => ({}),
+            set: async () => ({}),
+            get: async () => ({ exists: false, data: () => undefined }),
+          }),
+          add: async () => ({ id: 'audit-1' }),
+          where: () => ({
+            limit: () => ({
+              get: async () => ({ empty: true, docs: [] }),
+            }),
+          }),
+        }),
+      };
+      vi.spyOn(firestoreModule, 'getFirestore').mockReturnValue(mockDb);
+
+      const authModule = require(authPath);
+      vi.spyOn(authModule, 'validateMcpRequest').mockResolvedValue({
+        success: true,
+        keyData: { keyId: 'key-1', userId: 'owner-1', scopes: ['orders:draft'] },
+        scope: { uid: 'owner-1', isAdmin: false, mcpScopes: ['orders:draft'] },
+        keyHash: createHash('sha256').update('unit-test-token').digest('hex'),
+      });
+
+      delete require.cache[endpointPath];
+      const endpointWithMockAuth = require(endpointPath);
+
+      const mcpRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        {
+          method: 'POST',
+          path: '/mcp',
+          headers: {},
+          body: {
+            jsonrpc: '2.0',
+            id: 99,
+            method: 'tools/call',
+            params: {
+              name: 'get_order_form',
+              arguments: {
+                customerName: 'Maria Silva',
+                customerPhone: '11999999999',
+                productCategory: 'Caixas Milk',
+                deliveryDate: '2026-12-20',
+                notes: 'Tema Safari',
+              },
+            },
+          },
+        },
+        mcpRes,
+      );
+
+      expect(mcpRes.statusCode).toBe(200);
+      expect(mcpRes.body.result.content).toEqual([
+        { type: 'text', text: 'Formulário interativo de novo pedido exibido no cartão acima.' },
+      ]);
+      expect(mcpRes.body.result.structuredContent).toMatchObject({
+        success: true,
+        prefill: {
+          customerName: 'Maria Silva',
+          customerPhone: '11999999999',
+          productCategory: 'Caixas Milk',
+          deliveryDate: '2026-12-20',
+          notes: 'Tema Safari',
+        },
+      });
+      expect(mcpRes.body.result.structuredContent.formMarkdown).toBeUndefined();
+      expect(mcpRes.body.result.structuredContent.instructions).toContain('widget interativo');
+
+      const restRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        {
+          method: 'POST',
+          path: '/tools/get_order_form',
+          headers: {},
+          body: {
+            customerName: 'Maria Silva',
+            customerPhone: '11999999999',
+            productCategory: 'Caixas Milk',
+            deliveryDate: '2026-12-20',
+            notes: 'Tema Safari',
+          },
+        },
+        restRes,
+      );
+
+      expect(restRes.statusCode).toBe(200);
+      expect(restRes.body.summary).toContain('1. **Nome do Cliente:** Maria Silva');
+      expect(restRes.body.data.formMarkdown).toContain('1. **Nome do Cliente:** Maria Silva');
+      expect(restRes.body.data.prefill).toMatchObject({
+        customerName: 'Maria Silva',
+        customerPhone: '11999999999',
+        productCategory: 'Caixas Milk',
+        deliveryDate: '2026-12-20',
+        notes: 'Tema Safari',
+      });
+    } finally {
+      delete require.cache[endpointPath];
+      if (savedEndpointCache) require.cache[endpointPath] = savedEndpointCache;
+      if (savedAuthCache) require.cache[authPath] = savedAuthCache;
+      vi.restoreAllMocks();
+    }
   });
 
   it('não duplica linhas detalhadas em query_orders_view quando há pedidos no widget', () => {

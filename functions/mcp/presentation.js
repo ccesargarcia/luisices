@@ -82,8 +82,11 @@ function humanizeValue(value, key) {
   return value;
 }
 
-function formatToolResultText(toolName, result) {
+function formatToolResultText(toolName, result, options = {}) {
   if (toolName === 'get_order_form') {
+    if (!options?.hasUiWidget && result?.formMarkdown) {
+      return result.formMarkdown;
+    }
     return 'Formulário interativo de novo pedido exibido no cartão acima.';
   }
 

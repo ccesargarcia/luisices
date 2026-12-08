@@ -1473,6 +1473,27 @@ class AiToolsExecutor {
       notes,
     };
 
+    const cName = customerName ? ` para **${customerName}**` : '';
+    const category = productCategory ? `\n**Categoria selecionada:** ${productCategory}` : '';
+    const formMarkdown = [
+      `📋 **Formulário de Pedido — Luisices Ateliê de Papelaria Personalizada**${cName}${category}`,
+      `*Preencha ou responda os campos abaixo no chat (você pode responder tudo de uma vez, em lista, por partes ou enviar um áudio):*`,
+      ``,
+      `1. **Nome do Cliente:** ${customerName}`,
+      `2. **Telefone / WhatsApp:** ${customerPhone}`,
+      `3. **Produto / Kit Desejado:** *(ex: Kit Festinha, 30 Caixas Milk, Topo de Bolo, Convites)*`,
+      `4. **Tema ou Paleta de Cores:** *(ex: Safari Baby, Sereia, Jardim Encantado, Dourado e Rosa)*`,
+      `5. **Nome e Idade do Aniversariante:** *(ex: Bernardo, 5 anos)*`,
+      `6. **Data de Entrega / Data da Festa:** ${deliveryDate || '*(no formato DD/MM/AAAA ou AAAA-MM-DD)*'}`,
+      `7. **Quantidade de Peças:** `,
+      `8. **Valor Total Combinado (R$):** *(se já orçado)*`,
+      `9. **Sinal / Valor de Entrada (R$):** *(ex: 50% de entrada)*`,
+      `10. **Forma de Pagamento:** *(PIX, Cartão, Dinheiro)*`,
+      `11. **Observações & Acabamentos:** ${notes || '*(ex: Laço de cetim azul marinho, lamination fosca)*'}`,
+      ``,
+      `💡 *Após o preenchimento, a IA processará os dados com extract_order_draft para conferência e create_order para gravar o pedido oficial no sistema.*`,
+    ].join('\n');
+
     return {
       success: true,
       templateTitle: 'Novo pedido',
@@ -1482,7 +1503,8 @@ class AiToolsExecutor {
       deliveryDate,
       notes,
       prefill,
-      instructions: 'Use o widget interativo exibido para preencher e confirmar o pedido.',
+      formMarkdown,
+      instructions: 'Apresente o formulário em Markdown acima para o usuário preencher no chat.',
     };
   }
 

@@ -260,10 +260,25 @@ const TOOLS_METADATA = [
           maxLength: 200,
           description: 'Nome do cliente se já informado.',
         },
+        customerPhone: {
+          type: 'string',
+          maxLength: 50,
+          description: 'Telefone ou WhatsApp do cliente se já informado.',
+        },
         productCategory: {
           type: 'string',
           maxLength: 100,
           description: 'Categoria opcional do produto (ex: "caixas_milk", "festa_infantil", "convites", "corporativo").',
+        },
+        deliveryDate: {
+          type: 'string',
+          maxLength: 10,
+          description: 'Data prometida de entrega (AAAA-MM-DD), se já informada.',
+        },
+        notes: {
+          type: 'string',
+          maxLength: 2000,
+          description: 'Observações ou tema do pedido se já informados.',
         },
       },
     },
