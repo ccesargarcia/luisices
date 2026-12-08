@@ -25,6 +25,7 @@ Este diretório consolida a documentação técnica oficial, arquitetura viva e 
 | **[Segurança de pedidos e limite CEL](SEGURANCA_LIMITE_CEL_PEDIDOS.md)** | Limite de avaliações do Firestore, separação entre gravação direta e Function, autorização e testes de regressão para pedidos com 1–10 itens. |
 | **[Modelagem de ameaças](MODELAGEM_AMEACAS_SEGURANCA.md)** | Ativos, atores, limites de confiança, controles observados, ameaças STRIDE, riscos residuais e prioridades de mitigação. |
 | **[Autorização de escrita financeira](../specs/features/security-financial-write-authorization/spec.md)** | Prova local, escopo das novas regras, soft delete transacional, critérios de aceitação e limites de publicação. |
+| **[Métricas de pedidos removidos](../specs/features/soft-delete-financial-metrics/spec.md)** | Classificação de soft deletes não pagos, métricas e validação Dev/Beta. |
 | **[Idempotência e recuperação de pedidos](IDEMPOTENCIA_PEDIDOS.md)** | Chaves de operação, recibos transacionais, retomada após timeout e limites da recuperação no navegador. |
 | **[Copiloto de IA](COPILOTO_IA.md)** | Especificação do subsistema de inteligência artificial (Google Gemini), ferramentas (Function Calling), orçamentos de token e system prompt. |
 | **[Integração ChatGPT & MCP](INTEGRACAO_CHATGPT_MCP.md)** | Manual da API do Plugin ChatGPT e servidor MCP (OpenAPI 3.0.3, OAuth 2.1, 45 ferramentas, escopos, widgets e idempotência); inclui o estado da migração Beta pelo gateway e mantém os contratos distintos das nove ferramentas do Copiloto Gemini. |

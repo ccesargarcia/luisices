@@ -77,7 +77,7 @@ Fontes: [informações do negócio](../src/app/components/settings/BusinessInfoS
 
 Cadastro com contatos, classificação, endereço e aniversário. A interface oferece consulta de endereço por CEP e preenchimento manual.
 
-Os indicadores históricos do cliente usam `salesLedger`, associados por identificador do cliente e proprietário. A lista de pedidos operacionais pode ter cobertura diferente. A galeria no histórico usa páginas de até 30 documentos, com carregamento incremental.
+Os indicadores históricos do cliente usam `salesLedger`, associados por identificador do cliente e proprietário. Pedidos removidos sem pagamento são marcados como anulados financeiramente e deixam de compor ticket médio e métricas comerciais; o registro permanece no ledger para auditoria. Vendas pagas ou concluídas removidas da operação continuam no histórico. A lista de pedidos operacionais pode ter cobertura diferente. A galeria no histórico usa páginas de até 30 documentos, com carregamento incremental.
 
 Excluir/alterar um cadastro não deve ser interpretado como remoção automática do histórico contábil.
 

@@ -42,6 +42,7 @@ import {
 } from '../components/customers/CustomerDeleteDialogs';
 import { CustomerStatsCards } from '../components/customers/CustomerStatsCards';
 import { countOpenOrdersByCustomer, groupCustomerLedgerHistory, ledgerSaleToOrder } from '../utils/customerLedgerHistory';
+import { isSaleFinanciallyVoided } from '../utils/saleFinancialDisposition';
 import { useSalesLedger } from '../../hooks/useSalesLedger';
 import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
 import { PaginationControls } from '../components/common/PaginationControls';
@@ -127,7 +128,10 @@ export function Customers() {
   }, [customers]);
 
   // Reutiliza o ledger histórico no escopo selecionado, sem truncar pelos pedidos operacionais.
-  const relevantOrders = useMemo(() => ledgerSales.map(ledgerSaleToOrder), [ledgerSales]);
+  const relevantOrders = useMemo(
+    () => ledgerSales.filter((sale) => !isSaleFinanciallyVoided(sale)).map(ledgerSaleToOrder),
+    [ledgerSales],
+  );
 
   // Mapa de pedidos em aberto e total de pedidos por cliente a partir de OrdersContext
   const openOrdersMap = useMemo(() => countOpenOrdersByCustomer(ledgerSales), [ledgerSales]);

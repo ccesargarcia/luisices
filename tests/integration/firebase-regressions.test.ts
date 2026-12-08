@@ -307,6 +307,19 @@ describe('Acompanhamento de produção (productionTracking - Achado 4)', () => {
 });
 
 describe('Isolamento financeiro', () => {
+  it('impede o cliente de forjar a classificação financeira do ledger', async () => {
+    await seed('userProfiles/owner', profile('owner'));
+    await seed('orders/financial-disposition', { ...order, deletedAt: null });
+    await seed('salesLedger/financial-disposition', {
+      userId: 'owner', orderId: 'financial-disposition', amount: 100, paidAmount: 0,
+      paymentStatus: 'pending', status: 'pending', isDeletedFromOrders: false,
+    });
+
+    await assertPermissionDenied(() => updateDoc(doc(dbFor('owner') as any, 'salesLedger/financial-disposition'), {
+      isFinanciallyVoided: true,
+    }));
+  });
+
   it('impede assumir ou alterar valores de registros sem pedido correspondente', async () => {
     await seed('salesLedger/sale', { userId: 'owner', assignedTo: 'old-employee', amount: 100 });
     await assertPermissionDenied(() => setDoc(doc(dbFor('other') as any, 'salesLedger/sale'), { userId: 'other', amount: 1 }));
@@ -392,6 +405,7 @@ describe('Pedidos e ledger atômicos', () => {
 
     const preservedSale = (await getDoc(doc(client.db, 'salesLedger', 'delete-with-ledger'))).data();
     expect(preservedSale).toMatchObject({ amount: 100, paidAmount: 25, userId: 'owner' });
+    expect(preservedSale?.isFinanciallyVoided).toBe(false);
   });
 
   it('soft delete ajusta estatísticas uma única vez na transação do servidor', async () => {
@@ -413,6 +427,67 @@ describe('Pedidos e ledger atômicos', () => {
     expect((await getDoc(doc(client.db, 'orders', 'delete-with-customer'))).data()).toMatchObject({ version: 4 });
     expect((await getDoc(doc(client.db, 'customers', 'customer-delete'))).data())
       .toMatchObject({ totalOrders: 1, totalSpent: 124.65 });
+  });
+
+  it('marca como financeiramente anulado apenas pedido pendente sem pagamento e conserva o ledger', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
+    });
+    await seed('customers/customer-void', {
+      userId: 'owner', name: 'Cliente', totalOrders: 1, totalSpent: 100,
+    });
+    await seed('orders/delete-unpaid', {
+      ...order,
+      customerId: 'customer-void',
+      payment: { status: 'pending', paidAmount: 0, history: null },
+    });
+    await seed('salesLedger/delete-unpaid', {
+      userId: 'owner', orderId: 'delete-unpaid', customerId: 'customer-void',
+      amount: 100, paidAmount: 0, paymentStatus: 'pending', status: 'pending', isDeletedFromOrders: false,
+    });
+
+    asUser('owner');
+    await firebaseOrderService.deleteOrder('delete-unpaid');
+
+    expect((await getDoc(doc(client.db, 'salesLedger', 'delete-unpaid'))).data()).toMatchObject({
+      amount: 100,
+      isDeletedFromOrders: true,
+      isFinanciallyVoided: true,
+    });
+    expect((await getDoc(doc(client.db, 'customers', 'customer-void'))).data())
+      .toMatchObject({ totalOrders: 0, totalSpent: 0 });
+  });
+
+  it('persiste decisão negativa e preserva métricas quando pedido e ledger divergem sobre pagamento', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
+    });
+    await seed('customers/customer-partial', {
+      userId: 'owner', name: 'Cliente', totalOrders: 1, totalSpent: 100,
+    });
+    await seed('orders/delete-partial', {
+      ...order,
+      customerId: 'customer-partial',
+      payment: { status: 'pending', paidAmount: 25, history: [{ amount: 25, method: 'pix' }] },
+    });
+    await seed('salesLedger/delete-partial', {
+      userId: 'owner', orderId: 'delete-partial', customerId: 'customer-partial',
+      amount: 100, paidAmount: 0, paymentStatus: 'pending', status: 'pending', isDeletedFromOrders: false,
+    });
+
+    asUser('owner');
+    await firebaseOrderService.deleteOrder('delete-partial');
+
+    expect((await getDoc(doc(client.db, 'salesLedger', 'delete-partial'))).data()).toMatchObject({
+      amount: 100,
+      paidAmount: 0,
+      isDeletedFromOrders: true,
+      isFinanciallyVoided: false,
+    });
+    expect((await getDoc(doc(client.db, 'customers', 'customer-partial'))).data())
+      .toMatchObject({ totalOrders: 1, totalSpent: 100 });
   });
 
   it('soft delete do core recusa usuário sem delete sem alterar pedido ou ledger', async () => {

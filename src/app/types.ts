@@ -825,6 +825,7 @@ export interface SaleRecord {
   deliveryDate?: string;
   status: OrderStatus; // 'completed' | 'in-progress' | 'pending' | 'cancelled'
   isDeletedFromOrders?: boolean; // Se o pedido foi removido da visão operacional
+  isFinanciallyVoided?: boolean; // Pedido removido antes de qualquer recebimento; preservado no ledger para auditoria
   notes?: string | null;
   tags?: Tag[] | null;
   createdAt: string;

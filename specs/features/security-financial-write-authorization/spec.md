@@ -1,8 +1,8 @@
 # Autorização de escrita financeira e soft delete de pedidos
 
 - **ID:** `security-financial-write-authorization`
-- **Status:** Implementação local em validação
-- **Branch:** `fix/security-financial-write-authorization`
+- **Status:** Integrada em `develop` e publicada em Dev/Beta; Produção não promovida
+- **PR/commit:** #323 / `d7e84dc9fefb7dc4868460320a95226425ca0b09`
 - **Atualizado em:** 2026-12-08
 - **Referências:** `firestore.rules`; `functions/orders/softDeleteOrderCore.js`; `functions/orders/softDeleteOrder.js`; `src/services/firebaseOrderService.ts`; `src/services/firebaseLedgerService.ts`; `src/services/firebaseCustomerService.ts`; `docs/MODELAGEM_AMEACAS_SEGURANCA.md`; `docs/VERCEL_BETA_ROUTING.md`.
 
@@ -46,12 +46,12 @@ O teste foi sintético e local. Não acessou nem alterou Dev, Beta ou Produção
 5. Repetição após sucesso não incrementa versão nem decrementa estatísticas outra vez.
 6. Emulator, typecheck, testes unitários e revisão independente passam antes de merge. Nenhum deploy nesta PR.
 
-## Validação planejada
+## Validação da entrega original
 
-- Testes unitários focados em autorização, idempotência, route dispatch e descoberta isolada da callable.
-- `npm run typecheck` e lint do domínio de Functions.
-- `npm run test:integration` para Firestore/Storage Emulator, incluindo casos de negação e fluxo autorizado.
-- `npm run test:unit -- --reporter=dot` para regressões de Rules, startup e mapa de deploy.
+- PR #323 revisada e integrada à branch `develop`.
+- Deploys Dev para Vercel, Worker e Firebase/Firestore Rules concluídos com sucesso no SHA acima.
+- Promoção manual para Beta concluída com sucesso no mesmo SHA.
+- Nenhuma promoção para Produção foi realizada.
 
 ## Impacto em integrações
 
@@ -61,4 +61,4 @@ O teste foi sintético e local. Não acessou nem alterou Dev, Beta ou Produção
 
 ## Estado de publicação
 
-Esta branch não deve ser publicada automaticamente em ambiente algum. A aprovação desta PR não comprova publicação das Firestore Rules/Functions e não autoriza deploy; a promoção deve ser uma etapa posterior e explícita.
+Esta entrega está publicada em Dev/Beta. A evolução de métricas de pedidos removidos está especificada separadamente em [soft-delete-financial-metrics](../soft-delete-financial-metrics/spec.md) e ainda requer sua própria revisão, merge e promoção. Produção permanece fora do escopo.

@@ -22,6 +22,18 @@ describe('Métricas de cliente a partir do ledger', () => {
 
     expect(counts).toEqual({ client: 2, other: 1 });
   });
+  it('omite pedido excluído sem pagamento das métricas, mantendo exclusões pagas no histórico', () => {
+    const history = groupCustomerLedgerHistory([customer], [
+      sale({ id: 'deleted-unpaid', orderId: 'deleted-unpaid', status: 'pending', paymentStatus: 'pending', paidAmount: 0, isDeletedFromOrders: true }),
+      sale({ id: 'deleted-paid', orderId: 'deleted-paid', status: 'completed', paymentStatus: 'paid', paidAmount: 10, isDeletedFromOrders: true }),
+    ]).get(customer.id)!;
+
+    expect(history.map((order) => order.id)).toEqual(['deleted-paid']);
+    const metrics = computeCustomerXRay(customer, history, 'all', undefined, new Date('2026-10-10'), true);
+    expect(metrics.totalOrdersCount).toBe(1);
+    expect(metrics.totalRevenue).toBe(10);
+    expect(metrics.averageTicket).toBe(10);
+  });
 
   it('inclui mais de 200 vendas e pedidos antigos fora da lista operacional', () => {
     const sales = Array.from({ length: 250 }, (_, i) => sale({ id: `s${i}`, orderId: `o${i}` }));

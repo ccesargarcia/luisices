@@ -44,6 +44,7 @@ import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { AdminTeamFilter } from '../components/AdminTeamFilter';
 import { useSalesLedger } from '../../hooks/useSalesLedger';
+import { isSaleFinanciallyVoided } from '../utils/saleFinancialDisposition';
 import { Input } from '../components/ui/input';
 
 type Period = 'today' | 'week' | 'month' | 'quarter' | 'year' | 'all' | 'custom';
@@ -218,7 +219,7 @@ export function Reports() {
       salesPool = teamFilteredSales.filter((s) => matchesSelectedUser(s.userId || (s as any).assignedTo));
     }
 
-    if (salesPool.length > 0) return salesPool;
+    if (salesPool.length > 0) return salesPool.filter((sale) => !isSaleFinanciallyVoided(sale));
 
     // Se o ledger estiver vazio, usa os pedidos filtrados do OrdersContext
     return orders.map(o => ({

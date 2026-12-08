@@ -8,14 +8,34 @@ function hasDeletePermission(profile, order) {
   return permission === true || permission?.delete === true;
 }
 
-function isPendingUnpaidOrder(order) {
-  return order.isExchange !== true
-    && typeof order.customerId === 'string'
-    && order.customerId.length > 0
-    && Number.isFinite(order.price)
-    && order.price !== 0
-    && order.status === 'pending'
-    && (!order.payment || order.payment.status === 'pending');
+function hasRecordedPayment(payment) {
+  if (!payment) return false;
+  if (payment.paidAmount !== undefined
+    && (!Number.isFinite(payment.paidAmount) || Math.round(payment.paidAmount * 100) !== 0)) return true;
+  if (payment.history !== undefined && payment.history !== null && !Array.isArray(payment.history)) return true;
+  return Array.isArray(payment.history)
+    && payment.history.some((entry) => !Number.isFinite(entry?.amount) || Math.round(entry.amount * 100) !== 0);
+}
+
+function isPendingUnpaidOrder(order, sale = null) {
+  if (order.isExchange === true
+    || !Number.isFinite(order.price)
+    || order.price < 0
+    || order.status !== 'pending'
+    || (order.payment?.status !== undefined && order.payment.status !== 'pending')
+    || hasRecordedPayment(order.payment)) return false;
+
+  // Um ledger divergente ou sem dados suficientes é preservado para revisão manual.
+  if (sale && (
+    sale.isExchange === true
+    || sale.status !== 'pending'
+    || sale.paymentStatus !== 'pending'
+    || sale.paidAmount !== 0
+    || !Number.isFinite(sale.amount)
+    || Math.round(sale.amount * 100) !== Math.round(order.price * 100)
+  )) return false;
+
+  return true;
 }
 
 async function handleSoftDeleteOrder(request, firestore = getFirestore()) {
@@ -58,7 +78,11 @@ async function handleSoftDeleteOrder(request, firestore = getFirestore()) {
     if (order.deletedAt != null) return { success: true, orderId, alreadyDeleted: true };
 
     const saleSnap = await transaction.get(saleRef);
-    const customerRef = isPendingUnpaidOrder(order)
+    const sale = saleSnap.exists ? saleSnap.data() : null;
+    const financiallyVoided = isPendingUnpaidOrder(order, sale);
+    const customerRef = financiallyVoided
+      && typeof order.customerId === 'string'
+      && order.customerId.length > 0
       ? db.doc(`customers/${order.customerId}`)
       : null;
     const customerSnap = customerRef ? await transaction.get(customerRef) : null;
@@ -77,6 +101,9 @@ async function handleSoftDeleteOrder(request, firestore = getFirestore()) {
     if (saleSnap.exists) {
       transaction.update(saleRef, {
         isDeletedFromOrders: true,
+        // Persiste também a decisão negativa para impedir que a regra de legado
+        // classifique como anulada uma venda que o servidor preservou por cautela.
+        isFinanciallyVoided: financiallyVoided,
         updatedAt: now,
       });
     }
@@ -99,4 +126,4 @@ async function handleSoftDeleteOrder(request, firestore = getFirestore()) {
   });
 }
 
-module.exports = { handleSoftDeleteOrder, isPendingUnpaidOrder };
+module.exports = { handleSoftDeleteOrder, isPendingUnpaidOrder, hasRecordedPayment };
