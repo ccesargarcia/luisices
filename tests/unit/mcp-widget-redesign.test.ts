@@ -70,7 +70,7 @@ describe('widgets MCP Luisices mobile', () => {
     });
     expect(restored.quote).not.toHaveProperty('idempotencyKey');
     expect(QUOTE_WIDGET_HTML).toContain('a.quoteNumber=model.quote.id||model.quote.quoteNumber');
-    expect(QUOTE_WIDGET_HTML).toContain('model=buildQuoteDraftModel(model,pendingArgs);renderForm(model)');
+    expect(QUOTE_WIDGET_HTML).toContain('model=buildQuoteDraftModel(model,{...pendingArgs,deliveryDate:pendingDeliveryDate||null});renderForm(model)');
   });
 
   it('mostra nomes de tags existentes e preserva seus objetos e cores ao salvar edição', () => {
@@ -88,13 +88,20 @@ describe('widgets MCP Luisices mobile', () => {
     const original = { mode: 'edit', quote: { id: 'quote-id', deliveryDate: '2026-11-20' } };
     const changedDraft = buildQuoteDraftModel(original, { deliveryDate: '2026-12-20' });
     const clearedDraft = buildQuoteDraftModel(original, { deliveryDate: null });
+    const noDateOriginal = { mode: 'edit', quote: { id: 'quote-without-date', deliveryDate: '' } };
+    const afterFirstReturn = buildQuoteDraftModel(noDateOriginal, { deliveryDate: '2026-12-20' });
+    const afterSecondReturn = buildQuoteDraftModel(afterFirstReturn, { deliveryDate: null });
 
     expect(buildDeliveryDateUpdate(original.quote.deliveryDate, original.quote.deliveryDate)).toEqual({ changed: false });
     expect(buildDeliveryDateUpdate(original.quote.deliveryDate, changedDraft.quote.deliveryDate)).toEqual({ changed: true, value: '2026-12-20' });
     expect(buildDeliveryDateUpdate(original.quote.deliveryDate, clearedDraft.quote.deliveryDate)).toEqual({ changed: true, value: null });
+    expect(afterSecondReturn.quote.deliveryDate).toBeNull();
+    expect(buildDeliveryDateUpdate(noDateOriginal.quote.deliveryDate, afterSecondReturn.quote.deliveryDate)).toEqual({ changed: false });
     expect(QUOTE_WIDGET_HTML).toContain('if(deliveryDateUpdate.changed)a.deliveryDate=deliveryDateUpdate.value');
     expect(QUOTE_WIDGET_HTML).toContain('originalDeliveryDate,fd.get(\'deliveryDate\')');
     expect(QUOTE_WIDGET_HTML).toContain('originalDeliveryDate=model.mode===\'edit\'?String(q.deliveryDate||\'\'):\'\'');
+    expect(QUOTE_WIDGET_HTML).toContain('pendingDeliveryDate=String(fd.get(\'deliveryDate\')||\'\')');
+    expect(QUOTE_WIDGET_HTML).toContain('deliveryDate:pendingDeliveryDate||null');
   });
 
   it('associa os formulários de orçamento e pagamento aos escopos de escrita já existentes', () => {

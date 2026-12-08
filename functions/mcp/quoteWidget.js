@@ -54,7 +54,7 @@ const QUOTE_WIDGET_HTML = `<!doctype html>
 </style><style>${MCP_WIDGET_THEME_CSS}</style></head>
 <body><main><h2 id="title">Orçamento</h2><p id="subtitle">Carregando os dados autorizados…</p><div id="app" class="stack" aria-live="polite"></div></main>
 <script>
-  const app=document.getElementById('app'), subtitle=document.getElementById('subtitle'), pending=new Map(); let requestId=0, model=null, pendingArgs=null, busy=false, originalQuoteId=null, originalDeliveryDate='';
+  const app=document.getElementById('app'), subtitle=document.getElementById('subtitle'), pending=new Map(); let requestId=0, model=null, pendingArgs=null, pendingDeliveryDate='', busy=false, originalQuoteId=null, originalDeliveryDate='';
   ${buildQuoteDraftModel.toString()}
   ${buildQuoteTagsFromInput.toString()}
   ${buildDeliveryDateUpdate.toString()}
@@ -81,6 +81,7 @@ const QUOTE_WIDGET_HTML = `<!doctype html>
     const discount=fd.get('discount')?parseMoney(fd.get('discount')):0;
     if(discount===null||(fd.get('discountType')==='percent'&&discount>100))throw Error('O desconto deve ser válido e percentual não pode ultrapassar 100%.');
     const tags=buildQuoteTagsFromInput(model.quote.tags,fd.get('tags'));if(tags.length>20)throw Error('O orçamento aceita até 20 tags.');
+    pendingDeliveryDate=String(fd.get('deliveryDate')||'');
     const a={customerName:String(fd.get('customerName')||'').trim(),customerPhone:String(fd.get('customerPhone')||''),customerId:model.quote.customerId||undefined,items,discount,discountType:fd.get('discountType'),deliveryType:fd.get('deliveryType'),isExchange:fd.get('isExchange')==='on',tags,confirmed:false,idempotencyKey:key()};
     if(model.mode==='edit'){
       a.quoteNumber=model.quote.id||model.quote.quoteNumber;const deliveryDateUpdate=buildDeliveryDateUpdate(originalDeliveryDate,fd.get('deliveryDate'));if(deliveryDateUpdate.changed)a.deliveryDate=deliveryDateUpdate.value;a.validUntil=fd.get('validUntil')||null;a.deliveryAddress=fd.get('deliveryAddress')||null;a.paymentCondition=fd.get('paymentCondition')||null;a.exchangeNotes=fd.get('exchangeNotes')||null;a.notes=fd.get('notes')||null;
@@ -96,7 +97,7 @@ const QUOTE_WIDGET_HTML = `<!doctype html>
     const p=r.previewData||r.preview||{},changes=p.changes||{},items=Array.isArray(changes.items)?changes.items:(Array.isArray(p.items)?p.items:pendingArgs.items),total=changes.totalPrice??p.totalPrice??r.totalPrice??model.quote.totalPrice??0;
     const discount=changes.discount??p.discount??pendingArgs.discount,discountType=changes.discountType??p.discountType??pendingArgs.discountType,discountText=discountType==='percent'?String(discount)+'%':money(discount);
     app.innerHTML='<section class="section"><h3>Confira o orçamento</h3><div class="preview-row"><span>Cliente</span><strong>'+esc(changes.customerName||p.customerName||pendingArgs.customerName)+'</strong></div>'+items.map(i=>'<div class="preview-row"><span>'+esc(i.name)+' · '+esc(i.quantity)+' un. × '+money(i.unitPrice)+'</span><strong>'+money(Number(i.quantity)*Number(i.unitPrice))+'</strong></div>').join('')+'<div class="preview-row"><span>Desconto</span><strong>'+esc(discountText)+'</strong></div><div class="preview-row"><span>Total</span><strong>'+money(total)+'</strong></div><div class="notice" style="margin-top:14px">Nada será gravado até você confirmar.</div><div id="message" role="alert"></div><div class="actions" style="margin-top:14px"><button class="primary" id="confirm">Confirmar e salvar</button><button id="back">Voltar para editar</button></div></section>';
-    document.getElementById('back').onclick=()=>{model=buildQuoteDraftModel(model,pendingArgs);renderForm(model)};document.getElementById('confirm').onclick=confirmSave;
+    document.getElementById('back').onclick=()=>{model=buildQuoteDraftModel(model,{...pendingArgs,deliveryDate:pendingDeliveryDate||null});renderForm(model)};document.getElementById('confirm').onclick=confirmSave;
   }
   async function confirmSave(){if(!pendingArgs||busy)return;busy=true;const b=document.getElementById('confirm');b.disabled=true;try{const r=dataOf(await call(model.mode==='edit'?'update_quote':'create_quote',{...pendingArgs,confirmed:true}));app.innerHTML='<section class="section"><h3>Orçamento salvo</h3><p>'+esc(r.quoteNumber||r.message||'Concluído')+'</p></section>';subtitle.textContent='O orçamento foi salvo no Luisices.'}catch(e){showError(e.message);b.disabled=false}finally{busy=false}}
   window.addEventListener('message',e=>{if(e.source!==parent)return;const m=e.data;if(!m||m.jsonrpc!=='2.0')return;if(m.id!==undefined&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(m.error.message||'Falha MCP')):p.resolve(m.result)}else if(m.method==='ui/notifications/tool-result'){const d=m.params?.structuredContent||m.params;if(d?.mode)renderForm(d);else if(d?.state)renderForm({mode:d.state==='editing'?'edit':'create',quote:d.quote||{}})}});
