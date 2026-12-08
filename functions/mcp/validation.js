@@ -48,6 +48,7 @@ function validateValue(value, schema, path) {
   }
   if (Array.isArray(schema.anyOf)) {
     let matches = false;
+    let firstValidationError = null;
     for (const candidate of schema.anyOf) {
       try {
         validateValue(value, candidate, path);
@@ -55,9 +56,13 @@ function validateValue(value, schema, path) {
         break;
       } catch (error) {
         if (error?.code !== 'invalid-argument') throw error;
+        firstValidationError ||= error;
       }
     }
-    if (!matches) invalid(`${path} não corresponde a nenhum formato permitido.`);
+    if (!matches) {
+      if (firstValidationError) throw firstValidationError;
+      invalid(`${path} não corresponde a nenhum formato permitido.`);
+    }
     return;
   }
   if (schema['x-accept-localized-money']) {
