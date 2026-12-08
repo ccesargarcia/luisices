@@ -1,4 +1,5 @@
 const ORDER_CREATE_WIDGET_URI = 'ui://luisices/order-create/v1.html';
+const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
 const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
 <html lang="pt-BR">
@@ -74,6 +75,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
       .section { padding: 12px; }
     }
   </style>
+  <style>${MCP_WIDGET_THEME_CSS}</style>
 </head>
 <body>
   <main>

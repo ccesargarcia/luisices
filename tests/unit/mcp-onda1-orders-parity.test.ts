@@ -611,6 +611,47 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       );
       expect(deniedReadRes.body.error).toMatchObject({ code: -32003 });
     });
+
+    it('publica e protege os widgets de orçamento e pagamento com os escopos de escrita existentes', async () => {
+      activeScopes = ['orders:draft', 'orders:update', 'quotes:write', 'payments:write'];
+      const toolsRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 14, method: 'tools/list' } },
+        toolsRes,
+      );
+      const tools = toolsRes.body.result.tools as Array<any>;
+      expect(tools.find((t) => t.name === 'get_quote_form')._meta['openai/outputTemplate']).toBe('ui://luisices/quote-form/v1.html');
+      expect(tools.find((t) => t.name === 'get_order_payment_form')._meta['openai/outputTemplate']).toBe('ui://luisices/payment-register/v1.html');
+
+      const listRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 15, method: 'resources/list' } },
+        listRes,
+      );
+      const resources = listRes.body.result.resources as Array<any>;
+      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/quote-form/v1.html');
+      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/payment-register/v1.html');
+
+      for (const uri of ['ui://luisices/quote-form/v1.html', 'ui://luisices/payment-register/v1.html']) {
+        const readRes = createMockRes();
+        await endpointWithMockAuth.chatGptToolsEndpoint(
+          { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 16, method: 'resources/read', params: { uri } } },
+          readRes,
+        );
+        expect(readRes.body.result.contents[0]).toMatchObject({ uri, mimeType: 'text/html;profile=mcp-app' });
+        expect(readRes.body.result.contents[0].text).toContain('ui/initialize');
+      }
+
+      activeScopes = ['quotes:read', 'payments:read'];
+      for (const uri of ['ui://luisices/quote-form/v1.html', 'ui://luisices/payment-register/v1.html']) {
+        const denied = createMockRes();
+        await endpointWithMockAuth.chatGptToolsEndpoint(
+          { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 17, method: 'resources/read', params: { uri } } },
+          denied,
+        );
+        expect(denied.body.error).toMatchObject({ code: -32003 });
+      }
+    });
   });
 
   describe('6. Correções PR #301: permuta com pagamento, limite de 10 itens, get_order_edit_form e totalOrders', () => {

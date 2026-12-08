@@ -1,3 +1,5 @@
+const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
+
 const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -69,6 +71,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
     .hidden { display: none !important; }
     @media (max-width: 600px) { body { padding: 12px; } form { grid-template-columns: 1fr; } .wide, .actions, #message, #preview { grid-column: 1; } .item-fields { grid-template-columns: 1fr 1fr; } .item-fields label:first-child { grid-column: 1 / -1; } .section { padding: 12px; } }
   </style>
+  <style>${MCP_WIDGET_THEME_CSS}</style>
 </head>
 <body>
   <main>

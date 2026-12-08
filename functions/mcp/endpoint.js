@@ -165,6 +165,8 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
       return await toolsExecutor.executeUpdateDeliveryDetails(args, scope);
     case 'query_order_payments':
       return await toolsExecutor.executeQueryOrderPayments(args, scope);
+    case 'get_order_payment_form':
+      return await toolsExecutor.executeGetOrderPaymentForm(args, scope);
     case 'register_order_payment':
       return await toolsExecutor.executeRegisterOrderPayment(args, scope);
     case 'create_customer':
@@ -187,6 +189,8 @@ async function executeToolByName(toolsExecutor, toolName, args, scope) {
       return await toolsExecutor.executeSavePricingModel(args, scope);
     case 'query_quotes':
       return await toolsExecutor.executeQueryQuotes(args, scope);
+    case 'get_quote_form':
+      return await toolsExecutor.executeGetQuoteForm(args, scope);
     case 'create_quote':
       return await toolsExecutor.executeCreateQuote(args, scope);
     case 'update_quote':
@@ -842,13 +846,23 @@ const chatGptToolsEndpoint = onRequest(
                   ui: { resourceUri: 'ui://luisices/order-create/v1.html' },
                   'openai/outputTemplate': 'ui://luisices/order-create/v1.html',
                 },
+              } : t.name === 'get_quote_form' ? {
+                _meta: {
+                  ui: { resourceUri: 'ui://luisices/quote-form/v1.html' },
+                  'openai/outputTemplate': 'ui://luisices/quote-form/v1.html',
+                },
+              } : t.name === 'get_order_payment_form' ? {
+                _meta: {
+                  ui: { resourceUri: 'ui://luisices/payment-register/v1.html' },
+                  'openai/outputTemplate': 'ui://luisices/payment-register/v1.html',
+                },
               } : {}),
             })),
           },
         });
       }
 
-      // MCP Apps: widgets de formulário de criação e edição de pedido.
+      // MCP Apps: widgets de pedido, orçamento e registro de pagamento.
       if (method === 'resources/list') {
         const authResult = await validateMcpRequest(req, db);
         if (!authResult.success) return respondMcpAuthFailure(authResult);
@@ -867,6 +881,22 @@ const chatGptToolsEndpoint = onRequest(
             uri: 'ui://luisices/order-create/v1.html',
             name: 'Formulário de criação de pedido',
             description: 'Formulário interativo para criar um novo pedido com múltiplos itens, brindes, permuta e pagamento inicial.',
+            mimeType: 'text/html;profile=mcp-app',
+          });
+        }
+        if (scopes.includes('*') || scopes.includes('quotes:write')) {
+          resources.push({
+            uri: 'ui://luisices/quote-form/v1.html',
+            name: 'Formulário de orçamento',
+            description: 'Formulário interativo para criar ou editar um orçamento e revisar os dados antes de confirmar.',
+            mimeType: 'text/html;profile=mcp-app',
+          });
+        }
+        if (scopes.includes('*') || scopes.includes('payments:write')) {
+          resources.push({
+            uri: 'ui://luisices/payment-register/v1.html',
+            name: 'Formulário de registro de pagamento',
+            description: 'Formulário para informar e revisar um pagamento recebido antes do registro.',
             mimeType: 'text/html;profile=mcp-app',
           });
         }
@@ -901,6 +931,20 @@ const chatGptToolsEndpoint = onRequest(
             text: html,
             _meta: { ui: { prefersBorder: true } },
           }] } });
+        }
+        if (params.uri === 'ui://luisices/quote-form/v1.html') {
+          if (!scopes.includes('*') && !scopes.includes('quotes:write')) {
+            return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de orçamento.' } });
+          }
+          const { QUOTE_WIDGET_HTML } = require('./quoteWidget');
+          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{ uri: params.uri, mimeType: 'text/html;profile=mcp-app', text: QUOTE_WIDGET_HTML, _meta: { ui: { prefersBorder: true } } }] } });
+        }
+        if (params.uri === 'ui://luisices/payment-register/v1.html') {
+          if (!scopes.includes('*') && !scopes.includes('payments:write')) {
+            return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de pagamento.' } });
+          }
+          const { PAYMENT_WIDGET_HTML } = require('./paymentWidget');
+          return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{ uri: params.uri, mimeType: 'text/html;profile=mcp-app', text: PAYMENT_WIDGET_HTML, _meta: { ui: { prefersBorder: true } } }] } });
         }
         return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Recurso MCP não encontrado.' } });
       }

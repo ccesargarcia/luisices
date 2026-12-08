@@ -2700,6 +2700,38 @@ class AiToolsExecutor {
     };
   }
 
+  /** Carrega o pedido autorizado para iniciar o widget de recebimento. */
+  async executeGetOrderPaymentForm(args = {}, scope) {
+    requireMcpModulePermission(scope, 'orders', 'edit', 'registrar pagamentos');
+    const identifier = String(args.orderNumber || '').trim();
+    if (!identifier) {
+      const error = new Error('Informe o número ou ID do pedido.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const scoped = await this.repos.getScopedOrderDocument(scope, identifier);
+    if (!scoped || scoped.data.deletedAt || scoped.data.isDeleted) {
+      const error = new Error('Pedido não encontrado ou sem permissão.');
+      error.code = 'not-found';
+      throw error;
+    }
+    const payment = scoped.data.payment || {};
+    const totalAmount = roundMoney(Number(payment.totalAmount ?? scoped.data.price ?? scoped.data.totalPrice ?? 0));
+    const paidAmount = roundMoney(Number(payment.paidAmount ?? scoped.data.paidAmount ?? 0));
+    return {
+      state: 'registering-payment',
+      order: {
+        orderNumber: scoped.data.orderNumber || identifier,
+        customerName: scoped.data.customerName || '',
+        totalAmount,
+        paidAmount,
+        remainingAmount: roundMoney(Math.max(0, totalAmount - paidAmount)),
+        status: String(scoped.data.status || '').toLowerCase(),
+        isExchange: scoped.data.isExchange === true,
+      },
+    };
+  }
+
   /** Registra um pagamento em transação, com saldo validado e idempotência. */
   async executeRegisterOrderPayment(args = {}, scope) {
     requireMcpModulePermission(scope, 'orders', 'edit', 'registrar pagamentos');
@@ -3671,6 +3703,53 @@ class AiToolsExecutor {
       modelId: saved.id,
       productName: saved.productName,
       message: `Modelo "${saved.productName}" salvo com sucesso!`,
+    };
+  }
+
+  async executeGetQuoteForm(args = {}, scope) {
+    const identifier = String(args.quoteNumber || '').trim();
+    const mode = identifier ? 'edit' : 'create';
+    requireMcpModulePermission(scope, 'quotes', mode === 'edit' ? 'edit' : 'create', mode === 'edit' ? 'editar orçamentos' : 'criar orçamentos');
+    if (mode === 'create') {
+      return { mode, quote: { items: [{ name: '', quantity: 1, unitPrice: 0 }], discountType: 'percent', depositPercentage: 50, paymentMethod: 'pix', deliveryType: 'pickup', status: 'draft' } };
+    }
+    const existing = await this.repos.getQuoteDocument(scope, identifier, 'edit');
+    assertQuoteEditable(existing.data);
+    const data = existing.data;
+    const items = Array.isArray(data.items) ? data.items.map((item) => ({
+      name: String(item.name || item.productName || '').slice(0, 300),
+      quantity: Number.isSafeInteger(Number(item.quantity)) && Number(item.quantity) > 0 ? Number(item.quantity) : 1,
+      unitPrice: Number.isFinite(Number(item.unitPrice))
+        ? Number(item.unitPrice)
+        : Number(item.quantity) > 0 ? Math.round((Number(item.price || 0) / Number(item.quantity)) * 100) / 100 : Number(item.price || 0),
+      ...(item.isGift === true ? { isGift: true } : {}),
+    })) : [];
+    const dateValue = (value) => normalizeMcpTimestamp(value).slice(0, 10);
+    return {
+      mode,
+      quote: {
+        id: existing.id,
+        quoteNumber: data.quoteNumber || `#ORC-${existing.id.slice(-4)}`,
+        customerName: data.customerName || '',
+        customerPhone: data.customerPhone || '',
+        customerId: data.customerId || undefined,
+        items,
+        discount: data.discount ?? 0,
+        discountType: data.discountType || 'percent',
+        totalPrice: Number(data.totalPrice) || 0,
+        deliveryDate: dateValue(data.deliveryDate),
+        deliveryType: data.deliveryType || 'pickup',
+        deliveryAddress: data.deliveryAddress || '',
+        paymentCondition: data.paymentCondition || '',
+        depositPercentage: Number(data.depositPercentage) || 50,
+        paymentMethod: data.paymentMethod || 'pix',
+        isExchange: data.isExchange === true,
+        exchangeNotes: data.exchangeNotes || '',
+        tags: Array.isArray(data.tags) ? data.tags : [],
+        status: data.status || 'draft',
+        validUntil: dateValue(data.validUntil),
+        notes: data.notes || '',
+      },
     };
   }
 

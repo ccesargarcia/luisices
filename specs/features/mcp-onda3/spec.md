@@ -1,6 +1,6 @@
 # Onda 3 — Paridade MCP
 
-Status: Implementação concluída; PR de promoção para produção #314 em revisão. Base atual: `origin/develop` (`e3439ef0`).
+Status: Onda original implementada. Follow-up dos widgets aplicado localmente em `develop`; typecheck, lint e testes unitários focados aprovados. Publicação em Dev/Beta e revisão visual no ChatGPT mobile ainda pendentes.
 
 Ampliar a paridade do MCP com o painel para clientes, pagamentos, precificação, insumos e catálogos. Validar esquemas, preservar as permissões do perfil e os escopos OAuth, proteger o isolamento de tenant e usar valores financeiros em centavos. Conversão de pedidos públicos deve ser transacional, impedir duplicação e validar preços de pedidos legados.
 
@@ -14,4 +14,4 @@ Correções solicitadas no review da PR #314: a conversão grava `orders.created
 
 Follow-up da revisão Codex na PR: preservado o percentual de mão de obra proporcional em edições parciais; alinhada a edição delegada de produtos à permissão `storeProducts.edit`; invalidado o cache público ao alterar a vitrine; rejeitada conversão com mais de 10 itens; aplicados/persistidos os percentuais configurados do ateliê quando omitidos; normalizados itens legados da receita antes do recálculo; e limitado a 1.000 caracteres o texto de observações da conversão, priorizando a observação do cliente e mantendo o conteúdo integral no pedido original da lojinha. Este último ajuste afeta a ferramenta MCP de conversão; o Copiloto Gemini não expõe essa operação.
 
-Decisões: não criar CRUD opcional de insumos; não criar widgets de orçamento/pagamento porque schemas MCP cobrem os campos e os widgets existentes têm contratos específicos de pedidos. A interface de permissões `Users.tsx` já consome `McpProfilePermissions`; os tipos existentes aceitam a lista de escopos como `string[]`, portanto a UI foi atualizada no mapa central sem alterações redundantes nesses arquivos.
+Decisões da onda original: não criar CRUD opcional de insumos; os widgets de orçamento/pagamento foram adiados por terem contratos diferentes dos formulários de pedido. Follow-up aprovado pelo usuário: adicionar formulários MCP de orçamento e pagamento com o mesmo visual de alto contraste do design Luisices — obsidiana/plum, rose-mauve, Manrope, superfícies opacas e controles mobile — preservando os contratos atuais e reutilizando `quotes:write` e `payments:write`. Pedido e inclusão de itens continuam no widget de edição existente; criação e edição de orçamento usam prévia e confirmação; pagamento também exige prévia e confirmação. O Copiloto Gemini não ganha ferramentas nem alterações de schema: as novas ferramentas estão expostas apenas pelo dispatcher MCP.

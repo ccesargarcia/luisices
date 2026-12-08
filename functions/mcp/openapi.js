@@ -621,6 +621,17 @@ const TOOLS_METADATA = [
     },
   },
   {
+    name: 'get_order_payment_form',
+    scope: 'payments:write',
+    summary: 'Abrir formulário de pagamento',
+    description: 'Carrega o pedido autorizado e abre um formulário para informar valor, forma de pagamento e observação. O registro exige revisão e confirmação explícita.',
+    requestBody: {
+      type: 'object',
+      required: ['orderNumber'],
+      properties: { orderNumber: { type: 'string', minLength: 1, maxLength: 100, description: 'Número mostrado ao usuário ou ID do pedido.' } },
+    },
+  },
+  {
     name: 'register_order_payment',
     scope: 'payments:write',
     summary: 'Registrar Pagamento Recebido',
@@ -845,6 +856,16 @@ const TOOLS_METADATA = [
         idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
         confirmed: { type: 'boolean', default: true },
       },
+    },
+  },
+  {
+    name: 'get_quote_form',
+    scope: 'quotes:write',
+    summary: 'Abrir formulário de orçamento',
+    description: 'Abre um formulário para criar um orçamento ou, quando quoteNumber for informado, editar um orçamento ainda editável. A gravação sempre passa por prévia e confirmação.',
+    requestBody: {
+      type: 'object',
+      properties: { quoteNumber: { type: 'string', maxLength: 100, description: 'Número ou ID do orçamento para editar. Omita para criar um novo.' } },
     },
   },
   {

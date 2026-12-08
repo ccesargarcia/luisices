@@ -31,7 +31,7 @@
    * [9. create_order (Criar e Registrar Pedido Oficial)](#9-create_order)
    * [10. search_gallery_portfolio (Consultar Portfólio/Acervo)](#10-search_gallery_portfolio)
    * [11. get_user_summary (Desempenho de Colaboradores)](#11-get_user_summary)
-   * [Catálogo completo: 43 ferramentas e escopos](#51-catálogo-de-ferramentas-e-escopos)
+   * [Catálogo completo: 45 ferramentas e escopos](#51-catálogo-de-ferramentas-e-escopos)
 6. [Suporte Nativo ao Protocolo MCP (JSON-RPC 2.0)](#6-suporte-nativo-ao-protocolo-mcp-json-rpc-20)
 7. [Tabela de Erros HTTP e Tratamento](#7-tabela-de-erros-http-e-tratamento)
 8. [Massa de Dados Fictícios e Guia de Testes](#8-massa-de-dados-fictícios-e-guia-de-testes)
@@ -42,7 +42,7 @@
 
 O módulo de integração **ChatGPT Actions & MCP** do Luisices transforma a inteligência artificial da OpenAI e de clientes MCP (Cursor, Claude Desktop, assistentes autônomos) em um **copiloto operacional em tempo real** para o ateliê.
 
-Este contrato é distinto do Copiloto interno baseado em Gemini. O Copiloto declara nove ferramentas de chat; o MCP publica 43 ferramentas. Existem capacidades relacionadas, mas os catálogos, argumentos e autorizações não são equivalentes por padrão. Para a lista atual do MCP, consulte a tabela completa da seção 5.1; o endpoint OpenAPI publicado continua sendo a fonte normativa dos schemas de argumentos. Os exemplos desta página usam dados fictícios; os campos de resposta também dependem dos escopos concedidos e podem ser redigidos.
+Este contrato é distinto do Copiloto interno baseado em Gemini. O Copiloto declara nove ferramentas de chat; o MCP publica 45 ferramentas. Existem capacidades relacionadas, mas os catálogos, argumentos e autorizações não são equivalentes por padrão. Para a lista atual do MCP, consulte a tabela completa da seção 5.1; o endpoint OpenAPI publicado continua sendo a fonte normativa dos schemas de argumentos. Os exemplos desta página usam dados fictícios; os campos de resposta também dependem dos escopos concedidos e podem ser redigidos.
 
 A API permite realizar consultas de estoque, fila de produção, relatórios financeiros, cálculo de precificação com margem de lucro, geração de mensagens personalizadas e criação de pedidos oficiais diretamente a partir de comandos em linguagem natural.
 
@@ -287,7 +287,7 @@ Accept: application/json
 
 ## 5. Catálogo MCP e exemplos de ferramentas
 
-As 11 subseções abaixo preservam exemplos detalhados de chamada e não representam o catálogo completo. O servidor publica 43 ferramentas. A seção 5.1 lista todas elas com seus escopos; para os argumentos, tipos e limites vigentes, consulte o OpenAPI dinâmico publicado pelo endpoint. Todas as ferramentas executadas via REST são chamadas via método **`POST`** para a URL `/tools/{nome_da_ferramenta}`.
+As 11 subseções abaixo preservam exemplos detalhados de chamada e não representam o catálogo completo. O servidor publica 45 ferramentas. A seção 5.1 lista todas elas com seus escopos; para os argumentos, tipos e limites vigentes, consulte o OpenAPI dinâmico publicado pelo endpoint. Todas as ferramentas executadas via REST são chamadas via método **`POST`** para a URL `/tools/{nome_da_ferramenta}`.
 
 ---
 
@@ -924,7 +924,7 @@ Este exemplo mostra `team:read` sem `financial:read` nem `payments:read`; por is
 
 ### 5.1 Catálogo de ferramentas e escopos
 
-O servidor publica 43 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em `functions/mcp/openapi.js` e `TOOL_SCOPE_MAP` em `functions/mcp/constants.js`; a autorização efetiva também exige que o perfil e a chave permitam o escopo indicado. O teste `tests/unit/mcp-tool-contract.test.ts` verifica nomes e escopos desta tabela contra esses registros e o dispatcher.
+O servidor publica 45 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em `functions/mcp/openapi.js` e `TOOL_SCOPE_MAP` em `functions/mcp/constants.js`; a autorização efetiva também exige que o perfil e a chave permitam o escopo indicado. O teste `tests/unit/mcp-tool-contract.test.ts` verifica nomes e escopos desta tabela contra esses registros e o dispatcher.
 
 | Ferramenta | Escopo requerido | Descrição / Módulo |
 | :--- | :--- | :--- |
@@ -942,6 +942,7 @@ O servidor publica 43 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `unarchive_order` | `orders:update` | Desarquivar pedido, restaurando-o para a fila principal |
 | `update_delivery_details` | `orders:update` | Atualizar informações de entrega/frete |
 | `query_order_payments` | `payments:read` | Consultar pagamentos e histórico de um pedido |
+| `get_order_payment_form` | `payments:write` | Abrir formulário de registro de pagamento (widget `ui://luisices/payment-register/v1.html`) |
 | `register_order_payment` | `payments:write` | Registrar pagamento recebido para um pedido |
 | `query_customers` | `customers:read` | Buscar clientes e contatos no sistema |
 | `get_customer_history` | `customers:read` | Obter histórico detalhado de compras do cliente |
@@ -955,6 +956,7 @@ O servidor publica 43 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `list_pricing_models` | `pricing:models:read` | Consultar receitas salvas de precificação |
 | `get_pricing_model` | `pricing:models:read` | Obter detalhes de um modelo de precificação |
 | `save_pricing_model` | `pricing:models:write` | Criar ou atualizar receita/modelo de precificação (com suporte a `idempotencyKey`) |
+| `get_quote_form` | `quotes:write` | Abrir formulário para criar ou editar um orçamento (widget `ui://luisices/quote-form/v1.html`) |
 | `query_quotes` | `quotes:read` | Pesquisar e consultar orçamentos de clientes |
 | `create_quote` | `quotes:write` | Criar orçamento com `items[]`, brinde `isGift`, desconto, permuta `isExchange`, entrega/condições e idempotência |
 | `update_quote` | `quotes:write` | Editar orçamento ainda não aprovado, convertido ou cancelado (com prévia, confirmação e idempotência) |
@@ -1099,10 +1101,14 @@ Além das chamadas REST OpenAPI, o endpoint aceita requisições no padrão nati
 
 ### 6.3 Widgets Interativos (MCP Apps: `resources/list` e `resources/read`)
 
-O endpoint MCP publica dois recursos HTML (`mimeType: "text/html;profile=mcp-app"`) anunciados em `tools/list` através de `_meta.ui.resourceUri` e `openai/outputTemplate`:
+O endpoint MCP publica quatro recursos HTML (`mimeType: "text/html;profile=mcp-app"`) anunciados em `tools/list` através de `_meta.ui.resourceUri` e `openai/outputTemplate`. Os quatro seguem o mesmo visual Luisices de alto contraste para o ChatGPT mobile: canvas obsidiana/plum, acento rose-mauve, tipografia Manrope com fallback local, campos opacos com bordas visíveis e alvos de toque de pelo menos 44 px. Nenhum recurso adiciona escopos OAuth; a listagem/leitura respeita os escopos de escrita já necessários para cada fluxo.
 
 * `ui://luisices/order-create/v1.html` — vinculado a `get_order_form` (requer `orders:draft` ou `orders:create` para listagem/leitura). Permite montar pedidos com múltiplos `items[]`, marcação de brinde (`isGift`), permuta (`isExchange`) e pagamento inicial.
 * `ui://luisices/order-edit/v2.html` — vinculado a `get_order_edit_form` (requer `orders:update` para listagem/leitura). Permite editar itens, brindes, permuta, etapa (`cancelled` com `cancelReason` opcional e reabertura) e acionar `archive_order` / `unarchive_order`.
+* `ui://luisices/quote-form/v1.html` — vinculado a `get_quote_form` (requer `quotes:write`). Omissão de `quoteNumber` abre criação; informá-lo carrega orçamento editável no escopo do usuário. Permite revisar itens, brindes, desconto, permuta, entrega, validade e tags. `create_quote` / `update_quote` são chamados primeiro em prévia e só gravam após confirmação no widget.
+* `ui://luisices/payment-register/v1.html` — vinculado a `get_order_payment_form` (requer `payments:write`). Mostra total, recebido e saldo autorizado do pedido, coleta valor/forma/observação e exige confirmação explícita antes de chamar `register_order_payment`.
+
+O formulário de edição de pedido também cobre inclusão e remoção de itens (até 10). As ferramentas de consulta e mudança simples de status continuam no formato textual, pois não precisam de um formulário de coleta de dados. Os widgets de cotação e pagamento executam somente as ferramentas já autorizadas e mantêm a validação, o RBAC, as regras financeiras e a idempotência no backend.
 
 ---
 
