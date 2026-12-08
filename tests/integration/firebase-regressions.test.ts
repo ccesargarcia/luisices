@@ -861,6 +861,7 @@ describe('Reverificação e Correções Críticas (R1, R2, R3, R11)', () => {
     await seed('userProfiles/editor-staff', {
       role: 'funcionario',
       active: true,
+      createdBy: 'owner',
       permissions: {
         ...DEFAULT_USER_PERMISSIONS,
         gallery: { view: true, create: false, edit: true, delete: false },
@@ -869,6 +870,7 @@ describe('Reverificação e Correções Críticas (R1, R2, R3, R11)', () => {
     await seed('userProfiles/deleter-staff', {
       role: 'funcionario',
       active: true,
+      createdBy: 'owner',
       permissions: {
         ...DEFAULT_USER_PERMISSIONS,
         gallery: { view: true, create: false, edit: false, delete: true },
