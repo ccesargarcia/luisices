@@ -8,6 +8,7 @@ import { DEFAULT_USER_PERMISSIONS } from '../../src/app/types';
 import { initializeApp, deleteApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { handleUpdateComplexOrder, handleCreateOrder } from '../../functions/orders/index.js';
+import { handleSoftDeleteOrder } from '../../functions/orders/softDeleteOrderCore.js';
 
 let adminApp: App;
 let adminDb: Firestore;
@@ -35,6 +36,16 @@ vi.mock('firebase/functions', () => ({
       return async (data: any) => {
         const uid = client.auth.currentUser?.uid || 'owner';
         const result = await handleCreateOrder({
+          auth: { uid, token: { auth_time: 1 } },
+          data,
+        }, adminDb);
+        return { data: result };
+      };
+    }
+    if (name === 'softDeleteOrder') {
+      return async (data: any) => {
+        const uid = client.auth.currentUser?.uid || 'owner';
+        const result = await handleSoftDeleteOrder({
           auth: { uid, token: { auth_time: 1 } },
           data,
         }, adminDb);
@@ -381,6 +392,46 @@ describe('Pedidos e ledger atômicos', () => {
 
     const preservedSale = (await getDoc(doc(client.db, 'salesLedger', 'delete-with-ledger'))).data();
     expect(preservedSale).toMatchObject({ amount: 100, paidAmount: 25, userId: 'owner' });
+  });
+
+  it('soft delete ajusta estatísticas uma única vez na transação do servidor', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
+    });
+    await seed('customers/customer-delete', {
+      userId: 'owner', name: 'Cliente', totalOrders: 2, totalSpent: 150,
+    });
+    await seed('orders/delete-with-customer', {
+      ...order, customerId: 'customer-delete', price: 25.35, version: 3,
+    });
+
+    asUser('owner');
+    await firebaseOrderService.deleteOrder('delete-with-customer');
+    await firebaseOrderService.deleteOrder('delete-with-customer');
+
+    expect((await getDoc(doc(client.db, 'orders', 'delete-with-customer'))).data()).toMatchObject({ version: 4 });
+    expect((await getDoc(doc(client.db, 'customers', 'customer-delete'))).data())
+      .toMatchObject({ totalOrders: 1, totalSpent: 124.65 });
+  });
+
+  it('soft delete do core recusa usuário sem delete sem alterar pedido ou ledger', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: false } },
+    });
+    await seed('orders/delete-denied', { ...order, version: 2 });
+    await seed('salesLedger/delete-denied', {
+      userId: 'owner', orderId: 'delete-denied', amount: 100, isDeletedFromOrders: false,
+    });
+
+    await expect(handleSoftDeleteOrder({
+      auth: { uid: 'owner', token: { auth_time: 1 } },
+      data: { orderId: 'delete-denied' },
+    }, adminDb)).rejects.toMatchObject({ code: 'permission-denied' });
+
+    expect((await adminDb.doc('orders/delete-denied').get()).data()).toMatchObject({ version: 2, deletedAt: null });
+    expect((await adminDb.doc('salesLedger/delete-denied').get()).data()?.isDeletedFromOrders).toBe(false);
   });
 
   it.each([false, true])('reatribui pedido e ledger juntos (coletivo=%s), criando ledger legado ausente', async (bulk) => {

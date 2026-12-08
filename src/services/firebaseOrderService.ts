@@ -1570,50 +1570,20 @@ export class FirebaseOrderService {
    * Deletar pedido (soft delete)
    */
   async deleteOrder(orderId: string): Promise<void> {
-    const userId = this.getCurrentUserId();
-    const orderRef = doc(db, ORDERS_COLLECTION, orderId);
-
-    const orderSnap = await getDoc(orderRef);
-    if (!orderSnap.exists()) {
-      throw new Error('Pedido não encontrado ou sem permissão');
+    this.getCurrentUserId();
+    const payload = { orderId };
+    const result = await executeWithGcpFallback(
+      'orderTrackingAdmin',
+      () => callBetaOrderAdminApi<{ success: boolean }>('softDeleteOrder', payload),
+      async () => {
+        const callable = httpsCallable<typeof payload, { success: boolean }>(functions, 'softDeleteOrder');
+        const response = await callable(payload);
+        return response?.data;
+      },
+    );
+    if (result?.success !== true) {
+      throw Object.assign(new Error('Não foi possível confirmar a remoção do pedido.'), { code: 'internal' });
     }
-
-    const data = orderSnap.data();
-    const profileSnap = await getDoc(doc(db, 'userProfiles', userId));
-    const profile = profileSnap.exists() ? profileSnap.data() : null;
-    const hasDeletePermission = (permission: unknown): boolean => {
-      if (permission === true) return true;
-      if (!permission || typeof permission !== 'object') return false;
-      return (permission as Record<string, unknown>).delete === true;
-    };
-    const archivedOrderPermission = profile?.permissions?.archivedOrders
-      ?? profile?.permissions?.orders;
-    const userCanDelete = data.isArchived === true
-      ? hasDeletePermission(archivedOrderPermission)
-      : hasDeletePermission(profile?.permissions?.orders);
-    const isActiveProfile = profile?.active !== false;
-    const canDelete = profile?.role === 'admin'
-      || (
-        isActiveProfile
-        && userCanDelete
-        && (
-          data.userId === userId
-          || (profile?.role === 'funcionario' && data.assignedTo === userId)
-        )
-      );
-
-    if (!canDelete) {
-      throw new Error('Pedido não encontrado ou sem permissão');
-    }
-
-    await this.updateOrderWithVersion(orderRef, () => ({
-      deletedAt: Timestamp.now(),
-      updatedAt: new Date().toISOString(),
-    }));
-
-    firebaseLedgerService.markOrderDeletedFromOrders(orderId).catch(err => {
-      console.warn('firebaseLedgerService: erro ao marcar pedido como removido de orders:', err);
-    });
   }
 
   /**

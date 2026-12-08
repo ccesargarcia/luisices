@@ -60,6 +60,7 @@ expose('evolutionWhatsAppWebhook', () => require('./whatsapp/webhook').evolution
 expose('submitPublicCatalogOrder', () => require('./orders').submitPublicCatalogOrder);
 expose('updateComplexOrder', () => require('./orders').updateComplexOrder);
 expose('createOrder', () => require('./orders').createOrder);
+expose('softDeleteOrder', () => require('./orders/softDeleteOrder').softDeleteOrder);
 expose('getPublicCatalogProducts', () => require('./orders/catalog').getPublicCatalogProducts);
 expose('createOrderTrackingLink', () => require('./orders/tracking').createOrderTrackingLink);
 expose('listOrderTrackingLinks', () => require('./orders/tracking').listOrderTrackingLinks);

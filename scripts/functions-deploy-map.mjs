@@ -48,6 +48,7 @@ export const DOMAIN_FUNCTIONS = {
   ordersCore: [
     'createOrder',
     'updateComplexOrder',
+    'softDeleteOrder',
     'submitPublicCatalogOrder',
     'getPublicCatalogProducts',
   ],
