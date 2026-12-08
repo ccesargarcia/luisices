@@ -325,6 +325,20 @@ function getOrderSourceFromCredential(keyData) {
   return 'mcp-external';
 }
 
+function isUiCapableMcpRequest(req, rpcParams) {
+  const meta = rpcParams?._meta;
+  if (meta && typeof meta === 'object') {
+    if (meta['openai/userAgent'] || meta['openai/subject'] || meta.ui) {
+      return true;
+    }
+  }
+  if (rpcParams?.capabilities?.extensions?.['io.modelcontextprotocol/ui']) {
+    return true;
+  }
+  const userAgent = String(req?.headers?.['user-agent'] || req?.headers?.['User-Agent'] || '').toLowerCase();
+  return userAgent.includes('openai') || userAgent.includes('chatgpt');
+}
+
 /**
  * Registra log de auditoria assíncrono para observabilidade do MCP e ChatGPT
  */
@@ -1050,10 +1064,10 @@ const chatGptToolsEndpoint = onRequest(
             orderNumber: result?.orderNumber || null,
           });
 
-          const hasUiWidget = toolName === 'get_order_form';
+          const hasUiWidget = toolName === 'get_order_form' && isUiCapableMcpRequest(req, params);
           const structuredContent = (() => {
             if (!result || typeof result !== 'object') return { result };
-            if (toolName === 'get_order_form') {
+            if (hasUiWidget) {
               const { formMarkdown: _omittedFormMarkdown, ...widgetResult } = result;
               return {
                 ...widgetResult,

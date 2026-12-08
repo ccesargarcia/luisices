@@ -146,7 +146,7 @@ describe('widgets MCP Luisices mobile', () => {
       delete require.cache[endpointPath];
       const endpointWithMockAuth = require(endpointPath);
 
-      const mcpRes = createMockRes();
+      const genericMcpRes = createMockRes();
       await endpointWithMockAuth.chatGptToolsEndpoint(
         {
           method: 'POST',
@@ -154,7 +154,7 @@ describe('widgets MCP Luisices mobile', () => {
           headers: {},
           body: {
             jsonrpc: '2.0',
-            id: 99,
+            id: 98,
             method: 'tools/call',
             params: {
               name: 'get_order_form',
@@ -168,14 +168,47 @@ describe('widgets MCP Luisices mobile', () => {
             },
           },
         },
-        mcpRes,
+        genericMcpRes,
       );
 
-      expect(mcpRes.statusCode).toBe(200);
-      expect(mcpRes.body.result.content).toEqual([
+      expect(genericMcpRes.statusCode).toBe(200);
+      expect(genericMcpRes.body.result.content[0].text).toContain('1. **Nome do Cliente:** Maria Silva');
+      expect(genericMcpRes.body.result.structuredContent.formMarkdown).toContain('1. **Nome do Cliente:** Maria Silva');
+      expect(genericMcpRes.body.result.structuredContent.instructions).toContain('Markdown');
+
+      const uiMcpRes = createMockRes();
+      await endpointWithMockAuth.chatGptToolsEndpoint(
+        {
+          method: 'POST',
+          path: '/mcp',
+          headers: {},
+          body: {
+            jsonrpc: '2.0',
+            id: 99,
+            method: 'tools/call',
+            params: {
+              name: 'get_order_form',
+              _meta: {
+                'openai/userAgent': 'ChatGPT/1.0',
+              },
+              arguments: {
+                customerName: 'Maria Silva',
+                customerPhone: '11999999999',
+                productCategory: 'Caixas Milk',
+                deliveryDate: '2026-12-20',
+                notes: 'Tema Safari',
+              },
+            },
+          },
+        },
+        uiMcpRes,
+      );
+
+      expect(uiMcpRes.statusCode).toBe(200);
+      expect(uiMcpRes.body.result.content).toEqual([
         { type: 'text', text: 'Formulário interativo de novo pedido exibido no cartão acima.' },
       ]);
-      expect(mcpRes.body.result.structuredContent).toMatchObject({
+      expect(uiMcpRes.body.result.structuredContent).toMatchObject({
         success: true,
         prefill: {
           customerName: 'Maria Silva',
@@ -185,8 +218,8 @@ describe('widgets MCP Luisices mobile', () => {
           notes: 'Tema Safari',
         },
       });
-      expect(mcpRes.body.result.structuredContent.formMarkdown).toBeUndefined();
-      expect(mcpRes.body.result.structuredContent.instructions).toContain('widget interativo');
+      expect(uiMcpRes.body.result.structuredContent.formMarkdown).toBeUndefined();
+      expect(uiMcpRes.body.result.structuredContent.instructions).toContain('widget interativo');
 
       const restRes = createMockRes();
       await endpointWithMockAuth.chatGptToolsEndpoint(
