@@ -30,6 +30,8 @@ const {
   handleOAuthRevoke,
 } = require('./oauth');
 const { TOOL_SCOPE_MAP, MCP_SCOPES, getAcceptedToolScopes } = require('./constants');
+const { QUOTE_WIDGET_URI } = require('./quoteWidget');
+const { PAYMENT_WIDGET_URI } = require('./paymentWidget');
 
 let validationModule = null;
 function getValidationModule() {
@@ -342,8 +344,8 @@ function isUiCapableMcpRequest(req, rpcParams) {
 const TOOL_WIDGET_URIS = {
   get_order_edit_form: 'ui://luisices/order-edit/v4.html',
   get_order_form: 'ui://luisices/order-create/v4.html',
-  get_quote_form: 'ui://luisices/quote-form/v4.html',
-  get_order_payment_form: 'ui://luisices/payment-register/v3.html',
+  get_quote_form: QUOTE_WIDGET_URI,
+  get_order_payment_form: PAYMENT_WIDGET_URI,
   query_orders_view: 'ui://luisices/order-list/v2.html',
 };
 
@@ -874,13 +876,13 @@ const chatGptToolsEndpoint = onRequest(
                 },
               } : t.name === 'get_quote_form' ? {
                 _meta: {
-                  ui: { resourceUri: 'ui://luisices/quote-form/v4.html' },
-                  'openai/outputTemplate': 'ui://luisices/quote-form/v4.html',
+                  ui: { resourceUri: QUOTE_WIDGET_URI },
+                  'openai/outputTemplate': QUOTE_WIDGET_URI,
                 },
               } : t.name === 'get_order_payment_form' ? {
                 _meta: {
-                  ui: { resourceUri: 'ui://luisices/payment-register/v3.html' },
-                  'openai/outputTemplate': 'ui://luisices/payment-register/v3.html',
+                  ui: { resourceUri: PAYMENT_WIDGET_URI },
+                  'openai/outputTemplate': PAYMENT_WIDGET_URI,
                 },
               } : t.name === 'query_orders_view' ? {
                 _meta: {
@@ -917,7 +919,7 @@ const chatGptToolsEndpoint = onRequest(
         }
         if (scopes.includes('*') || scopes.includes('quotes:write')) {
           resources.push({
-            uri: 'ui://luisices/quote-form/v4.html',
+            uri: QUOTE_WIDGET_URI,
             name: 'Formulário de orçamento',
             description: 'Formulário interativo para criar ou editar um orçamento e revisar os dados antes de confirmar.',
             mimeType: 'text/html;profile=mcp-app',
@@ -925,7 +927,7 @@ const chatGptToolsEndpoint = onRequest(
         }
         if (scopes.includes('*') || scopes.includes('payments:write')) {
           resources.push({
-            uri: 'ui://luisices/payment-register/v3.html',
+            uri: PAYMENT_WIDGET_URI,
             name: 'Formulário de registro de pagamento',
             description: 'Formulário para informar e revisar um pagamento recebido antes do registro.',
             mimeType: 'text/html;profile=mcp-app',
@@ -977,14 +979,14 @@ const chatGptToolsEndpoint = onRequest(
             },
           }] } });
         }
-        if (params.uri === 'ui://luisices/quote-form/v4.html') {
+        if (params.uri === QUOTE_WIDGET_URI) {
           if (!scopes.includes('*') && !scopes.includes('quotes:write')) {
             return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de orçamento.' } });
           }
           const { QUOTE_WIDGET_HTML } = require('./quoteWidget');
           return res.status(200).json({ jsonrpc: '2.0', id: rpcId, result: { contents: [{ uri: params.uri, mimeType: 'text/html;profile=mcp-app', text: QUOTE_WIDGET_HTML, _meta: { ui: { prefersBorder: true, domain: new URL(baseUrl).origin }, 'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'] } } }] } });
         }
-        if (params.uri === 'ui://luisices/payment-register/v3.html') {
+        if (params.uri === PAYMENT_WIDGET_URI) {
           if (!scopes.includes('*') && !scopes.includes('payments:write')) {
             return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de pagamento.' } });
           }

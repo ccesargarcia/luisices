@@ -2740,6 +2740,7 @@ class AiToolsExecutor {
     return {
       state: 'registering-payment',
       order: {
+        id: scoped.id,
         orderNumber: scoped.data.orderNumber || identifier,
         customerName: scoped.data.customerName || '',
         totalAmount,

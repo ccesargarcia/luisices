@@ -9,6 +9,7 @@
 - [x] Reaplicar o visual mobile aprovado aos widgets de criação/edição de pedido.
 - [x] Adicionar widgets de orçamento e pagamento usando escopos existentes e confirmação no servidor.
 - [x] Preservar o ID do documento do orçamento nas edições, restaurar os dados ao retornar da prévia e versionar o URI do widget como v4.
+- [x] Preservar objetos e cores de tags em edições de orçamento; manter o ID do pedido no fluxo de pagamento e versionar os widgets de orçamento/pagamento como v5/v4 após review.
 - [x] Atualizar referências de ferramentas/recursos na documentação e manter as expectativas existentes do catálogo MCP sincronizadas.
 - [x] Validar sintaxe JavaScript dos módulos de widget e executar `npm run typecheck`.
 - [x] Alinhar os widgets às diretrizes atuais do ChatGPT Apps: tema do host, modos inline/tela cheia e versão dos URIs para atualização do cache.
