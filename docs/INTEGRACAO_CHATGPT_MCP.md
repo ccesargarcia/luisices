@@ -623,8 +623,8 @@ Content-Type: application/json
 ### <a id="7-get_order_form"></a>7. `get_order_form` — Obter Formulário Estruturado de Pedido
 
 * **Escopo Requerido:** `orders:draft`
-* **Widget MCP App:** `ui://luisices/order-create/v3.html` (anunciado em `tools/list` via `_meta.ui.resourceUri` e `openai/outputTemplate` para criação interativa com múltiplos `items[]`, brindes `isGift`, permuta `isExchange` e pagamento inicial).
-* **Descrição:** Retorna um formulário limpo em Markdown com a estrutura oficial para coleta guiada dos dados de encomenda junto ao cliente no chat e habilita o widget interativo de criação em clientes compatíveis com MCP Apps.
+* **Widget MCP App:** `ui://luisices/order-create/v4.html` (anunciado em `tools/list` via `_meta.ui.resourceUri` e `openai/outputTemplate` para criação interativa com múltiplos `items[]`, brindes `isGift`, permuta `isExchange` e pagamento inicial).
+* **Descrição:** Habilita o widget interativo de criação de pedido em clientes compatíveis com MCP Apps e retorna os dados estruturados de pré-preenchimento (`prefill`) para o formulário.
 
 #### Parâmetros de Entrada:
 | Campo | Tipo | Obrigatório | Descrição |
@@ -652,8 +652,21 @@ Content-Type: application/json
   "tool": "get_order_form",
   "timestamp": "2026-10-13T10:30:00.000Z",
   "data": {
-    "formTitle": "Formulário Estruturado de Pedido - Luisices Ateliê",
-    "formMarkdown": "📋 **Formulário de Pedido — Luisices Ateliê** para **Cliente Exemplo**\n*Por favor, preencha ou confirme os campos abaixo:*\n\n1. **Nome Completo do Cliente:** Cliente Exemplo\n2. **Telefone / WhatsApp:** \n3. **Descrição dos Produtos / Peças:** \n4. **Quantidade de Peças:** \n5. **Tema / Cores / Personagem:** \n6. **Data Prometida para Entrega (AAAA-MM-DD):** \n7. **Valor Total Combinado (R$):** \n8. **Valor do Sinal / Entrada (R$):** \n9. **Forma de Pagamento (Pix/Cartão/Dinheiro):** \n10. **Observações de Acabamento:** "
+    "success": true,
+    "templateTitle": "Novo pedido",
+    "customerName": "Cliente Exemplo",
+    "customerPhone": "",
+    "productCategory": "festa_infantil",
+    "deliveryDate": "",
+    "notes": "",
+    "prefill": {
+      "customerName": "Cliente Exemplo",
+      "customerPhone": "",
+      "productCategory": "festa_infantil",
+      "deliveryDate": "",
+      "notes": ""
+    },
+    "instructions": "Use o widget interativo exibido para preencher e confirmar o pedido."
   }
 }
 ```
@@ -932,7 +945,7 @@ O servidor publica 45 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `daily_briefing` | `orders:read` | Raio-x operacional de entregas e prazos do dia |
 | `query_delivery_schedule` | `orders:read` | Consultar cronograma consolidado de entregas |
 | `extract_order_draft` | `orders:draft` | Montar rascunho de pedido estruturado |
-| `get_order_form` | `orders:draft` | Obter formulário estruturado para novo pedido (widget `ui://luisices/order-create/v3.html`) |
+| `get_order_form` | `orders:draft` | Obter formulário estruturado para novo pedido (widget `ui://luisices/order-create/v4.html`) |
 | `create_order` | `orders:create` | Criar e registrar pedido oficial com `items[]`, `isGift`, `isExchange` e idempotência |
 | `get_order_edit_form` | `orders:update` | Obter formulário estruturado para edição (widget `ui://luisices/order-edit/v4.html`) |
 | `update_order` | `orders:update` | Atualizar dados, `items[]` (com `isGift`), `isExchange` e valores de um pedido |
@@ -1103,7 +1116,7 @@ Além das chamadas REST OpenAPI, o endpoint aceita requisições no padrão nati
 
 O endpoint MCP publica cinco recursos HTML (`mimeType: "text/html;profile=mcp-app"`) anunciados em `tools/list` através de `_meta.ui.resourceUri` e `openai/outputTemplate`. Os formulários declaram suporte a `inline` e `fullscreen` nos metadados do recurso e em `ui/initialize`; podem pedir tela cheia somente quando o host informar que ela está disponível, mantendo o modo inline como fallback. A lista de pedidos é um resumo compacto somente para leitura e permanece inline. O CSS respeita o tema do ChatGPT com tokens semânticos e cores do sistema, reservando a cor Luisices para acentos. Mudanças visuais devem atualizar a versão do URI `ui://`, que funciona como chave de cache do host. Nenhum recurso adiciona escopos OAuth; a listagem/leitura respeita os escopos já existentes para cada fluxo.
 
-* `ui://luisices/order-create/v3.html` — vinculado a `get_order_form` (requer `orders:draft` ou `orders:create` para listagem/leitura). Permite montar pedidos com múltiplos `items[]`, marcação de brinde (`isGift`), permuta (`isExchange`) e pagamento inicial.
+* `ui://luisices/order-create/v4.html` — vinculado a `get_order_form` (requer `orders:draft` ou `orders:create` para listagem/leitura). Permite montar pedidos com múltiplos `items[]`, marcação de brinde (`isGift`), permuta (`isExchange`) e pagamento inicial.
 * `ui://luisices/order-edit/v4.html` — vinculado a `get_order_edit_form` (requer `orders:update` para listagem/leitura). Permite editar itens, brindes, permuta, etapa (`cancelled` com `cancelReason` opcional e reabertura) e acionar `archive_order` / `unarchive_order`.
 * `ui://luisices/quote-form/v3.html` — vinculado a `get_quote_form` (requer `quotes:write`). Omissão de `quoteNumber` abre criação; informá-lo carrega orçamento editável no escopo do usuário. Permite revisar itens, brindes, desconto, permuta, entrega, validade e tags. `create_quote` / `update_quote` são chamados primeiro em prévia e só gravam após confirmação no widget.
 * `ui://luisices/payment-register/v3.html` — vinculado a `get_order_payment_form` (requer `payments:write`). Mostra total, recebido e saldo autorizado do pedido, coleta valor/forma/observação e exige confirmação explícita antes de chamar `register_order_payment`.

@@ -251,7 +251,7 @@ const TOOLS_METADATA = [
     name: 'get_order_form',
     scope: 'orders:draft',
     summary: 'Obter Formulário Estruturado de Pedido',
-    description: 'Retorna o modelo de formulário padronizado em Markdown para coleta guiada dos dados do cliente e do pedido de papelaria personalizada.',
+    description: 'Abre o formulário interativo no widget para preencher os dados do cliente, itens, entrega e pagamento de um novo pedido.',
     requestBody: {
       type: 'object',
       properties: {
@@ -260,10 +260,25 @@ const TOOLS_METADATA = [
           maxLength: 200,
           description: 'Nome do cliente se já informado.',
         },
+        customerPhone: {
+          type: 'string',
+          maxLength: 50,
+          description: 'Telefone ou WhatsApp do cliente se já informado.',
+        },
         productCategory: {
           type: 'string',
           maxLength: 100,
           description: 'Categoria opcional do produto (ex: "caixas_milk", "festa_infantil", "convites", "corporativo").',
+        },
+        deliveryDate: {
+          type: 'string',
+          maxLength: 10,
+          description: 'Data prometida de entrega (AAAA-MM-DD), se já informada.',
+        },
+        notes: {
+          type: 'string',
+          maxLength: 2000,
+          description: 'Observações ou tema do pedido se já informados.',
         },
       },
     },

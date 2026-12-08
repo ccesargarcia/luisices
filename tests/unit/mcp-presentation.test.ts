@@ -28,8 +28,23 @@ describe('MCP response presentation', () => {
     expect(text).not.toContain('private-token');
   });
 
-  it('summarizes a result list with at most three readable examples', () => {
-    const text = formatToolResultText('query_orders_view', {
+  it('summarizes a non-widget result list with at most three readable examples and avoids duplicating query_orders_view', () => {
+    const customersText = formatToolResultText('query_customers', {
+      totalFound: 5,
+      customers: Array.from({ length: 5 }, (_, index) => ({
+        name: `Cliente ${index + 1}`,
+        phone: `1199999000${index}`,
+      })),
+      nextPageToken: 'private-page-token',
+    });
+
+    expect(customersText).toContain('5 clientes encontrados');
+    expect(customersText).toContain('Cliente 1');
+    expect(customersText).toContain('Cliente 3');
+    expect(customersText).not.toContain('Cliente 4');
+    expect(customersText).not.toContain('private-page-token');
+
+    const ordersPayload = {
       totalFound: 5,
       orders: Array.from({ length: 5 }, (_, index) => ({
         orderNumber: `#2030-000${index + 1}`,
@@ -37,14 +52,15 @@ describe('MCP response presentation', () => {
         productName: 'Topo de bolo',
         status: 'pending',
       })),
-      nextPageToken: 'private-page-token',
-    });
+    };
+    const ordersNonWidgetText = formatToolResultText('query_orders_view', ordersPayload);
+    expect(ordersNonWidgetText).toContain('5 pedidos encontrados');
+    expect(ordersNonWidgetText).toContain('Cliente 1');
+    expect(ordersNonWidgetText).not.toContain('Cliente 4');
 
-    expect(text).toContain('5 pedidos encontrados');
-    expect(text).toContain('Cliente 1');
-    expect(text).toContain('Cliente 3');
-    expect(text).not.toContain('Cliente 4');
-    expect(text).not.toContain('private-page-token');
+    const ordersWidgetText = formatToolResultText('query_orders_view', ordersPayload, { hasUiWidget: true });
+    expect(ordersWidgetText).toBe('🔎 5 pedido(s) exibido(s) no cartão acima.');
+    expect(ordersWidgetText).not.toContain('Cliente 1');
   });
 
   it('confirms successful mutations briefly and never prints technical fields', () => {

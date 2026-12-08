@@ -1,4 +1,4 @@
-const ORDER_CREATE_WIDGET_URI = 'ui://luisices/order-create/v3.html';
+const ORDER_CREATE_WIDGET_URI = 'ui://luisices/order-create/v4.html';
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
 const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
@@ -639,7 +639,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
     }
     function applyPrefill(output) {
       const data = output?.structuredContent || output || {};
-      const src = data.draft || data.order || data;
+      const src = data.prefill || data.draft || data.order || data;
       if (src.customerName) formState.customerName = String(src.customerName);
       if (src.customerPhone) formState.customerPhone = String(src.customerPhone);
       if (src.deliveryDate) formState.deliveryDate = String(src.deliveryDate).slice(0, 10);
@@ -666,6 +666,13 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
           unitPrice: src.unitPrice !== undefined ? formatPrice(src.unitPrice) : (src.totalPrice !== undefined ? formatPrice(Number(src.totalPrice) / (Number(src.quantity) || 1)) : ''),
           isGift: false,
         }];
+      } else if (src.productCategory && (!formState.items.length || !String(formState.items[0]?.name || '').trim())) {
+        formState.items = [{
+          name: String(src.productCategory),
+          quantity: 1,
+          unitPrice: '',
+          isGift: false,
+        }, ...formState.items.slice(1)];
       }
       renderForm();
     }
@@ -687,7 +694,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
     renderForm();
 
     rpc('ui/initialize', {
-      appInfo: { name: 'luisices-order-create', version: '3.0.0' },
+      appInfo: { name: 'luisices-order-create', version: '4.0.0' },
       appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
       protocolVersion: '2026-01-26',
     }).then(async (initResult) => {

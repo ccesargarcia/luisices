@@ -325,6 +325,28 @@ function getOrderSourceFromCredential(keyData) {
   return 'mcp-external';
 }
 
+function isUiCapableMcpRequest(req, rpcParams) {
+  const meta = rpcParams?._meta;
+  if (meta && typeof meta === 'object') {
+    if (meta['openai/userAgent'] || meta['openai/subject'] || meta.ui) {
+      return true;
+    }
+  }
+  if (rpcParams?.capabilities?.extensions?.['io.modelcontextprotocol/ui']) {
+    return true;
+  }
+  const userAgent = String(req?.headers?.['user-agent'] || req?.headers?.['User-Agent'] || '').toLowerCase();
+  return userAgent.includes('openai') || userAgent.includes('chatgpt');
+}
+
+const TOOL_WIDGET_URIS = {
+  get_order_edit_form: 'ui://luisices/order-edit/v4.html',
+  get_order_form: 'ui://luisices/order-create/v4.html',
+  get_quote_form: 'ui://luisices/quote-form/v3.html',
+  get_order_payment_form: 'ui://luisices/payment-register/v3.html',
+  query_orders_view: 'ui://luisices/order-list/v2.html',
+};
+
 /**
  * Registra log de auditoria assíncrono para observabilidade do MCP e ChatGPT
  */
@@ -843,8 +865,8 @@ const chatGptToolsEndpoint = onRequest(
                 },
               } : t.name === 'get_order_form' ? {
                 _meta: {
-                  ui: { resourceUri: 'ui://luisices/order-create/v3.html' },
-                  'openai/outputTemplate': 'ui://luisices/order-create/v3.html',
+                  ui: { resourceUri: 'ui://luisices/order-create/v4.html' },
+                  'openai/outputTemplate': 'ui://luisices/order-create/v4.html',
                 },
               } : t.name === 'get_quote_form' ? {
                 _meta: {
@@ -883,7 +905,7 @@ const chatGptToolsEndpoint = onRequest(
         }
         if (scopes.includes('*') || scopes.includes('orders:draft') || scopes.includes('orders:create')) {
           resources.push({
-            uri: 'ui://luisices/order-create/v3.html',
+            uri: 'ui://luisices/order-create/v4.html',
             name: 'Formulário de criação de pedido',
             description: 'Formulário interativo para criar um novo pedido com múltiplos itens, brindes, permuta e pagamento inicial.',
             mimeType: 'text/html;profile=mcp-app',
@@ -935,7 +957,7 @@ const chatGptToolsEndpoint = onRequest(
             },
           }] } });
         }
-        if (params.uri === 'ui://luisices/order-create/v3.html') {
+        if (params.uri === 'ui://luisices/order-create/v4.html') {
           if (!scopes.includes('*') && !scopes.includes('orders:draft') && !scopes.includes('orders:create')) {
             return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de criação.' } });
           }
@@ -1050,6 +1072,20 @@ const chatGptToolsEndpoint = onRequest(
             orderNumber: result?.orderNumber || null,
           });
 
+          const widgetUri = TOOL_WIDGET_URIS[toolName] || null;
+          const hasUiWidget = Boolean(widgetUri) && isUiCapableMcpRequest(req, params);
+          const structuredContent = (() => {
+            if (!result || typeof result !== 'object') return { result };
+            if (toolName === 'get_order_form' && hasUiWidget) {
+              const { formMarkdown: _omittedFormMarkdown, ...widgetResult } = result;
+              return {
+                ...widgetResult,
+                instructions: 'Use o widget interativo exibido para preencher e confirmar o pedido.',
+              };
+            }
+            return result;
+          })();
+
           return res.status(200).json({
             jsonrpc: '2.0',
             id: rpcId,
@@ -1057,10 +1093,10 @@ const chatGptToolsEndpoint = onRequest(
               content: [
                 {
                   type: 'text',
-                  text: formatToolResultText(toolName, result),
+                  text: formatToolResultText(toolName, result, { hasUiWidget }),
                 },
               ],
-              structuredContent: result && typeof result === 'object' ? result : { result },
+              structuredContent,
               isError: false,
             },
           });
