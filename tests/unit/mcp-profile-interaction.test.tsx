@@ -50,7 +50,7 @@ describe('Profile MCP controls', () => {
   });
 
   it('lets the administrator repair obsolete scope values by explicitly revising the selection', () => {
-    mount({ ...DEFAULT_USER_PERMISSIONS, mcpScopes: ['products:read', 'orders:read'] });
+    mount({ ...DEFAULT_USER_PERMISSIONS, mcpScopes: ['obsolete:read', 'orders:read'] });
     expect(document.body.textContent).toContain('Configuração anterior inválida');
     click('profile-mcp-orders:read');
     expect(state().mcpScopes).toEqual([]);

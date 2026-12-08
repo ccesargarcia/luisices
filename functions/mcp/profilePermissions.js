@@ -22,10 +22,15 @@ const MODULE_REQUIREMENTS = {
   // The scope covers both write tools. Each tool enforces its own CRUD action.
   'quotes:write': ['quotes', ['create', 'edit']],
   'store:read': ['storeProducts', 'view'],
+  'products:read': ['products', 'view'],
+  'products:write': ['products', ['create', 'edit']],
+  'store:write': ['storeProducts', ['create', 'edit']],
 };
 
 function moduleAllowsMcpScope(scopeId, profile) {
   if (profile?.role === 'admin') return true;
+  // Firestore também permite leitura da lojinha para perfis com store === true.
+  if ((scopeId === 'store:read' || scopeId === 'store:write') && profile?.permissions?.store === true) return true;
   const requirement = MODULE_REQUIREMENTS[scopeId];
   if (!requirement) return false;
   const [module, action] = requirement;

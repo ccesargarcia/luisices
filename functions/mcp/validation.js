@@ -38,7 +38,7 @@ function matchesSchemaPattern(pattern, value) {
   if (pattern instanceof RegExp) return pattern.test(value);
   const compiled = KNOWN_SCHEMA_PATTERNS.get(pattern);
   if (compiled) return compiled.test(value);
-  return true;
+  throw new Error('Configuração MCP inválida: padrão de schema não reconhecido.');
 }
 
 function validateValue(value, schema, path) {
@@ -62,6 +62,7 @@ function validateValue(value, schema, path) {
     if (typeof value !== 'boolean') invalid(`${path} deve ser verdadeiro ou falso.`);
   } else if (schema.type === 'array') {
     if (!Array.isArray(value)) invalid(`${path} deve ser uma lista.`);
+    if (schema.minItems !== undefined && value.length < schema.minItems) invalid(`${path} deve conter pelo menos ${schema.minItems} item(ns).`);
     if (value.length > (schema.maxItems ?? 100)) invalid(`${path} excede o limite de itens.`);
     if (schema.items) value.forEach((item, index) => validateValue(item, schema.items, `${path}[${index}]`));
   } else if (schema.type === 'object') {

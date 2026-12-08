@@ -64,6 +64,20 @@ describe('MCP permissions in user profiles', () => {
     expect(getEffectiveUserScopes([scope], { role: 'user', permissions })).toEqual([]);
   });
 
+  it('maps new catalog scopes to the specific module permissions on client and server', () => {
+    for (const scope of ['products:read', 'products:write', 'store:write']) {
+      const permission = scope.startsWith('products:') ? 'products' : 'storeProducts';
+      const action = scope.endsWith(':read') ? 'view' : 'create';
+      const denied = { ...DEFAULT_USER_PERMISSIONS, mcpScopes: [scope], [permission]: { view: false, create: false, edit: false, delete: false }, store: false };
+      expect(canUseMcpScope(scope, 'user', denied as Permission)).toBe(false);
+      expect(getEffectiveUserScopes([scope], { role: 'user', permissions: denied })).toEqual([]);
+      const allowed = { ...denied, [permission]: { view: true, create: true, edit: true, delete: false } };
+      expect(canUseMcpScope(scope, 'user', allowed as Permission)).toBe(true);
+      expect(getEffectiveUserScopes([scope], { role: 'user', permissions: allowed })).toEqual([scope]);
+    }
+    expect(getEffectiveUserScopes(['store:write'], { role: 'user', permissions: { store: true, mcpScopes: ['store:write'] } })).toEqual(['store:write']);
+  });
+
   it('blocks WhatsApp composition when the normal module is disabled', () => {
     const permissions = { ...DEFAULT_USER_PERMISSIONS, whatsapp: false, mcpScopes: ['whatsapp:compose'] };
     expect(canUseMcpScope('whatsapp:compose', 'user', permissions)).toBe(false);

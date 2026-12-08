@@ -402,7 +402,7 @@ const TOOLS_METADATA = [
         paidAmount: { ...moneyInput('Valor de entrada ou sinal efetivamente já recebido. Omita se não houve pagamento; exige payments:write.', { minimum: 0, maximum: 1000000 }), default: 0 },
         paymentMethod: {
           type: 'string',
-          enum: ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro', 'transferencia', 'cash', 'credit', 'debit', 'transfer', 'outro'],
+          enum: ['pix', 'dinheiro', 'cartao', 'cartao_credito', 'cartao_debito', 'credito', 'debito', 'transferencia', 'boleto', 'outro', 'outros', 'cash', 'credit', 'debit', 'transfer', 'other'],
           description: 'Forma do pagamento inicial já recebido. Omita quando ainda não houve pagamento; exige payments:write.',
         },
         deliveryDate: {
@@ -631,7 +631,7 @@ const TOOLS_METADATA = [
       properties: {
         orderNumber: { type: 'string', description: 'Número do pedido ou ID do documento.' },
         amount: moneyInput('Valor recebido em reais.', { exclusiveMinimum: 0 }),
-        method: { type: 'string', enum: ['pix', 'cash', 'credit', 'debit', 'transfer'], description: 'Forma de pagamento.' },
+        method: { type: 'string', enum: ['pix', 'cash', 'credit', 'debit', 'transfer', 'dinheiro', 'cartao', 'cartao_credito', 'cartao_debito', 'credito', 'debito', 'transferencia', 'boleto', 'outro', 'outros', 'other'], description: 'Forma de pagamento.' },
         notes: { type: 'string', maxLength: 300, description: 'Referência ou observação opcional.' },
         idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
         confirmed: { type: 'boolean', description: 'Use false para prévia. Use true somente depois que o usuário confirmar explicitamente o lançamento.' },
@@ -656,6 +656,9 @@ const TOOLS_METADATA = [
         city: { type: 'string', maxLength: 100, description: 'Cidade.' },
         state: { type: 'string', maxLength: 50, description: 'Estado ou UF.' },
         zipCode: { type: 'string', maxLength: 20, description: 'CEP.' },
+        country: { type: 'string', maxLength: 100, description: 'País.' },
+        birthday: { type: 'string', maxLength: 10, description: 'Aniversário em AAAA-MM-DD.' },
+        status: { type: 'string', enum: ['active', 'vip', 'recurring', 'defaulter', 'partner'], description: 'Categoria do cliente.' },
         notes: { type: 'string', maxLength: 1000, description: 'Observações sobre o atendimento.' },
         idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
         confirmed: { type: 'boolean', description: 'Use false para prévia. Use true somente depois que o usuário confirmar explicitamente o cadastro.' },
@@ -681,6 +684,9 @@ const TOOLS_METADATA = [
         city: { type: 'string', maxLength: 100, description: 'Cidade.' },
         state: { type: 'string', maxLength: 50, description: 'Estado ou UF.' },
         zipCode: { type: 'string', maxLength: 20, description: 'CEP.' },
+        country: { type: 'string', maxLength: 100, description: 'País.' },
+        birthday: { type: 'string', maxLength: 10, description: 'Aniversário em AAAA-MM-DD.' },
+        status: { type: 'string', enum: ['active', 'vip', 'recurring', 'defaulter', 'partner'], description: 'Categoria do cliente.' },
         notes: { type: 'string', maxLength: 1000, description: 'Observações sobre o atendimento.' },
         idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Campo interno: gere e preencha em silêncio; nunca peça, mostre ou explique este valor à pessoa.' },
         confirmed: { type: 'boolean', description: 'Use false para prévia. Use true somente depois que o usuário confirmar explicitamente as alterações.' },
@@ -754,7 +760,8 @@ const TOOLS_METADATA = [
         },
         laborTimeMinutes: { type: 'number', minimum: 0, maximum: 60000, description: 'Tempo total de confecção em minutos.' },
         hourlyRate: { type: 'number', minimum: 0, maximum: 10000, description: 'Valor da hora de trabalho do artesão (R$/hora).' },
-        paymentMethod: { type: 'string', enum: ['pix', 'cartao', 'dinheiro'], default: 'pix', description: 'Forma de pagamento prevista.' },
+        paymentMethod: { type: 'string', enum: ['pix', 'cash', 'credit', 'debit', 'transfer', 'dinheiro', 'cartao', 'cartao_credito', 'cartao_debito', 'credito', 'debito', 'transferencia', 'outro', 'outros', 'other'], default: 'pix', description: 'Forma prevista; o percentual da taxa é informado separadamente ou usa a configuração geral do ateliê.' },
+        paymentFeePercent: { type: 'number', minimum: 0, maximum: 100, description: 'Taxa específica de pagamento (%), sobrescreve a configuração do ateliê.' },
         depositOption: { type: 'string', enum: ['50', '30', '100', 'custom'], default: '50', description: 'Opção de sinal/entrada para início da confecção.' },
       },
     },
@@ -812,6 +819,14 @@ const TOOLS_METADATA = [
         category: { type: 'string', maxLength: 100, default: 'papelaria_festa' },
         pricingMethod: { type: 'string', enum: ['markup_on_cost', 'margin_on_sale'], default: 'markup_on_cost' },
         profitMarginPercent: { type: 'number', minimum: 0, maximum: 1000, default: 100 },
+        wasteMarginPercent: { type: 'number', minimum: 0, maximum: 1000 },
+        laborMode: { type: 'string', enum: ['time', 'proportional'] },
+        proportionalPercent: { type: 'number', minimum: 0, maximum: 1000, description: 'Percentual de mão de obra calculado sobre os materiais quando laborMode=proportional.' },
+        productionTimeMinutes: { type: 'number', minimum: 0, maximum: 60000 },
+        setupTimeMinutes: { type: 'number', minimum: 0, maximum: 60000 },
+        paymentFeePercent: { type: 'number', minimum: 0, maximum: 100 },
+        isKit: { type: 'boolean' },
+        kitComponents: { type: 'array', maxItems: 100, items: { type: 'object', required: ['recipeId', 'recipeName', 'quantity', 'unitCost', 'suggestedUnitPrice'], properties: { recipeId: { type: 'string', maxLength: 128 }, recipeName: { type: 'string', maxLength: 200 }, quantity: { type: 'number', minimum: 0.001 }, unitCost: { type: 'number', minimum: 0 }, suggestedUnitPrice: { type: 'number', minimum: 0 } } } },
         items: {
           type: 'array',
           items: {
@@ -822,6 +837,8 @@ const TOOLS_METADATA = [
               supplyName: { type: 'string' },
               quantity: { type: 'number', minimum: 0.001 },
               unitCost: { type: 'number', minimum: 0 },
+              unit: { type: 'string', enum: ['folha', 'metro', 'cm', 'unidade', 'ml', 'g', 'pacote', 'rolo', 'kit', 'par'] },
+              piecesPerSheet: { type: 'number', minimum: 0.001 },
             },
           },
         },
@@ -977,6 +994,15 @@ const TOOLS_METADATA = [
       },
     },
   },
+  { name: 'list_products', scope: 'products:read', summary: 'Consultar Produtos Internos', description: 'Lista produtos do catálogo interno conforme o escopo autorizado.', requestBody: { type: 'object', properties: { searchTerm: { type: 'string', maxLength: 200 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 } } } },
+  { name: 'create_product', scope: 'products:write', summary: 'Cadastrar Produto Interno', description: 'Apresenta prévia e cadastra produto interno após confirmação.', requestBody: { type: 'object', required: ['name', 'idempotencyKey'], properties: { name: { type: 'string', minLength: 1, maxLength: 200 }, idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$' }, unitPrice: moneyInput('Preço unitário em reais.', { minimum: 0, maximum: 1000000 }), description: { type: 'string', maxLength: 4000 }, category: { type: 'string', maxLength: 100 }, isPublic: { type: 'boolean' }, leadTimeDays: { type: 'integer', minimum: 0, maximum: 3650 }, badge: { type: 'string', maxLength: 80 }, isCustomizable: { type: 'boolean' }, confirmed: { type: 'boolean' } } } },
+  { name: 'update_product', scope: 'products:write', summary: 'Editar Produto Interno', description: 'Apresenta prévia e atualiza os campos fornecidos após confirmação.', requestBody: { type: 'object', required: ['productId'], properties: { productId: { type: 'string', minLength: 1, maxLength: 128 }, name: { type: 'string', minLength: 1, maxLength: 200 }, unitPrice: moneyInput('Preço unitário em reais.', { minimum: 0, maximum: 1000000 }), description: { type: 'string', maxLength: 4000 }, category: { type: 'string', maxLength: 100 }, isPublic: { type: 'boolean' }, leadTimeDays: { type: 'integer', minimum: 0, maximum: 3650 }, badge: { type: 'string', maxLength: 80 }, isCustomizable: { type: 'boolean' }, confirmed: { type: 'boolean' } } } },
+  { name: 'create_store_product', scope: 'store:write', summary: 'Cadastrar Produto na Vitrine', description: 'Cria produto de vitrine mantendo active e status coerentes.', requestBody: { type: 'object', required: ['name', 'price', 'idempotencyKey'], properties: { name: { type: 'string', minLength: 1, maxLength: 200 }, idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$' }, price: moneyInput('Preço da vitrine em reais.', { exclusiveMinimum: 0, maximum: 1000000 }), category: { type: 'string', maxLength: 100 }, description: { type: 'string', maxLength: 4000 }, imageUrl: { type: 'string', maxLength: 2048 }, leadTimeDays: { type: 'integer', minimum: 0, maximum: 3650 }, badge: { type: 'string', maxLength: 80 }, isCustomizable: { type: 'boolean' }, status: { type: 'string', enum: ['active', 'paused', 'hidden'] }, order: { type: 'number' }, internalProductId: { type: 'string', maxLength: 128 }, confirmed: { type: 'boolean' } } } },
+  { name: 'update_store_product', scope: 'store:write', summary: 'Editar Produto da Vitrine', description: 'Atualiza produto e sincroniza active/status quando o estado muda.', requestBody: { type: 'object', required: ['productId'], properties: { productId: { type: 'string', minLength: 1, maxLength: 128 }, name: { type: 'string', minLength: 1, maxLength: 200 }, price: moneyInput('Preço em reais.', { exclusiveMinimum: 0, maximum: 1000000 }), category: { type: 'string', maxLength: 100 }, description: { type: 'string', maxLength: 4000 }, imageUrl: { type: 'string', maxLength: 2048 }, leadTimeDays: { type: 'integer', minimum: 0, maximum: 3650 }, badge: { type: 'string', maxLength: 80 }, isCustomizable: { type: 'boolean' }, status: { type: 'string', enum: ['active', 'paused', 'hidden'] }, active: { type: 'boolean' }, order: { type: 'number' }, internalProductId: { type: 'string', maxLength: 128 }, confirmed: { type: 'boolean' } } } },
+  { name: 'toggle_store_product_status', scope: 'store:write', summary: 'Alterar Status de Produto da Vitrine', description: 'Altera status e active juntos para manter a publicação consistente.', requestBody: { type: 'object', required: ['productId', 'status'], properties: { productId: { type: 'string', minLength: 1, maxLength: 128 }, status: { type: 'string', enum: ['active', 'paused', 'hidden'] }, confirmed: { type: 'boolean' } } } },
+  { name: 'list_catalog_orders', scope: 'store:read', summary: 'Consultar Pedidos da Lojinha', description: 'Lista pedidos recebidos pela vitrine.', requestBody: { type: 'object', properties: { status: { type: 'string', enum: ['all', 'received', 'in_contact', 'converted', 'cancelled'] }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 30 } } } },
+  { name: 'update_catalog_order_status', scope: 'store:write', summary: 'Atualizar Atendimento de Pedido da Lojinha', description: 'Atualiza status permitido do pedido recebido, sem alterar pedidos já convertidos.', requestBody: { type: 'object', required: ['catalogOrderId', 'status', 'idempotencyKey'], properties: { catalogOrderId: { type: 'string', minLength: 1, maxLength: 128 }, status: { type: 'string', enum: ['received', 'in_contact', 'cancelled'] }, idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$' }, confirmed: { type: 'boolean' } } } },
+  { name: 'convert_catalog_order_to_order', scope: 'store:write', requiredScopes: ['store:write', 'orders:create'], summary: 'Converter Pedido da Lojinha em Pedido de Produção', description: 'Requer store:write e orders:create. Converte uma única vez, valida preços antigos dentro da transação e atualiza pedido, ledger e vínculo.', requestBody: { type: 'object', required: ['catalogOrderId', 'customerName', 'deliveryDate', 'idempotencyKey'], properties: { catalogOrderId: { type: 'string', minLength: 1, maxLength: 128 }, customerName: { type: 'string', minLength: 1, maxLength: 200 }, customerPhone: { type: 'string', maxLength: 30 }, customerId: { type: 'string', maxLength: 128 }, deliveryDate: { type: 'string', minLength: 10, maxLength: 10 }, idempotencyKey: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$' }, confirmed: { type: 'boolean' } } } },
 ];
 
 // MCP publishes JSON Schema (2020-12), where exclusiveMinimum is numeric.
@@ -1039,7 +1065,8 @@ function buildOpenApiSchema(baseUrl, allowedScopes = null) {
   const filteredTools = TOOLS_METADATA.filter((tool) => {
     if (!allowedScopes) return true;
     if (allowedScopes.includes('*')) return true;
-    return allowedScopes.includes(tool.scope);
+    const requiredScopes = Array.isArray(tool.requiredScopes) ? tool.requiredScopes : [tool.scope];
+    return requiredScopes.every((scope) => allowedScopes.includes(scope));
   });
 
   filteredTools.forEach((tool) => {
@@ -1047,7 +1074,7 @@ function buildOpenApiSchema(baseUrl, allowedScopes = null) {
       post: {
         operationId: tool.name,
         summary: tool.summary,
-        description: `${tool.description} (Escopo necessário: ${tool.scope})`,
+        description: `${tool.description} (Escopo necessário: ${(tool.requiredScopes || [tool.scope]).join(' + ')})`,
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: Boolean(tool.requestBody && Array.isArray(tool.requestBody.required) && tool.requestBody.required.length > 0),
