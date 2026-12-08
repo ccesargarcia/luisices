@@ -85,10 +85,16 @@ describe('widgets MCP Luisices mobile', () => {
   });
 
   it('omite data de entrega antiga sem alteração e envia null somente quando ela é apagada', () => {
-    expect(buildDeliveryDateUpdate('2026-11-20', '2026-11-20')).toEqual({ changed: false });
-    expect(buildDeliveryDateUpdate('2026-11-20', '2026-12-20')).toEqual({ changed: true, value: '2026-12-20' });
-    expect(buildDeliveryDateUpdate('2026-11-20', '')).toEqual({ changed: true, value: null });
+    const original = { mode: 'edit', quote: { id: 'quote-id', deliveryDate: '2026-11-20' } };
+    const changedDraft = buildQuoteDraftModel(original, { deliveryDate: '2026-12-20' });
+    const clearedDraft = buildQuoteDraftModel(original, { deliveryDate: null });
+
+    expect(buildDeliveryDateUpdate(original.quote.deliveryDate, original.quote.deliveryDate)).toEqual({ changed: false });
+    expect(buildDeliveryDateUpdate(original.quote.deliveryDate, changedDraft.quote.deliveryDate)).toEqual({ changed: true, value: '2026-12-20' });
+    expect(buildDeliveryDateUpdate(original.quote.deliveryDate, clearedDraft.quote.deliveryDate)).toEqual({ changed: true, value: null });
     expect(QUOTE_WIDGET_HTML).toContain('if(deliveryDateUpdate.changed)a.deliveryDate=deliveryDateUpdate.value');
+    expect(QUOTE_WIDGET_HTML).toContain('originalDeliveryDate,fd.get(\'deliveryDate\')');
+    expect(QUOTE_WIDGET_HTML).toContain('originalDeliveryDate=model.mode===\'edit\'?String(q.deliveryDate||\'\'):\'\'');
   });
 
   it('associa os formulários de orçamento e pagamento aos escopos de escrita já existentes', () => {
