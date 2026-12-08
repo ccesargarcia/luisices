@@ -16,7 +16,7 @@ const { TOOLS_METADATA } = require('../../functions/mcp/openapi.js');
 const { TOOL_SCOPE_MAP } = require('../../functions/mcp/constants.js');
 const { ORDER_CREATE_WIDGET_HTML, ORDER_CREATE_WIDGET_URI } = require('../../functions/mcp/orderCreateWidget.js');
 const { ORDER_EDIT_WIDGET_HTML } = require('../../functions/mcp/orderEditWidget.js');
-const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI, buildQuoteDraftModel, buildQuoteTagsFromInput } = require('../../functions/mcp/quoteWidget.js');
+const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI, buildQuoteDraftModel, buildQuoteTagsFromInput, buildDeliveryDateUpdate } = require('../../functions/mcp/quoteWidget.js');
 const { PAYMENT_WIDGET_HTML, PAYMENT_WIDGET_URI } = require('../../functions/mcp/paymentWidget.js');
 const { ORDER_LIST_WIDGET_HTML, ORDER_LIST_WIDGET_URI } = require('../../functions/mcp/orderListWidget.js');
 const { formatToolResultText } = require('../../functions/mcp/presentation.js');
@@ -84,13 +84,20 @@ describe('widgets MCP Luisices mobile', () => {
     expect(QUOTE_WIDGET_HTML).toContain('buildQuoteTagsFromInput(model.quote.tags,fd.get(\'tags\'))');
   });
 
+  it('omite data de entrega antiga sem alteração e envia null somente quando ela é apagada', () => {
+    expect(buildDeliveryDateUpdate('2026-11-20', '2026-11-20')).toEqual({ changed: false });
+    expect(buildDeliveryDateUpdate('2026-11-20', '2026-12-20')).toEqual({ changed: true, value: '2026-12-20' });
+    expect(buildDeliveryDateUpdate('2026-11-20', '')).toEqual({ changed: true, value: null });
+    expect(QUOTE_WIDGET_HTML).toContain('if(deliveryDateUpdate.changed)a.deliveryDate=deliveryDateUpdate.value');
+  });
+
   it('associa os formulários de orçamento e pagamento aos escopos de escrita já existentes', () => {
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_quote_form')).toMatchObject({ scope: 'quotes:write' });
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_order_payment_form')).toMatchObject({ scope: 'payments:write' });
     expect(TOOL_SCOPE_MAP.get_quote_form).toBe('quotes:write');
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
     expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v4.html');
-    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v5.html');
+    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v6.html');
     expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v5.html');
     expect(ORDER_LIST_WIDGET_URI).toBe('ui://luisices/order-list/v2.html');
   });
