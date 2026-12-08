@@ -29,7 +29,7 @@ const {
   handleOAuthToken,
   handleOAuthRevoke,
 } = require('./oauth');
-const { TOOL_SCOPE_MAP, MCP_SCOPES } = require('./constants');
+const { TOOL_SCOPE_MAP, MCP_SCOPES, getAcceptedToolScopes } = require('./constants');
 
 let validationModule = null;
 function getValidationModule() {
@@ -233,8 +233,8 @@ async function executeScopedToolByName(toolsExecutor, toolName, args, scope, sco
         throw error;
       }
     }
-    const requiredScope = TOOL_SCOPE_MAP[toolName];
-    if (!requiredScope || (!scopes.includes('*') && !scopes.includes(requiredScope))) {
+    const acceptedScopes = getAcceptedToolScopes(toolName);
+    if (acceptedScopes.length === 0 || (!scopes.includes('*') && !acceptedScopes.some((s) => scopes.includes(s)))) {
       const error = new Error('Permissão insuficiente para executar esta ferramenta.');
       error.code = 'permission-denied';
       throw error;
@@ -847,6 +847,10 @@ const chatGptToolsEndpoint = onRequest(
         const { TOOLS_METADATA } = getOpenApiModule();
         const filteredTools = TOOLS_METADATA.filter((tool) => {
           if (allowedScopes.includes('*')) return true;
+          const acceptedScopes = getAcceptedToolScopes(tool.name);
+          if (acceptedScopes.length > 0) {
+            return acceptedScopes.some((s) => allowedScopes.includes(s));
+          }
           return allowedScopes.includes(tool.scope);
         });
 
@@ -1017,7 +1021,8 @@ const chatGptToolsEndpoint = onRequest(
 
         const { keyData, scope, keyHash } = authResult;
         const requiredScope = TOOL_SCOPE_MAP[toolName];
-        if (!requiredScope) {
+        const acceptedScopes = getAcceptedToolScopes(toolName);
+        if (!requiredScope || acceptedScopes.length === 0) {
           return res.status(200).json({
             jsonrpc: '2.0',
             id: rpcId,
@@ -1029,7 +1034,7 @@ const chatGptToolsEndpoint = onRequest(
         }
 
         const keyScopes = keyData.scopes || [];
-        const hasScope = keyScopes.includes('*') || keyScopes.includes(requiredScope);
+        const hasScope = keyScopes.includes('*') || acceptedScopes.some((s) => keyScopes.includes(s));
         if (!hasScope) {
           return res.status(200).json({
             jsonrpc: '2.0',
@@ -1041,7 +1046,8 @@ const chatGptToolsEndpoint = onRequest(
           });
         }
 
-        const scopeDef = Object.values(MCP_SCOPES).find((s) => s.id === requiredScope);
+        const matchedScope = acceptedScopes.find((s) => keyScopes.includes(s)) || requiredScope;
+        const scopeDef = Object.values(MCP_SCOPES).find((s) => s.id === matchedScope);
         if (scopeDef?.requiresAdmin && !scope.isAdmin) {
           return res.status(200).json({
             jsonrpc: '2.0',
@@ -1168,7 +1174,8 @@ const chatGptToolsEndpoint = onRequest(
 
       // 2. Validação se a ferramenta existe no catálogo do sistema
       const requiredScope = TOOL_SCOPE_MAP[toolName];
-      if (!requiredScope) {
+      const acceptedScopes = getAcceptedToolScopes(toolName);
+      if (!requiredScope || acceptedScopes.length === 0) {
         return res.status(404).json({
           error: 'TOOL_NOT_FOUND',
           message: `Ferramenta '${toolName}' não reconhecida pelo sistema Luisices.`,
@@ -1177,10 +1184,10 @@ const chatGptToolsEndpoint = onRequest(
 
       // 3. Validação Granular de Escopo da Chave
       const keyScopes = keyData.scopes || [];
-      const hasScope = keyScopes.includes('*') || keyScopes.includes(requiredScope);
+      const hasScope = keyScopes.includes('*') || acceptedScopes.some((s) => keyScopes.includes(s));
       if (!hasScope) {
         const scopeInfo = Object.values(MCP_SCOPES).find((s) => s.id === requiredScope);
-        const keyHasScope = requestedKeyScopes?.includes('*') || requestedKeyScopes?.includes(requiredScope);
+        const keyHasScope = requestedKeyScopes?.includes('*') || acceptedScopes.some((s) => requestedKeyScopes?.includes(s));
         if (keyHasScope) {
           return res.status(403).json({
             error: 'PROFILE_SCOPE_PERMISSION_DENIED',
@@ -1194,7 +1201,8 @@ const chatGptToolsEndpoint = onRequest(
       }
 
       // 4. Validação Granular de Restrição por Papel (ex: DRE financeiro apenas para admin)
-      const scopeDef = Object.values(MCP_SCOPES).find((s) => s.id === requiredScope);
+      const matchedScope = acceptedScopes.find((s) => keyScopes.includes(s)) || requiredScope;
+      const scopeDef = Object.values(MCP_SCOPES).find((s) => s.id === matchedScope);
       if (scopeDef?.requiresAdmin && !scope.isAdmin) {
         return res.status(403).json({
           error: 'ADMIN_REQUIRED',

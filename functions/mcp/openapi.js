@@ -251,7 +251,7 @@ const TOOLS_METADATA = [
     name: 'get_order_form',
     scope: 'orders:draft',
     summary: 'Obter Formulário Estruturado de Pedido',
-    description: 'Abre o formulário interativo no widget para preencher os dados do cliente, itens, entrega e pagamento de um novo pedido.',
+    description: 'Ao iniciar a criação de um novo pedido sem todos os dados confirmados, chame sempre esta ferramenta para abrir o widget oficial (com múltiplos itens, brinde, permuta, WhatsApp, tags e pagamento) em vez de improvisar formulário próprio. Pré-preenche os dados já informados na conversa.',
     requestBody: {
       type: 'object',
       properties: {
@@ -337,7 +337,7 @@ const TOOLS_METADATA = [
     name: 'create_order',
     scope: 'orders:create',
     summary: 'Criar e Registrar Novo Pedido no Sistema',
-    description: 'Mostre uma prévia e peça confirmação explícita antes de registrar. Só informe sucesso quando o pedido tiver sido salvo. Se repetir a chamada após uma falha, preserve os dados enviados. Não mencione os mecanismos internos usados para evitar duplicidade. Não envie paidAmount nem paymentMethod salvo se o usuário disser explicitamente que já recebeu um sinal. Aceita múltiplos itens em items[] (com suporte a brinde isGift) ou o formato legado productName + quantity + totalPrice. Suporta permuta (isExchange). Gera número sequencial (#AAAA-0001), calcula o saldo e define o status como pendente.',
+    description: 'Se o usuário iniciar a criação de um novo pedido sem todos os dados confirmados, chame primeiro get_order_form para abrir o widget oficial (com múltiplos itens, brinde, permuta, WhatsApp, tags e pagamento) em vez de improvisar formulário próprio. Mostre uma prévia e peça confirmação explícita antes de registrar. Só informe sucesso quando o pedido tiver sido salvo. Se repetir a chamada após uma falha, preserve os dados enviados. Não mencione os mecanismos internos usados para evitar duplicidade. Não envie paidAmount nem paymentMethod salvo se o usuário disser explicitamente que já recebeu um sinal. Aceita múltiplos itens em items[] (com suporte a brinde isGift) ou o formato legado productName + quantity + totalPrice. Suporta permuta (isExchange). Gera número sequencial (#AAAA-0001), calcula o saldo e define o status como pendente.',
     requestBodyExample: {
       customerName: 'Maria Silva',
       productName: '30 Caixas Milk Personalizadas',

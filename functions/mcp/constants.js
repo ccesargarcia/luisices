@@ -216,6 +216,18 @@ const TOOL_SCOPE_MAP = {
   search_gallery_portfolio: 'gallery:read',
 };
 
+const TOOL_ACCEPTED_SCOPES_MAP = {
+  get_order_form: ['orders:create', 'orders:draft'],
+};
+
+function getAcceptedToolScopes(toolName) {
+  if (Object.prototype.hasOwnProperty.call(TOOL_ACCEPTED_SCOPES_MAP, toolName)) {
+    return TOOL_ACCEPTED_SCOPES_MAP[toolName];
+  }
+  const primaryScope = TOOL_SCOPE_MAP[toolName];
+  return primaryScope ? [primaryScope] : [];
+}
+
 const COLLECTIONS = {
   SETTINGS: 'integrationSettings',
   SETTINGS_DOC_MCP: 'mcp',
@@ -233,6 +245,8 @@ const DEFAULT_RATE_LIMIT_PER_HOUR = 60;
 module.exports = {
   MCP_SCOPES,
   TOOL_SCOPE_MAP,
+  TOOL_ACCEPTED_SCOPES_MAP,
+  getAcceptedToolScopes,
   COLLECTIONS,
   CACHE_TTL_MS,
   DEFAULT_RATE_LIMIT_PER_HOUR,
