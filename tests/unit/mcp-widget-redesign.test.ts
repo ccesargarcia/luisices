@@ -338,4 +338,111 @@ describe('widgets MCP Luisices mobile', () => {
     expect(widgets[0]).toContain('min-height: 48px !important');
     expect(widgets[0]).toContain('min-height: 46px !important');
   });
+
+  it('permite listar e executar get_order_form com token apenas orders:create ou apenas orders:draft', async () => {
+    const { TOOL_ACCEPTED_SCOPES_MAP, getAcceptedToolScopes } = require('../../functions/mcp/constants.js');
+    expect(TOOL_SCOPE_MAP.get_order_form).toBe('orders:draft');
+    expect(TOOL_ACCEPTED_SCOPES_MAP.get_order_form).toEqual(['orders:create', 'orders:draft']);
+    expect(getAcceptedToolScopes('get_order_form')).toEqual(['orders:create', 'orders:draft']);
+
+    const endpointPath = require.resolve('../../functions/mcp/endpoint.js');
+    const authPath = require.resolve('../../functions/mcp/auth.js');
+    const firestoreModule = backendRequire('firebase-admin/firestore');
+    const savedEndpointCache = require.cache[endpointPath];
+    const savedAuthCache = require.cache[authPath];
+
+    try {
+      const mockDb: any = {
+        collection: () => ({
+          doc: () => ({
+            update: async () => ({}),
+            set: async () => ({}),
+            get: async () => ({ exists: false, data: () => undefined }),
+          }),
+          add: async () => ({ id: 'audit-1' }),
+          where: () => ({
+            limit: () => ({
+              get: async () => ({ empty: true, docs: [] }),
+            }),
+          }),
+        }),
+      };
+      vi.spyOn(firestoreModule, 'getFirestore').mockReturnValue(mockDb);
+
+      const authModule = require(authPath);
+      const validateSpy = vi.spyOn(authModule, 'validateMcpRequest');
+
+      delete require.cache[endpointPath];
+      const endpointWithMockAuth = require(endpointPath);
+
+      for (const grantedScope of ['orders:create', 'orders:draft']) {
+        validateSpy.mockResolvedValue({
+          success: true,
+          keyData: { keyId: `key-${grantedScope}`, userId: 'owner-1', scopes: [grantedScope] },
+          scope: { uid: 'owner-1', isAdmin: false, mcpScopes: [grantedScope] },
+          keyHash: createHash('sha256').update(`token-${grantedScope}`).digest('hex'),
+        });
+
+        const listRes = createMockRes();
+        await endpointWithMockAuth.chatGptToolsEndpoint(
+          {
+            method: 'POST',
+            path: '/mcp',
+            headers: {},
+            body: {
+              jsonrpc: '2.0',
+              id: 101,
+              method: 'tools/list',
+            },
+          },
+          listRes,
+        );
+
+        expect(listRes.statusCode).toBe(200);
+        const listedNames = (listRes.body?.result?.tools || []).map((t: any) => t.name);
+        expect(listedNames).toContain('get_order_form');
+
+        const callRes = createMockRes();
+        await endpointWithMockAuth.chatGptToolsEndpoint(
+          {
+            method: 'POST',
+            path: '/mcp',
+            headers: {},
+            body: {
+              jsonrpc: '2.0',
+              id: 102,
+              method: 'tools/call',
+              params: {
+                name: 'get_order_form',
+                _meta: { 'openai/userAgent': 'ChatGPT/1.0' },
+                arguments: { customerName: 'Cliente Teste' },
+              },
+            },
+          },
+          callRes,
+        );
+
+        expect(callRes.statusCode).toBe(200);
+        expect(callRes.body?.error).toBeUndefined();
+        expect(callRes.body?.result?.structuredContent).toMatchObject({
+          success: true,
+          prefill: { customerName: 'Cliente Teste' },
+        });
+      }
+    } finally {
+      delete require.cache[endpointPath];
+      if (savedEndpointCache) require.cache[endpointPath] = savedEndpointCache;
+      if (savedAuthCache) require.cache[authPath] = savedAuthCache;
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('inclui /tools/get_order_form no buildOpenApiSchema quando allowedScopes possui apenas orders:create', () => {
+    const { buildOpenApiSchema } = require('../../functions/mcp/openapi.js');
+    const schema = buildOpenApiSchema('https://api.dev.luisices.com.br', ['orders:create']);
+    expect(schema.paths['/tools/get_order_form']).toBeDefined();
+    expect(schema.paths['/tools/get_order_form'].post.description).toContain('Escopo necessário: orders:create ou orders:draft');
+    expect(schema.paths['/tools/create_order']).toBeDefined();
+    expect(schema.paths['/tools/convert_catalog_order_to_order']).toBeUndefined();
+  });
 });
