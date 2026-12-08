@@ -342,7 +342,7 @@ function isUiCapableMcpRequest(req, rpcParams) {
 const TOOL_WIDGET_URIS = {
   get_order_edit_form: 'ui://luisices/order-edit/v4.html',
   get_order_form: 'ui://luisices/order-create/v4.html',
-  get_quote_form: 'ui://luisices/quote-form/v3.html',
+  get_quote_form: 'ui://luisices/quote-form/v4.html',
   get_order_payment_form: 'ui://luisices/payment-register/v3.html',
   query_orders_view: 'ui://luisices/order-list/v2.html',
 };
@@ -874,8 +874,8 @@ const chatGptToolsEndpoint = onRequest(
                 },
               } : t.name === 'get_quote_form' ? {
                 _meta: {
-                  ui: { resourceUri: 'ui://luisices/quote-form/v3.html' },
-                  'openai/outputTemplate': 'ui://luisices/quote-form/v3.html',
+                  ui: { resourceUri: 'ui://luisices/quote-form/v4.html' },
+                  'openai/outputTemplate': 'ui://luisices/quote-form/v4.html',
                 },
               } : t.name === 'get_order_payment_form' ? {
                 _meta: {
@@ -917,7 +917,7 @@ const chatGptToolsEndpoint = onRequest(
         }
         if (scopes.includes('*') || scopes.includes('quotes:write')) {
           resources.push({
-            uri: 'ui://luisices/quote-form/v3.html',
+            uri: 'ui://luisices/quote-form/v4.html',
             name: 'Formulário de orçamento',
             description: 'Formulário interativo para criar ou editar um orçamento e revisar os dados antes de confirmar.',
             mimeType: 'text/html;profile=mcp-app',
@@ -977,7 +977,7 @@ const chatGptToolsEndpoint = onRequest(
             },
           }] } });
         }
-        if (params.uri === 'ui://luisices/quote-form/v3.html') {
+        if (params.uri === 'ui://luisices/quote-form/v4.html') {
           if (!scopes.includes('*') && !scopes.includes('quotes:write')) {
             return res.status(200).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'Permissão negada para carregar o formulário de orçamento.' } });
           }

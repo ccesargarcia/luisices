@@ -79,7 +79,7 @@ describe('widgets MCP Luisices mobile', () => {
     expect(TOOL_SCOPE_MAP.get_quote_form).toBe('quotes:write');
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
     expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v4.html');
-    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v3.html');
+    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v4.html');
     expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v3.html');
     expect(ORDER_LIST_WIDGET_URI).toBe('ui://luisices/order-list/v2.html');
   });

@@ -1,6 +1,6 @@
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
-const QUOTE_WIDGET_URI = 'ui://luisices/quote-form/v3.html';
+const QUOTE_WIDGET_URI = 'ui://luisices/quote-form/v4.html';
 function buildQuoteDraftModel(model, pendingArgs) {
   const quote = { ...(model?.quote || {}) };
   const draftFields = [

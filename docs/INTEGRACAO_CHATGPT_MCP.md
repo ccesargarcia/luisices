@@ -969,7 +969,7 @@ O servidor publica 45 ferramentas. A lista abaixo acompanha `TOOLS_METADATA` em 
 | `list_pricing_models` | `pricing:models:read` | Consultar receitas salvas de precificação |
 | `get_pricing_model` | `pricing:models:read` | Obter detalhes de um modelo de precificação |
 | `save_pricing_model` | `pricing:models:write` | Criar ou atualizar receita/modelo de precificação (com suporte a `idempotencyKey`) |
-| `get_quote_form` | `quotes:write` | Abrir formulário para criar ou editar um orçamento (widget `ui://luisices/quote-form/v3.html`) |
+| `get_quote_form` | `quotes:write` | Abrir formulário para criar ou editar um orçamento (widget `ui://luisices/quote-form/v4.html`) |
 | `query_quotes` | `quotes:read` | Pesquisar e consultar orçamentos de clientes |
 | `create_quote` | `quotes:write` | Criar orçamento com `items[]`, brinde `isGift`, desconto, permuta `isExchange`, entrega/condições e idempotência |
 | `update_quote` | `quotes:write` | Editar orçamento ainda não aprovado, convertido ou cancelado (com prévia, confirmação e idempotência) |
@@ -997,7 +997,7 @@ Ferramentas que gravam dados devem ser usadas com os campos de prévia, confirma
 * `save_pricing_model` preserva campos de receita do frontend: perdas, modo/percentual/tempo de mão de obra, setup, taxa, kits, unidades e rendimento por folha. Edições parciais mantêm a mão de obra proporcional; quando perdas e taxa são omitidas, usa e persiste as configurações do ateliê. `list_supplies` inclui fornecedor, compra, embalagem, estoque mínimo e necessidade de reposição.
 * Produtos internos usam a coleção `products`; a vitrine usa `storeProducts`. Status da vitrine é gravado em conjunto (`hidden` implica `active: false`; `active` e `paused` implicam `active: true`) e incrementa `storeSettings/public.catalogVersion` na mesma transação para invalidar o cache público.
 * `convert_catalog_order_to_order` exige acesso de loja e `orders:create`. Impede duplicidade, limita a conversão a 10 itens por pedido de produção, revalida preços de pedidos legados sem `verifiedByServer` dentro da transação e grava pedido, ledger, recibo e vínculo no pedido recebido juntos. As observações gravadas no pedido de produção respeitam o limite de 1.000 caracteres; o texto integral do cliente permanece no pedido original da lojinha.
-* Os widgets de orçamento e pagamento foram avaliados e não foram adicionados nesta onda: os schemas MCP publicados já descrevem os campos; os widgets existentes são específicos para criação/edição de pedidos e não devem ser reaproveitados com contratos incompatíveis.
+* Os formulários MCP de orçamento e pagamento são widgets dedicados, vinculados a `get_quote_form` e `get_order_payment_form`, respectivamente, preservando os escopos existentes e exigindo prévia e confirmação no servidor.
 
 #### Regras de Orçamentos, Conversão e Idempotência (Onda 2)
 
@@ -1118,7 +1118,7 @@ O endpoint MCP publica cinco recursos HTML (`mimeType: "text/html;profile=mcp-ap
 
 * `ui://luisices/order-create/v4.html` — vinculado a `get_order_form` (requer `orders:draft` ou `orders:create` para listagem/leitura). Permite montar pedidos com múltiplos `items[]`, marcação de brinde (`isGift`), permuta (`isExchange`) e pagamento inicial.
 * `ui://luisices/order-edit/v4.html` — vinculado a `get_order_edit_form` (requer `orders:update` para listagem/leitura). Permite editar itens, brindes, permuta, etapa (`cancelled` com `cancelReason` opcional e reabertura) e acionar `archive_order` / `unarchive_order`.
-* `ui://luisices/quote-form/v3.html` — vinculado a `get_quote_form` (requer `quotes:write`). Omissão de `quoteNumber` abre criação; informá-lo carrega orçamento editável no escopo do usuário. Permite revisar itens, brindes, desconto, permuta, entrega, validade e tags. `create_quote` / `update_quote` são chamados primeiro em prévia e só gravam após confirmação no widget.
+* `ui://luisices/quote-form/v4.html` — vinculado a `get_quote_form` (requer `quotes:write`). Omissão de `quoteNumber` abre criação; informá-lo carrega orçamento editável no escopo do usuário. Permite revisar itens, brindes, desconto, permuta, entrega, validade e tags. Na edição, a mutação usa o ID resolvido do documento, mantendo o número do orçamento para exibição; voltar da prévia restaura os campos preenchidos. `create_quote` / `update_quote` são chamados primeiro em prévia e só gravam após confirmação no widget.
 * `ui://luisices/payment-register/v3.html` — vinculado a `get_order_payment_form` (requer `payments:write`). Mostra total, recebido e saldo autorizado do pedido, coleta valor/forma/observação e exige confirmação explícita antes de chamar `register_order_payment`.
 * `ui://luisices/order-list/v2.html` — vinculado a `query_orders_view` (requer `orders:read`). Exibe os resultados em cartões responsivos, com status, cliente, produto, quantidade, entrega e valor somente quando a resposta autorizada inclui dados financeiros. Não oferece ações de escrita e mantém o resultado estruturado/textual para clientes sem suporte a widgets.
 
