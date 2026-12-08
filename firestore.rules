@@ -90,24 +90,22 @@ service cloud.firestore {
         && hasPerm(getEmployeePermissions().get('pricing', false), 'delete');
     }
 
-    function employeeHasCustomersPerm(action) {
-      return isActiveEmployee()
-        && hasPerm(getEmployeePermissions().get('customers', false), action);
+    // Funcionários só atravessam o limite do próprio perfil para dados do
+    // administrador que os cadastrou (ou convidou). Perfis sem vínculo não
+    // recebem acesso cruzado; continuam podendo operar os próprios documentos.
+    function employeeHasTenantPerm(ownerUid, module, action) {
+      let profile = get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data;
+      return request.auth != null
+        && isActiveProfile(profile)
+        && profile.get('role', '') == 'funcionario'
+        && profile.get('createdBy', profile.get('invitedBy', '')) == ownerUid
+        && hasPerm(profile.get('permissions', {}).get(module, false), action);
     }
 
-    function employeeHasQuotesPerm(action) {
-      return isActiveEmployee()
-        && hasPerm(getEmployeePermissions().get('quotes', false), action);
-    }
-
-    function employeeHasProductsPerm(action) {
-      return isActiveEmployee()
-        && hasPerm(getEmployeePermissions().get('products', false), action);
-    }
-
-    function employeeHasGalleryPerm(action) {
-      return isActiveEmployee()
-        && hasPerm(getEmployeePermissions().get('gallery', false), action);
+    // O campo de tenant é identidade do documento: updates não podem removê-lo
+    // nem transferir o registro para outra conta.
+    function isUserIdUnchanged(previous, next) {
+      return previous.get('userId', null) == next.get('userId', null);
     }
 
     // ─── Validações Estruturais e de Integridade de Dados no Servidor ─────────
@@ -194,15 +192,17 @@ service cloud.firestore {
     function canUpdateOwnedQuote(previous, next) {
       let profile = get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data;
       let role = profile.get('role', '');
+      let ownerUid = previous.get('userId', '');
+      let employeeTenantUid = profile.get('createdBy', profile.get('invitedBy', ''));
       return isActiveProfile(profile)
         && (
           role == 'admin'
           || (
-            (previous.userId == request.auth.uid || role == 'funcionario')
-            && (!('userId' in next) || next.userId == previous.userId)
+            (ownerUid == request.auth.uid || (role == 'funcionario' && employeeTenantUid == ownerUid))
             && hasPerm(profile.get('permissions', {}).get('quotes', false), 'edit')
           )
-        );
+        )
+        && isUserIdUnchanged(previous, next);
     }
 
     function isValidCalendarDate(value) {
@@ -566,10 +566,10 @@ service cloud.firestore {
       let requiresEdit = !changed.hasOnly(['deletedAt']);
       let hasDeletePerm = isAdmin()
         || (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('gallery', 'delete'))
-        || employeeHasGalleryPerm('delete');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'gallery', 'delete'));
       let hasEditPerm = isAdmin()
         || (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('gallery', 'edit'))
-        || employeeHasGalleryPerm('edit');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'gallery', 'edit'));
       return (!requiresDelete || hasDeletePerm)
         && (!requiresEdit || hasEditPerm);
     }
@@ -848,7 +848,7 @@ service cloud.firestore {
     match /customers/{customerId} {
       allow read: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('customers', 'view'))
         || isAdmin()
-        || employeeHasCustomersPerm('view');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'customers', 'view'));
       allow create: if request.auth != null
         && canCreateOwnedDocument('customers', request.resource.data)
         && ('name' in request.resource.data && request.resource.data.name is string && request.resource.data.name.matches('[\\s\\S]*[^\\s][\\s\\S]*'))
@@ -858,19 +858,19 @@ service cloud.firestore {
       allow update: if (
         isAdmin()
         || (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('customers', 'edit'))
-        || employeeHasCustomersPerm('edit')
-      ) && (!('userId' in request.resource.data) || request.resource.data.userId == resource.data.userId)
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'customers', 'edit'))
+      ) && isUserIdUnchanged(resource.data, request.resource.data)
         && isValidCustomer(request.resource.data);
       allow delete: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('customers', 'delete'))
         || isAdmin()
-        || employeeHasCustomersPerm('delete');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'customers', 'delete'));
     }
 
     // Regras para orçamentos (quotes)
     match /quotes/{quoteId} {
       allow read: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('quotes', 'view'))
         || isAdmin()
-        || employeeHasQuotesPerm('view');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'quotes', 'view'));
       allow create: if request.auth != null
         && canCreateOwnedDocument('quotes', request.resource.data)
         && isValidQuote(request.resource.data);
@@ -880,7 +880,7 @@ service cloud.firestore {
         && isValidQuoteUpdate(request.resource.data, resource.data);
       allow delete: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('quotes', 'delete'))
         || isAdmin()
-        || employeeHasQuotesPerm('delete');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'quotes', 'delete'));
     }
 
     // Regras para produtos (products)
@@ -888,34 +888,35 @@ service cloud.firestore {
       allow read: if (resource != null && 'isPublic' in resource.data && resource.data.isPublic == true)
         || (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('products', 'view'))
         || isAdmin()
-        || employeeHasProductsPerm('view');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'products', 'view'));
       allow create: if (('userId' in request.resource.data && isOwner(request.resource.data.userId) && canCreateOwnedModule('products')) || isAdmin())
         && isValidProduct(request.resource.data);
       allow update: if (
         isAdmin()
         || (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('products', 'edit'))
-        || employeeHasProductsPerm('edit')
-      ) && (!('userId' in request.resource.data) || request.resource.data.userId == resource.data.userId)
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'products', 'edit'))
+      ) && isUserIdUnchanged(resource.data, request.resource.data)
         && isValidProduct(request.resource.data);
       allow delete: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('products', 'delete'))
         || isAdmin()
-        || employeeHasProductsPerm('delete');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'products', 'delete'));
     }
 
     // Regras para galeria de artes (gallery)
     match /gallery/{itemId} {
       allow read: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('gallery', 'view'))
         || isAdmin()
-        || employeeHasGalleryPerm('view');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'gallery', 'view'));
       allow create: if (('userId' in request.resource.data && isOwner(request.resource.data.userId) && userHasPerm('gallery', 'create'))
         || isAdmin()
-        || employeeHasGalleryPerm('create')) && isValidGalleryItem(request.resource.data);
+        || employeeHasTenantPerm(request.resource.data.get('userId', ''), 'gallery', 'create'))
+        && isValidGalleryItem(request.resource.data);
       allow update: if canUpdateGalleryItem(resource.data, request.resource.data)
-        && (!('userId' in request.resource.data) || request.resource.data.userId == resource.data.userId)
+        && isUserIdUnchanged(resource.data, request.resource.data)
         && isValidGalleryItem(request.resource.data);
       allow delete: if (resource != null && 'userId' in resource.data && isOwner(resource.data.userId) && userHasPerm('gallery', 'delete'))
         || isAdmin()
-        || employeeHasGalleryPerm('delete');
+        || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'gallery', 'delete'));
     }
 
     // Regras para configurações de usuário (users)
