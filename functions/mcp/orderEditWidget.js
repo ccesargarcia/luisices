@@ -619,11 +619,14 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       }
     });
     rpc('ui/initialize', {
-      appInfo: { name: 'luisices-order-edit', version: '2.0.0' },
-      appCapabilities: {},
+      appInfo: { name: 'luisices-order-edit', version: '3.0.0' },
+      appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
       protocolVersion: '2026-01-26',
-    }).then(() => {
+    }).then(async (initResult) => {
       window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
+      if (initResult?.hostContext?.availableDisplayModes?.includes('fullscreen')) {
+        try { await rpc('ui/request-display-mode', { mode: 'fullscreen' }); } catch (_) {}
+      }
     }).catch(showError);
   </script>
 </body>

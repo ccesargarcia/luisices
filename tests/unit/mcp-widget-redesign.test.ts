@@ -24,8 +24,8 @@ describe('widgets MCP Luisices mobile', () => {
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_order_payment_form')).toMatchObject({ scope: 'payments:write' });
     expect(TOOL_SCOPE_MAP.get_quote_form).toBe('quotes:write');
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
-    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v1.html');
-    expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v1.html');
+    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v2.html');
+    expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v2.html');
   });
 
   it('abre criação de orçamento sem ler nem gravar dados', async () => {
@@ -59,11 +59,12 @@ describe('widgets MCP Luisices mobile', () => {
     await expect(exchangeExecutor.executeGetOrderPaymentForm({ orderNumber: order.orderNumber }, formScope)).resolves.toMatchObject({ order: { isExchange: true } });
   });
 
-  it('usa superfícies escuras de alto contraste e scripts JavaScript sintaticamente válidos nos quatro widgets', () => {
+  it('usa tokens do host, declara tela cheia e mantém scripts válidos nos quatro widgets', () => {
     const widgets = [ORDER_CREATE_WIDGET_HTML, ORDER_EDIT_WIDGET_HTML, QUOTE_WIDGET_HTML, PAYMENT_WIDGET_HTML];
     for (const html of widgets) {
-      expect(html).toContain('color-scheme: dark');
-      expect(html).toContain('rgb(237 186 187)');
+      expect(html).toContain('var(--color-background-primary, Canvas)');
+      expect(html).toMatch(/availableDisplayModes:\s*\['inline',\s*'fullscreen'\]/);
+      expect(html).toContain('ui/request-display-mode');
       expect(html).toContain('ui/initialize');
       expect(html).not.toMatch(/#[0-9a-f]{3,8}\b/i);
       const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];

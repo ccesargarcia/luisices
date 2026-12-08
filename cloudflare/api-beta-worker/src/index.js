@@ -13,7 +13,7 @@ const AI_CHAT_PATH = '/api/ai-chat';
 const AI_CHAT_VERCEL_BODY_LIMIT = 4 * 1024 * 1024;
 const GALLERY_CORS_METHODS = 'GET, HEAD, OPTIONS';
 const GALLERY_CORS_HEADERS = 'Authorization, Content-Type, x-origin-secret, x-cf-origin-token';
-const MCP_ALLOWED_ORIGINS = new Set(['https://beta.luisices.com.br']);
+const MCP_ALLOWED_ORIGINS = new Set(['https://beta.luisices.com.br', 'https://chatgpt.com']);
 const MCP_BODY_LIMIT = 64 * 1024;
 const MCP_CORS_HEADERS = [
   'Authorization',

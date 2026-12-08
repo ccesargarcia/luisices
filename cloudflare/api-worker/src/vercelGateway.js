@@ -45,6 +45,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://luisices-dev.vercel.app',
   'https://luisices-frontend-dev-preview.caiogarcia.workers.dev',
 ]);
+const MCP_HOST_ORIGINS = new Set(['https://chatgpt.com']);
 const MCP_BODY_LIMIT = 64 * 1024;
 const AI_BODY_LIMIT = 4 * 1024 * 1024;
 
@@ -89,7 +90,8 @@ export function isVercelDevCanaryOrigin(request, configuredOrigins) {
 
 function corsHeaders(request, route) {
   const origin = request.headers.get('origin');
-  const isAllowedOrigin = !origin || ALLOWED_ORIGINS.has(origin);
+  const isAllowedOrigin = !origin || ALLOWED_ORIGINS.has(origin)
+    || (route.kind === 'mcp' && MCP_HOST_ORIGINS.has(origin));
   return {
     allowed: isAllowedOrigin,
     headers: {

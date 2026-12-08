@@ -142,7 +142,7 @@ jobs:
             ['VERCEL_MCP_ORIGIN', 'https://api.dev.luisices.com.br', 'plain'],
             ['VERCEL_MCP_DOMAIN', 'api.dev.luisices.com.br', 'plain'],
             ['VERCEL_MCP_APP_ORIGIN', 'https://dev.luisices.com.br', 'plain'],
-            ['VERCEL_MCP_ALLOWED_APP_ORIGINS', 'https://dev.luisices.com.br,https://loja.dev.luisices.com.br,https://catalogo.dev.luisices.com.br,https://lojinha.dev.luisices.com.br,https://luisices-dev.vercel.app', 'plain'],
+            ['VERCEL_MCP_ALLOWED_APP_ORIGINS', 'https://dev.luisices.com.br,https://loja.dev.luisices.com.br,https://catalogo.dev.luisices.com.br,https://lojinha.dev.luisices.com.br,https://luisices-dev.vercel.app,https://chatgpt.com', 'plain'],
             ['VERCEL_MCP_DOCUMENTATION_URL', 'https://api.dev.luisices.com.br/openapi.json', 'plain'],
           ].filter(([, value]) => value);
 

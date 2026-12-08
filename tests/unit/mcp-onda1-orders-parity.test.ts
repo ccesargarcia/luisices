@@ -545,7 +545,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       vi.restoreAllMocks();
     });
 
-    it('tools/list anuncia _meta.ui.resourceUri === ui://luisices/order-create/v1.html em get_order_form e order-edit/v2.html em get_order_edit_form', async () => {
+    it('tools/list anuncia os URIs versionados dos widgets de criação e edição de pedido', async () => {
       activeScopes = ['orders:draft', 'orders:update'];
       const res = createMockRes();
       await endpointWithMockAuth.chatGptToolsEndpoint(
@@ -559,16 +559,16 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       const editFormTool = tools.find((t) => t.name === 'get_order_edit_form');
 
       expect(createFormTool._meta).toEqual({
-        ui: { resourceUri: 'ui://luisices/order-create/v1.html' },
-        'openai/outputTemplate': 'ui://luisices/order-create/v1.html',
+        ui: { resourceUri: 'ui://luisices/order-create/v2.html' },
+        'openai/outputTemplate': 'ui://luisices/order-create/v2.html',
       });
       expect(editFormTool._meta).toEqual({
-        ui: { resourceUri: 'ui://luisices/order-edit/v2.html' },
-        'openai/outputTemplate': 'ui://luisices/order-edit/v2.html',
+        ui: { resourceUri: 'ui://luisices/order-edit/v3.html' },
+        'openai/outputTemplate': 'ui://luisices/order-edit/v3.html',
       });
     });
 
-    it('resources/list e resources/read retornam ambos os widgets (order-create/v1.html e order-edit/v2.html) conforme os escopos', async () => {
+    it('resources/list e resources/read retornam os widgets de pedido conforme os escopos', async () => {
       activeScopes = ['orders:draft', 'orders:update'];
       const listRes = createMockRes();
       await endpointWithMockAuth.chatGptToolsEndpoint(
@@ -579,11 +579,11 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       expect(listRes.statusCode).toBe(200);
       const resources = listRes.body.result.resources as Array<any>;
       expect(resources.map((r) => r.uri)).toEqual([
-        'ui://luisices/order-edit/v2.html',
-        'ui://luisices/order-create/v1.html',
+        'ui://luisices/order-edit/v3.html',
+        'ui://luisices/order-create/v2.html',
       ]);
 
-      for (const uri of ['ui://luisices/order-create/v1.html', 'ui://luisices/order-edit/v2.html']) {
+      for (const uri of ['ui://luisices/order-create/v2.html', 'ui://luisices/order-edit/v3.html']) {
         const readRes = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 12, method: 'resources/read', params: { uri } } },
@@ -594,10 +594,14 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
           uri,
           mimeType: 'text/html;profile=mcp-app',
           text: expect.stringContaining('<!doctype html>'),
+          _meta: {
+            ui: { prefersBorder: true, domain: expect.stringMatching(/^https:\/\//) },
+            'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'] },
+          },
         });
       }
 
-      // Escopo restrito: sem orders:update nega order-edit/v2.html mas permite order-create/v1.html
+      // Escopo restrito: sem orders:update nega a leitura do widget de edição.
       activeScopes = ['orders:draft'];
       const deniedReadRes = createMockRes();
       await endpointWithMockAuth.chatGptToolsEndpoint(
@@ -605,7 +609,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
           method: 'POST',
           path: '/mcp',
           headers: {},
-          body: { jsonrpc: '2.0', id: 13, method: 'resources/read', params: { uri: 'ui://luisices/order-edit/v2.html' } },
+          body: { jsonrpc: '2.0', id: 13, method: 'resources/read', params: { uri: 'ui://luisices/order-edit/v3.html' } },
         },
         deniedReadRes,
       );
@@ -620,8 +624,8 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
         toolsRes,
       );
       const tools = toolsRes.body.result.tools as Array<any>;
-      expect(tools.find((t) => t.name === 'get_quote_form')._meta['openai/outputTemplate']).toBe('ui://luisices/quote-form/v1.html');
-      expect(tools.find((t) => t.name === 'get_order_payment_form')._meta['openai/outputTemplate']).toBe('ui://luisices/payment-register/v1.html');
+      expect(tools.find((t) => t.name === 'get_quote_form')._meta['openai/outputTemplate']).toBe('ui://luisices/quote-form/v2.html');
+      expect(tools.find((t) => t.name === 'get_order_payment_form')._meta['openai/outputTemplate']).toBe('ui://luisices/payment-register/v2.html');
 
       const listRes = createMockRes();
       await endpointWithMockAuth.chatGptToolsEndpoint(
@@ -629,21 +633,28 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
         listRes,
       );
       const resources = listRes.body.result.resources as Array<any>;
-      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/quote-form/v1.html');
-      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/payment-register/v1.html');
+      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/quote-form/v2.html');
+      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/payment-register/v2.html');
 
-      for (const uri of ['ui://luisices/quote-form/v1.html', 'ui://luisices/payment-register/v1.html']) {
+      for (const uri of ['ui://luisices/quote-form/v2.html', 'ui://luisices/payment-register/v2.html']) {
         const readRes = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 16, method: 'resources/read', params: { uri } } },
           readRes,
         );
-        expect(readRes.body.result.contents[0]).toMatchObject({ uri, mimeType: 'text/html;profile=mcp-app' });
+        expect(readRes.body.result.contents[0]).toMatchObject({
+          uri,
+          mimeType: 'text/html;profile=mcp-app',
+          _meta: {
+            ui: { prefersBorder: true, domain: expect.stringMatching(/^https:\/\//) },
+            'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'] },
+          },
+        });
         expect(readRes.body.result.contents[0].text).toContain('ui/initialize');
       }
 
       activeScopes = ['quotes:read', 'payments:read'];
-      for (const uri of ['ui://luisices/quote-form/v1.html', 'ui://luisices/payment-register/v1.html']) {
+      for (const uri of ['ui://luisices/quote-form/v2.html', 'ui://luisices/payment-register/v2.html']) {
         const denied = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 17, method: 'resources/read', params: { uri } } },

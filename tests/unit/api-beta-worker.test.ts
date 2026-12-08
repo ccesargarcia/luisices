@@ -177,7 +177,7 @@ describe('Cloudflare Worker API Beta isolado', () => {
     expect(upstreamFetch).toHaveBeenCalledTimes(4);
   });
 
-  it('usa o limite anônimo por IP e aceita somente o Origin do frontend Beta no MCP', async () => {
+  it('usa limite anônimo por IP, aceita ChatGPT no MCP e nega outras origens', async () => {
     const upstreamFetch = vi.fn().mockResolvedValue(Response.json({ status: 'online' }));
     const mcpLimit = vi.fn().mockResolvedValue({ success: true });
     vi.stubGlobal('fetch', upstreamFetch);
@@ -185,6 +185,12 @@ describe('Cloudflare Worker API Beta isolado', () => {
     const allowed = await betaWorker.fetch(
       new Request('https://api.beta.luisices.com.br/mcp', {
         headers: { Origin: betaOrigin, 'cf-connecting-ip': '203.0.113.22' },
+      }),
+      { BETA_VERCEL_ORIGIN_SECRET: originSecret, BETA_VERCEL_MCP_LIMITER: { limit: mcpLimit } },
+    );
+    const chatGpt = await betaWorker.fetch(
+      new Request('https://api.beta.luisices.com.br/mcp', {
+        headers: { Origin: 'https://chatgpt.com', 'cf-connecting-ip': '203.0.113.23' },
       }),
       { BETA_VERCEL_ORIGIN_SECRET: originSecret, BETA_VERCEL_MCP_LIMITER: { limit: mcpLimit } },
     );
@@ -196,9 +202,12 @@ describe('Cloudflare Worker API Beta isolado', () => {
     );
 
     expect(allowed.status).toBe(200);
+    expect(chatGpt.status).toBe(200);
+    expect(chatGpt.headers.get('Access-Control-Allow-Origin')).toBe('https://chatgpt.com');
+    expect(mcpLimit).toHaveBeenCalledTimes(2);
     expect(mcpLimit).toHaveBeenCalledWith({ key: 'mcp:ip:203.0.113.22' });
     expect(denied.status).toBe(403);
-    expect(upstreamFetch).toHaveBeenCalledTimes(1);
+    expect(upstreamFetch).toHaveBeenCalledTimes(2);
   });
 
   it('responde o preflight MCP somente para origem, método e headers permitidos', async () => {

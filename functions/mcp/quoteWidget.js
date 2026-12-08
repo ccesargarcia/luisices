@@ -1,10 +1,10 @@
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
-const QUOTE_WIDGET_URI = 'ui://luisices/quote-form/v1.html';
+const QUOTE_WIDGET_URI = 'ui://luisices/quote-form/v2.html';
 const QUOTE_WIDGET_HTML = `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orçamento Luisices</title>
 <style>
-  :root { color-scheme: dark; --canvas:rgb(22 18 20); --surface:rgb(36 28 32); --text:rgb(245 239 241); --muted:rgb(207 190 197); --border:rgb(112 91 98); --accent:rgb(237 186 187); --accent-text:rgb(34 24 27); font:15px/1.5 Manrope,system-ui,sans-serif; }
+  :root { color-scheme:light dark; font:15px/1.5 Manrope,system-ui,sans-serif; }
   * { box-sizing:border-box; } body { margin:0;padding:16px;background:var(--canvas);color:var(--text); } main { max-width:780px;margin:auto; }
   h2 { margin:0;font-size:22px; } p { color:var(--muted);margin:6px 0 16px; } form,.stack { display:grid;gap:14px; } .section,.item { padding:14px;border:1px solid var(--border);border-radius:16px;background:var(--surface); }
   .section h3,.item h3 { margin:0 0 12px;font-size:17px; } .grid { display:grid;grid-template-columns:1fr 1fr;gap:12px; } label { display:grid;gap:6px;font-size:14px;font-weight:600; }
@@ -63,7 +63,7 @@ const QUOTE_WIDGET_HTML = `<!doctype html>
   }
   async function confirmSave(){if(!pendingArgs||busy)return;busy=true;const b=document.getElementById('confirm');b.disabled=true;try{const r=dataOf(await call(model.mode==='edit'?'update_quote':'create_quote',{...pendingArgs,confirmed:true}));app.innerHTML='<section class="section"><h3>Orçamento salvo</h3><p>'+esc(r.quoteNumber||r.message||'Concluído')+'</p></section>';subtitle.textContent='O orçamento foi salvo no Luisices.'}catch(e){showError(e.message);b.disabled=false}finally{busy=false}}
   window.addEventListener('message',e=>{if(e.source!==parent)return;const m=e.data;if(!m||m.jsonrpc!=='2.0')return;if(m.id!==undefined&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(m.error.message||'Falha MCP')):p.resolve(m.result)}else if(m.method==='ui/notifications/tool-result'){const d=m.params?.structuredContent||m.params;if(d?.mode)renderForm(d);else if(d?.state)renderForm({mode:d.state==='editing'?'edit':'create',quote:d.quote||{}})}});
-  rpc('ui/initialize',{appInfo:{name:'luisices-quote-form',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(()=>parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*')).catch(e=>{app.textContent=e.message});
+  rpc('ui/initialize',{appInfo:{name:'luisices-quote-form',version:'2.0.0'},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'}).then(async initResult=>{parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');if(initResult?.hostContext?.availableDisplayModes?.includes('fullscreen')){try{await rpc('ui/request-display-mode',{mode:'fullscreen'})}catch(_){}}}).catch(e=>{app.textContent=e.message});
 </script></body></html>`;
 
 module.exports = { QUOTE_WIDGET_URI, QUOTE_WIDGET_HTML };

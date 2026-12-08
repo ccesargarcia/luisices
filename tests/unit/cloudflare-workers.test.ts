@@ -358,9 +358,24 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
       expect(mockFetch.mock.calls[0][0].toString()).toBe('https://luisices-dev.vercel.app/mcp');
     });
 
-    it('rejeita origem externa no gateway MCP Dev com 403 e falha fechado (503) sem VERCEL_MCP_LIMITER', async () => {
+    it('permite ChatGPT no MCP Dev, rejeita outras origens e falha fechado sem VERCEL_MCP_LIMITER', async () => {
       const mockFetch = vi.fn();
       vi.stubGlobal('fetch', mockFetch);
+
+      const chatGptPreflight = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/mcp', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://chatgpt.com',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'authorization,content-type,mcp-protocol-version',
+        },
+      }), {
+        ENVIRONMENT: 'dev',
+        VERCEL_API_ROUTING_ENABLED: 'true',
+        VERCEL_MCP_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+      }, {});
+      expect(chatGptPreflight.status).toBe(204);
+      expect(chatGptPreflight.headers.get('Access-Control-Allow-Origin')).toBe('https://chatgpt.com');
 
       const forbiddenRes = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/.well-known/oauth-protected-resource', {
         headers: { Origin: 'https://evil.example' },

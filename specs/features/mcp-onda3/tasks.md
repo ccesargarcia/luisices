@@ -10,4 +10,5 @@
 - [x] Adicionar widgets de orçamento e pagamento usando escopos existentes e confirmação no servidor.
 - [x] Atualizar referências de ferramentas/recursos na documentação e manter as expectativas existentes do catálogo MCP sincronizadas.
 - [x] Validar sintaxe JavaScript dos módulos de widget e executar `npm run typecheck`.
-- [ ] Revisar visualmente os quatro fluxos no ChatGPT mobile após publicação em ambiente de desenvolvimento.
+- [x] Alinhar os widgets às diretrizes atuais do ChatGPT Apps: tema do host, modos inline/tela cheia e versão dos URIs para atualização do cache.
+- [ ] Publicar em Dev e revisar os quatro fluxos no ChatGPT mobile, incluindo tema claro/escuro, modo de exibição, dimensões dos campos e confirmação.

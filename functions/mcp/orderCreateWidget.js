@@ -1,4 +1,4 @@
-const ORDER_CREATE_WIDGET_URI = 'ui://luisices/order-create/v1.html';
+const ORDER_CREATE_WIDGET_URI = 'ui://luisices/order-create/v2.html';
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
 const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
@@ -688,10 +688,13 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
 
     rpc('ui/initialize', {
       appInfo: { name: 'luisices-order-create', version: '1.0.0' },
-      appCapabilities: {},
+      appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
       protocolVersion: '2026-01-26',
-    }).then(() => {
+    }).then(async (initResult) => {
       window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
+      if (initResult?.hostContext?.availableDisplayModes?.includes('fullscreen')) {
+        try { await rpc('ui/request-display-mode', { mode: 'fullscreen' }); } catch (_) {}
+      }
     }).catch(showError);
   </script>
 </body>
