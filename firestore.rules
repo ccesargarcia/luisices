@@ -925,9 +925,36 @@ service cloud.firestore {
         || (resource != null && employeeHasTenantPerm(resource.data.get('userId', ''), 'gallery', 'delete'));
     }
 
-    // Regras para configurações de usuário (users)
-    match /users/{userId}/{document=**} {
-      allow read, write: if isOwner(userId);
+    // Escopos Firestore usados pelo cliente em users/{uid}.
+    // Não há regra genérica para documentos ou subcoleções não inventariados.
+    match /users/{userId}/settings/profile {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+    }
+
+    match /users/{userId}/metadata/quoteCounters {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(['quoteCount'])
+        && request.resource.data.quoteCount is int
+        && request.resource.data.quoteCount == 1;
+      allow update: if isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quoteCount'])
+        && request.resource.data.quoteCount is int
+        && request.resource.data.quoteCount == resource.data.get('quoteCount', 0) + 1;
+    }
+
+    match /users/{userId}/metadata/counters {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(['orderCounter'])
+        && request.resource.data.orderCounter is int
+        && request.resource.data.orderCounter == 1;
+      allow update: if isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['orderCounter'])
+        && request.resource.data.orderCounter is int
+        && request.resource.data.orderCounter == resource.data.get('orderCounter', 0) + 1;
     }
 
     // Regras para insumos e matérias-primas (supplies)

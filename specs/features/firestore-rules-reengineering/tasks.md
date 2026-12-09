@@ -62,7 +62,7 @@
 - [x] Validação manual em Dev confirmada pelo usuário em 09/12/2026: teste aprovado e conversão do pedido de teste concluída sem erro.
 - [x] Registrar a evidência da validação manual e concluir a Etapa 3; Produção não foi envolvida.
 
-## Etapa 4 — ledger e resumos financeiros — PR aberta, correções do review em validação
+## Etapa 4 — ledger e resumos financeiros — concluída em 09/12/2026
 
 - [x] Reproduzir limite CEL em `orders` e `salesLedger`; confirmar que 76/76 assertions podem passar por `assertFails` apesar do erro de avaliação.
 - [x] Isolar os writes: update de preço em `orders`, update financeiro em `salesLedger` e create de ledger falso também estouram individualmente; a causa não é apenas o custo acumulado da transação.
@@ -80,10 +80,23 @@
 - [x] Confirmar fronteira de consulta de funcionário contra dados existentes: o espelho `assignedTo` está consistente nos 973 registros do projeto Dev.
 - [x] Abrir PR #331 e solicitar review do Codex; o primeiro review identificou dois achados P2 sobre estado final do pagamento no archive e corrida de assignment no reconciliador.
 - [x] Corrigir os dois achados e adicionar regressões para pagamento final e releitura transacional de pedido/ledger.
-- [ ] Repetir suites de Emulator/unitárias, lint/build/typecheck, verificar logs CEL, atualizar a PR e aguardar novo review/checks antes do merge. Após aprovação/merge, validar manualmente os fluxos em Dev. Produção permanece fora do plano.
+- [x] Revalidar correções do review do Codex, aguardar CI/review e integrar PR #331 em `develop` no commit `43c6d717`.
+- [x] Validar manualmente em Dev; o usuário confirmou que todos os fluxos testados funcionaram. Produção permanece fora do plano.
 - [x] Encaminhar para Functions as escritas complexas que ultrapassavam o limite; a alternativa de trocar o banco não é necessária para esta correção. Considerar PostgreSQL/Data Connect/Supabase somente mediante requisito de domínio que justifique uma migração arquitetural separada.
 
-## Etapas 5–6 — pendentes
+## Etapa 5 — substituir a regra genérica de `/users/{uid}/...` — em implementação
 
-- [ ] **Etapa 5:** substituir `/users/{uid}/{document=**}` após inventário dos consumidores; Emulator e Dev.
-- [ ] **Etapa 6:** definir matriz de pricing settings e arquivos; Emulator e Dev.
+- [x] Inventariar consumidores cliente e separar usos de Firestore de caminhos Storage: `settings/profile`, `metadata/quoteCounters` e `metadata/counters` são os três caminhos Firestore encontrados.
+- [x] Confirmar que o contador de pedidos no cliente é fallback de testes; produção cria pedidos e incrementa contadores por Functions/Admin SDK. O incremento cliente de orçamentos permanece em uso.
+- [x] Adicionar regras específicas: preferências do usuário sem exclusão; leitura/criação inicial e incremento unitário para cada contador; sem autorização a documentos/subcoleções desconhecidos.
+- [x] Adicionar regressões positivas e negativas para preferências, transação de criação de orçamentos, incrementos, mutações indevidas, UID cruzado e caminhos não inventariados.
+- [x] Executar regressões da Etapa 5 no Emulator: `firebase-regressions.test.ts -t 'Escopo explícito'` — 4/4 aprovadas. Nenhum `maximum of 1000 expressions` no log.
+- [x] Rodar `npm run typecheck` e suites unitárias obrigatórias (`security-attack-simulations` e `security-audit-fixes-verification`) — typecheck passou e 12/12 testes passaram. `git diff --check` passou.
+- [ ] Suíte de integração completa: 337 passaram e 12 falharam em quatro arquivos de Storage (`email-permissions`, `firebase-regressions`, `security-audit-rules-regressions`, `storage-attachments-security`). Os erros apontam para `storage.rules:7` ao consultar `userProfiles` no Storage Emulator; não houve alteração em `storage.rules`. O mesmo padrão já foi registrado em uma execução anterior de Storage, fora do escopo desta etapa. Nenhum estouro `maximum of 1000 expressions` foi encontrado.
+- [x] Impacto registrado: Copiloto/MCP continuam usando Functions/Admin SDK; contratos não mudaram. Uploads em caminhos `users/...` do Storage não são afetados pelas regras Firestore.
+- [ ] Abrir PR, aguardar checks e review do Codex antes de merge.
+- [ ] Após merge/deploy automático em Dev, validar o comportamento; aguardar confirmação do usuário para concluir. Produção fora do plano.
+
+## Etapa 6 — pendente
+
+- [ ] Definir matriz de permissões de `pricingSettings` e arquivos; Emulator e Dev.

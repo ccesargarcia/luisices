@@ -58,6 +58,7 @@ vi.mock('firebase/functions', () => ({
 import { firebaseSettingsService } from '../../src/services/firebaseSettingsService';
 import { getSalesLedgerQuery } from '../../src/services/firebaseLedgerService';
 import { firebaseOrderService } from '../../src/services/firebaseOrderService';
+import { firebaseQuoteService } from '../../src/services/firebaseQuoteService';
 import { firebaseCatalogOrderService } from '../../src/services/firebaseCatalogOrderService';
 import { firebasePricingService } from '../../src/services/firebasePricingService';
 
@@ -728,6 +729,68 @@ describe('Pausar e retomar vendas', () => {
     expect((await getDoc(doc(client.db, 'storeSettings/public'))).data()).not.toHaveProperty('logo');
     expect((await getDoc(doc(client.db, 'storeSettings/public'))).data()).not.toHaveProperty('banner');
     expect((await getDoc(doc(client.db, 'storeSettings/public'))).data()).not.toHaveProperty('featureFlags');
+  });
+});
+
+describe('Escopo explícito da coleção users', () => {
+  it('preserva a leitura e escrita do settings/profile próprio e impede trocar seu userId', async () => {
+    asUser('owner');
+    const ownSettings = doc(client.db, 'users/owner/settings/profile');
+    await assertSucceeds(setDoc(ownSettings, { userId: 'owner', businessName: 'Ateliê de teste' }));
+    expect((await getDoc(ownSettings)).data()).toMatchObject({ userId: 'owner', businessName: 'Ateliê de teste' });
+    await assertSucceeds(updateDoc(ownSettings, { featureFlags: { enableOnlineOrders: true } }));
+    await assertPermissionDenied(() => updateDoc(ownSettings, { userId: 'other' }));
+    await assertPermissionDenied(() => deleteDoc(ownSettings));
+    await assertPermissionDenied(() => getDoc(doc(client.db, 'users/other/settings/profile')));
+  });
+
+  it('mantém a numeração sequencial de orçamentos pela transação do cliente', async () => {
+    asUser('owner');
+    const first = await firebaseQuoteService.createQuote({
+      customerName: 'Cliente Etapa 5',
+      customerPhone: '11999990000',
+      items: [{ name: 'Produto de teste', quantity: 1, unitPrice: 25 }],
+      totalPrice: 25,
+      deliveryDate: '2026-12-30',
+    });
+    const second = await firebaseQuoteService.createQuote({
+      customerName: 'Cliente Etapa 5',
+      customerPhone: '11999990000',
+      items: [{ name: 'Produto de teste', quantity: 1, unitPrice: 25 }],
+      totalPrice: 25,
+      deliveryDate: '2026-12-30',
+    });
+    expect(first.quoteNumber).toBe('ORC-0001');
+    expect(second.quoteNumber).toBe('ORC-0002');
+    expect((await getDoc(doc(client.db, 'users/owner/metadata/quoteCounters'))).data()?.quoteCount).toBe(2);
+  });
+
+  it('limita o contador de pedidos ao próprio documento e a incrementos unitários', async () => {
+    asUser('owner');
+    const counter = doc(client.db, 'users/owner/metadata/counters');
+    await assertSucceeds(setDoc(counter, { orderCounter: 1 }));
+    await assertSucceeds(updateDoc(counter, { orderCounter: 2 }));
+    await assertPermissionDenied(() => updateDoc(counter, { orderCounter: 4 }));
+    await assertPermissionDenied(() => updateDoc(counter, { unexpected: true }));
+    await assertPermissionDenied(() => deleteDoc(counter));
+    await assertPermissionDenied(() => getDoc(doc(client.db, 'users/other/metadata/counters')));
+  });
+
+  it('nega a raiz, documentos não inventariados e subcoleções Firestore sem consumidor cliente', async () => {
+    await seed('users/other/settings/profile', { userId: 'other', businessName: 'Outro ateliê' });
+    asUser('owner');
+
+    for (const path of [
+      'users/owner',
+      'users/owner/settings/custom',
+      'users/owner/metadata/custom',
+      'users/owner/orders/order-1/private/document',
+      'users/other/settings/profile',
+    ]) {
+      await assertPermissionDenied(() => getDoc(doc(client.db, path)));
+      await assertPermissionDenied(() => setDoc(doc(client.db, path), { secret: 'no-client-access' }));
+    }
+    await assertPermissionDenied(() => getDocs(collection(client.db, 'users/owner/metadata')));
   });
 });
 
