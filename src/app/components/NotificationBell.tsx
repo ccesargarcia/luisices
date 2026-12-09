@@ -5,6 +5,7 @@ import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { firebaseCustomerService } from '../../services/firebaseCustomerService';
 import { useAuth } from '../../contexts/AuthContext';
 import { Customer } from '../types';
+import { daysUntilBusinessDate } from '../utils/date';
 
 interface Notification {
   id: string;
@@ -44,6 +45,7 @@ export function NotificationBell() {
   }, [user]);
 
   const notifications = useMemo(() => {
+    const referenceNow = new Date();
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -69,22 +71,20 @@ export function NotificationBell() {
       }
     });
 
-    // Pedidos atrasados
+    // Datas de entrega são datas civis; compare-as no fuso do ateliê, sem convertê-las em instantes UTC.
     orders
       .filter(o => {
         if (o.status !== 'pending' && o.status !== 'in-progress') return false;
-        const d = new Date(o.deliveryDate);
-        d.setHours(0, 0, 0, 0);
-        return d < today;
+        const daysUntil = daysUntilBusinessDate(o.deliveryDate, referenceNow);
+        return daysUntil !== null && daysUntil < 0;
       })
       .forEach(o => {
-        const d = new Date(o.deliveryDate);
-        d.setHours(0, 0, 0, 0);
-        const daysLate = Math.round((today.getTime() - d.getTime()) / 86400000);
+        const daysUntil = daysUntilBusinessDate(o.deliveryDate, referenceNow);
+        if (daysUntil === null) return;
         items.push({
           id: `overdue-${o.id}`,
           type: 'overdue',
-          label: `Atrasado ${daysLate}d: ${o.customerName}`,
+          label: `Atrasado ${Math.abs(daysUntil)}d: ${o.customerName}`,
           sub: o.productName,
         });
       });
@@ -93,23 +93,17 @@ export function NotificationBell() {
     orders
       .filter(o => {
         if (o.status !== 'pending' && o.status !== 'in-progress') return false;
-        const d = new Date(o.deliveryDate);
-        d.setHours(0, 0, 0, 0);
-        return d.getTime() === today.getTime();
+        return daysUntilBusinessDate(o.deliveryDate, referenceNow) === 0;
       })
       .forEach(o => {
         items.push({ id: `today-${o.id}`, type: 'due-today', label: `Entrega hoje: ${o.customerName}`, sub: o.productName });
       });
 
     // Entregas amanhã
-    const tomorrow = new Date(today);
-    tomorrow.setDate(today.getDate() + 1);
     orders
       .filter(o => {
         if (o.status !== 'pending' && o.status !== 'in-progress') return false;
-        const d = new Date(o.deliveryDate);
-        d.setHours(0, 0, 0, 0);
-        return d.getTime() === tomorrow.getTime();
+        return daysUntilBusinessDate(o.deliveryDate, referenceNow) === 1;
       })
       .forEach(o => {
         items.push({ id: `soon-${o.id}`, type: 'due-soon', label: `Entrega amanhã: ${o.customerName}`, sub: o.productName });

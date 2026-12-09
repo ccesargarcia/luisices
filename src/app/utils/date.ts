@@ -23,6 +23,36 @@ export function parseLocalDate(dateStr: string, isEndOfDay = false): Date {
   return new Date(dateStr);
 }
 
+/** Retorna a data civil de hoje no fuso fixo do ateliê. */
+export function getBusinessDateKey(referenceDate = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(referenceDate);
+  const part = (type: string) => parts.find((value) => value.type === type)?.value || '00';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+/** Dias entre hoje no fuso do ateliê e uma data civil AAAA-MM-DD (positivo = futuro). */
+export function daysUntilBusinessDate(dateValue: string, referenceDate = new Date()): number | null {
+  if (typeof dateValue !== 'string' || !dateValue.trim()) return null;
+  const dateOnly = dateValue.trim().split('T')[0];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) return null;
+
+  const [year, month, day] = dateOnly.split('-').map(Number);
+  const target = Date.UTC(year, month - 1, day);
+  const validated = new Date(target);
+  if (validated.getUTCFullYear() !== year || validated.getUTCMonth() !== month - 1 || validated.getUTCDate() !== day) {
+    return null;
+  }
+
+  const [todayYear, todayMonth, todayDay] = getBusinessDateKey(referenceDate).split('-').map(Number);
+  const today = Date.UTC(todayYear, todayMonth - 1, todayDay);
+  return Math.round((target - today) / 86400000);
+}
+
 /** "2026-02-23", ISO string ou Date → "23/02/2026" */
 export function formatDateShort(dateVal: any): string {
   if (!dateVal) return '';
