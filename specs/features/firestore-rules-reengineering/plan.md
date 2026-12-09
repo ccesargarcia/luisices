@@ -1,49 +1,34 @@
 # Plano de implementação — firestore-rules-reengineering
 
-## Abordagem
+## Etapa atual: restringir documentos do usuário
 
-Restringir as gravações diretas de clientes na coleção `catalogOrders` ao fluxo operacional que o painel realmente precisa. A tela poderá alterar status não convertido e timestamp do servidor. O backend segue como autoridade para criar pedido público e converter, recalculando preços legados e gravando o vínculo de forma transacional e idempotente. A exclusão usa um predicado próprio e a interface reflete essa permissão.
+Remover a autorização genérica de `users/{uid}/...` e autorizar somente os documentos Firestore usados diretamente pelo cliente. O inventário separou os caminhos Firestore de Storage e confirmou três caminhos: `settings/profile`, `metadata/quoteCounters` e `metadata/counters`. As demais gravações de contador identificadas usam Functions/Admin SDK, que não são avaliadas pelas Rules.
 
-## Componentes existentes
-
-| Área | Arquivos/módulos atuais | Alteração proposta |
+| Caminho | Acesso cliente planejado | Compatibilidade e motivo |
 |---|---|---|
-| Firestore Rules | `firestore.rules`, match `/catalogOrders/{orderId}` | Helpers separados para gestão, update operacional e exclusão; allowlist de campos/status; impedir alteração cliente de conversão e vínculos. |
-| Serviço e tipos | `src/services/firebaseCatalogOrderService.ts`, `src/app/types.ts` | Status operacional exclui `converted`; usar `serverTimestamp()` em updates. |
-| Interface | `src/app/pages/StoreOrders.tsx`, `src/app/utils/userPermissions.ts` | Remover ação manual “Convertido”; exibir exclusão apenas a admin, gerente da loja ou permissão `storeProducts.delete`. |
-| Regressões | `tests/integration/firebase-regressions.test.ts` | Exercitar updates permitidos e negados, exclusão por papel e conversão repetida/concurrente. |
-| Documentação da etapa | `spec.md`, `tasks.md` | Registrar decisões, evidências locais, review obrigatório e confirmação em Dev. |
+| `users/{uid}/settings/profile` | Dono pode ler, criar e atualizar. Exclusão negada; payload `userId`, quando presente, deve corresponder ao UID do caminho. | O serviço de configurações atualiza esse documento com preferências e personalização; nenhum consumidor cliente de exclusão foi encontrado. |
+| `users/{uid}/metadata/quoteCounters` | Dono pode ler. Criar somente `{quoteCount: 1}`; update só pode alterar `quoteCount` por incremento unitário. Sem delete ou list. | A numeração de orçamentos ainda usa transação Firestore cliente; Functions/Admin SDK também escrevem nesse caminho. |
+| `users/{uid}/metadata/counters` | Dono pode ler. Criar somente `{orderCounter: 1}`; update só pode alterar `orderCounter` por incremento unitário. Sem delete ou list. | Mantém o fallback cliente de teste; o fluxo de produção de pedidos usa Functions/Admin SDK. |
+| Outros documentos e subcoleções | Sem acesso Firestore cliente. | Não foram encontrados consumidores cliente no inventário. Migração e integrações backend usam Admin SDK. Reavaliar se um fluxo legítimo for introduzido. |
 
-## Contratos, dados e compatibilidade
+## Segurança, integridade e compatibilidade
 
-- Contratos/API/schema: sem alteração de APIs públicas. O tipo de status persistido continua incluindo `converted`; apenas a operação cliente recebe tipo mais restrito.
-- Dados/migração: nenhuma migração; pedidos existentes não são regravados. Pedidos já convertidos permanecem legíveis e não editáveis por cliente.
-- Integrações/ambientes: testes de abuso somente em projeto `demo-*` com Emulator; publicação de regras/frontend apenas em Dev após review do Codex e merge. Produção fora do escopo.
+- Escopo é sempre o UID autenticado e ativo; leitura ou escrita em outro UID é negada.
+- Contadores não aceitam salto, decremento, campos adicionais na criação, mutação de outros campos ou exclusão por cliente.
+- Preferências mantêm campos legados sem uma allowlist de conteúdo nesta etapa; este trabalho restringe caminhos, operações e identidade do documento.
+- As rotinas Admin SDK/Functions não herdam as Rules. Seus testes de validação e autorização backend continuam necessários.
+- Não muda schema público, UI, contrato de API, ferramentas do Copiloto/Gemini nem MCP/ChatGPT. Uploads em `users/...` no Firebase Storage não são documentos Firestore e não são alterados por esta etapa.
+- Nenhuma migração de dados está prevista. Documentos não inventariados continuam disponíveis para rotinas Admin SDK, mas o cliente não poderá lê-los nem gravá-los.
 
-## Segurança e integridade
+## Validação e entrega
 
-- Autorização e ownership: leitura/update via permissão de gestão de loja; exclusão por admin, permissão ampla `store` ou `storeProducts.delete`. Firestore Rules são autoridade do cliente; UI é apenas affordance.
-- Validação/redação/limites: update exige chaves alteradas apenas `status`/ `updatedAt`, status válido e timestamp igual a `request.time`. Criação direta permanece bloqueada.
-- Transações/idempotência/valores: conversão continua em backend/Admin SDK, com validação de preços e vínculo idempotente; testar concorrência e replay porque Admin SDK não herda Rules.
-- Ameaças/casos de abuso: tentativa de adulterar subtotal/item, forjar status convertido/vínculo, reabrir pedido convertido, anexar campo arbitrário e excluir sem papel.
+- Regressões no Firestore Emulator para os três caminhos: operações permitidas, UID cruzado, delete, leitura/listagem e escrita em caminhos não inventariados.
+- Typecheck e suites de segurança indicadas pela skill de Firestore; integração completa e logs do Emulator sem `maximum of 1000 expressions` nem erros inesperados de Rules.
+- Revisar diff e documentação, abrir PR para `develop`, aguardar checks e review do Codex antes do merge.
+- Depois do deploy automático em Dev, validar com dados de teste a criação de orçamento, configurações e numeração; só então marcar a etapa concluída. Produção permanece fora do plano.
 
-## UX e documentação
+## Riscos e reversão
 
-- UI/acessibilidade/design system: mantém componentes existentes; retira opção “Convertido” do seletor manual e oculta exclusão sem autorização. Sem novas cores/elementos.
-- Documentação/specs existentes revisadas: `AGENTS.md`, regras Firestore, teste do domínio, `spec.md`, `tasks.md`, guias das skills Firestore, testes, design e documentação.
-- Documentação viva a atualizar: esta spec registra a política da coleção, evidências e impacto de integração.
-- Índices, exemplos, comandos e links a conferir: manter referências a testes e arquivos ativos; sem mudança de índice geral.
-- Copiloto (Gemini): não impactado; nenhuma ferramenta, prompt, schema ou permissão da integração muda. A criação continua no backend confiável.
-- MCP/ChatGPT: não impactado no contrato; conversões existentes usam backend/Admin SDK e permanecem sob validação autoritativa e transação.
-- Compatibilidade/paridade entre Copiloto e MCP: ambos preservam o uso de backend para conversão; regras do cliente não governam Admin SDK, por isso os testes de idempotência/preço dos caminhos backend permanecem necessários.
+Uma operação cliente ainda não mapeada sob `users/{uid}/...` pode passar a falhar. O inventário de referências e os testes de fluxos autorizados reduzem esse risco; após a PR, erros legítimos em Dev devem ser triados pelo caminho/documento exato, sem restaurar um catch-all amplo.
 
-## Validação e riscos
-
-- Typecheck: `npm run typecheck`.
-- Testes/validações específicas: dois testes unitários de segurança exigidos pela skill Firestore; teste de integração `firebase-regressions.test.ts` no Emulator; suite de integração se viável; revisar diagnósticos CEL e CI do PR.
-- Validação manual em Dev: usuário altera status e converte pedido de teste; confirmar que preço e vínculo não podem ser alterados por cliente. Aguardar review do Codex na PR antes de merge e fechamento.
-- Risco e mitigação: regra muito estreita pode impedir operações administrativas legítimas; validar a UI e conversão no Emulator e Dev antes de fechar. Exclusão continua destrutiva e limitada a permissões nomeadas.
-
-## Reversão
-
-Reverter a PR remove o estreitamento das Rules e restaura o comportamento anterior; não há migração nem mudança de dados. A remoção da opção manual “Convertido” pode ser revertida separadamente, mas não deve voltar sem resolver o risco de status falso.
+Reverter a alteração das Rules restaura o comportamento anterior sem migração de dados. A revisão da matriz de `pricingSettings` e arquivos permanece na Etapa 6.
