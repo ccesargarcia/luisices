@@ -152,9 +152,7 @@ service firebase.storage {
     // Galeria de artes: apenas imagens, até 15MB
     match /users/{userId}/gallery/{fileName} {
       allow read: if isActiveUser() && (ownerHasPerm(userId, 'gallery', 'view') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'view'));
-      allow create: if isActiveUser()
-        && ((resource == null && (ownerHasPerm(userId, 'gallery', 'create') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'create')))
-          || (resource != null && (ownerHasPerm(userId, 'gallery', 'edit') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'edit'))))
+      allow create: if isActiveUser() && resource == null && (ownerHasPerm(userId, 'gallery', 'create') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'create'))
         && request.resource.size < 15 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
       allow update: if isActiveUser() && resource != null && (ownerHasPerm(userId, 'gallery', 'edit') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'edit'))
@@ -167,15 +165,12 @@ service firebase.storage {
     match /users/{userId}/{folder}/{fileName} {
       allow read: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']
         || (folder == 'customers' && isActiveUser() && (request.auth.uid == userId || isAdmin() || employeeHasTenantPerm(userId, 'customers', 'view')));
-      // Uploads sobre um caminho existente também precisam de edit, mesmo quando enviados por uploadBytes.
       allow create: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'customers', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']
+        && resource == null
         && isActiveUser()
-        && ((resource == null && (request.auth.uid == userId || isAdmin()
+        && (request.auth.uid == userId || isAdmin()
           || (folder == 'products' && employeeHasTenantPerm(userId, 'products', 'create'))
-          || (folder == 'customers' && employeeHasTenantPerm(userId, 'customers', 'create'))))
-          || (resource != null && (request.auth.uid == userId || isAdmin()
-            || (folder == 'products' && employeeHasTenantPerm(userId, 'products', 'edit'))
-            || (folder == 'customers' && employeeHasTenantPerm(userId, 'customers', 'edit')))))
+          || (folder == 'customers' && employeeHasTenantPerm(userId, 'customers', 'create')))
         && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp|gif)')
         && (folder != 'tracking-logo' || request.resource.contentType.matches('image/(jpeg|png|webp)'));

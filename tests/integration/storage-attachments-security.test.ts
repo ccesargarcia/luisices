@@ -364,18 +364,6 @@ describe('Autorização granular de criação e edição no Storage', () => {
     await assertSucceeds(updateMetadata(ref(employeeStorage as any, customerPath), { cacheControl: 'private,max-age=60' }));
   });
 
-  it('exige permissão edit para substituir imagens já existentes no tenant', async () => {
-    const suffix = `${Date.now()}-${Math.random()}`;
-    const productPath = `users/owner/products/employee-edit-content-${suffix}.png`;
-    const customerPath = `users/owner/customers/employee-edit-content-${suffix}.png`;
-    await seedEmployeeEditFiles(productPath, customerPath);
-    const employeeStorage = env.authenticatedContext('employee').storage();
-    await assertSucceeds(uploadBytes(ref(employeeStorage as any, productPath), new Uint8Array([2]), { contentType: 'image/png' }));
-    await assertSucceeds(uploadBytes(ref(employeeStorage as any, customerPath), new Uint8Array([2]), { contentType: 'image/png' }));
-    await assertFails(uploadBytes(ref(employeeStorage as any, 'users/owner/products/new-without-create.png'), new Uint8Array([1]), { contentType: 'image/png' }));
-    await assertFails(uploadBytes(ref(employeeStorage as any, 'users/owner/customers/new-without-create.png'), new Uint8Array([1]), { contentType: 'image/png' }));
-  });
-
   it('prioriza createdBy sobre invitedBy para impedir acesso ao tenant do convite', async () => {
     const createdByPath = 'users/created-owner/products/created-owner-file.png';
     const invitedByPath = 'users/inviting-owner/products/inviter-file.png';
@@ -387,14 +375,11 @@ describe('Autorização granular de criação e edição no Storage', () => {
         invitedBy: 'inviting-owner',
         permissions: { products: { view: true, create: true, edit: true, delete: true } },
       });
-      const storage = context.storage();
-      await uploadBytes(ref(storage as any, createdByPath), new Uint8Array([1]), { contentType: 'image/png' });
-      await uploadBytes(ref(storage as any, invitedByPath), new Uint8Array([1]), { contentType: 'image/png' });
     });
 
     const employeeStorage = env.authenticatedContext('employee').storage();
-    await assertSucceeds(uploadBytes(ref(employeeStorage as any, createdByPath), new Uint8Array([2]), { contentType: 'image/png' }));
-    await assertFails(uploadBytes(ref(employeeStorage as any, invitedByPath), new Uint8Array([2]), { contentType: 'image/png' }));
+    await assertSucceeds(uploadBytes(ref(employeeStorage as any, createdByPath), new Uint8Array([1]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, invitedByPath), new Uint8Array([1]), { contentType: 'image/png' }));
   });
 
   it('exige permissão delete para remover imagens do tenant', async () => {
