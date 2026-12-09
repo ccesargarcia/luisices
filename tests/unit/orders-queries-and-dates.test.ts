@@ -1,6 +1,7 @@
 import {
   parseLocalDate,
   formatDateShort,
+  daysUntilBusinessDate,
   getDaysUntilBirthday,
   isBirthdayThisMonth,
   isBirthdayUpcoming,
@@ -29,6 +30,21 @@ describe('Etapa 8: Consultas, Fusos Horários e Paginação (Achados 10, 11 e 18
   });
 
   describe('Achado 11: Resolução de fusos horários locais em datas', () => {
+    it('compara datas de entrega civis usando o dia de São Paulo, não o UTC', () => {
+      const beforeSaoPauloMidnight = new Date('2026-12-09T02:59:00.000Z');
+      expect(daysUntilBusinessDate('2026-12-08', beforeSaoPauloMidnight)).toBe(0);
+      expect(daysUntilBusinessDate('2026-12-09', beforeSaoPauloMidnight)).toBe(1);
+
+      const atSaoPauloMidnight = new Date('2026-12-09T03:00:00.000Z');
+      expect(daysUntilBusinessDate('2026-12-08', atSaoPauloMidnight)).toBe(-1);
+      expect(daysUntilBusinessDate('2026-12-09', atSaoPauloMidnight)).toBe(0);
+    });
+
+    it('rejeita datas civis inválidas no cálculo de prazo', () => {
+      expect(daysUntilBusinessDate('2026-02-30', new Date('2026-02-01T15:00:00.000Z'))).toBeNull();
+      expect(daysUntilBusinessDate('', new Date('2026-02-01T15:00:00.000Z'))).toBeNull();
+    });
+
     it('formatDateShort deve formatar tanto strings YYYY-MM-DD quanto ISO timestamps sem retornar Invalid Date', () => {
       // YYYY-MM-DD padrão
       expect(formatDateShort('2026-10-05')).toBe('05/10/2026');

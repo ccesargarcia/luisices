@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Quote, OrderStatus, canAccessEmails } from '../../types';
 import { formatCurrency } from '../../utils/currency';
-import { formatDateTime as formatDateTimeUtil } from '../../utils/date';
+import { formatDateShort, formatDateTime as formatDateTimeUtil } from '../../utils/date';
 import { normalizePhoneForWhatsApp, formatPhoneForDisplay } from '../../utils/whatsapp';
 import { getTextColor } from '../../utils/tagColors';
 import { useUserSettings } from '../../../hooks/useUserSettings';
@@ -131,7 +131,7 @@ export function QuoteDetailsDialog({
       .map((item) => `- ${item.name} (${item.quantity}x) — ${new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.quantity * item.unitPrice)}`)
       .join('\n');
     const totalFormatted = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(quote.totalPrice);
-    const validUntilFormatted = quote.validUntil ? new Date(quote.validUntil).toLocaleDateString('pt-BR') : '15 dias';
+    const validUntilFormatted = quote.validUntil ? formatDateShort(quote.validUntil) : '15 dias';
 
     return `Olá, ${firstName}!
 
