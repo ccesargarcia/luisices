@@ -324,6 +324,53 @@ describe('Funcionalidade: Galeria de Mídias e Portfólio (firebaseGalleryServic
       );
     });
 
+    it('permite funcionário do tenant vincular arte com gallery.edit sem exigir gallery.delete', async () => {
+      (auth as any).currentUser = { uid: 'employee-user' };
+      (getDoc as any)
+        .mockResolvedValueOnce({
+          exists: () => true,
+          data: () => ({ userId: 'tenant-owner' }),
+        })
+        .mockResolvedValueOnce({
+          exists: () => true,
+          data: () => ({
+            role: 'funcionario',
+            active: true,
+            createdBy: 'tenant-owner',
+            permissions: { gallery: { edit: true, delete: false } },
+          }),
+        });
+
+      await firebaseGalleryService.updateItem('tenant-art', { orderId: 'order-1' });
+
+      expect(updateDoc).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'gallery/tenant-art' }),
+        { orderId: 'order-1' },
+      );
+    });
+
+    it('nega edição de arte de outro tenant mesmo quando funcionário tem gallery.edit', async () => {
+      (auth as any).currentUser = { uid: 'employee-user' };
+      (getDoc as any)
+        .mockResolvedValueOnce({
+          exists: () => true,
+          data: () => ({ userId: 'other-owner' }),
+        })
+        .mockResolvedValueOnce({
+          exists: () => true,
+          data: () => ({
+            role: 'funcionario',
+            active: true,
+            createdBy: 'tenant-owner',
+            permissions: { gallery: { edit: true, delete: true } },
+          }),
+        });
+
+      await expect(firebaseGalleryService.updateItem('foreign-art', { orderId: 'order-1' }))
+        .rejects.toThrow('Você não tem permissão para editar este item');
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
     it('deve impedir que outro usuário comum edite o item alheio', async () => {
       (auth as any).currentUser = { uid: 'unauthorized-user' };
 
