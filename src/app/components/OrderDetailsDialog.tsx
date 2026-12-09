@@ -26,6 +26,7 @@ import { parseDecimalMoneyInput } from '../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
 import { reconstructOrderProducts } from '../utils/reconstructOrderProducts';
 import { secureRandomId } from '../utils/random';
+import { formatDateShort } from '../utils/date';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection, PendingOrderOperation } from '../../services/pendingOrderOperations';
 import { OrderInfoView } from './orders/OrderInfoView';
 import { OrderEditForm, ProductItem, OrderEditState } from './orders/OrderEditForm';
@@ -295,7 +296,7 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
       ? `- ${order.productName} (Qtd: ${order.quantity})`
       : '- Itens personalizados sob encomenda';
     const deliveryText = order.deliveryDate
-      ? new Date(order.deliveryDate).toLocaleDateString('pt-BR')
+      ? formatDateShort(order.deliveryDate)
       : 'A combinar';
     const totalText = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(order.price || 0);
 
