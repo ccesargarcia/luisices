@@ -5,6 +5,7 @@ import { Badge } from '../ui/badge';
 import { Calendar, Package } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
 import { getTextColor } from '../../utils/tagColors';
+import { daysUntilBusinessDate } from '../../utils/date';
 import {
   STATUS_LABELS,
   STATUS_VARIANT,
@@ -19,9 +20,7 @@ interface QuoteCardProps {
 }
 
 export function QuoteCard({ quote, onClick, compact = false }: QuoteCardProps) {
-  const daysToDelivery = Math.ceil(
-    (new Date(quote.deliveryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
-  );
+  const daysToDelivery = daysUntilBusinessDate(quote.deliveryDate) ?? Number.NaN;
   const isUrgent = daysToDelivery >= 0 && daysToDelivery <= 3;
   const isOverdue =
     daysToDelivery < 0 &&
