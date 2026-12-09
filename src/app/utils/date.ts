@@ -39,7 +39,7 @@ export function getBusinessDateKey(referenceDate = new Date()): string {
 export function daysUntilBusinessDate(dateValue: string, referenceDate = new Date()): number | null {
   if (typeof dateValue !== 'string' || !dateValue.trim()) return null;
   const dateOnly = dateValue.trim().split('T')[0];
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateOnly)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) return null;
 
   const [year, month, day] = dateOnly.split('-').map(Number);
   const target = Date.UTC(year, month - 1, day);
