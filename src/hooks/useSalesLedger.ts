@@ -126,7 +126,7 @@ export function useSalesLedger(options?: {
       // Se o ledger estiver vazio e ainda não tiver feito sync, sincroniza pedidos existentes
       if (shouldAutoBackfillLedger(list.length, hasAutoSyncedRef.current, autoBackfillEnabled)) {
         hasAutoSyncedRef.current = true;
-        firebaseLedgerService.syncExistingOrdersToLedger(user.uid, isAdmin).catch((err) => {
+        firebaseLedgerService.syncExistingOrdersToLedger().catch((err) => {
           console.warn('Erro ao sincronizar pedidos existentes com o ledger:', err);
         });
       }

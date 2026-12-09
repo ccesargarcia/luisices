@@ -322,8 +322,12 @@ describe('Persistência e recuperação de itens e preços unitários dos pedido
         unitPrice: null,
       }, 1);
 
-      expect(mockTransactionUpdate).toHaveBeenCalled();
-      const updatePayload = mockTransactionUpdate.mock.calls[0][1];
+      const functionPayload = mockCallable.mock.calls
+        .map(([payload]) => payload as any)
+        .find((payload) => payload?.orderId === 'order-legacy-1');
+      expect(functionPayload).toBeDefined();
+      const updatePayload = functionPayload.updates;
+      expect(mockTransactionUpdate).not.toHaveBeenCalled();
       expect(updatePayload.items ?? null).toBeNull();
       expect(updatePayload.pricingMode ?? 'total').toBe('total');
       expect(updatePayload.unitPrice ?? null).toBeNull();
@@ -608,24 +612,20 @@ describe('Persistência e recuperação de itens e preços unitários dos pedido
 
       await firebaseOrderService.updateProductionStep(orderId, 'packaging', true);
 
-      const orderUpdate = mockTransactionUpdate.mock.calls[0][1];
-      const ledgerWrite = mockTransactionSet.mock.calls.find(call => call[0]?.coll === 'salesLedger')?.[1];
-      expect(orderUpdate.status).toBe('completed');
-      expect(ledgerWrite).toMatchObject({
-        id: orderId,
+      const functionPayload = mockCallable.mock.calls
+        .map(([payload]) => payload as any)
+        .find((payload) => payload?.orderId === orderId);
+      expect(functionPayload).toMatchObject({
         orderId,
-        userId: 'owner-1',
-        assignedTo: 'user-1',
-        assignedToName: 'Funcionário responsável',
-        amount: 200,
-        paidAmount: 50,
-        paymentStatus: 'partial',
-        paymentMethod: 'pix',
-        status: 'completed',
-        isDeletedFromOrders: false,
+        expectedVersion: 1,
+        updates: {},
+        productionStep: { step: 'packaging', completed: true },
       });
-      expect(ledgerWrite.date).toBe('2026-10-24T12:00:00.000Z');
-      expect(ledgerWrite.createdAt).toBe(ledgerWrite.date);
+      expect(mockTransactionUpdate).not.toHaveBeenCalled();
+      expect(mockTransactionSet).not.toHaveBeenCalledWith(
+        expect.objectContaining({ coll: 'salesLedger' }),
+        expect.anything(),
+      );
     });
   });
 

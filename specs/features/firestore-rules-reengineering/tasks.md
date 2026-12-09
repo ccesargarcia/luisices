@@ -45,7 +45,7 @@
 - [x] Validar em Dev o pedido atribuído do mesmo ateliê. A consulta confirmou a mesma imagem em Anexos e na Galeria do proprietário.
 - [x] Confirmar com o usuário o envio em Dev em pedido atribuído de outro ateliê. O teste após a publicação ocorreu sem aviso de falha da Galeria.
 
-## Etapa 3 — restringir `catalogOrders` — em implementação
+## Etapa 3 — restringir `catalogOrders` — concluída em 09/12/2026
 
 - [x] Limitar gravações do cliente a status operacionais (`received`, `in_contact`, `cancelled`) e `updatedAt == request.time`; usar `serverTimestamp()`.
 - [x] Impedir alteração cliente de preço, campos adicionais, status `converted` e `convertedOrderId`; bloquear reabertura de pedido convertido/vinculado.
@@ -55,22 +55,33 @@
 - [x] Revisar impacto: Copiloto e MCP não têm mudança de contrato; suas conversões usam backend autoritativo.
 - [x] Validação local: `npm run typecheck`, suites unitárias de segurança/permissões 22/22 e `firebase-regressions.test.ts` no Emulator 45/45 passaram.
 - [x] Conferir logs CEL: esta execução registrou estouros existentes em `salesLedger` (`firestore.rules` linha 837), já pertencentes à pendência da Etapa 4; nenhum dos testes de `catalogOrders` apresentou erro de avaliação.
-- [x] CI inicial da PR passou. O primeiro review do Codex encontrou controle de status ativo após conversão e estado otimista aplicado mesmo quando a escrita falha; os controles foram atualizados para pedidos convertidos/vinculados e o estado local agora só muda após sucesso.
-- [ ] Aguardar novo review do Codex sobre o commit de correção antes de merge.
-- [ ] Abrir PR e aguardar review do Codex; não fazer merge/fechar etapa antes do review.
-- [ ] Após merge, publicar em Dev e pedir validação manual do usuário para alteração de status e conversão de pedido de teste.
-- [ ] Registrar evidências do CI, review do Codex e validação em Dev.
+- [x] CI da PR passou. O primeiro review do Codex encontrou controle de status ativo após conversão e estado otimista aplicado mesmo quando a escrita falha; os controles foram atualizados para pedidos convertidos/vinculados e o estado local agora só muda após sucesso.
+- [x] Segundo review do Codex no commit `fc6f120` concluiu sem achados; o comentário anterior foi resolvido após a correção.
+- [x] PR #329 integrado por squash em `develop` no commit `716ca6c1`; checks Lint/Unit/Build, CodeQL e Semgrep passaram.
+- [x] Publicação Dev confirmada no mesmo SHA: Rules/Firebase, frontend Vercel Dev e Worker preview concluídos com sucesso; Produção não acionada.
+- [x] Validação manual em Dev confirmada pelo usuário em 09/12/2026: teste aprovado e conversão do pedido de teste concluída sem erro.
+- [x] Registrar a evidência da validação manual e concluir a Etapa 3; Produção não foi envolvida.
 
-## Etapas 4–6 — pendentes
+## Etapa 4 — ledger e resumos financeiros — correção local em validação
 
-- [ ] **Etapa 4:** fechar mapa financeiro e revisar o follow-up CEL local de `salesLedger`; Emulator, typecheck e Dev.
+- [x] Reproduzir limite CEL em `orders` e `salesLedger`; confirmar que 76/76 assertions podem passar por `assertFails` apesar do erro de avaliação.
+- [x] Isolar os writes: update de preço em `orders`, update financeiro em `salesLedger` e create de ledger falso também estouram individualmente; a causa não é apenas o custo acumulado da transação.
+- [x] Ler a documentação oficial de limites: o teto de 1.000 expressões é por requisição; limites de acesso a documentos têm teto por operação e por requisição multiwrite.
+- [x] Remover do update do `salesLedger` a comparação de espelho que ficou redundante após negar todas as alterações financeiras diretas; 4 testes focados passaram, mas o overflow dos writes inválidos permanece.
+- [x] Delegar a autoria/análise de `firestore.rules` à skill `firestore-rules-author` e avaliar o resultado com a lista `firebase-security-rules-auditor` oficial; achados são limitados aos caminhos desta etapa.
+- [x] Reproduzir em Emulator que proprietário pode mudar `orders.assignedTo` diretamente e forjar `salesLedger.assignedTo` em create/update; funcionário não atribuído lê ledger adulterado. Adicionar testes de regressão em `orders-backend-validation.test.ts`; os dois novos cenários permanecem falhando até a correção das Rules.
+- [x] Completar o bisection dos writes isolados. Identificou-se custo excessivo em membership/map dinâmicos e em helpers genéricos/`diff().affectedKeys()` no caminho complexo; comparações financeiras inline removem o estouro nos casos reproduzidos.
+- [x] Inventariar e definir a fronteira dos writers: status, atualização operacional suportada, workflow de produção, archive/unarchive e backfill passam por Functions; assignment continua em transação cliente apenas para admin, pareado e validado pelas Rules. Leituras permanecem no cliente.
+- [x] Reduzir Rules para negar alteração financeira direta, impedir assignment por proprietário/funcionário e exigir que o ledger espelhe pedido nas operações clientes permitidas. `get` valida o pedido vinculado; `list` usa `assignedTo` denormalizado para preservar a query de funcionário.
+- [x] Cobrir owner/admin, funcionários atribuídos e não atribuídos, permissão ausente, outro tenant, update operacional, adulteração direta, create falso, Functions, ledger legado, backfill, soft delete/retry, campos extras e dados inválidos nos testes focados.
+- [x] Validar que o Emulator não registrou `maximum of 1000 expressions`, independentemente de `assertFails`; a suíte combinada passou 169/169.
+- [x] Repetir Emulator, suíte unitária completa, typecheck/build/lint e `git diff --check` após os últimos ajustes; confirmar ausência de overflow nos logs novos. Resultado: 169/169 integração, 2.083/2.083 unitários, typecheck/build/lint limpos e nenhum `maximum of 1000 expressions` no log novo.
+- [x] Executar dry-run do reconciliador em `luisices-dev`; examinou 973 ledgers e encontrou zero órfãos, divergências de owner/identidade ou assignments inconsistentes. Nenhuma gravação necessária ou executada.
+- [x] Confirmar fronteira de consulta de funcionário contra dados existentes: o espelho `assignedTo` está consistente nos 973 registros do projeto Dev.
+- [ ] Abrir PR com o diff revisado localmente; aguardar review do Codex e checks de CI antes do merge. Após aprovação/merge, validar manualmente os fluxos em Dev. Produção permanece fora do plano.
+- [x] Encaminhar para Functions as escritas complexas que ultrapassavam o limite; a alternativa de trocar o banco não é necessária para esta correção. Considerar PostgreSQL/Data Connect/Supabase somente mediante requisito de domínio que justifique uma migração arquitetural separada.
+
+## Etapas 5–6 — pendentes
+
 - [ ] **Etapa 5:** substituir `/users/{uid}/{document=**}` após inventário dos consumidores; Emulator e Dev.
 - [ ] **Etapa 6:** definir matriz de pricing settings e arquivos; Emulator e Dev.
-
-## Acompanhamento local separado da Etapa 4
-
-- [x] Reproduzir que a negação pode atingir 1.000 avaliações CEL e não provar RBAC.
-- [x] Otimizar fallback de funcionário em criação/backfill e update do ledger e adicionar teste red-team.
-- [x] Validar localmente: pedidos 76/76, auditoria 11/11 em execuções separadas no Emulator, unitários de segurança 12/12, typecheck e diff check.
-- [ ] Revisão independente/CI e decisão de publicação em Dev quando a sequência do plano chegar à Etapa 4.
-- [ ] Não publicar em Produção.

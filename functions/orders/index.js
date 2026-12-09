@@ -3,7 +3,7 @@
  */
 
 const moduleInitializationStartedAt = process.hrtime.bigint();
-const { Timestamp, FieldValue, getFirestore } = require('firebase-admin/firestore');
+const { Timestamp, FieldValue, FieldPath, getFirestore } = require('firebase-admin/firestore');
 const { HttpsError } = require('../common/runtimeCompat');
 let onCall;
 try {
@@ -525,7 +525,7 @@ function validateComplexOrderUpdate(updates, order, uid, profile) {
 async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta para editar pedidos.');
-  const { orderId, expectedVersion, updates, operationId } = request.data || {};
+  const { orderId, expectedVersion, updates, operationId, archive, productionStep } = request.data || {};
   if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(orderId)
     || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
     throw new HttpsError('invalid-argument', 'Pedido ou versão inválidos.');
@@ -535,16 +535,35 @@ async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
       throw new HttpsError('invalid-argument', 'Identificador de operação inválido.');
     }
   }
+  if (archive !== undefined && typeof archive !== 'boolean') {
+    throw new HttpsError('invalid-argument', 'Comando de arquivamento inválido.');
+  }
+  if (productionStep !== undefined) {
+    const allowedSteps = ['design', 'approval', 'printing', 'cutting', 'assembly', 'quality-check', 'packaging'];
+    if (!productionStep || typeof productionStep !== 'object' || Array.isArray(productionStep)
+      || Object.keys(productionStep).some((key) => !['step', 'completed', 'notes'].includes(key))
+      || !allowedSteps.includes(productionStep.step)
+      || typeof productionStep.completed !== 'boolean'
+      || (productionStep.notes !== undefined && (typeof productionStep.notes !== 'string' || productionStep.notes.length > 1000))) {
+      throw new HttpsError('invalid-argument', 'Atualização da etapa de produção inválida.');
+    }
+  }
   if (typeof updates?.customerId === 'string' && !/^[A-Za-z0-9_-]{1,128}$/.test(updates.customerId)) {
     throw new HttpsError('invalid-argument', 'Cliente vinculado inválido.');
   }
   if (!updates || typeof updates !== 'object' || Array.isArray(updates)
-    || !Object.keys(updates).length || Object.keys(updates).some((key) => !COMPLEX_ORDER_UPDATE_FIELDS.has(key))) {
+    || (!Object.keys(updates).length && productionStep === undefined)
+    || Object.keys(updates).some((key) => !COMPLEX_ORDER_UPDATE_FIELDS.has(key))) {
     throw new HttpsError('invalid-argument', 'A edição contém campos não permitidos.');
   }
   // Hash the command, never its effects on the current order or server-generated dates.
   // Otherwise a retry after another edit can no longer match its original receipt.
-  const updatePayloadHash = computePayloadHash({ expectedVersion, updates });
+  const updatePayloadHash = computePayloadHash({
+    expectedVersion,
+    updates,
+    ...(archive !== undefined ? { archive } : {}),
+    ...(productionStep !== undefined ? { productionStep } : {}),
+  });
   const db = firestore;
   const orderRef = db.doc(`orders/${orderId}`);
   const saleRef = db.doc(`salesLedger/${orderId}`);
@@ -593,6 +612,48 @@ async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
     }
     const normalizedUpdates = { ...updates };
     const now = new Date().toISOString();
+    let productionWorkflowUpdate = null;
+    if (productionStep !== undefined) {
+      const defaultWorkflow = {
+        currentStep: 'design',
+        steps: {
+          design: { completed: false },
+          approval: { completed: false },
+          printing: { completed: false },
+          cutting: { completed: false },
+          assembly: { completed: false },
+          'quality-check': { completed: false },
+          packaging: { completed: false },
+        },
+        startedAt: now,
+      };
+      const currentWorkflow = order.productionWorkflow && typeof order.productionWorkflow === 'object'
+        ? order.productionWorkflow
+        : defaultWorkflow;
+      const steps = Object.fromEntries(Object.entries(defaultWorkflow.steps).map(([stepName, initialStep]) => [
+        stepName,
+        { ...initialStep, ...(currentWorkflow.steps?.[stepName] || {}) },
+      ]));
+      const stepUpdate = { completed: productionStep.completed };
+      if (productionStep.completed) {
+        stepUpdate.completedAt = now;
+        stepUpdate.completedBy = profile.displayName || request.auth.token.name || request.auth.token.email || uid;
+      }
+      const normalizedNotes = typeof productionStep.notes === 'string' ? productionStep.notes.trim() : '';
+      if (normalizedNotes) stepUpdate.notes = normalizedNotes;
+      steps[productionStep.step] = { ...steps[productionStep.step], ...stepUpdate };
+
+      const stepOrder = Object.keys(defaultWorkflow.steps);
+      const nextIncompleteStep = stepOrder.find((stepName) => !steps[stepName].completed);
+      const allCompleted = stepOrder.every((stepName) => steps[stepName].completed);
+      productionWorkflowUpdate = {
+        ...currentWorkflow,
+        currentStep: nextIncompleteStep || currentWorkflow.currentStep || 'design',
+        steps,
+      };
+      if (allCompleted) normalizedUpdates.status = 'completed';
+      else if (productionStep.completed && order.status === 'pending') normalizedUpdates.status = 'in-progress';
+    }
     const resolvedPrice = typeof normalizedUpdates.price === 'number' ? normalizedUpdates.price : order.price;
     if (normalizedUpdates.payment === undefined && normalizedUpdates.price !== undefined && order.payment) {
       const previousPayment = order.payment;
@@ -639,7 +700,26 @@ async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
         normalizedUpdates.payment, order.payment, resolvedPrice, Boolean(normalizedUpdates.isExchange ?? order.isExchange), now,
       );
     }
-    const next = validateComplexOrderUpdate(normalizedUpdates, order, uid, profile);
+    const next = Object.keys(normalizedUpdates).length
+      ? validateComplexOrderUpdate(normalizedUpdates, order, uid, profile)
+      : { ...order };
+    const isArchiving = archive === true
+      && normalizedUpdates.status === 'completed'
+      && order.payment?.status === 'paid'
+      && order.isArchived !== true;
+    const isUnarchiving = normalizedUpdates.status !== undefined
+      && normalizedUpdates.status !== 'completed'
+      && order.isArchived === true;
+    if (!admin && (isArchiving || isUnarchiving)) {
+      const archivedPermission = profile.permissions?.archivedOrders;
+      const action = isArchiving ? 'create' : 'edit';
+      const hasArchivePermission = archivedPermission == null
+        ? hasOrderPermission(profile, 'edit')
+        : hasModulePermission(profile, 'archivedOrders', action);
+      if (!hasArchivePermission) {
+        throw new HttpsError('permission-denied', 'Você não tem permissão para alterar o arquivamento deste pedido.');
+      }
+    }
     let appendedPaymentEvents = [];
     if (normalizedUpdates.payment !== undefined && next.payment) {
       const paymentHistory = buildAuthoritativePaymentHistory(order.payment, next.payment, now);
@@ -681,10 +761,20 @@ async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
     }
     const orderUpdate = {
       ...normalizedUpdates,
+      ...(productionWorkflowUpdate ? { productionWorkflow: productionWorkflowUpdate } : {}),
       version: currentVersion + 1,
       updatedAt: now,
       ...(operationId ? { lastOperationId: operationId, lastOperationPayloadHash: updatePayloadHash } : {}),
     };
+    if (isArchiving) {
+      orderUpdate.isArchived = true;
+      orderUpdate.archivedAt = now;
+      orderUpdate.archivedBy = uid;
+    } else if (isUnarchiving) {
+      orderUpdate.isArchived = false;
+      orderUpdate.archivedAt = null;
+      orderUpdate.archivedBy = null;
+    }
     const changesItemTotals = ['items', 'price', 'quantity', 'pricingMode', 'unitPrice']
       .some((key) => Object.prototype.hasOwnProperty.call(normalizedUpdates, key));
     if (changesItemTotals && Array.isArray(next.items)) orderUpdate.items = next.items;
@@ -736,10 +826,10 @@ async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
     if (normalizedUpdates.isExchange !== undefined) saleUpdate.isExchange = Boolean(normalizedUpdates.isExchange);
     if (saleSnap.exists) {
       if (!sale.userId && order.userId) saleUpdate.userId = order.userId;
-      if (!sale.assignedTo && order.assignedTo) {
-        saleUpdate.assignedTo = order.assignedTo;
-        saleUpdate.assignedToName = order.assignedToName || null;
-      }
+      // The order is the source of truth for employee access. Repair both
+      // missing and divergent denormalized fields on every trusted ledger write.
+      saleUpdate.assignedTo = order.assignedTo || null;
+      saleUpdate.assignedToName = order.assignedToName || null;
       transaction.set(saleRef, saleUpdate, { merge: true });
     } else {
       transaction.set(saleRef, {
@@ -780,6 +870,115 @@ async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
 const updateComplexOrder = onCall(
   { cors: true, maxInstances: 10 },
   withFirstInvocationSpan('updateComplexOrder', handleUpdateComplexOrder, () => moduleInitializationMs),
+);
+
+function mapOrderToLedgerBackfillRecord(orderId, order, fallbackUserId, now) {
+  const createdAt = order.createdAt?.toDate
+    ? order.createdAt.toDate().toISOString()
+    : (typeof order.createdAt === 'string' ? order.createdAt : now);
+  const isExchange = order.isExchange === true;
+  const rawPrice = Number(order.price);
+  const price = !isExchange && Number.isFinite(rawPrice) ? Math.max(0, rawPrice) : 0;
+  const rawPaidAmount = Number(order.payment?.paidAmount);
+  const paidAmount = !isExchange && Number.isFinite(rawPaidAmount) ? Math.max(0, rawPaidAmount) : 0;
+  const rawQuantity = Number(order.quantity);
+
+  return {
+    id: orderId,
+    orderId,
+    orderNumber: typeof order.orderNumber === 'string' ? order.orderNumber : '',
+    userId: typeof order.userId === 'string' && order.userId ? order.userId : fallbackUserId,
+    assignedTo: typeof order.assignedTo === 'string' && order.assignedTo ? order.assignedTo : null,
+    assignedToName: typeof order.assignedToName === 'string' && order.assignedToName ? order.assignedToName : null,
+    customerId: typeof order.customerId === 'string' && order.customerId ? order.customerId : null,
+    customerName: typeof order.customerName === 'string' && order.customerName ? order.customerName : 'Cliente não informado',
+    customerPhone: typeof order.customerPhone === 'string' && order.customerPhone ? order.customerPhone : null,
+    productName: typeof order.productName === 'string' && order.productName ? order.productName : 'Produto',
+    quantity: Number.isFinite(rawQuantity) && rawQuantity > 0 ? rawQuantity : 1,
+    amount: price,
+    isExchange,
+    paymentStatus: typeof order.payment?.status === 'string' ? order.payment.status : 'pending',
+    paidAmount,
+    paymentMethod: typeof order.payment?.method === 'string' ? order.payment.method : null,
+    date: createdAt,
+    deliveryDate: typeof order.deliveryDate === 'string' ? order.deliveryDate : null,
+    status: typeof order.status === 'string' ? order.status : 'pending',
+    isDeletedFromOrders: order.deletedAt != null,
+    notes: typeof order.notes === 'string' ? order.notes : null,
+    tags: Array.isArray(order.tags) ? order.tags : null,
+    createdAt,
+    updatedAt: now,
+  };
+}
+
+async function handleBackfillSalesLedger(request, firestore = getFirestore()) {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta para sincronizar o histórico financeiro.');
+  const cursor = request.data?.cursor;
+  if (cursor !== undefined && (typeof cursor !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(cursor))) {
+    throw new HttpsError('invalid-argument', 'Cursor de sincronização inválido.');
+  }
+
+  const profileSnap = await firestore.doc(`userProfiles/${uid}`).get();
+  if (!profileSnap.exists) throw new HttpsError('permission-denied', 'Perfil de usuário não encontrado.');
+  const profile = profileSnap.data() || {};
+  if (profile.active === false) throw new HttpsError('permission-denied', 'A conta está desativada.');
+  if (profile.tokensValidAfterTime != null
+    && (!Number.isFinite(request.auth.token.auth_time) || request.auth.token.auth_time <= profile.tokensValidAfterTime)) {
+    throw new HttpsError('unauthenticated', 'Sua sessão expirou. Entre novamente.');
+  }
+  if (profile.role !== 'admin' && !hasOrderPermission(profile, 'view')) {
+    throw new HttpsError('permission-denied', 'Você não tem permissão para consultar o histórico financeiro.');
+  }
+
+  // O backfill existente consulta apenas pedidos próprios para não administradores.
+  // Funcionários não recebem escrita sobre o ledger por essa rotina.
+  if (profile.role === 'funcionario') return { synced: 0, skipped: 0, nextCursor: null };
+  const isAdmin = profile.role === 'admin';
+  const pageSize = 200;
+  let ordersQuery = firestore.collection('orders')
+    .orderBy(FieldPath.documentId())
+    .limit(pageSize);
+  if (!isAdmin) ordersQuery = ordersQuery.where('userId', '==', uid);
+  if (cursor) ordersQuery = ordersQuery.startAfter(cursor);
+  const page = await ordersQuery.get();
+  if (page.empty) return { synced: 0, skipped: 0, nextCursor: null };
+
+  let synced = 0;
+  let skipped = 0;
+  const now = new Date().toISOString();
+  await firestore.runTransaction(async (transaction) => {
+    const currentOrders = await Promise.all(page.docs.map((snapshot) => transaction.get(snapshot.ref)));
+    const saleRefs = page.docs.map((snapshot) => firestore.doc(`salesLedger/${snapshot.id}`));
+    const currentSales = await Promise.all(saleRefs.map((ref) => transaction.get(ref)));
+    for (let index = 0; index < page.docs.length; index += 1) {
+      const orderSnap = currentOrders[index];
+      const saleSnap = currentSales[index];
+      if (!orderSnap.exists || saleSnap.exists) continue;
+      const order = orderSnap.data() || {};
+      if (!isAdmin && order.userId !== uid) {
+        skipped += 1;
+        continue;
+      }
+      if (typeof order.userId !== 'string' || !order.userId) {
+        skipped += 1;
+        continue;
+      }
+      transaction.create(saleRefs[index], mapOrderToLedgerBackfillRecord(orderSnap.id, order, uid, now));
+      synced += 1;
+    }
+  });
+
+  return {
+    synced,
+    skipped,
+    nextCursor: page.size === pageSize ? page.docs[page.docs.length - 1].id : null,
+  };
+}
+
+const backfillSalesLedger = onCall(
+  { cors: true, maxInstances: 10 },
+  withFirstInvocationSpan('backfillSalesLedger', handleBackfillSalesLedger, () => moduleInitializationMs),
 );
 
 /**
@@ -1353,6 +1552,8 @@ module.exports = {
   submitPublicCatalogOrder,
   handleSubmitPublicCatalogOrder,
   updateComplexOrder,
+  backfillSalesLedger,
+  handleBackfillSalesLedger,
   validateComplexOrderUpdate,
   buildAuthoritativePaymentHistory,
   compressPaymentHistory,

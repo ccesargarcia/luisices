@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { App } from 'firebase-admin/app';
 import type { Firestore } from 'firebase-admin/firestore';
 import { initializeApp, deleteApp, initializeRestEmulator } from './helpers/backend-admin';
-import { handleUpdateComplexOrder } from '../../functions/orders/index.js';
+import { handleBackfillSalesLedger, handleUpdateComplexOrder } from '../../functions/orders/index.js';
 
 let adminApp: App;
 let adminDb: Firestore;
@@ -44,6 +44,186 @@ const newOrder = (id: string) => ({
 });
 
 describe('Cloud Function: atualização segura de pedidos com muitos itens', () => {
+  describe('backfill seguro do ledger', () => {
+    it('cria somente ledger ausente no escopo próprio e deriva atribuição do pedido', async () => {
+      const uid = `backfill-owner-${Date.now()}`;
+      const id = `backfill-order-${Date.now()}`;
+      const existingId = `backfill-existing-${Date.now()}`;
+      const otherId = `backfill-other-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user', active: true, permissions: { orders: { view: true } },
+      });
+      await Promise.all([
+        adminDb.doc(`orders/${id}`).set({ ...newOrder(id), userId: uid, assignedTo: 'employee-backfill', assignedToName: 'Pessoa atribuída' }),
+        adminDb.doc(`orders/${existingId}`).set({ ...newOrder(existingId), userId: uid }),
+        adminDb.doc(`orders/${otherId}`).set({ ...newOrder(otherId), userId: 'other-owner' }),
+        adminDb.doc(`salesLedger/${existingId}`).set({ id: existingId, orderId: existingId, userId: uid, amount: 999, notes: 'não sobrescrever' }),
+      ]);
+
+      const result = await handleBackfillSalesLedger({
+        auth: { uid, token: { auth_time: 1 } }, data: {},
+      }, adminDb);
+
+      expect(result).toMatchObject({ synced: 1, skipped: 0, nextCursor: null });
+      expect((await adminDb.doc(`salesLedger/${id}`).get()).data()).toMatchObject({
+        id, orderId: id, userId: uid, assignedTo: 'employee-backfill',
+        assignedToName: 'Pessoa atribuída', amount: 10,
+      });
+      expect((await adminDb.doc(`salesLedger/${existingId}`).get()).data()).toMatchObject({ amount: 999, notes: 'não sobrescrever' });
+      expect((await adminDb.doc(`salesLedger/${otherId}`).get()).exists).toBe(false);
+      await expect(handleBackfillSalesLedger({
+        auth: { uid, token: { auth_time: 1 } }, data: {},
+      }, adminDb)).resolves.toMatchObject({ synced: 0 });
+    });
+
+    it('não permite funcionário usar o backfill para criar lançamentos', async () => {
+      const uid = `backfill-employee-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'funcionario', active: true, permissions: { orders: { view: true } },
+      });
+      await expect(handleBackfillSalesLedger({
+        auth: { uid, token: { auth_time: 1 } }, data: {},
+      }, adminDb)).resolves.toMatchObject({ synced: 0, skipped: 0, nextCursor: null });
+    });
+  });
+
+  describe('status e arquivamento com ledger ausente', () => {
+    it('atualiza etapa de produção no servidor e cria ledger ausente sem aceitar autoria do cliente', async () => {
+      const uid = `production-owner-${Date.now()}`;
+      const id = `production-order-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user', active: true, displayName: 'Responsável', permissions: { orders: { edit: true } },
+      });
+      await adminDb.doc(`orders/${id}`).set({ ...newOrder(id), userId: uid, status: 'pending' });
+
+      await handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: {
+          orderId: id, expectedVersion: 1, operationId: 'production-step', updates: {},
+          productionStep: { step: 'design', completed: true, notes: '  Conferido  ' },
+        },
+      }, adminDb);
+
+      expect((await adminDb.doc(`orders/${id}`).get()).data()).toMatchObject({
+        status: 'in-progress', version: 2,
+        productionWorkflow: {
+          currentStep: 'approval',
+          steps: { design: { completed: true, completedBy: 'Responsável', notes: 'Conferido' } },
+        },
+      });
+      expect((await adminDb.doc(`salesLedger/${id}`).get()).data()).toMatchObject({
+        orderId: id, userId: uid, status: 'in-progress', amount: 10,
+      });
+
+      await expect(handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: {
+          orderId: id, expectedVersion: 2, updates: {},
+          productionStep: { step: 'design', completed: true, completedBy: 'forged' },
+        },
+      }, adminDb)).rejects.toMatchObject({ code: 'invalid-argument' });
+    });
+
+    it('atualiza status e reconstrói o ledger legado atomicamente', async () => {
+      const uid = `status-owner-${Date.now()}`;
+      const id = `status-order-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user', active: true, permissions: { orders: { edit: true } },
+      });
+      await adminDb.doc(`orders/${id}`).set({ ...newOrder(id), userId: uid });
+
+      await handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: { orderId: id, expectedVersion: 1, operationId: 'status-repair', updates: { status: 'completed' } },
+      }, adminDb);
+
+      expect((await adminDb.doc(`orders/${id}`).get()).data()).toMatchObject({ status: 'completed', version: 2 });
+      expect((await adminDb.doc(`salesLedger/${id}`).get()).data()).toMatchObject({
+        orderId: id, userId: uid, status: 'completed', assignedTo: null, amount: 10,
+      });
+    });
+
+    it('atualiza productionWorkflow por comando validado no backend e sincroniza ledger', async () => {
+      const uid = `production-owner-${Date.now()}`;
+      const id = `production-order-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user', active: true, displayName: 'Responsável', permissions: { orders: { edit: true } },
+      });
+      await adminDb.doc(`orders/${id}`).set({ ...newOrder(id), userId: uid });
+
+      await handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: {
+          orderId: id, expectedVersion: 1, operationId: 'production-step-update', updates: {},
+          productionStep: { step: 'design', completed: true, notes: '  Arte aprovada  ' },
+        },
+      }, adminDb);
+
+      const order = (await adminDb.doc(`orders/${id}`).get()).data();
+      expect(order).toMatchObject({ status: 'in-progress', version: 2 });
+      expect(order?.productionWorkflow.steps.design).toMatchObject({ completed: true, completedBy: 'Responsável', notes: 'Arte aprovada' });
+      expect((await adminDb.doc(`salesLedger/${id}`).get()).data()).toMatchObject({ status: 'in-progress', userId: uid });
+    });
+
+    it('deriva servidor-arquivamento e autoria ao completar um pedido pago', async () => {
+      const uid = `archive-owner-${Date.now()}`;
+      const id = `archive-order-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user', active: true,
+        permissions: { orders: { edit: true }, archivedOrders: { create: true, edit: true } },
+      });
+      await adminDb.doc(`orders/${id}`).set({ ...newOrder(id), userId: uid });
+
+      await handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: {
+          orderId: id, expectedVersion: 1, operationId: 'archive-repair',
+          updates: { status: 'completed' }, archive: true,
+        },
+      }, adminDb);
+
+      const savedOrder = (await adminDb.doc(`orders/${id}`).get()).data();
+      expect(savedOrder).toMatchObject({ isArchived: true, archivedBy: uid, status: 'completed', version: 2 });
+      expect(savedOrder?.archivedAt).toEqual(expect.any(String));
+      expect((await adminDb.doc(`salesLedger/${id}`).get()).data()).toMatchObject({ status: 'completed', userId: uid });
+    });
+
+    it('desarquiva com archivedOrders.edit e nega sem essa permissão', async () => {
+      const uid = `unarchive-owner-${Date.now()}`;
+      const id = `unarchive-order-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user', active: true,
+        permissions: { orders: { edit: true }, archivedOrders: { edit: true } },
+      });
+      await adminDb.doc(`orders/${id}`).set({
+        ...newOrder(id), userId: uid, isArchived: true, archivedAt: '2026-10-25T14:00:00.000Z', archivedBy: uid,
+      });
+
+      await handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: { orderId: id, expectedVersion: 1, operationId: 'unarchive-order', updates: { status: 'in-progress' } },
+      }, adminDb);
+      expect((await adminDb.doc(`orders/${id}`).get()).data()).toMatchObject({
+        isArchived: false, archivedAt: null, archivedBy: null, status: 'in-progress', version: 2,
+      });
+
+      const deniedUid = `unarchive-denied-${Date.now()}`;
+      const deniedId = `unarchive-denied-order-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${deniedUid}`).set({
+        role: 'user', active: true,
+        permissions: { orders: { edit: true }, archivedOrders: { edit: false } },
+      });
+      await adminDb.doc(`orders/${deniedId}`).set({
+        ...newOrder(deniedId), userId: deniedUid, isArchived: true,
+      });
+      await expect(handleUpdateComplexOrder({
+        auth: { uid: deniedUid, token: { auth_time: 1 } },
+        data: { orderId: deniedId, expectedVersion: 1, updates: { status: 'in-progress' } },
+      }, adminDb)).rejects.toMatchObject({ code: 'permission-denied' });
+      expect((await adminDb.doc(`orders/${deniedId}`).get()).data()).toMatchObject({ isArchived: true, version: 1 });
+    });
+  });
+
   describe('regressão: recibo durável e identidade independente do estado atual', () => {
     async function setup(suffix: string) {
       const uid = `receipt-owner-${suffix}-${Date.now()}`;

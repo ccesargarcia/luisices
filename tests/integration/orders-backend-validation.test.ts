@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, beforeEach, afterAll, describe, it, expect } from 'vitest';
 import { initializeTestEnvironment, assertFails, assertSucceeds, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, setDoc, updateDoc, getDoc, deleteDoc, runTransaction, writeBatch, Timestamp } from 'firebase/firestore';
+import { doc, setDoc, updateDoc, getDoc, deleteDoc, runTransaction, writeBatch, Timestamp, collection, query, where, orderBy, getDocs } from 'firebase/firestore';
 
 let env: RulesTestEnvironment;
 const dbFor = (uid: string) => env.authenticatedContext(uid).firestore();
@@ -357,6 +357,15 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
         publicTrackingHash: 'hash-forjado',
         publicTrackingExpiresAt: '2099-12-31T00:00:00.000Z',
         publicTrackingLinkId: 'link-forjado',
+      }));
+    });
+
+    it('impede alteração direta de productionWorkflow pelo cliente', async () => {
+      await assertFails(updateOrder(dbFor('owner'), 'orders/order-1', {
+        productionWorkflow: {
+          currentStep: 'packaging',
+          steps: { design: { completed: true }, packaging: { completed: true, completedBy: 'forged' } },
+        },
       }));
     });
   });
@@ -896,6 +905,36 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
   });
 
   describe('4. Permissões transacionais entre pedidos atribuídos e salesLedger legado', () => {
+    it('nega acesso ao ledger quando assignedTo diverge do funcionário atribuído ao pedido', async () => {
+      await env.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().doc('salesLedger/order-1').set({
+          id: 'order-1',
+          orderId: 'order-1',
+          userId: 'owner',
+          // O pedido base está atribuído a emp-assigned; o ledger foi adulterado.
+          assignedTo: 'emp-unassigned',
+          amount: baseOrder.price,
+          isExchange: false,
+          paymentStatus: baseOrder.payment.status,
+          paidAmount: baseOrder.payment.paidAmount,
+          paymentMethod: baseOrder.payment.method,
+          quantity: baseOrder.quantity,
+          status: baseOrder.status,
+        });
+      });
+
+      await assertSucceeds(getDoc(doc(dbFor('emp-assigned'), 'salesLedger/order-1')));
+      await assertFails(getDoc(doc(dbFor('emp-unassigned'), 'salesLedger/order-1')));
+    });
+
+    it('impede proprietário de atribuir pedido diretamente a funcionário arbitrário', async () => {
+      await assertFails(updateDoc(doc(dbFor('owner'), 'orders/order-1'), {
+        assignedTo: 'emp-unassigned',
+        assignedToName: 'Funcionário fora do fluxo admin',
+        version: 2,
+      }));
+    });
+
     it('bloqueia edição financeira direta no pedido atribuído e permite concluir preservando pagamento', async () => {
       await env.withSecurityRulesDisabled(async (context) => {
         await context.firestore().doc('salesLedger/order-1').set({
@@ -982,7 +1021,7 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
       expect(savedLedger.data()?.status).toBe('completed');
     });
 
-    it('permite recriar o salesLedger ausente ao atualizar um pedido atribuído na produção', async () => {
+    it('nega a recriação do salesLedger ausente pelo cliente para exigir a Function', async () => {
       const createdAt = '2026-10-24T12:00:00.000Z';
       const orderId = 'order-without-ledger';
       await env.withSecurityRulesDisabled(async (context) => {
@@ -995,7 +1034,7 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
       });
 
       const employeeDb = dbFor('emp-assigned');
-      await assertSucceeds(runTransaction(employeeDb, async (transaction) => {
+      await assertFails(runTransaction(employeeDb, async (transaction) => {
         const orderRef = doc(employeeDb, `orders/${orderId}`);
         const saleRef = doc(employeeDb, `salesLedger/${orderId}`);
         await transaction.get(orderRef);
@@ -1033,10 +1072,10 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
         });
       }));
 
+      const savedOrder = await getDoc(doc(employeeDb, `orders/${orderId}`));
       const savedLedger = await getDoc(doc(employeeDb, `salesLedger/${orderId}`));
-      expect(savedLedger.data()?.status).toBe('in-progress');
-      expect(savedLedger.data()?.assignedTo).toBe('emp-assigned');
-      expect(savedLedger.data()?.amount).toBe(baseOrder.price);
+      expect(savedOrder.data()?.status).toBe('pending');
+      expect(savedLedger.exists()).toBe(false);
     });
 
     it('rejeita recriação de salesLedger com valor diferente do pedido vinculado', async () => {
@@ -2097,4 +2136,93 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
       expect(updated.data()?.version).toBe(1);
     });
   });
+
+describe('Consultas do ledger atribuídas', () => {
+  it('permite as consultas de ledger atribuídas com e sem intervalo de datas', async () => {
+    const orderId = 'query-assigned-order';
+    await env.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      for (let index = 0; index < 12; index += 1) {
+        const id = `${orderId}-${index}`;
+        await adminDb.doc(`orders/${id}`).set({ ...baseOrder, assignedTo: 'emp-assigned' });
+        await adminDb.doc(`salesLedger/${id}`).set({
+          id, orderId: id, userId: 'owner', assignedTo: 'emp-assigned', date: `2026-12-${String(index + 1).padStart(2, '0')}`, amount: 200,
+        });
+      }
+    });
+    const employeeDb = dbFor('emp-assigned');
+    const assignedQuery = query(collection(employeeDb, 'salesLedger'), where('assignedTo', '==', 'emp-assigned'), orderBy('date', 'desc'));
+    const results = await assertSucceeds(getDocs(assignedQuery));
+    expect(results.size).toBe(12);
+    const dateRangeQuery = query(collection(employeeDb, 'salesLedger'), where('assignedTo', '==', 'emp-assigned'), where('date', '>=', '2026-12-02'), where('date', '<=', '2026-12-10'), orderBy('date', 'desc'));
+    const dateResults = await assertSucceeds(getDocs(dateRangeQuery));
+    expect(dateResults.size).toBe(9);
+    const otherEmployeeQuery = query(collection(dbFor('emp-unassigned'), 'salesLedger'), where('assignedTo', '==', 'emp-assigned'), orderBy('date', 'desc'));
+    await assertFails(getDocs(otherEmployeeQuery));
+  });
+});
+
+
+describe('Integridade de atribuição do ledger', () => {
+  it('owner fake ledger create without linked order is denied', async () => {
+    const fake = { id: 'unlinked-fake', orderId: 'unlinked-fake', userId: 'owner', amount: 999, isExchange: false, paymentStatus: 'paid', paidAmount: 999 };
+    await assertFails(setDoc(doc(dbFor('owner'), 'salesLedger/unlinked-fake'), fake));
+  });
+
+  it('owner cannot create ledger with assignment different from linked order', async () => {
+    const orderId = 'forged-create';
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc(`orders/${orderId}`).set({ ...baseOrder, assignedTo: 'emp-assigned' });
+    });
+    const order = (await getDoc(doc(dbFor('owner'), `orders/${orderId}`))).data()!;
+    const ledger = { id: orderId, orderId, userId: 'owner', assignedTo: 'emp-unassigned', assignedToName: 'forged', amount: order.price, isExchange: false, paymentStatus: order.payment.status, paidAmount: order.payment.paidAmount, paymentMethod: order.payment.method };
+    await assertFails(setDoc(doc(dbFor('owner'), `salesLedger/${orderId}`), ledger));
+  });
+
+  it('owner cannot update ledger assignment', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('salesLedger/order-1').set({ id: 'order-1', orderId: 'order-1', userId: 'owner', assignedTo: 'emp-assigned', amount: 200 });
+    });
+    await assertFails(updateDoc(doc(dbFor('owner'), 'salesLedger/order-1'), { assignedTo: 'emp-unassigned' }));
+  });
+});
+
+
+describe('Transações de atribuição por admin', () => {
+  it('admin cannot diverge ledger assignment from the order on a standalone update', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('orders/order-1').set({ ...baseOrder, assignedTo: 'emp-assigned' });
+      await context.firestore().doc('salesLedger/order-1').set({ id: 'order-1', orderId: 'order-1', userId: 'owner', assignedTo: 'emp-assigned', assignedToName: 'Atribuído', amount: 200, isExchange: false, paymentStatus: 'partial', paidAmount: 50, paymentMethod: 'pix' });
+    });
+    await assertFails(updateDoc(doc(dbFor('admin'), 'salesLedger/order-1'), { assignedTo: 'emp-unassigned', assignedToName: 'Divergente' }));
+  });
+
+  it('admin direct create requires assignment to match the linked order', async () => {
+    const orderId = 'admin-ledger-create';
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc(`orders/${orderId}`).set({ ...baseOrder, assignedTo: 'emp-assigned', assignedToName: 'Atribuído' });
+    });
+    await assertSucceeds(setDoc(doc(dbFor('admin'), `salesLedger/${orderId}`), {
+      id: orderId, orderId, userId: 'owner', assignedTo: 'emp-assigned', assignedToName: 'Atribuído',
+      amount: 200, isExchange: false, paymentStatus: 'partial', paidAmount: 50, paymentMethod: 'pix',
+    }));
+  });
+
+  it('admin updates order and ledger assignment to the same employee', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('orders/order-1').set({ ...baseOrder, assignedTo: null, version: 1 });
+      await context.firestore().doc('salesLedger/order-1').set({ id: 'order-1', orderId: 'order-1', userId: 'owner', assignedTo: null, assignedToName: null, amount: 200, isExchange: false, paymentStatus: 'partial', paidAmount: 50, paymentMethod: 'pix', status: 'pending' });
+    });
+    const adminDb = dbFor('admin');
+    const orderRef = doc(adminDb, 'orders/order-1');
+    const ledgerRef = doc(adminDb, 'salesLedger/order-1');
+    await assertSucceeds(runTransaction(adminDb, async (tx) => {
+      await tx.get(orderRef); await tx.get(ledgerRef);
+      tx.update(orderRef, { assignedTo: 'emp-assigned', assignedToName: 'Atribuído', version: 2 });
+      tx.update(ledgerRef, { assignedTo: 'emp-assigned', assignedToName: 'Atribuído' });
+    }));
+  });
+});
+
+
 });
