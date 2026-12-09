@@ -25,12 +25,14 @@ import {
 
 interface StudioSettingsTabProps {
   initialSettings?: StudioPricingSettings | null;
+  settingsUserId?: string;
   canEdit?: boolean;
   onSettingsSaved?: (settings: StudioPricingSettings) => void;
 }
 
 export function StudioSettingsTab({
   initialSettings,
+  settingsUserId,
   canEdit = true,
   onSettingsSaved,
 }: StudioSettingsTabProps) {
@@ -80,7 +82,7 @@ export function StudioSettingsTab({
   const loadSettings = async () => {
     try {
       setLoading(true);
-      const s = await firebasePricingService.getStudioSettings();
+      const s = await firebasePricingService.getStudioSettings(settingsUserId);
       setDesiredSalary(s.desiredSalary);
       setWorkingDays(s.workingDaysPerMonth);
       setWorkingHours(s.workingHoursPerDay);
@@ -135,7 +137,7 @@ export function StudioSettingsTab({
         defaultWasteMarginPercent: wasteMargin,
         defaultPaymentFeePercent: paymentFee,
         defaultProfitMarginPercent: profitMargin,
-      });
+      }, settingsUserId);
 
       toast.success('Configurações do ateliê salvas com sucesso!');
       if (onSettingsSaved) onSettingsSaved(saved);

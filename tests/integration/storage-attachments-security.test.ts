@@ -305,4 +305,76 @@ describe('Autorização granular de criação e edição no Storage', () => {
     });
     await assertFails(updateMetadata(ref(ownerStorage as any, revokedPath), { cacheControl: 'public,max-age=3600' }));
   });
+
+  it('limita uploads de funcionários a arquivos do tenant e às ações de cada módulo', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('userProfiles/employee').set({
+        role: 'funcionario',
+        active: true,
+        createdBy: 'owner',
+        permissions: {
+          products: { view: true, create: true, edit: false, delete: false },
+          customers: { view: true, create: true, edit: false, delete: false },
+          gallery: { view: true, create: true, edit: false, delete: false },
+        },
+      });
+    });
+
+    const employeeStorage = env.authenticatedContext('employee').storage();
+    const productPath = 'users/owner/products/employee-created.png';
+    const customerPath = 'users/owner/customers/employee-created.png';
+    const galleryPath = 'users/owner/gallery/employee-created.png';
+
+    await assertSucceeds(uploadBytes(ref(employeeStorage as any, productPath), new Uint8Array([1]), { contentType: 'image/png' }));
+    await assertSucceeds(uploadBytes(ref(employeeStorage as any, customerPath), new Uint8Array([1]), { contentType: 'image/png' }));
+    await assertSucceeds(uploadBytes(ref(employeeStorage as any, galleryPath), new Uint8Array([1]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, productPath), new Uint8Array([2]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, customerPath), new Uint8Array([2]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, galleryPath), new Uint8Array([2]), { contentType: 'image/png' }));
+
+    await assertFails(uploadBytes(ref(employeeStorage as any, 'users/other/products/cross-tenant.png'), new Uint8Array([1]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, 'users/other/customers/cross-tenant.png'), new Uint8Array([1]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, 'users/other/gallery/cross-tenant.png'), new Uint8Array([1]), { contentType: 'image/png' }));
+  });
+
+  it('exige permissão edit para substituir imagens já existentes no tenant', async () => {
+    const productPath = 'users/owner/products/employee-edit.png';
+    const customerPath = 'users/owner/customers/employee-edit.png';
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('userProfiles/employee').set({
+        role: 'funcionario',
+        active: true,
+        invitedBy: 'owner',
+        permissions: {
+          products: { view: true, create: false, edit: true, delete: false },
+          customers: { view: true, create: false, edit: true, delete: false },
+        },
+      });
+      const storage = context.storage();
+      await uploadBytes(ref(storage as any, productPath), new Uint8Array([1]), { contentType: 'image/png' });
+      await uploadBytes(ref(storage as any, customerPath), new Uint8Array([1]), { contentType: 'image/png' });
+    });
+
+    const employeeStorage = env.authenticatedContext('employee').storage();
+    await assertSucceeds(uploadBytes(ref(employeeStorage as any, productPath), new Uint8Array([2]), { contentType: 'image/png' }));
+    await assertSucceeds(uploadBytes(ref(employeeStorage as any, customerPath), new Uint8Array([2]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, 'users/owner/products/new-without-create.png'), new Uint8Array([1]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, 'users/owner/customers/new-without-create.png'), new Uint8Array([1]), { contentType: 'image/png' }));
+  });
+
+  it('exige permissão delete para remover imagens do tenant', async () => {
+    const customerPath = 'users/owner/customers/employee-delete.png';
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('userProfiles/employee').set({
+        role: 'funcionario',
+        active: true,
+        createdBy: 'owner',
+        permissions: { customers: { view: false, create: false, edit: false, delete: true } },
+      });
+      await uploadBytes(ref(context.storage() as any, customerPath), new Uint8Array([1]), { contentType: 'image/png' });
+    });
+
+    const employeeStorage = env.authenticatedContext('employee').storage();
+    await assertSucceeds(deleteObject(ref(employeeStorage as any, customerPath)));
+  });
 });

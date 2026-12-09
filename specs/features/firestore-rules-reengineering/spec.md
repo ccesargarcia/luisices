@@ -1,9 +1,9 @@
 # Reengenharia incremental das regras do Firestore e Storage
 
 - **ID:** `firestore-rules-reengineering`
-- **Status geral:** Etapas 0 a 4 concluídas. Etapa 5 em implementação; PR e validação manual em Dev pendentes. Produção permanece fora do plano.
+- **Status geral:** Etapas 0 a 5 concluídas. Etapa 6 em implementação. Produção permanece fora do plano.
 - **Ambiente:** alterações e ataques iniciais usam somente Firebase Emulator com projeto `demo-*`. As validações manuais das etapas seguintes serão em Dev com contas e dados de teste. Não fazer deploy em Produção durante este plano.
-- **Base desta etapa:** branch `fix/firestore-user-rules-scope` sobre `origin/develop` (`43c6d717`, PR #331 integrada). As mudanças da Etapa 5 são locais e ainda não foram publicadas.
+- **Base da Etapa 6:** branch `fix/pricing-settings-storage-tenant-rules` sobre `origin/develop` (`597df0a4`, PR #332 integrada e publicada em Dev). O usuário confirmou os testes manuais da Etapa 5 como bem-sucedidos.
 - **Referências:** `firestore.rules`, `storage.rules`, `tests/integration/security-tenant-scope.test.ts`, `tests/integration/security-audit-rules-regressions.test.ts`, `tests/integration/orders-backend-validation.test.ts`, `docs/MODELAGEM_AMEACAS_SEGURANCA.md`, `docs/SEGURANCA_LIMITE_CEL_PEDIDOS.md` e [integridade do ledger e agregados](../security-financial-write-authorization/spec.md).
 
 ## Objetivo
@@ -19,10 +19,10 @@ Reduzir os riscos de autorização e isolamento multi-tenant nas regras de Fires
 | 2 — Anexos vinculados ao pedido e tenant | **Concluída** | O dry-run Dev analisou 988 pedidos e encontrou 5 referências; todas reconhecidas e no prefixo do proprietário. A auditoria independente percorreu 21 itens da galeria: 2 referências a anexos de pedido, ambas no prefixo correto, e 19 mídias de outros caminhos. Não houve divergências nem gravações; nenhuma cópia é necessária para os registros encontrados. Testes Emulator e unitários passaram. Regras e frontend foram publicados em Dev. O PR #328 foi publicado em Dev e Beta no commit `de9f31e3`; os dois cenários de vinculação foram confirmados em Dev. URLs com token continuam bearer e isso foi aceito explicitamente como risco residual. |
 | 3 — Restringir `catalogOrders` | **Concluída** | PR #329 foi integrado após review do Codex sem achados e todos os checks passarem. Regras/Firebase, frontend Vercel Dev e Worker preview foram publicados com sucesso no SHA `716ca6c1`. O usuário confirmou em 09/12/2026 que o teste em Dev foi bem-sucedido e que conseguiu converter o pedido sem erro. |
 | 4 — Ledger e resumos financeiros | **Concluída** | PR #331 integrada em `develop` no commit `43c6d717`; alterações de pagamento/archive e assignment foram revalidadas após o review do Codex. O usuário confirmou que todos os fluxos manuais testados funcionaram. Produção não foi envolvida. |
-| 5 — Substituir regra genérica `/users/{uid}/...` | **Em implementação** | Inventário identificou três caminhos cliente: `settings/profile`, `metadata/quoteCounters` e `metadata/counters`. Foram adicionadas regras explícitas e regressões positivas/negativas; testes Emulator e validação Dev ainda pendentes. |
-| 6 — Permissões de `pricingSettings` e arquivos | **Pendente** | Decidir matriz de permissões de proprietário/admin e diferenças entre leitura, criação, substituição e exclusão. |
+| 5 — Substituir regra genérica `/users/{uid}/...` | **Concluída** | PR #332 integrada em `develop` no commit `597df0a4`; checks e review do Codex passaram; deploy de Firestore/Storage Rules em `luisices-dev` concluiu com sucesso. Testes no Emulator, typecheck e unitários passaram; o usuário confirmou em 09/12/2026 que os testes em Dev foram bem-sucedidos. A suíte completa local teve 12 falhas preexistentes de Storage, sem alteração em `storage.rules` nesta etapa. |
+| 6 — Permissões de `pricingSettings` e arquivos | **Em implementação** | O usuário decidiu que `pricingSettings` deve ser acessível apenas ao proprietário do documento e admins. O inventário encontrou uma lacuna de vínculo de tenant nas permissões de funcionário de imagens de clientes, produtos e galeria; testes e ajuste estão em andamento. |
 
-**Próxima ação do plano:** concluir testes Emulator, typecheck e revisão das regras da Etapa 5; então abrir PR e aguardar checks e review do Codex. Após merge, validar o comportamento em Dev. Produção fica fora do plano. Separar o fonte de regras não aumenta o orçamento CEL. URLs com token seguem bearer e `email_draft` é separado.
+**Próxima ação do plano:** concluir as regressões de `pricingSettings` e Storage, typecheck e revisão da Etapa 6; abrir PR e aguardar checks e review do Codex. Após merge, validar em Dev as permissões de leitura/gravação de configurações e os fluxos de arquivo por módulo/tenant. Produção fica fora do plano. Separar o fonte de regras não aumenta o orçamento CEL. URLs com token seguem bearer e `email_draft` é separado.
 
 ## Inventário concluído na Etapa 0
 
@@ -119,17 +119,21 @@ O fluxo de status, criação de ledger ausente, atualização de produção/arqu
 
 ### Etapa 5 — Substituir a regra genérica `/users/{uid}/...`
 
-- Inventariar todos os consumidores antes de remover/restringir a regra catch-all.
-- Criar regras específicas para contadores e demais caminhos que comprovadamente precisem de acesso do cliente.
-- Testar incremento legítimo, mutação direta de contador e escrita em subcoleção sem uso autorizado.
-- Em Dev, criar pedido de teste e tentar alterar contador diretamente.
+- O inventário encontrou três caminhos cliente Firestore: `users/{uid}/settings/profile`, `users/{uid}/metadata/quoteCounters` e `users/{uid}/metadata/counters`. Caminhos `users/...` usados no Storage são separados.
+- A regra catch-all foi removida. Preferências permitem read/create/update do dono, sem delete e sem permitir `userId` divergente; contadores permitem apenas get, criação no valor 1 e incremento unitário.
+- `firebase-regressions.test.ts -t 'Escopo explícito'` passou com 4/4 testes; `npm run typecheck` e as duas suites unitárias exigidas passaram. Nenhum estouro CEL foi encontrado.
+- PR #332 foi revisada pelo Codex sem achados, checks passaram, merge em `develop` no commit `597df0a4` e deploy Firestore/Storage Rules em Dev concluiu com sucesso.
+- O usuário confirmou em 09/12/2026 que os testes manuais de Dev foram bem-sucedidos. Produção não foi envolvida.
+- A execução local da suíte completa teve 12 falhas em testes existentes de Storage por erro ao ler perfil em `storage.rules:7`; 337 testes passaram e não houve mudança de `storage.rules` na Etapa 5.
 
 ### Etapa 6 — Decidir permissões de `pricingSettings` e arquivos
 
-- Definir a matriz proprietário sem permissão, proprietário autorizado e administrador.
-- Decidir leitura, criação, substituição e exclusão de cada prefixo de arquivo; não assumir que todos compartilham a mesma permissão.
-- Testar criação versus atualização de arquivo e salvar configurações.
-- Em Dev, salvar configuração de preço e atualizar imagens pela UI, confirmando ações permitidas e revogadas.
+- **Decisão do usuário:** `pricingSettings` só pode ser lido e alterado pelo dono do documento e por admins; funcionário não recebe acesso com `pricing.view`/`pricing.edit`. Exclusão cliente segue negada porque não há consumidor inventariado.
+- `pricingSettings` contém salário desejado, custos fixos, jornada e margens. A tela Pricing carrega a configuração com `targetUid`; salvamento anterior ignorava esse alvo e gravava sempre no UID autenticado. A implementação inclui o alvo no serviço e restringe a aba ao perfil dono/admin.
+- Copiloto/MCP usam Admin SDK. As ferramentas de estimativa e o recálculo de receitas precisam aplicar a mesma privacidade; funcionários usam valores padrão e não consultam `pricingSettings`. Schemas/contratos das ferramentas não mudam.
+- A Storage Rules atual permite acesso amplo por qualquer funcionário autorizado a `users/{uid}/gallery`, sem verificar vínculo de tenant. Uploads em `products`/`customers` sob UID proprietário também são negados a funcionário vinculado, apesar de o frontend usar `activePartnerId` e as permissões do módulo.
+- A matriz em implementação preserva a leitura pública dos ativos públicos já consumidos por URLs CDN; dados de `customers` exigem leitura autenticada. Proprietário/admin gerenciam os próprios ativos; funcionário só atua no prefixo do ateliê vinculado e com a ação `create`, `edit` ou `delete` do módulo (`products`, `customers`, `gallery`). Os paths `store/*`, `email_draft`, anexos e `public/*` mantêm suas políticas próprias.
+- Diferenciar create/update evita que `create` substitua arquivo existente; substituição exige `edit`, exclusão exige `delete`. Testes de Emulator e validação manual em Dev estão pendentes.
 
 ## Portões de avanço
 

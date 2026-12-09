@@ -978,7 +978,10 @@ class AiToolsExecutor {
       if (!Number.isFinite(number) || number < min || number > max) invalid(field);
       return number;
     };
-    const loaded = this.repos && typeof this.repos.getPricingSettings === 'function' && scope
+    const canReadPrivateSettings = scope
+      && scope.isEmployee !== true
+      && scope.role !== 'funcionario';
+    const loaded = this.repos && typeof this.repos.getPricingSettings === 'function' && canReadPrivateSettings
       ? await this.repos.getPricingSettings(scope) : null;
     const studioSettings = {};
     // Configurações inválidas não viram custo zero: substituição explícita por padrão.

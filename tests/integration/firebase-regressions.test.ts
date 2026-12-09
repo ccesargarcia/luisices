@@ -794,6 +794,41 @@ describe('Escopo explícito da coleção users', () => {
   });
 });
 
+describe('Privacidade das configurações de precificação', () => {
+  it('reserva pricingSettings ao proprietário não funcionário e a admins', async () => {
+    const settings = doc(dbFor('owner') as any, 'pricingSettings/owner');
+    await assertSucceeds(setDoc(settings, { userId: 'owner', desiredSalary: 3000 }));
+    await assertSucceeds(getDoc(settings));
+    await assertSucceeds(updateDoc(settings, { desiredSalary: 3500 }));
+    await assertPermissionDenied(() => deleteDoc(settings));
+    await assertPermissionDenied(() => getDocs(collection(dbFor('owner') as any, 'pricingSettings')));
+    await assertPermissionDenied(() => setDoc(doc(dbFor('owner') as any, 'pricingSettings/other'), {
+      userId: 'other', desiredSalary: 1,
+    }));
+
+    await seed('userProfiles/employee', {
+      ...profile('employee', 'funcionario'),
+      createdBy: 'owner',
+      permissions: { pricing: { view: true, create: true, edit: true, delete: true } },
+    });
+    const employeeDb = dbFor('employee');
+    await assertPermissionDenied(() => getDoc(doc(employeeDb as any, 'pricingSettings/owner')));
+    await assertPermissionDenied(() => setDoc(doc(employeeDb as any, 'pricingSettings/owner'), {
+      userId: 'owner', desiredSalary: 1,
+    }));
+    await assertPermissionDenied(() => getDoc(doc(employeeDb as any, 'pricingSettings/employee')));
+    await assertPermissionDenied(() => setDoc(doc(employeeDb as any, 'pricingSettings/employee'), {
+      userId: 'employee', desiredSalary: 1,
+    }));
+
+    const adminDbForTest = dbFor('admin');
+    await assertSucceeds(getDoc(doc(adminDbForTest as any, 'pricingSettings/owner')));
+    await assertPermissionDenied(() => getDocs(collection(adminDbForTest as any, 'pricingSettings')));
+    await assertSucceeds(updateDoc(doc(adminDbForTest as any, 'pricingSettings/owner'), { desiredSalary: 4000 }));
+    await assertPermissionDenied(() => deleteDoc(doc(adminDbForTest as any, 'pricingSettings/owner')));
+  });
+});
+
 describe('Reverificação e Correções Críticas (R1, R2, R3, R11)', () => {
   it('funcionário atribuído adiciona item com link público e corrige vínculos legados ausentes', async () => {
     const employeeId = 'new-employee';

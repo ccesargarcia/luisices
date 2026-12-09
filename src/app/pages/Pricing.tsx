@@ -42,6 +42,7 @@ export function Pricing() {
   const { userProfile, isAdmin, hasPermission } = useAuth();
   const { activePartnerId, isFilterActive, selectedFilterLabel, clearUserFilter } = useOrders();
   const targetUid = activePartnerId || userProfile?.uid;
+  const canAccessStudioSettings = isAdmin || userProfile?.role === 'user' || userProfile?.role == null;
 
   // Permissões granulares de acesso ao módulo de Precificação & Custos
   const canView = isAdmin || hasPermission((p) => canAccessPricing(p, 'view'));
@@ -50,8 +51,10 @@ export function Pricing() {
   const canDelete = isAdmin || hasPermission((p) => canAccessPricing(p, 'delete'));
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const validPricingTabs = ['supplies', 'recipes', 'history', 'studioSettings'] as const;
-  type PricingTabType = typeof validPricingTabs[number];
+  type PricingTabType = 'supplies' | 'recipes' | 'history' | 'studioSettings';
+  const validPricingTabs: readonly PricingTabType[] = canAccessStudioSettings
+    ? ['supplies', 'recipes', 'history', 'studioSettings']
+    : ['supplies', 'recipes', 'history'];
 
   const tabParam = searchParams.get('tab') as PricingTabType;
   const initialTab: PricingTabType = validPricingTabs.includes(tabParam) ? tabParam : 'supplies';
@@ -72,6 +75,12 @@ export function Pricing() {
       setActiveTab(currentTab);
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    if (!canAccessStudioSettings && activeTab === 'studioSettings') {
+      setActiveTab('supplies');
+    }
+  }, [activeTab, canAccessStudioSettings]);
 
   const [recipes, setRecipes] = useState<ProductPricingRecipe[]>([]);
   const [supplies, setSupplies] = useState<SupplyItem[]>([]);
@@ -95,7 +104,11 @@ export function Pricing() {
     setLoadingHistory(true);
 
     // Carregar configurações do ateliê
-    firebasePricingService.getStudioSettings(targetUid).then(setStudioSettings).catch(console.error);
+    if (canAccessStudioSettings) {
+      firebasePricingService.getStudioSettings(targetUid).then(setStudioSettings).catch(console.error);
+    } else {
+      setStudioSettings(null);
+    }
 
     // Carregar produtos para vinculação
     firebaseProductService.getProducts(targetUid).then(setProducts).catch(console.error);
@@ -123,7 +136,7 @@ export function Pricing() {
       unsubRecipes();
       unsubHistory();
     };
-  }, [canView, targetUid]);
+  }, [canAccessStudioSettings, canView, targetUid]);
 
   const refreshProducts = async () => {
     try {
@@ -332,10 +345,12 @@ export function Pricing() {
             <Calculator className="size-3.5 sm:size-4 shrink-0" />
             <span className="truncate">Fichas & Precificação</span>
           </TabsTrigger>
-          <TabsTrigger value="studioSettings" className="text-xs sm:text-sm gap-1.5 sm:gap-2 py-2 px-2 sm:px-3">
-            <Settings2 className="size-3.5 sm:size-4 shrink-0" />
-            <span className="truncate">Custos Fixos & Hora</span>
-          </TabsTrigger>
+          {canAccessStudioSettings && (
+            <TabsTrigger value="studioSettings" className="text-xs sm:text-sm gap-1.5 sm:gap-2 py-2 px-2 sm:px-3">
+              <Settings2 className="size-3.5 sm:size-4 shrink-0" />
+              <span className="truncate">Custos Fixos & Hora</span>
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* Aba 1: Cadastro de Custos (Insumos) */}
@@ -379,13 +394,16 @@ export function Pricing() {
         </TabsContent>
 
         {/* Aba 4: Custos do Ateliê & Hora */}
-        <TabsContent value="studioSettings" className="space-y-4 focus-visible:outline-none">
-          <StudioSettingsTab
-            initialSettings={studioSettings}
-            canEdit={canEdit}
-            onSettingsSaved={(saved) => setStudioSettings(saved)}
-          />
-        </TabsContent>
+        {canAccessStudioSettings && (
+          <TabsContent value="studioSettings" className="space-y-4 focus-visible:outline-none">
+            <StudioSettingsTab
+              initialSettings={studioSettings}
+              settingsUserId={targetUid}
+              canEdit={canEdit}
+              onSettingsSaved={(saved) => setStudioSettings(saved)}
+            />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );
