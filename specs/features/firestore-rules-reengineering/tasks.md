@@ -26,6 +26,7 @@
 - [x] Definir política: novo upload exige pedido existente e usa `orders/{order.userId}`; uploads prévios de pedido inexistente são negados.
 - [x] Preservar acesso aos anexos legados via autorização do pedido, pois o caminho antigo usa UID do remetente. `email_draft` não foi alterado.
 - [x] Atualizar `firebaseStorageService` e callsites para gravar novos anexos/thumbnails no prefixo do proprietário do pedido.
+- [x] Vincular itens de galeria gerados por anexos ao `userId` proprietário; listar itens do funcionário e do tenant autorizado; validar acesso à mídia por vínculo de tenant em Functions e Workers Dev/Beta.
 - [x] Cobrir proprietário, funcionário atribuído, prefixo de outro tenant, pedido inexistente, leitura legada e funcionário não atribuído.
 - [x] Validar `storage-attachments-security.test.ts` no Emulator — 9/9; unitários relevantes — 28/28; `npm run typecheck` passou.
 - [x] Revisar a rota de leitura: o app persiste URLs `cdn...` com token Firebase e o Worker encaminha esse token ao bucket; essas URLs são bearer e ignoram a autorização de sessão das Storage Rules.
@@ -36,6 +37,7 @@
 - [x] Auditar a galeria separadamente em Dev, em modo read-only: 21 itens, 2 referências a anexos de pedido já no prefixo do proprietário, 19 mídias fora do escopo, zero divergências ou referências sem pedido/dono.
 - [x] Decidir não executar apply em Dev: as 7 referências de anexos de pedido encontradas já usam o prefixo proprietário; não há objetos ou links para migrar. Origem/destino não foram alterados.
 - [ ] Revisar/CI e entregar regras/frontend em Dev/Beta; depois validar em tela anexar/abrir arquivo em pedido atribuído e tentativa de acesso cruzado entre tenants.
+- [ ] Confirmar no CI a regressão red-team atualizada: as Rules de Storage delegam às permissões do helper `canAccessOrderAttachment` e ao vínculo do pedido.
 - [ ] Revisar diff/CI e entregar regras/frontend em Dev/Beta; Produção permanece fora do escopo.
 
 ## Etapas 3–6 — pendentes

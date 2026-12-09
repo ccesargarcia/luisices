@@ -16,14 +16,18 @@ function responseMock() {
 describe('endpoint de mídia privada da galeria', () => {
   it('aceita apenas caminhos pertencentes ao usuário e sem traversal', () => {
     expect(getGalleryStoragePath({ userId: 'u1', imageUrl: 'users/u1/gallery/a.webp' })).toBe('users/u1/gallery/a.webp');
+    expect(getGalleryStoragePath({ userId: 'owner', imageUrl: 'users/owner/orders/order-1/a.webp' })).toBe('users/owner/orders/order-1/a.webp');
+    expect(getGalleryStoragePath({ userId: 'staff', imageUrl: 'users/owner/orders/order-1/a.webp' })).toBeNull();
     expect(getGalleryStoragePath({ userId: 'u1', imageUrl: 'users/u2/gallery/a.webp' })).toBeNull();
     expect(getGalleryStoragePath({ userId: 'u1', imageUrl: 'users/u1/gallery/../secret' })).toBeNull();
     expect(getGalleryStoragePath({ userId: 'u1', imageUrl: 'https://evil.test/a.webp' })).toBeNull();
   });
 
   it('aplica a permissão gallery.view a funcionários e bloqueia perfis inativos', () => {
-    expect(canReadGalleryItem('staff', { role: 'funcionario', active: true, permissions: { gallery: { view: true } } }, { userId: 'owner' })).toBe(true);
-    expect(canReadGalleryItem('staff', { role: 'funcionario', active: true, permissions: {} }, { userId: 'owner' })).toBe(false);
+    expect(canReadGalleryItem('staff', { role: 'funcionario', active: true, createdBy: 'owner', permissions: { gallery: { view: true } } }, { userId: 'owner' })).toBe(true);
+    expect(canReadGalleryItem('staff', { role: 'funcionario', active: true, createdBy: 'another-owner', permissions: { gallery: { view: true } } }, { userId: 'owner' })).toBe(false);
+    expect(canReadGalleryItem('staff', { role: 'funcionario', active: true, createdBy: 'owner', permissions: {} }, { userId: 'owner' })).toBe(false);
+    expect(canReadGalleryItem('staff', { role: 'funcionario', active: true, createdBy: 'owner', permissions: { gallery: { view: true } } }, { userId: 'staff' })).toBe(true);
     expect(canReadGalleryItem('owner', { active: false }, { userId: 'owner' })).toBe(false);
   });
 

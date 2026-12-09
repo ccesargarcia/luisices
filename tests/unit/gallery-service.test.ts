@@ -125,6 +125,23 @@ describe('Funcionalidade: Galeria de Mídias e Portfólio (firebaseGalleryServic
       expect(items).toHaveLength(1);
       expect(items[0].userId).toBe('other-user');
     });
+
+    it('lista itens próprios e do tenant autorizado para funcionário', async () => {
+      (getDocs as any).mockResolvedValueOnce({
+        docs: [{ id: 'tenant-item', data: () => ({
+          userId: 'tenant-owner',
+          title: 'Anexo do pedido',
+          imageUrl: 'art.webp',
+          createdAt: { toDate: () => new Date('2026-10-01T10:00:00Z') },
+        }) }],
+      });
+
+      const items = await firebaseGalleryService.getItems('staff-1', false, 'tenant-owner');
+
+      expect(where).toHaveBeenCalledWith('userId', 'in', ['staff-1', 'tenant-owner']);
+      expect(items).toHaveLength(1);
+      expect(items[0].userId).toBe('tenant-owner');
+    });
   });
 
   describe('Paginação da galeria por cliente', () => {

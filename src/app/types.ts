@@ -612,6 +612,7 @@ export interface UserProfile {
   status?: 'active' | 'paused' | 'hidden';
   createdAt: string;
   createdBy: string;
+  invitedBy?: string;
   updatedAt?: string;
   updatedBy?: string;
   authCreatedAt?: string;

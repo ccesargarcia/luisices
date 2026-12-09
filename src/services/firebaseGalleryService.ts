@@ -63,7 +63,7 @@ export class FirebaseGalleryService {
 
   // ─── Read ────────────────────────────────────────────────────────────────────
 
-  async getItems(userId: string, isAdmin: boolean = false): Promise<GalleryItem[]> {
+  async getItems(userId: string, isAdmin: boolean = false, tenantOwnerId?: string): Promise<GalleryItem[]> {
     const q = isAdmin
       ? query(
           collection(db, this.collectionName),
@@ -71,7 +71,11 @@ export class FirebaseGalleryService {
         )
       : query(
           collection(db, this.collectionName),
-          where('userId', '==', userId),
+          where(
+            'userId',
+            tenantOwnerId && tenantOwnerId !== userId ? 'in' : '==',
+            tenantOwnerId && tenantOwnerId !== userId ? [userId, tenantOwnerId] : userId,
+          ),
           orderBy('createdAt', 'desc')
         );
     const snapshot = await getDocs(q);
