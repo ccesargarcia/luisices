@@ -54,64 +54,112 @@ export async function reconcileSalesLedgerAssignments({ db, apply = false, pageS
     if (page.empty) break;
 
     const orderRefs = page.docs.map((sale) => db.doc(`orders/${sale.id}`));
-    const orders = await db.getAll(...orderRefs);
-    const repairs = [];
     counts.ledgerDocuments += page.size;
+    const pageCounts = apply
+      ? await db.runTransaction(async (transaction) => {
+        // Re-read both sides in one transaction. If assignment changes after these
+        // reads, Firestore retries instead of writing a stale employee mirror.
+        const sales = await Promise.all(page.docs.map((sale) => transaction.get(sale.ref)));
+        const orders = await Promise.all(orderRefs.map((ref) => transaction.get(ref)));
+        const delta = {
+          missingOrder: 0, invalidOrderOwner: 0, ownerMismatch: 0, identityMismatch: 0,
+          assignmentMismatch: 0, userIdMissing: 0, repairable: 0, updated: 0,
+        };
 
-    for (let index = 0; index < page.docs.length; index += 1) {
-      const saleSnap = page.docs[index];
-      const orderSnap = orders[index];
-      if (!orderSnap.exists) {
-        counts.missingOrder += 1;
-        continue;
-      }
+        for (let index = 0; index < sales.length; index += 1) {
+          const saleSnap = sales[index];
+          const orderSnap = orders[index];
+          if (!saleSnap.exists) continue;
+          if (!orderSnap.exists) {
+            delta.missingOrder += 1;
+            continue;
+          }
 
-      const sale = saleSnap.data() || {};
-      const order = orderSnap.data() || {};
-      if (typeof order.userId !== 'string' || !order.userId) {
-        counts.invalidOrderOwner += 1;
-        continue;
-      }
-      if (typeof sale.userId === 'string' && sale.userId && sale.userId !== order.userId) {
-        counts.ownerMismatch += 1;
-        continue;
-      }
-      if ((sale.id != null && sale.id !== saleSnap.id)
-        || (sale.orderId != null && sale.orderId !== saleSnap.id)) {
-        counts.identityMismatch += 1;
-        continue;
-      }
+          const sale = saleSnap.data() || {};
+          const order = orderSnap.data() || {};
+          if (typeof order.userId !== 'string' || !order.userId) {
+            delta.invalidOrderOwner += 1;
+            continue;
+          }
+          if (typeof sale.userId === 'string' && sale.userId && sale.userId !== order.userId) {
+            delta.ownerMismatch += 1;
+            continue;
+          }
+          if ((sale.id != null && sale.id !== saleSnap.id)
+            || (sale.orderId != null && sale.orderId !== saleSnap.id)) {
+            delta.identityMismatch += 1;
+            continue;
+          }
 
-      const canonical = normalizedAssignment(order);
-      const assignmentDiffers = differs(sale.assignedTo, canonical.assignedTo)
-        || differs(sale.assignedToName, canonical.assignedToName);
-      const userIdMissing = typeof sale.userId !== 'string' || !sale.userId;
-      if (assignmentDiffers) counts.assignmentMismatch += 1;
-      if (userIdMissing) counts.userIdMissing += 1;
-      if (!assignmentDiffers && !userIdMissing) continue;
+          const canonical = normalizedAssignment(order);
+          const assignmentDiffers = differs(sale.assignedTo, canonical.assignedTo)
+            || differs(sale.assignedToName, canonical.assignedToName);
+          const userIdMissing = typeof sale.userId !== 'string' || !sale.userId;
+          if (assignmentDiffers) delta.assignmentMismatch += 1;
+          if (userIdMissing) delta.userIdMissing += 1;
+          if (!assignmentDiffers && !userIdMissing) continue;
 
-      counts.repairable += 1;
-      repairs.push({
-        ref: saleSnap.ref,
-        fields: {
-          userId: order.userId,
-          assignedTo: canonical.assignedTo,
-          assignedToName: canonical.assignedToName,
-        },
-      });
-    }
+          delta.repairable += 1;
+          transaction.update(saleSnap.ref, {
+            userId: order.userId,
+            assignedTo: canonical.assignedTo,
+            assignedToName: canonical.assignedToName,
+          });
+          delta.updated += 1;
+        }
+        return delta;
+      })
+      : await auditSnapshotPage(db, page.docs, orderRefs);
 
-    if (apply && repairs.length) {
-      const batch = db.batch();
-      for (const repair of repairs) batch.update(repair.ref, repair.fields);
-      await batch.commit();
-      counts.updated += repairs.length;
-    }
+    for (const key of Object.keys(pageCounts)) counts[key] += pageCounts[key];
     cursor = page.docs[page.docs.length - 1].id;
-    log(JSON.stringify({ pageThrough: cursor, pageSize: page.size, repairs: repairs.length }));
+    log(JSON.stringify({ pageThrough: cursor, pageSize: page.size, repairs: pageCounts.repairable }));
   } while (true);
 
   return counts;
+}
+
+async function auditSnapshotPage(db, saleDocs, orderRefs) {
+  const sales = saleDocs;
+  const orders = await db.getAll(...orderRefs);
+  const delta = {
+    missingOrder: 0, invalidOrderOwner: 0, ownerMismatch: 0, identityMismatch: 0,
+    assignmentMismatch: 0, userIdMissing: 0, repairable: 0, updated: 0,
+  };
+
+  for (let index = 0; index < sales.length; index += 1) {
+    const saleSnap = sales[index];
+    const orderSnap = orders[index];
+    if (!orderSnap.exists) {
+      delta.missingOrder += 1;
+      continue;
+    }
+
+    const sale = saleSnap.data() || {};
+    const order = orderSnap.data() || {};
+    if (typeof order.userId !== 'string' || !order.userId) {
+      delta.invalidOrderOwner += 1;
+      continue;
+    }
+    if (typeof sale.userId === 'string' && sale.userId && sale.userId !== order.userId) {
+      delta.ownerMismatch += 1;
+      continue;
+    }
+    if ((sale.id != null && sale.id !== saleSnap.id)
+      || (sale.orderId != null && sale.orderId !== saleSnap.id)) {
+      delta.identityMismatch += 1;
+      continue;
+    }
+
+    const canonical = normalizedAssignment(order);
+    const assignmentDiffers = differs(sale.assignedTo, canonical.assignedTo)
+      || differs(sale.assignedToName, canonical.assignedToName);
+    const userIdMissing = typeof sale.userId !== 'string' || !sale.userId;
+    if (assignmentDiffers) delta.assignmentMismatch += 1;
+    if (userIdMissing) delta.userIdMissing += 1;
+    if (assignmentDiffers || userIdMissing) delta.repairable += 1;
+  }
+  return delta;
 }
 
 async function main() {

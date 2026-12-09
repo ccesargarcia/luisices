@@ -28,6 +28,7 @@ function makeDb() {
     startAfter: vi.fn(() => emptyPageQuery),
   };
   const collection = { orderBy: vi.fn(() => query) };
+  let beforeTransaction: (() => void) | undefined;
   const db: any = {
     collection: vi.fn(() => collection),
     doc: vi.fn((path: string) => ({ id: path.split('/').at(-1), path })),
@@ -35,12 +36,21 @@ function makeDb() {
       const data = orderData.get(ref.id);
       return { exists: Boolean(data), data: () => data };
     })),
-    batch: vi.fn(() => ({
-      update: (ref: { id: string }, fields: Record<string, unknown>) => writes.push({ id: ref.id, fields }),
-      commit: async () => undefined,
-    })),
+    runTransaction: vi.fn(async (callback: (transaction: any) => unknown) => {
+      beforeTransaction?.();
+      beforeTransaction = undefined;
+      return callback({
+        get: async (ref: { id: string; path: string }) => {
+          const source = ref.path.startsWith('salesLedger/') ? ledgerData : orderData;
+          const data = source.get(ref.id);
+          return { id: ref.id, ref, exists: Boolean(data), data: () => data };
+        },
+        update: (ref: { id: string }, fields: Record<string, unknown>) => writes.push({ id: ref.id, fields }),
+      });
+    }),
+    setBeforeTransaction: (callback: () => void) => { beforeTransaction = callback; },
   };
-  return { db, writes };
+  return { db, writes, ledgerData, orderData };
 }
 
 describe('reconciliador de atribuições do salesLedger', () => {
@@ -75,5 +85,21 @@ describe('reconciliador de atribuições do salesLedger', () => {
         fields: { userId: 'owner', assignedTo: null, assignedToName: null },
       },
     ]);
+  });
+
+  it('releia pedido e ledger na transação e não restaura assignment obsoleto', async () => {
+    const { db, writes, orderData, ledgerData } = makeDb();
+    db.setBeforeTransaction(() => {
+      orderData.set('sale-mismatch', { userId: 'owner', assignedTo: 'new-employee', assignedToName: 'Nova pessoa' });
+      ledgerData.set('sale-mismatch', {
+        id: 'sale-mismatch', orderId: 'sale-mismatch', userId: 'owner',
+        assignedTo: 'new-employee', assignedToName: 'Nova pessoa',
+      });
+    });
+
+    const counts = await reconcileSalesLedgerAssignments({ db, apply: true, log: () => undefined });
+
+    expect(counts.updated).toBe(1);
+    expect(writes).not.toContainEqual(expect.objectContaining({ id: 'sale-mismatch' }));
   });
 });

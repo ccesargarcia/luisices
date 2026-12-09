@@ -62,7 +62,7 @@
 - [x] Validação manual em Dev confirmada pelo usuário em 09/12/2026: teste aprovado e conversão do pedido de teste concluída sem erro.
 - [x] Registrar a evidência da validação manual e concluir a Etapa 3; Produção não foi envolvida.
 
-## Etapa 4 — ledger e resumos financeiros — correção local em validação
+## Etapa 4 — ledger e resumos financeiros — PR aberta, correções do review em validação
 
 - [x] Reproduzir limite CEL em `orders` e `salesLedger`; confirmar que 76/76 assertions podem passar por `assertFails` apesar do erro de avaliação.
 - [x] Isolar os writes: update de preço em `orders`, update financeiro em `salesLedger` e create de ledger falso também estouram individualmente; a causa não é apenas o custo acumulado da transação.
@@ -75,10 +75,12 @@
 - [x] Reduzir Rules para negar alteração financeira direta, impedir assignment por proprietário/funcionário e exigir que o ledger espelhe pedido nas operações clientes permitidas. `get` valida o pedido vinculado; `list` usa `assignedTo` denormalizado para preservar a query de funcionário.
 - [x] Cobrir owner/admin, funcionários atribuídos e não atribuídos, permissão ausente, outro tenant, update operacional, adulteração direta, create falso, Functions, ledger legado, backfill, soft delete/retry, campos extras e dados inválidos nos testes focados.
 - [x] Validar que o Emulator não registrou `maximum of 1000 expressions`, independentemente de `assertFails`; a suíte combinada passou 169/169.
-- [x] Repetir Emulator, suíte unitária completa, typecheck/build/lint e `git diff --check` após os últimos ajustes; confirmar ausência de overflow nos logs novos. Resultado: 169/169 integração, 2.083/2.083 unitários, typecheck/build/lint limpos e nenhum `maximum of 1000 expressions` no log novo.
+- [x] Primeira rodada após a correção: Emulator 169/169, unitários 2.083/2.083, typecheck/build/lint e `git diff --check`; nenhum `maximum of 1000 expressions`. A PR #331 teve todos os checks de CI aprovados.
 - [x] Executar dry-run do reconciliador em `luisices-dev`; examinou 973 ledgers e encontrou zero órfãos, divergências de owner/identidade ou assignments inconsistentes. Nenhuma gravação necessária ou executada.
 - [x] Confirmar fronteira de consulta de funcionário contra dados existentes: o espelho `assignedTo` está consistente nos 973 registros do projeto Dev.
-- [ ] Abrir PR com o diff revisado localmente; aguardar review do Codex e checks de CI antes do merge. Após aprovação/merge, validar manualmente os fluxos em Dev. Produção permanece fora do plano.
+- [x] Abrir PR #331 e solicitar review do Codex; o primeiro review identificou dois achados P2 sobre estado final do pagamento no archive e corrida de assignment no reconciliador.
+- [x] Corrigir os dois achados e adicionar regressões para pagamento final e releitura transacional de pedido/ledger.
+- [ ] Repetir suites de Emulator/unitárias, lint/build/typecheck, verificar logs CEL, atualizar a PR e aguardar novo review/checks antes do merge. Após aprovação/merge, validar manualmente os fluxos em Dev. Produção permanece fora do plano.
 - [x] Encaminhar para Functions as escritas complexas que ultrapassavam o limite; a alternativa de trocar o banco não é necessária para esta correção. Considerar PostgreSQL/Data Connect/Supabase somente mediante requisito de domínio que justifique uma migração arquitetural separada.
 
 ## Etapas 5–6 — pendentes

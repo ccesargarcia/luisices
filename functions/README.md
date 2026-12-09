@@ -26,7 +26,7 @@ Testes de integração/presença usam emuladores e precisam de Java 21 para a ve
 | Acesso e sessões | `getUserAccountMetadata`, `registerDeviceSession` (`users/registerDeviceSession.js`), `revokeAllSessions`, `revokeDeviceSession`, `repairUserClaims` |
 | E-mail | `sendCustomEmail` (`email/send.js`), `getEmailUsage` (`email/usage.js`), `resendReceivingWebhook` (`email/webhook.js`), `cleanupEmailDrafts` (`email/cleanup.js`) |
 | WhatsApp | `sendWhatsAppDirectMessage`, `deleteWhatsAppMessage`, `syncWhatsAppChatMessages`, `getWhatsAppInstanceStatus`, `markWhatsAppChatRead`, `ensureWhatsAppConversation`, `evolutionWhatsAppWebhook` |
-| Pedidos (núcleo transacional) | `createOrder`, `updateComplexOrder`, `softDeleteOrder`, `submitPublicCatalogOrder` |
+| Pedidos (núcleo transacional) | `createOrder`, `updateComplexOrder`, `backfillSalesLedger`, `softDeleteOrder`, `submitPublicCatalogOrder` |
 | Catálogo público | `getPublicCatalogProducts` (`orders/catalog.js`) |
 | Acompanhamento público | `createOrderTrackingLink`, `listOrderTrackingLinks`, `revokeOrderTrackingLink`, `revokeOrderTrackingLinkById`, `deleteOrderTrackingLink`, `deleteOrderTrackingLinksBatch`, `getPublicOrderTracking` (`orders/tracking.js`) |
 | IA | `aiAgentChat`, `getAiUsage` (legado), `enrichGalleryItemWithAi`, `enrichStoreProductWithAi` |
@@ -46,6 +46,8 @@ O webhook Resend público é `resendReceivingWebhook` na Firebase Function; `api
 
 - `createOrder` é o caminho autoritativo para criar pedidos do painel; a regra nega criação direta. Grava contador, pedido, ledger, estatísticas e eventos financeiros atomicamente. A chave reutilizada exige mesmo usuário e hash do comando completo; diferenças produzem conflito.
 - `updateComplexOrder` valida a sessão, permissão atual, campos, 1–10 itens e versão; grava recibos duráveis na mesma transação. O replay verifica autorização antes do recibo e reconhece a operação original mesmo após outra edição. O cliente não pode alterar recibos. Ver [contrato de idempotência](../docs/IDEMPOTENCIA_PEDIDOS.md).
+- `updateComplexOrder` também aplica status, workflow de produção e archive/unarchive com autoria e horário derivados no servidor; pagamento e estado resultantes são validados juntos antes de arquivar. Mudanças cliente compatíveis com sua allowlist são encaminhadas ao backend.
+- `backfillSalesLedger` deriva escopo do perfil autenticado, pagina pedidos e cria apenas ledgers ausentes. Não sobrescreve lançamentos existentes; a reconciliação histórica de assignment usa script separado e revalida pedido e ledger na mesma transação.
 - `softDeleteOrder` valida sessão, tenant e permissão de exclusão dentro da operação; atualiza `orders`, o marcador correspondente no ledger e os agregados elegíveis do cliente numa transação idempotente. A interface não grava esses efeitos financeiros separadamente.
 
 ### Proteção de Origem e Recuperação Idempotente de Pedidos

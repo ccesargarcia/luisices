@@ -188,6 +188,69 @@ describe('Cloud Function: atualização segura de pedidos com muitos itens', () 
       expect((await adminDb.doc(`salesLedger/${id}`).get()).data()).toMatchObject({ status: 'completed', userId: uid });
     });
 
+    it('valida o arquivamento com o estado final do pagamento', async () => {
+      const uid = `archive-payment-owner-${Date.now()}`;
+      await adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user', active: true,
+        permissions: { orders: { edit: true }, archivedOrders: { create: true, edit: true } },
+      });
+
+      const reduceId = `archive-payment-reduce-${Date.now()}`;
+      await adminDb.doc(`orders/${reduceId}`).set({ ...newOrder(reduceId), userId: uid, status: 'completed' });
+      await handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: {
+          orderId: reduceId, expectedVersion: 1, operationId: 'archive-reduced-payment',
+          updates: {
+            status: 'completed',
+            payment: { status: 'partial', method: 'pix', totalAmount: 10, paidAmount: 5, remainingAmount: 5 },
+          },
+          archive: true,
+        },
+      }, adminDb);
+      const reducedPaymentOrder = (await adminDb.doc(`orders/${reduceId}`).get()).data();
+      expect(reducedPaymentOrder?.payment.status).toBe('partial');
+      expect(reducedPaymentOrder?.isArchived).not.toBe(true);
+
+      const unarchiveId = `archive-payment-unarchive-${Date.now()}`;
+      await adminDb.doc(`orders/${unarchiveId}`).set({
+        ...newOrder(unarchiveId), userId: uid, status: 'completed',
+        isArchived: true, archivedAt: '2026-10-25T14:00:00.000Z', archivedBy: uid,
+      });
+      await handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: {
+          orderId: unarchiveId, expectedVersion: 1, operationId: 'archive-payment-unarchive',
+          updates: {
+            payment: { status: 'partial', method: 'pix', totalAmount: 10, paidAmount: 5, remainingAmount: 5 },
+          },
+        },
+      }, adminDb);
+      expect((await adminDb.doc(`orders/${unarchiveId}`).get()).data()).toMatchObject({
+        status: 'completed', isArchived: false, archivedAt: null, archivedBy: null,
+      });
+
+      const settleId = `archive-payment-settle-${Date.now()}`;
+      await adminDb.doc(`orders/${settleId}`).set({
+        ...newOrder(settleId), userId: uid, status: 'completed',
+        payment: { status: 'pending', method: 'pix', totalAmount: 10, paidAmount: 0, remainingAmount: 10 },
+      });
+      await handleUpdateComplexOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: {
+          orderId: settleId, expectedVersion: 1, operationId: 'archive-settled-payment',
+          updates: {
+            status: 'completed',
+            payment: { status: 'paid', method: 'pix', totalAmount: 10, paidAmount: 10, remainingAmount: 0 },
+          },
+          archive: true,
+        },
+      }, adminDb);
+      const settledPaymentOrder = (await adminDb.doc(`orders/${settleId}`).get()).data();
+      expect(settledPaymentOrder?.payment.status).toBe('paid');
+      expect(settledPaymentOrder).toMatchObject({ isArchived: true, archivedBy: uid });
+    });
+
     it('desarquiva com archivedOrders.edit e nega sem essa permissão', async () => {
       const uid = `unarchive-owner-${Date.now()}`;
       const id = `unarchive-order-${Date.now()}`;

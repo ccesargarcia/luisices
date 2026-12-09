@@ -703,13 +703,14 @@ async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
     const next = Object.keys(normalizedUpdates).length
       ? validateComplexOrderUpdate(normalizedUpdates, order, uid, profile)
       : { ...order };
+    const resultingStatus = next.status ?? order.status;
+    const resultingPaymentStatus = next.payment?.status ?? order.payment?.status;
     const isArchiving = archive === true
-      && normalizedUpdates.status === 'completed'
-      && order.payment?.status === 'paid'
+      && resultingStatus === 'completed'
+      && resultingPaymentStatus === 'paid'
       && order.isArchived !== true;
-    const isUnarchiving = normalizedUpdates.status !== undefined
-      && normalizedUpdates.status !== 'completed'
-      && order.isArchived === true;
+    const isUnarchiving = order.isArchived === true
+      && (resultingStatus !== 'completed' || resultingPaymentStatus !== 'paid');
     if (!admin && (isArchiving || isUnarchiving)) {
       const archivedPermission = profile.permissions?.archivedOrders;
       const action = isArchiving ? 'create' : 'edit';
