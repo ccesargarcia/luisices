@@ -1,7 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router';
 import { formatCurrency } from '../utils/currency';
-import { CatalogOrder, CatalogOrderStatus } from '../types';
+import { CatalogOrder, CatalogOrderOperationalStatus, CatalogOrderStatus } from '../types';
+import { useAuth } from '../../contexts/AuthContext';
+import { canDeleteStoreOrders } from '../utils/userPermissions';
 import { firebaseCatalogOrderService } from '../../services/firebaseCatalogOrderService';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { Button } from '../components/ui/button';
@@ -39,6 +41,8 @@ import { toast } from 'sonner';
 import { PaginationControls } from '../components/common/PaginationControls';
 
 export function StoreOrders() {
+  const { userProfile } = useAuth();
+  const canDeleteOrders = canDeleteStoreOrders(userProfile?.role, userProfile?.permissions);
   const [orders, setOrders] = useState<CatalogOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -161,7 +165,7 @@ export function StoreOrders() {
   };
 
   // Alteração rápida de status
-  const handleStatusChange = async (orderId: string, nextStatus: CatalogOrderStatus) => {
+  const handleStatusChange = async (orderId: string, nextStatus: CatalogOrderOperationalStatus) => {
     try {
       await firebaseCatalogOrderService.updateCatalogOrderStatus(orderId, nextStatus);
       toast.success('Status do pedido atualizado!');
@@ -831,17 +835,6 @@ export function StoreOrders() {
                   </Button>
                   <Button
                     size="sm"
-                    variant={detailOrder.status === 'converted' ? 'default' : 'outline'}
-                    onClick={() => {
-                      handleStatusChange(detailOrder.id, 'converted');
-                      setDetailOrder({ ...detailOrder, status: 'converted' });
-                    }}
-                    className="text-xs h-8"
-                  >
-                    Convertido
-                  </Button>
-                  <Button
-                    size="sm"
                     variant={detailOrder.status === 'cancelled' ? 'default' : 'outline'}
                     onClick={() => {
                       handleStatusChange(detailOrder.id, 'cancelled');
@@ -856,16 +849,18 @@ export function StoreOrders() {
             </DialogBody>
 
             <DialogFooter className="p-4 sm:p-6 pt-3 border-t border-border flex items-center justify-between sm:justify-between w-full">
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => {
-                  setOrderToDelete(detailOrder);
-                  setDetailOrder(null);
-                }}
-              >
-                Excluir Pedido
-              </Button>
+              {canDeleteOrders && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    setOrderToDelete(detailOrder);
+                    setDetailOrder(null);
+                  }}
+                >
+                  Excluir Pedido
+                </Button>
+              )}
 
               <div className="flex items-center gap-2">
                 {detailOrder.status !== 'converted' && (

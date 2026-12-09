@@ -20,7 +20,7 @@
 - [x] Cobrir acesso autorizado, cruzamento de tenant, perfil sem vínculo, consultas e tentativa de remover `userId` em `tests/integration/security-tenant-scope.test.ts`.
 - [x] Merge em `develop` e validação manual em Dev/Beta confirmada pelo usuário; Produção não envolvida.
 
-## Etapa 2 — anexos vinculados ao pedido/tenant — ajuste de interface em validação
+## Etapa 2 — anexos vinculados ao pedido/tenant — concluída em 09/12/2026
 
 - [x] Confirmar que `NewOrderDialog`, `OrderDetailsDialog` e `QuoteDetailsDialog` enviam o arquivo depois da criação/conversão do pedido; `email_draft` é um fluxo separado.
 - [x] Definir política: novo upload exige pedido existente e usa `orders/{order.userId}`; uploads prévios de pedido inexistente são negados.
@@ -37,15 +37,31 @@
 - [x] Auditar a galeria separadamente em Dev, em modo read-only: 21 itens, 2 referências a anexos de pedido já no prefixo do proprietário, 19 mídias fora do escopo, zero divergências ou referências sem pedido/dono.
 - [x] Decidir não executar apply em Dev: as 7 referências de anexos de pedido encontradas já usam o prefixo proprietário; não há objetos ou links para migrar. Origem/destino não foram alterados.
 - [x] Confirmar integração do PR #325 em `develop`, CI e deploys de frontend, regras e Workers em Dev.
-- [ ] Confirmar no CI a regressão red-team atualizada: as Rules de Storage delegam às permissões do helper `canAccessOrderAttachment` e ao vínculo do pedido.
+- [x] Confirmar no CI do PR #328 a regressão red-team atualizada: as Rules de Storage delegam às permissões do helper `canAccessOrderAttachment` e ao vínculo do pedido.
 - [x] Validar o ajuste local com typecheck, build, 12 testes unitários focados e 14 testes no Emulator de Firestore/Storage com projeto `demo-luisices-review`.
 
 - [x] Reproduzir em Dev o envio de anexo de um pedido de teste com funcionário atribuído de outro ateliê. O anexo persistiu e a criação do item na Galeria retornou `permission-denied`.
-- [ ] Publicar o ajuste do frontend em Dev/Beta e validar em Dev: envio em pedido de outro ateliê salva apenas o anexo e não mostra aviso de vinculação. Em pedido do mesmo ateliê com permissão de criação, o vínculo automático continua funcionando.
+- [x] Publicar o ajuste do frontend em Dev e Beta (PR #328, commit `de9f31e3`).
+- [x] Validar em Dev o pedido atribuído do mesmo ateliê. A consulta confirmou a mesma imagem em Anexos e na Galeria do proprietário.
+- [x] Confirmar com o usuário o envio em Dev em pedido atribuído de outro ateliê. O teste após a publicação ocorreu sem aviso de falha da Galeria.
 
-## Etapas 3–6 — pendentes
+## Etapa 3 — restringir `catalogOrders` — em implementação
 
-- [ ] **Etapa 3:** restringir campos/status de `catalogOrders`; preservar conversão revalidada/idempotente; Emulator e Dev.
+- [x] Limitar gravações do cliente a status operacionais (`received`, `in_contact`, `cancelled`) e `updatedAt == request.time`; usar `serverTimestamp()`.
+- [x] Impedir alteração cliente de preço, campos adicionais, status `converted` e `convertedOrderId`; bloquear reabertura de pedido convertido/vinculado.
+- [x] Separar a autorização de exclusão e esconder a ação de UI sem papel; manter acesso de admin, gestor `store` e `storeProducts.delete`.
+- [x] Preservar conversão pelo backend/Admin SDK, que revalida preço legado e idempotência.
+- [x] Adicionar regressões no Emulator para status legítimo, adulteração, reabertura, exclusão por papel e replay após conversão.
+- [x] Revisar impacto: Copiloto e MCP não têm mudança de contrato; suas conversões usam backend autoritativo.
+- [x] Validação local: `npm run typecheck`, suites unitárias de segurança/permissões 22/22 e `firebase-regressions.test.ts` no Emulator 45/45 passaram.
+- [x] Conferir logs CEL: esta execução registrou estouros existentes em `salesLedger` (`firestore.rules` linha 837), já pertencentes à pendência da Etapa 4; nenhum dos testes de `catalogOrders` apresentou erro de avaliação.
+- [ ] CI e revisão do diff na PR, incluindo os diagnósticos de regras.
+- [ ] Abrir PR e aguardar review do Codex; não fazer merge/fechar etapa antes do review.
+- [ ] Após merge, publicar em Dev e pedir validação manual do usuário para alteração de status e conversão de pedido de teste.
+- [ ] Registrar evidências do CI, review do Codex e validação em Dev.
+
+## Etapas 4–6 — pendentes
+
 - [ ] **Etapa 4:** fechar mapa financeiro e revisar o follow-up CEL local de `salesLedger`; Emulator, typecheck e Dev.
 - [ ] **Etapa 5:** substituir `/users/{uid}/{document=**}` após inventário dos consumidores; Emulator e Dev.
 - [ ] **Etapa 6:** definir matriz de pricing settings e arquivos; Emulator e Dev.

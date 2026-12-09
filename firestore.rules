@@ -40,6 +40,30 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data.get('permissions', {});
     }
 
+    function canManageCatalogOrders() {
+      return isActiveUser() && (
+        isAdmin()
+        || getEmployeePermissions().get('store', false) == true
+      );
+    }
+
+    function canDeleteCatalogOrders() {
+      return isActiveUser() && (
+        isAdmin()
+        || getEmployeePermissions().get('store', false) == true
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'delete')
+      );
+    }
+
+    function canUpdateCatalogOrderStatus() {
+      return canManageCatalogOrders()
+        && resource.data.get('status', '') != 'converted'
+        && resource.data.get('convertedOrderId', null) == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['received', 'in_contact', 'cancelled']
+        && request.resource.data.updatedAt == request.time;
+    }
+
     function hasPerm(permField, action) {
       return permField is bool
         ? permField
@@ -1137,16 +1161,13 @@ service cloud.firestore {
       allow create: if false;
 
       // Leitura permitida para administradores ou membros autorizados com permissão explícita de loja
-      allow read: if isActiveUser() && (
-        isAdmin()
-        || getEmployeePermissions().get('store', false) == true
-      );
+      allow read: if canManageCatalogOrders();
 
-      // Atualização e exclusão restritas a administradores ou gestores da loja
-      allow update, delete: if isActiveUser() && (
-        isAdmin()
-        || getEmployeePermissions().get('store', false) == true
-      );
+      // O cliente só atualiza status operacionais. Conversão e vínculo são exclusivos do backend.
+      allow update: if canUpdateCatalogOrderStatus();
+
+      // Exclusão tem autorização própria: administradores, gestores da loja ou perfil com storeProducts.delete.
+      allow delete: if canDeleteCatalogOrders();
     }
 
     // Regras para Central de Atendimento WhatsApp (whatsapp_chats e whatsapp_messages)

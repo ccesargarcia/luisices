@@ -56,6 +56,11 @@ export function canAccessStoreOrders(p?: Permission | null): boolean {
   return Boolean(p?.store);
 }
 
+/** Retorna true quando o perfil pode excluir pedidos recebidos da lojinha, espelhando `canDeleteCatalogOrders` em `firestore.rules`. */
+export function canDeleteStoreOrders(role?: UserRole, p?: Permission | null): boolean {
+  return role === 'admin' || Boolean(p?.store || p?.storeProducts?.delete);
+}
+
 /** Retorna true quando o perfil pode visualizar produtos da vitrine/lojinha (alinhado a `storeProducts` em `firestore.rules`). */
 export function canAccessStoreProducts(p?: Permission | null): boolean {
   return Boolean(p?.storeProducts?.view || p?.store);
