@@ -125,6 +125,23 @@ describe('Funcionalidade: Galeria de Mídias e Portfólio (firebaseGalleryServic
       expect(items).toHaveLength(1);
       expect(items[0].userId).toBe('other-user');
     });
+
+    it('lista itens próprios e do tenant autorizado para funcionário', async () => {
+      (getDocs as any).mockResolvedValueOnce({
+        docs: [{ id: 'tenant-item', data: () => ({
+          userId: 'tenant-owner',
+          title: 'Anexo do pedido',
+          imageUrl: 'art.webp',
+          createdAt: { toDate: () => new Date('2026-10-01T10:00:00Z') },
+        }) }],
+      });
+
+      const items = await firebaseGalleryService.getItems('staff-1', false, 'tenant-owner');
+
+      expect(where).toHaveBeenCalledWith('userId', 'in', ['staff-1', 'tenant-owner']);
+      expect(items).toHaveLength(1);
+      expect(items[0].userId).toBe('tenant-owner');
+    });
   });
 
   describe('Paginação da galeria por cliente', () => {
@@ -305,6 +322,53 @@ describe('Funcionalidade: Galeria de Mídias e Portfólio (firebaseGalleryServic
         expect.objectContaining({ path: 'gallery/item-1' }),
         { title: 'Admin Editou' }
       );
+    });
+
+    it('permite funcionário do tenant vincular arte com gallery.edit sem exigir gallery.delete', async () => {
+      (auth as any).currentUser = { uid: 'employee-user' };
+      (getDoc as any)
+        .mockResolvedValueOnce({
+          exists: () => true,
+          data: () => ({ userId: 'tenant-owner' }),
+        })
+        .mockResolvedValueOnce({
+          exists: () => true,
+          data: () => ({
+            role: 'funcionario',
+            active: true,
+            createdBy: 'tenant-owner',
+            permissions: { gallery: { edit: true, delete: false } },
+          }),
+        });
+
+      await firebaseGalleryService.updateItem('tenant-art', { orderId: 'order-1' });
+
+      expect(updateDoc).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'gallery/tenant-art' }),
+        { orderId: 'order-1' },
+      );
+    });
+
+    it('nega edição de arte de outro tenant mesmo quando funcionário tem gallery.edit', async () => {
+      (auth as any).currentUser = { uid: 'employee-user' };
+      (getDoc as any)
+        .mockResolvedValueOnce({
+          exists: () => true,
+          data: () => ({ userId: 'other-owner' }),
+        })
+        .mockResolvedValueOnce({
+          exists: () => true,
+          data: () => ({
+            role: 'funcionario',
+            active: true,
+            createdBy: 'tenant-owner',
+            permissions: { gallery: { edit: true, delete: true } },
+          }),
+        });
+
+      await expect(firebaseGalleryService.updateItem('foreign-art', { orderId: 'order-1' }))
+        .rejects.toThrow('Você não tem permissão para editar este item');
+      expect(updateDoc).not.toHaveBeenCalled();
     });
 
     it('deve impedir que outro usuário comum edite o item alheio', async () => {

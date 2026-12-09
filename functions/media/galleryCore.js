@@ -23,7 +23,9 @@ function canReadGalleryItem(uid, profile, item) {
   if (!uid || !profile || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)) return false;
   if (profile.role === 'admin') return true;
   const canViewGallery = profile.permissions?.gallery === true || profile.permissions?.gallery?.view === true;
-  return canViewGallery && (item.userId === uid || profile.role === 'funcionario');
+  const tenantOwnerId = Object.prototype.hasOwnProperty.call(profile, 'createdBy') ? profile.createdBy : profile.invitedBy;
+  const belongsToTenant = item.userId === tenantOwnerId;
+  return canViewGallery && (item.userId === uid || (profile.role === 'funcionario' && belongsToTenant));
 }
 
 function resolveAllowedCorsOrigin(origin) {

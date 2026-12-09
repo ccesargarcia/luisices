@@ -493,12 +493,12 @@ Equipe ${settings?.businessName || 'Luisices'}`;
     const cname = order.customerName;
     if (!cid && !cname) { setCustomerGallery([]); return; }
     setGalleryLoading(true);
-    firebaseGalleryService.getItems(user.uid).then(items => {
+    firebaseGalleryService.getItems(user.uid, isAdmin, order.userId).then(items => {
       setCustomerGallery(items.filter(g =>
         (cid && g.customerId === cid) || (!cid && g.customerName === cname)
       ));
     }).catch(() => {}).finally(() => setGalleryLoading(false));
-  }, [order?.id, order?.customerId, order?.customerName, user]);
+  }, [order?.id, order?.userId, order?.customerId, order?.customerName, user, isAdmin]);
 
   if (!order) return null;
 
@@ -859,7 +859,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
     try {
       const attachment = await firebaseStorageService.uploadOrderAttachment(
         file,
-        user.uid,
+        order.userId || user.uid,
         order.id,
         setAttachmentUploadProgress,
       );
@@ -868,7 +868,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
       URL.revokeObjectURL(previewUrl);
       if (!attachment.isPdf && (order.customerId || order.customerName)) {
         try {
-          const galleryItem = await firebaseGalleryService.createItem(user.uid, {
+          const galleryItem = await firebaseGalleryService.createItem(order.userId || user.uid, {
             title: file.name.replace(/\.[^.]+$/, ''),
             imageUrl: attachment.url,
             customerId: order.customerId,

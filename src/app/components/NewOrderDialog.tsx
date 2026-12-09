@@ -291,9 +291,13 @@ export function NewOrderDialog({
     if (open && user) {
       firebaseCustomerService.getCustomers(user.uid).then(setCustomers);
       firebaseProductService.getProducts().then(setCatalogProducts);
-      firebaseGalleryService.getItems(user.uid).then(setGalleryItems).catch(() => {});
+      firebaseGalleryService.getItems(
+        user.uid,
+        userProfile?.role === 'admin',
+        userProfile?.role === 'funcionario' ? (userProfile.createdBy || userProfile.invitedBy) : undefined,
+      ).then(setGalleryItems).catch(() => {});
     }
-  }, [open, user]);
+  }, [open, user, userProfile?.role, userProfile?.createdBy, userProfile?.invitedBy]);
 
   // Preencher dados do cliente selecionado
   useEffect(() => {
@@ -579,7 +583,7 @@ export function NewOrderDialog({
             const file = pendingFiles[index];
             const attachment = await firebaseStorageService.uploadOrderAttachment(
               file,
-              user.uid,
+              createdOrder.userId || user.uid,
               createdOrder.id,
               progress => setAttachmentUploadProgress(
                 Math.round(((index + progress / 100) / pendingFiles.length) * 100),
@@ -588,7 +592,7 @@ export function NewOrderDialog({
             await firebaseOrderService.addAttachment(createdOrder.id, attachment);
             if (!attachment.isPdf && (customerId || formData.customerName)) {
               try {
-                await firebaseGalleryService.createItem(user.uid, {
+                await firebaseGalleryService.createItem(createdOrder.userId || user.uid, {
                   title: file.name.replace(/\.[^.]+$/, ''),
                   imageUrl: attachment.url,
                   customerId,

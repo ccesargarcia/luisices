@@ -97,6 +97,31 @@ describe('Escopo de tenant das regras Firestore', () => {
     await assertFails(getDocs(query(collection(db, 'quotes'), orderBy('customerName'))));
   });
 
+  it('permite ao funcionário consultar galeria própria e do tenant, bloqueando tenant diferente', async () => {
+    const db = dbFor('employee-a');
+    await assertSucceeds(setDoc(doc(db, 'gallery/gallery-employee-order'), {
+      userId: 'owner-a',
+      title: 'Anexo vinculado ao pedido',
+      imageUrl: 'users/owner-a/orders/order-employee/a.webp',
+      orderId: 'order-employee',
+      createdAt: new Date(),
+    }));
+
+    const authorizedQuery = query(
+      collection(db, 'gallery'),
+      where('userId', 'in', ['employee-a', 'owner-a']),
+      orderBy('createdAt', 'desc'),
+    );
+    await assertSucceeds(getDocs(authorizedQuery));
+
+    const crossTenantQuery = query(
+      collection(db, 'gallery'),
+      where('userId', 'in', ['employee-a', 'owner-b']),
+      orderBy('createdAt', 'desc'),
+    );
+    await assertFails(getDocs(crossTenantQuery));
+  });
+
   it('nega acesso cruzado a funcionário sem vínculo de tenant', async () => {
     const db = dbFor('employee-unlinked');
     await assertFails(getDoc(doc(db, 'customers/customer-a')));
