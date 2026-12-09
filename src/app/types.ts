@@ -407,6 +407,7 @@ export interface StoreProduct {
 }
 
 export type CatalogOrderStatus = 'received' | 'in_contact' | 'converted' | 'cancelled';
+export type CatalogOrderOperationalStatus = Exclude<CatalogOrderStatus, 'converted'>;
 
 export interface CatalogOrderItem {
   productId: string;

@@ -15,6 +15,7 @@ import {
   canAccessWhatsApp,
   canCreateOrderGalleryItem,
   canDeleteOrderRecord,
+  canDeleteStoreOrders,
   canEditOrderRecord,
 } from '../../src/app/utils/userPermissions';
 import { canUseMcpScope } from '../../src/app/utils/mcpProfilePermissions';
@@ -89,6 +90,21 @@ describe('Helpers de permissão da Lojinha Online e WhatsApp alinhados ao Firest
     expect(canAccessStoreCustomization(settingsOnly)).toBe(false);
     expect(canAccessStoreOrders(settingsOnly)).toBe(false);
     expect(canAccessStoreModule(settingsOnly)).toBe(false);
+  });
+
+  it('alinha exclusão de pedidos da loja ao papel e às permissões granulares', () => {
+    expect(canDeleteStoreOrders('admin', DEFAULT_USER_PERMISSIONS)).toBe(true);
+    expect(canDeleteStoreOrders('user', { ...DEFAULT_USER_PERMISSIONS, store: true })).toBe(true);
+    expect(canDeleteStoreOrders('funcionario', {
+      ...DEFAULT_USER_PERMISSIONS,
+      store: false,
+      storeProducts: { view: true, create: false, edit: false, delete: true },
+    })).toBe(true);
+    expect(canDeleteStoreOrders('funcionario', {
+      ...DEFAULT_USER_PERMISSIONS,
+      store: false,
+      storeProducts: { view: true, create: false, edit: false, delete: false },
+    })).toBe(false);
   });
 });
 

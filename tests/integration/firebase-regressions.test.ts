@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initializeTestEnvironment, assertSucceeds, RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection, Timestamp, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getMetadata } from 'firebase/storage';
 import { assertPermissionDenied } from '../helpers/assertPermissionDenied';
 import { DEFAULT_USER_PERMISSIONS } from '../../src/app/types';
@@ -561,13 +561,63 @@ describe('Pedidos e ledger atômicos', () => {
     const results = await Promise.all(Array.from({ length: 3 }, () =>
       firebaseCatalogOrderService.convertToProductionOrder(catalog, 'Cliente', '11999999999', '2026-12-01')));
     expect(new Set(results.map(r => r.id)).size).toBe(1);
-    // Mesmo se o status voltar para received, o vínculo impede uma nova conversão.
-    await updateDoc(doc(client.db, 'catalogOrders/catalog'), { status: 'received' });
+    // O cliente não pode desfazer o estado nem remover o vínculo gravado pela transação.
+    await assertPermissionDenied(() => updateDoc(doc(client.db, 'catalogOrders/catalog'), {
+      status: 'received', updatedAt: serverTimestamp(),
+    }));
     const again = await firebaseCatalogOrderService.convertToProductionOrder(catalog, 'Cliente', '', '2026-12-01');
     expect(again.id).toBe(results[0].id);
     asUser('admin');
     expect((await getDocs(collection(client.db, 'orders'))).size).toBe(1);
     expect((await getDocs(collection(client.db, 'salesLedger'))).size).toBe(1);
+  });
+
+  it('permite somente status operacionais e preserva preço e vínculo de conversão', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, store: true },
+    });
+    await seed('catalogOrders/status', {
+      status: 'received', subtotal: 100, convertedOrderId: null,
+      items: [{ productId: 'p', price: 100, quantity: 1 }],
+    });
+    asUser('owner');
+
+    await assertSucceeds(firebaseCatalogOrderService.updateCatalogOrderStatus('status', 'in_contact'));
+    await assertSucceeds(firebaseCatalogOrderService.updateCatalogOrderStatus('status', 'cancelled'));
+    await assertPermissionDenied(() => updateDoc(doc(client.db, 'catalogOrders/status'), {
+      status: 'received', subtotal: 1, updatedAt: serverTimestamp(),
+    }));
+    await assertPermissionDenied(() => updateDoc(doc(client.db, 'catalogOrders/status'), {
+      status: 'converted', convertedOrderId: 'forged-order', updatedAt: serverTimestamp(),
+    }));
+    await assertPermissionDenied(() => updateDoc(doc(client.db, 'catalogOrders/status'), {
+      status: 'received', unexpected: true, updatedAt: serverTimestamp(),
+    }));
+  });
+
+  it('separa permissão de exclusão de pedidos da loja e respeita storeProducts.delete', async () => {
+    await seed('userProfiles/store-manager', {
+      ...profile('store-manager'), permissions: { ...DEFAULT_USER_PERMISSIONS, store: true },
+    });
+    await seed('userProfiles/delete-manager', {
+      ...profile('delete-manager'), permissions: { ...DEFAULT_USER_PERMISSIONS, store: false,
+        storeProducts: { view: true, create: false, edit: false, delete: true } },
+    });
+    await seed('userProfiles/store-viewer', {
+      ...profile('store-viewer'), permissions: { ...DEFAULT_USER_PERMISSIONS, store: false,
+        storeProducts: { view: true, create: false, edit: false, delete: false } },
+    });
+    await seed('catalogOrders/manager-delete', { status: 'received' });
+    await seed('catalogOrders/granular-delete', { status: 'received' });
+    await seed('catalogOrders/denied-delete', { status: 'received' });
+
+    asUser('store-manager');
+    await assertSucceeds(deleteDoc(doc(client.db, 'catalogOrders/manager-delete')));
+    asUser('delete-manager');
+    await assertSucceeds(deleteDoc(doc(client.db, 'catalogOrders/granular-delete')));
+    asUser('store-viewer');
+    await assertPermissionDenied(() => deleteDoc(doc(client.db, 'catalogOrders/denied-delete')));
   });
 
   it('nega conversão sem deixar pedido, contador ou venda parcial', async () => {
