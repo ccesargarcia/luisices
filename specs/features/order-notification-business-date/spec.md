@@ -3,6 +3,7 @@
 - **ID:** `order-notification-business-date`
 - **Status:** Implementado na branch `fix/order-notification-sao-paulo-date`; revisão e validação remota pendentes.
 - **Base:** `main` em `6273c745c2d3d18df31aabe3654bf5f43e6768ad`.
+- **Fluxo:** revisar e integrar este patch isolado em `main`; depois sincronizar o mesmo patch com `develop`.
 - **Escopo:** avisos de pedidos atrasados, entregas de hoje/amanhã, prazo de entrega em mensagens do pedido e cálculos/validade exibidos nos cards de orçamento.
 - **Não altera:** esquema Firestore, valores existentes, timezone de timestamps `createdAt`/`updatedAt`, regras ou contratos de API.
 
@@ -28,4 +29,4 @@ Copiloto/Gemini e MCP/ChatGPT não são afetados: ferramentas, argumentos, escop
 - À meia-noite de São Paulo, a mesma entrega passa a ser “hoje”; a data anterior fica atrasada em um dia.
 - Datas inválidas não produzem notificações.
 - Testes de regressão e `npm run typecheck` passam.
-- PR destinada a `develop`; nenhum merge ou deploy em produção é feito por esta mudança.
+- A integração em `main` contém somente este patch; em seguida, o patch é sincronizado com `develop`. Não incluir outras mudanças da `develop` na entrega de produção.
