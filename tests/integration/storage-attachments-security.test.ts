@@ -242,6 +242,23 @@ describe('Autorização granular de criação e edição no Storage', () => {
     });
   }
 
+  async function seedEmployeeEditFiles(productPath: string, customerPath: string) {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('userProfiles/employee').set({
+        role: 'funcionario',
+        active: true,
+        invitedBy: 'owner',
+        permissions: {
+          products: { view: true, create: false, edit: true, delete: false },
+          customers: { view: true, create: false, edit: true, delete: false },
+        },
+      });
+      const storage = context.storage();
+      await uploadBytes(ref(storage as any, productPath), new Uint8Array([1]), { contentType: 'image/png' });
+      await uploadBytes(ref(storage as any, customerPath), new Uint8Array([1]), { contentType: 'image/png' });
+    });
+  }
+
   it('permissão create permite novos arquivos, mas não sobrescrever anexos ou imagens existentes', async () => {
     await setOwnerPermissions({
       orders: { view: true, create: true, edit: false, delete: false },
@@ -337,30 +354,47 @@ describe('Autorização granular de criação e edição no Storage', () => {
     await assertFails(uploadBytes(ref(employeeStorage as any, 'users/other/gallery/cross-tenant.png'), new Uint8Array([1]), { contentType: 'image/png' }));
   });
 
-  it('exige permissão edit para substituir imagens já existentes no tenant', async () => {
-    const productPath = 'users/owner/products/employee-edit.png';
-    const customerPath = 'users/owner/customers/employee-edit.png';
-    await env.withSecurityRulesDisabled(async (context) => {
-      await context.firestore().doc('userProfiles/employee').set({
-        role: 'funcionario',
-        active: true,
-        invitedBy: 'owner',
-        permissions: {
-          products: { view: true, create: false, edit: true, delete: false },
-          customers: { view: true, create: false, edit: true, delete: false },
-        },
-      });
-      const storage = context.storage();
-      await uploadBytes(ref(storage as any, productPath), new Uint8Array([1]), { contentType: 'image/png' });
-      await uploadBytes(ref(storage as any, customerPath), new Uint8Array([1]), { contentType: 'image/png' });
-    });
-
+  it('permite ao funcionário com edit atualizar metadados de arquivos do tenant', async () => {
+    const suffix = `${Date.now()}-${Math.random()}`;
+    const productPath = `users/owner/products/employee-edit-metadata-${suffix}.png`;
+    const customerPath = `users/owner/customers/employee-edit-metadata-${suffix}.png`;
+    await seedEmployeeEditFiles(productPath, customerPath);
     const employeeStorage = env.authenticatedContext('employee').storage();
     await assertSucceeds(updateMetadata(ref(employeeStorage as any, productPath), { cacheControl: 'private,max-age=60' }));
+    await assertSucceeds(updateMetadata(ref(employeeStorage as any, customerPath), { cacheControl: 'private,max-age=60' }));
+  });
+
+  it('exige permissão edit para substituir imagens já existentes no tenant', async () => {
+    const suffix = `${Date.now()}-${Math.random()}`;
+    const productPath = `users/owner/products/employee-edit-content-${suffix}.png`;
+    const customerPath = `users/owner/customers/employee-edit-content-${suffix}.png`;
+    await seedEmployeeEditFiles(productPath, customerPath);
+    const employeeStorage = env.authenticatedContext('employee').storage();
     await assertSucceeds(uploadBytes(ref(employeeStorage as any, productPath), new Uint8Array([2]), { contentType: 'image/png' }));
     await assertSucceeds(uploadBytes(ref(employeeStorage as any, customerPath), new Uint8Array([2]), { contentType: 'image/png' }));
     await assertFails(uploadBytes(ref(employeeStorage as any, 'users/owner/products/new-without-create.png'), new Uint8Array([1]), { contentType: 'image/png' }));
     await assertFails(uploadBytes(ref(employeeStorage as any, 'users/owner/customers/new-without-create.png'), new Uint8Array([1]), { contentType: 'image/png' }));
+  });
+
+  it('prioriza createdBy sobre invitedBy para impedir acesso ao tenant do convite', async () => {
+    const createdByPath = 'users/created-owner/products/created-owner-file.png';
+    const invitedByPath = 'users/inviting-owner/products/inviter-file.png';
+    await env.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('userProfiles/employee').set({
+        role: 'funcionario',
+        active: true,
+        createdBy: 'created-owner',
+        invitedBy: 'inviting-owner',
+        permissions: { products: { view: true, create: true, edit: true, delete: true } },
+      });
+      const storage = context.storage();
+      await uploadBytes(ref(storage as any, createdByPath), new Uint8Array([1]), { contentType: 'image/png' });
+      await uploadBytes(ref(storage as any, invitedByPath), new Uint8Array([1]), { contentType: 'image/png' });
+    });
+
+    const employeeStorage = env.authenticatedContext('employee').storage();
+    await assertSucceeds(uploadBytes(ref(employeeStorage as any, createdByPath), new Uint8Array([2]), { contentType: 'image/png' }));
+    await assertFails(uploadBytes(ref(employeeStorage as any, invitedByPath), new Uint8Array([2]), { contentType: 'image/png' }));
   });
 
   it('exige permissão delete para remover imagens do tenant', async () => {
