@@ -55,7 +55,8 @@
 - [x] Revisar impacto: Copiloto e MCP não têm mudança de contrato; suas conversões usam backend autoritativo.
 - [x] Validação local: `npm run typecheck`, suites unitárias de segurança/permissões 22/22 e `firebase-regressions.test.ts` no Emulator 45/45 passaram.
 - [x] Conferir logs CEL: esta execução registrou estouros existentes em `salesLedger` (`firestore.rules` linha 837), já pertencentes à pendência da Etapa 4; nenhum dos testes de `catalogOrders` apresentou erro de avaliação.
-- [ ] CI e revisão do diff na PR, incluindo os diagnósticos de regras.
+- [x] CI inicial da PR passou. O primeiro review do Codex encontrou controle de status ativo após conversão e estado otimista aplicado mesmo quando a escrita falha; os controles foram atualizados para pedidos convertidos/vinculados e o estado local agora só muda após sucesso.
+- [ ] Aguardar novo review do Codex sobre o commit de correção antes de merge.
 - [ ] Abrir PR e aguardar review do Codex; não fazer merge/fechar etapa antes do review.
 - [ ] Após merge, publicar em Dev e pedir validação manual do usuário para alteração de status e conversão de pedido de teste.
 - [ ] Registrar evidências do CI, review do Codex e validação em Dev.
