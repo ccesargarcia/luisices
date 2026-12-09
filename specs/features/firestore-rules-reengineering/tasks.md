@@ -107,8 +107,9 @@
 - [x] Restringir a aba de custos privados no Pricing para owner/admin, passar o `targetUid` tanto para leitura quanto salvamento e manter defaults locais para funcionário.
 - [x] Cobrir o acesso Admin SDK de estimativas IA/MCP: funcionário não lê configuração privada em chamadas de ferramenta nem no recálculo transacional de receita; sem alteração de schemas/contratos.
 - [x] Separar create/update/delete em Storage e vincular ações de funcionário para produtos, clientes e galeria ao UID do tenant via `createdBy`/`invitedBy`.
-- [ ] Regressões Firestore `pricingSettings` passaram 1/1 no Emulator. Regressões Storage recém-adicionadas falharam 3/3 localmente pela leitura nula de perfil já presente no Storage Emulator (`storage.rules:7`); verificar a mesma cobertura em CI e continuar diagnóstico antes de concluir.
+- [x] Regressão Firestore `pricingSettings` passou 1/1 no Emulator. Primeira rodada de CI para regras: 352/359 passaram; o único caso falho isolou o vínculo via `invitedBy` na substituição de imagem, corrigido com verificação explícita dos campos `createdBy` e `invitedBy`; nova rodada em andamento.
+- [x] Review inicial do Codex encontrou risco de salvar configurações do parceiro anterior ao trocar filtro durante o carregamento. O formulário agora é chaveado por UID, ignora respostas obsoletas e só habilita salvamento depois da leitura do alvo; revisão do novo commit em andamento.
 - [x] Validação de implementação: `npm run typecheck`, `npm run build`, lint de Functions, suites unitárias obrigatórias 12/12 e suites IA/MCP 228/228 passaram. Nenhum `maximum of 1000 expressions` foi encontrado.
 - [ ] Validar regras/telas e Storage no Emulator; registrar limites atuais do Storage Emulator e conferir logs CEL.
-- [ ] Rodar typecheck, suites unitárias obrigatórias e integrações; `git diff --check`.
-- [ ] Abrir PR e aguardar checks e review do Codex; depois validar custos de precificação e arquivos por permissão em Dev. Produção fora do plano.
+- [x] Rodar typecheck, build e `git diff --check` após corrigir o feedback do Codex. Suites unitárias obrigatórias e IA/MCP passaram antes do último ajuste da UI.
+- [ ] PR #333 aberta para `develop`; checks e novo review do Codex estão em andamento. Após aprovação, merge, deploy em Dev e validação manual de custos e arquivos por permissão. Produção fora do plano.

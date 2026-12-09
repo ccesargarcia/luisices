@@ -87,6 +87,7 @@ export function Pricing() {
   const [historyItems, setHistoryItems] = useState<PurchaseHistoryItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [studioSettings, setStudioSettings] = useState<StudioPricingSettings | null>(null);
+  const [studioSettingsUserId, setStudioSettingsUserId] = useState<string | null>(null);
 
   const [loadingRecipes, setLoadingRecipes] = useState(true);
   const [loadingSupplies, setLoadingSupplies] = useState(true);
@@ -98,6 +99,7 @@ export function Pricing() {
 
   useEffect(() => {
     if (!canView) return;
+    let active = true;
 
     setLoadingSupplies(true);
     setLoadingRecipes(true);
@@ -105,9 +107,18 @@ export function Pricing() {
 
     // Carregar configurações do ateliê
     if (canAccessStudioSettings) {
-      firebasePricingService.getStudioSettings(targetUid).then(setStudioSettings).catch(console.error);
+      setStudioSettings(null);
+      setStudioSettingsUserId(null);
+      firebasePricingService.getStudioSettings(targetUid).then((settings) => {
+        if (!active) return;
+        setStudioSettings(settings);
+        setStudioSettingsUserId(targetUid || null);
+      }).catch((error) => {
+        if (active) console.error(error);
+      });
     } else {
       setStudioSettings(null);
+      setStudioSettingsUserId(null);
     }
 
     // Carregar produtos para vinculação
@@ -132,6 +143,7 @@ export function Pricing() {
     }, targetUid);
 
     return () => {
+      active = false;
       unsubSupplies();
       unsubRecipes();
       unsubHistory();
@@ -397,10 +409,14 @@ export function Pricing() {
         {canAccessStudioSettings && (
           <TabsContent value="studioSettings" className="space-y-4 focus-visible:outline-none">
             <StudioSettingsTab
-              initialSettings={studioSettings}
+              key={targetUid || 'current-user'}
+              initialSettings={studioSettingsUserId === targetUid ? studioSettings : null}
               settingsUserId={targetUid}
               canEdit={canEdit}
-              onSettingsSaved={(saved) => setStudioSettings(saved)}
+              onSettingsSaved={(saved) => {
+                setStudioSettings(saved);
+                setStudioSettingsUserId(targetUid || null);
+              }}
             />
           </TabsContent>
         )}
