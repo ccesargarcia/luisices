@@ -356,6 +356,7 @@ describe('Autorização granular de criação e edição no Storage', () => {
     });
 
     const employeeStorage = env.authenticatedContext('employee').storage();
+    await assertSucceeds(updateMetadata(ref(employeeStorage as any, productPath), { cacheControl: 'private,max-age=60' }));
     await assertSucceeds(uploadBytes(ref(employeeStorage as any, productPath), new Uint8Array([2]), { contentType: 'image/png' }));
     await assertSucceeds(uploadBytes(ref(employeeStorage as any, customerPath), new Uint8Array([2]), { contentType: 'image/png' }));
     await assertFails(uploadBytes(ref(employeeStorage as any, 'users/owner/products/new-without-create.png'), new Uint8Array([1]), { contentType: 'image/png' }));
