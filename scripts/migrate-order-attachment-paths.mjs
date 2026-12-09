@@ -318,6 +318,7 @@ async function rewriteOrderReferences(db, orderId, ownerUid, replacements) {
       const replacement = parsed && replacements.get(parsed.objectPath);
       if (!replacement) return false;
       transaction.update(item.ref, {
+        userId: ownerUid,
         imageUrl: buildMigratedOrderAttachmentUrl(current.imageUrl, replacement.destinationPath, replacement.token),
       });
       return true;

@@ -91,7 +91,9 @@ describe('migração segura de caminhos de anexos no Emulator', () => {
     const migratedOrderUrl = (await orderRef.get()).data()?.attachments?.[0]?.url;
     expect(parseOrderAttachmentUrl(migratedOrderUrl)?.objectPath).toBe(destinationPath);
     expect(new URL(migratedOrderUrl).searchParams.get('token')).toBeTruthy();
-    const migratedGalleryUrl = (await db.collection('gallery').doc(`gallery-${orderId}`).get()).get('imageUrl');
+    const migratedGallery = await db.collection('gallery').doc(`gallery-${orderId}`).get();
+    const migratedGalleryUrl = migratedGallery.get('imageUrl');
+    expect(migratedGallery.get('userId')).toBe('owner');
     expect(parseOrderAttachmentUrl(migratedGalleryUrl)?.objectPath).toBe(destinationPath);
 
   });
