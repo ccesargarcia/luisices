@@ -19,6 +19,15 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId && isActiveUser();
     }
 
+    // Configurações de custos fixos e salário são privadas do dono e admins.
+    // Permissão no módulo pricing não concede acesso a esses dados pessoais.
+    function isStudioSettingsOwner(userId) {
+      return request.auth != null
+        && request.auth.uid == userId
+        && isActiveUser()
+        && get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data.get('role', 'user') == 'user';
+    }
+
     function isAdmin() {
       let profile = get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data;
       return request.auth != null
@@ -1005,8 +1014,9 @@ service cloud.firestore {
 
     // Regras para configurações do ateliê (pricingSettings)
     match /pricingSettings/{userId} {
-      allow read: if isOwner(userId) || isAdmin() || employeeHasPricingView();
-      allow write: if isOwner(userId) || isAdmin() || employeeHasPricingEdit();
+      allow get: if isStudioSettingsOwner(userId) || isAdmin();
+      allow create, update: if (isStudioSettingsOwner(userId) || isAdmin())
+        && request.resource.data.get('userId', userId) == userId;
     }
 
     // Regras para acompanhamento de produção (productionTracking)

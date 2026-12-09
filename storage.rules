@@ -35,6 +35,19 @@ service firebase.storage {
           || (module == 'gallery' && action == 'edit' && legacyGalleryEditPerm()));
     }
 
+    function employeeHasTenantPerm(ownerUid, module, action) {
+      let profile = firestore.get(/databases/(default)/documents/userProfiles/$(request.auth.uid)).data;
+      let permissions = profile.get('permissions', {});
+      return request.auth != null
+        && profile.get('role', '') == 'funcionario'
+        && profile.get('active', true) == true
+        && (!('tokensValidAfterTime' in profile)
+          || request.auth.token.auth_time > profile.tokensValidAfterTime)
+        && (('createdBy' in profile && profile.get('createdBy', '') == ownerUid)
+          || (!('createdBy' in profile) && profile.get('invitedBy', '') == ownerUid))
+        && hasPerm(permissions.get(module, false), action);
+    }
+
     function orderPath(orderId) {
       return /databases/(default)/documents/orders/$(orderId);
     }
@@ -81,13 +94,6 @@ service firebase.storage {
 
     function canViewOrders() {
       return isActiveUser() && (isAdmin() || (isActiveEmployee() && ('orders' in getEmployeePermissions()) && hasPerm(getEmployeePermissions().orders, 'view')));
-    }
-
-    function canViewGallery() {
-      return isActiveUser() && (
-        isAdmin()
-        || (isActiveEmployee() && ('gallery' in getEmployeePermissions()) && hasPerm(getEmployeePermissions().gallery, 'view'))
-      );
     }
 
     function canAccessEmailAttachments(action) {
@@ -145,26 +151,43 @@ service firebase.storage {
 
     // Galeria de artes: apenas imagens, até 15MB
     match /users/{userId}/gallery/{fileName} {
-      allow read: if isActiveUser() && (ownerHasPerm(userId, 'gallery', 'view') || canViewGallery());
-      allow create: if isActiveUser() && resource == null && (ownerHasPerm(userId, 'gallery', 'create') || isAdmin() || (isActiveEmployee() && ('gallery' in getEmployeePermissions()) && hasPerm(getEmployeePermissions().gallery, 'create')))
+      allow read: if isActiveUser() && (ownerHasPerm(userId, 'gallery', 'view') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'view'));
+      allow create: if isActiveUser() && resource == null && (ownerHasPerm(userId, 'gallery', 'create') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'create'))
         && request.resource.size < 15 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
-      allow update: if isActiveUser() && resource != null && (ownerHasPerm(userId, 'gallery', 'edit') || isAdmin() || (isActiveEmployee() && ('gallery' in getEmployeePermissions()) && hasPerm(getEmployeePermissions().gallery, 'edit')))
+      allow update: if isActiveUser() && resource != null && (ownerHasPerm(userId, 'gallery', 'edit') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'edit'))
         && request.resource.size < 15 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
-      allow delete: if isActiveUser() && (ownerHasPerm(userId, 'gallery', 'delete') || isAdmin() || (isActiveEmployee() && ('gallery' in getEmployeePermissions()) && hasPerm(getEmployeePermissions().gallery, 'delete')));
+      allow delete: if isActiveUser() && (ownerHasPerm(userId, 'gallery', 'delete') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'delete'));
     }
 
     // Imagens de perfil, logo e banner do usuário: leitura pública apenas para ativos de vitrine/perfil; customers exige autenticação
     match /users/{userId}/{folder}/{fileName} {
       allow read: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']
-        || (folder == 'customers' && isActiveUser() && (request.auth.uid == userId || isAdmin() || hasPerm(getEmployeePermissions().get('customers', false), 'view')));
-      allow create, update: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'customers', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']
-        && isActiveUser() && (request.auth.uid == userId || isAdmin())
+        || (folder == 'customers' && isActiveUser() && (request.auth.uid == userId || isAdmin() || employeeHasTenantPerm(userId, 'customers', 'view')));
+      allow create: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'customers', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']
+        && resource == null
+        && isActiveUser()
+        && (request.auth.uid == userId || isAdmin()
+          || (folder == 'products' && employeeHasTenantPerm(userId, 'products', 'create'))
+          || (folder == 'customers' && employeeHasTenantPerm(userId, 'customers', 'create')))
         && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp|gif)')
         && (folder != 'tracking-logo' || request.resource.contentType.matches('image/(jpeg|png|webp)'));
-      allow delete: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'customers', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about'] && isActiveUser() && (request.auth.uid == userId || isAdmin());
+      allow update: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'customers', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']
+        && resource != null
+        && isActiveUser()
+        && (request.auth.uid == userId || isAdmin()
+          || (folder == 'products' && employeeHasTenantPerm(userId, 'products', 'edit'))
+          || (folder == 'customers' && employeeHasTenantPerm(userId, 'customers', 'edit')))
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp|gif)')
+        && (folder != 'tracking-logo' || request.resource.contentType.matches('image/(jpeg|png|webp)'));
+      allow delete: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'customers', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']
+        && isActiveUser()
+        && (request.auth.uid == userId || isAdmin()
+          || (folder == 'products' && employeeHasTenantPerm(userId, 'products', 'delete'))
+          || (folder == 'customers' && employeeHasTenantPerm(userId, 'customers', 'delete')));
     }
 
     // Imagens e banners públicos da loja / catálogo: leitura pública, edição protegida por permissão de loja

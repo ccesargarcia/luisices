@@ -818,7 +818,7 @@ class AiDataRepositories {
    * Carrega configurações do ateliê
    */
   async getPricingSettings(scope) {
-    if (!this.db) return null;
+    if (!this.db || !scope || scope.isEmployee === true || scope.role === 'funcionario') return null;
     try {
       const doc = await this.db.doc(`pricingSettings/${scope.uid}`).get();
       if (doc.exists) return doc.data();
@@ -998,7 +998,10 @@ class AiDataRepositories {
         });
       }
       let settings;
-      if (transaction && typeof this.db.doc === 'function') {
+      const canReadPrivateSettings = scope?.isEmployee !== true && scope?.role !== 'funcionario';
+      if (!canReadPrivateSettings) {
+        settings = null;
+      } else if (transaction && typeof this.db.doc === 'function') {
         const settingsSnapshot = await transaction.get(this.db.doc(`pricingSettings/${recipeData.userId}`));
         settings = settingsSnapshot.exists ? settingsSnapshot.data() : null;
       } else {

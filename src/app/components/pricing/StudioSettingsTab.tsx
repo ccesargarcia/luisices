@@ -25,17 +25,20 @@ import {
 
 interface StudioSettingsTabProps {
   initialSettings?: StudioPricingSettings | null;
+  settingsUserId?: string;
   canEdit?: boolean;
   onSettingsSaved?: (settings: StudioPricingSettings) => void;
 }
 
 export function StudioSettingsTab({
   initialSettings,
+  settingsUserId,
   canEdit = true,
   onSettingsSaved,
 }: StudioSettingsTabProps) {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [settingsReady, setSettingsReady] = useState(false);
 
   // Form state
   const [desiredSalary, setDesiredSalary] = useState<number>(3000);
@@ -56,12 +59,14 @@ export function StudioSettingsTab({
   const [profitMargin, setProfitMargin] = useState<number>(50);
 
   useEffect(() => {
-    if (initialSettings) {
-      setDesiredSalary(initialSettings.desiredSalary ?? DEFAULT_PRICING_SETTINGS.desiredSalary);
-      setWorkingDays(initialSettings.workingDaysPerMonth ?? DEFAULT_PRICING_SETTINGS.workingDaysPerMonth);
-      setWorkingHours(initialSettings.workingHoursPerDay ?? DEFAULT_PRICING_SETTINGS.workingHoursPerDay);
+    let cancelled = false;
 
-      const fixed = initialSettings.monthlyFixedExpenses || {};
+    const applySettings = (settings: StudioPricingSettings) => {
+      setDesiredSalary(settings.desiredSalary ?? DEFAULT_PRICING_SETTINGS.desiredSalary);
+      setWorkingDays(settings.workingDaysPerMonth ?? DEFAULT_PRICING_SETTINGS.workingDaysPerMonth);
+      setWorkingHours(settings.workingHoursPerDay ?? DEFAULT_PRICING_SETTINGS.workingHoursPerDay);
+
+      const fixed = settings.monthlyFixedExpenses || {};
       setRent(fixed.rent ?? 0);
       setElectricity(fixed.electricity ?? 120);
       setInternet(fixed.internet ?? 100);
@@ -69,38 +74,29 @@ export function StudioSettingsTab({
       setSoftwareSubscriptions(fixed.softwareSubscriptions ?? 45);
       setOtherFixedExpenses(fixed.otherFixedExpenses ?? 50);
 
-      setWasteMargin(initialSettings.defaultWasteMarginPercent ?? DEFAULT_PRICING_SETTINGS.defaultWasteMarginPercent);
-      setPaymentFee(initialSettings.defaultPaymentFeePercent ?? DEFAULT_PRICING_SETTINGS.defaultPaymentFeePercent);
-      setProfitMargin(initialSettings.defaultProfitMarginPercent ?? DEFAULT_PRICING_SETTINGS.defaultProfitMarginPercent);
-    } else {
-      loadSettings();
+      setWasteMargin(settings.defaultWasteMarginPercent ?? DEFAULT_PRICING_SETTINGS.defaultWasteMarginPercent);
+      setPaymentFee(settings.defaultPaymentFeePercent ?? DEFAULT_PRICING_SETTINGS.defaultPaymentFeePercent);
+      setProfitMargin(settings.defaultProfitMarginPercent ?? DEFAULT_PRICING_SETTINGS.defaultProfitMarginPercent);
+    };
+
+    const loadSettings = async () => {
+      try {
+        setLoading(true);
+        setSettingsReady(false);
+        const settings = initialSettings || await firebasePricingService.getStudioSettings(settingsUserId);
+        if (cancelled) return;
+        applySettings(settings);
+        setSettingsReady(true);
+      } catch (err) {
+        if (!cancelled) console.error('Erro ao carregar configurações do ateliê:', err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
-  }, [initialSettings]);
 
-  const loadSettings = async () => {
-    try {
-      setLoading(true);
-      const s = await firebasePricingService.getStudioSettings();
-      setDesiredSalary(s.desiredSalary);
-      setWorkingDays(s.workingDaysPerMonth);
-      setWorkingHours(s.workingHoursPerDay);
-
-      setRent(s.monthlyFixedExpenses.rent ?? 0);
-      setElectricity(s.monthlyFixedExpenses.electricity ?? 120);
-      setInternet(s.monthlyFixedExpenses.internet ?? 100);
-      setMeiTax(s.monthlyFixedExpenses.meiTax ?? 75);
-      setSoftwareSubscriptions(s.monthlyFixedExpenses.softwareSubscriptions ?? 45);
-      setOtherFixedExpenses(s.monthlyFixedExpenses.otherFixedExpenses ?? 50);
-
-      setWasteMargin(s.defaultWasteMarginPercent);
-      setPaymentFee(s.defaultPaymentFeePercent);
-      setProfitMargin(s.defaultProfitMarginPercent);
-    } catch (err) {
-      console.error('Erro ao carregar configurações do ateliê:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    void loadSettings();
+    return () => { cancelled = true; };
+  }, [initialSettings, settingsUserId]);
 
   // Live calculation
   const currentHourly = calculateHourlyRate({
@@ -118,6 +114,7 @@ export function StudioSettingsTab({
   });
 
   const handleSave = async () => {
+    if (!settingsReady || !settingsUserId) return;
     try {
       setSaving(true);
       const saved = await firebasePricingService.saveStudioSettings({
@@ -135,7 +132,7 @@ export function StudioSettingsTab({
         defaultWasteMarginPercent: wasteMargin,
         defaultPaymentFeePercent: paymentFee,
         defaultProfitMarginPercent: profitMargin,
-      });
+      }, settingsUserId);
 
       toast.success('Configurações do ateliê salvas com sucesso!');
       if (onSettingsSaved) onSettingsSaved(saved);
@@ -489,7 +486,7 @@ export function StudioSettingsTab({
             )}
             <div className="ml-auto">
               {canEdit && (
-                <Button onClick={handleSave} disabled={saving} className="gap-2">
+                <Button onClick={handleSave} disabled={saving || loading || !settingsReady} className="gap-2">
                   {saving ? (
                     <Loader2 className="size-4 animate-spin" />
                   ) : (

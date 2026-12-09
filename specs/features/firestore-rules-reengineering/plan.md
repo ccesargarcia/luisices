@@ -1,34 +1,53 @@
 # Plano de implementação — firestore-rules-reengineering
 
-## Etapa atual: restringir documentos do usuário
+## Etapa 6: `pricingSettings` e Storage multi-tenant
 
-Remover a autorização genérica de `users/{uid}/...` e autorizar somente os documentos Firestore usados diretamente pelo cliente. O inventário separou os caminhos Firestore de Storage e confirmou três caminhos: `settings/profile`, `metadata/quoteCounters` e `metadata/counters`. As demais gravações de contador identificadas usam Functions/Admin SDK, que não são avaliadas pelas Rules.
+### `pricingSettings`
 
-| Caminho | Acesso cliente planejado | Compatibilidade e motivo |
-|---|---|---|
-| `users/{uid}/settings/profile` | Dono pode ler, criar e atualizar. Exclusão negada; payload `userId`, quando presente, deve corresponder ao UID do caminho. | O serviço de configurações atualiza esse documento com preferências e personalização; nenhum consumidor cliente de exclusão foi encontrado. |
-| `users/{uid}/metadata/quoteCounters` | Dono pode ler. Criar somente `{quoteCount: 1}`; update só pode alterar `quoteCount` por incremento unitário. Sem delete ou list. | A numeração de orçamentos ainda usa transação Firestore cliente; Functions/Admin SDK também escrevem nesse caminho. |
-| `users/{uid}/metadata/counters` | Dono pode ler. Criar somente `{orderCounter: 1}`; update só pode alterar `orderCounter` por incremento unitário. Sem delete ou list. | Mantém o fallback cliente de teste; o fluxo de produção de pedidos usa Functions/Admin SDK. |
-| Outros documentos e subcoleções | Sem acesso Firestore cliente. | Não foram encontrados consumidores cliente no inventário. Migração e integrações backend usam Admin SDK. Reavaliar se um fluxo legítimo for introduzido. |
+`pricingSettings/{uid}` contém salário desejado, despesas mensais, jornada e margens. O usuário decidiu que somente o proprietário do documento e admins podem ler ou gravar esses dados. Funcionários não recebem acesso via `pricing.view` ou `pricing.edit`; exclusão do cliente permanece negada porque não há consumidor inventariado.
 
-## Segurança, integridade e compatibilidade
+| Operação | Proprietário ativo não funcionário no UID do documento | Admin | Funcionário, inclusive vinculado e com permissão `pricing.*` |
+|---|---:|---:|---:|
+| `get` | Permitir | Permitir | Negar |
+| `list` | Negar (não há caller) | Negar (não há caller) | Negar |
+| `create` / `update` | Permitir com `data.userId` ausente ou igual ao UID do caminho | Permitir mantendo `data.userId` coerente com o caminho | Negar |
+| `delete` | Negar | Negar | Negar |
 
-- Escopo é sempre o UID autenticado e ativo; leitura ou escrita em outro UID é negada.
-- Contadores não aceitam salto, decremento, campos adicionais na criação, mutação de outros campos ou exclusão por cliente.
-- Preferências mantêm campos legados sem uma allowlist de conteúdo nesta etapa; este trabalho restringe caminhos, operações e identidade do documento.
-- As rotinas Admin SDK/Functions não herdam as Rules. Seus testes de validação e autorização backend continuam necessários.
-- Não muda schema público, UI, contrato de API, ferramentas do Copiloto/Gemini nem MCP/ChatGPT. Uploads em `users/...` no Firebase Storage não são documentos Firestore e não são alterados por esta etapa.
-- Nenhuma migração de dados está prevista. Documentos não inventariados continuam disponíveis para rotinas Admin SDK, mas o cliente não poderá lê-los nem gravá-los.
+`Pricing` usa `targetUid` para carregar configurações, mas `saveStudioSettings` antes escrevia sempre no UID autenticado. O serviço e o componente devem aceitar o UID alvo para que admin consiga salvar a configuração selecionada; a Rules restringe qualquer UID arbitrário a admin. Funcionários não veem a aba de custos privados e continuam usando os valores padrão locais no cálculo quando a configuração não é legível.
+
+### Arquivos no Firebase Storage
+
+O Storage mantém prefixos e políticas distintas. Leitura de ativos públicos continua pública por compatibilidade com URLs CDN; o serviço de fotos de clientes persiste um path Storage e exige autenticação. Para funcionários, qualquer exceção de acesso ao prefixo do dono depende tanto do vínculo `createdBy`/`invitedBy` quanto da ação do módulo.
+
+| Prefixo | Leitura | Criar | Substituir conteúdo | Excluir |
+|---|---|---|---|---|
+| `users/{uid}/avatar`, `logo`, `tracking-logo`, `banner`, `catalog-*` | Pública, conforme contrato atual de imagem de perfil/vitrine | Dono do UID ou admin | Dono ou admin, somente arquivo existente; tracking logo mantém allowlist MIME | Dono ou admin |
+| `users/{uid}/products` | Pública | Dono/admin; funcionário do tenant com `products.create` | Dono/admin; funcionário do tenant com `products.edit` | Dono/admin; funcionário do tenant com `products.delete` |
+| `users/{uid}/customers` | Dono/admin; funcionário do tenant com `customers.view` | Dono/admin; funcionário do tenant com `customers.create` | Dono/admin; funcionário do tenant com `customers.edit` | Dono/admin; funcionário do tenant com `customers.delete` |
+| `users/{uid}/gallery` | Privada: dono com `gallery.view`, admin ou funcionário vinculado com `gallery.view` | Ação correspondente `gallery.create` | Ação `gallery.edit` e arquivo existente | Ação `gallery.delete` |
+| `store/products` | Pública | Admin ou permissão de loja `create`, com metadata do remetente | Admin ou permissão `edit` e metadata do remetente original | Admin ou permissão `delete` e metadata do remetente original |
+| `store/catalog-*` | Pública | Admin ou permissão `settings.create`, com metadata do remetente | Admin ou permissão `settings.edit` e metadata do remetente original | Admin ou permissão `settings.delete` e metadata do remetente original |
+| `users/{uid}/orders/{id}` e `email_draft` | Mantém as regras da Etapa 2 e de e-mail | Mantém autorização pelo pedido ou pelo dono/admin de `email_draft` | Mantém autorização atual; anexos de pedido não alteram política nesta etapa | Mantém autorização atual |
+| `emails/**`, `public/**` | E-mails por permissão; estáticos públicos | Backend/admin conforme regra existente | Negado, salvo operações já server-side | `emails.delete` ou admin, conforme regra existente |
+
+Create exige `resource == null`; substituição exige `resource != null` e ação `edit`. Funcionários só cruzam para um UID cujo profile os vincula via `createdBy` ou, se ausente, `invitedBy`. Admin mantém o acesso administrativo existente.
+
+## Segurança, contratos e riscos
+
+- Admin SDK/Functions não herdam Firestore Rules ou Storage Rules. Escritas backend permanecem sujeitas aos testes de validação e autorização do servidor.
+- Não muda schemas ou formatos de API/tools do Copiloto/Gemini e MCP/ChatGPT. A estimativa de funcionários passa a usar os padrões explícitos do produto e não consulta salário/custos privados; owner/admin continuam usando configurações persistidas. A tela de custos privados fica indisponível a funcionários.
+- Os ativos públicos e URLs CDN mantêm o contrato atual; download bearer não se torna autenticado por sessão ao alterar Storage Rules.
+- Fotos de cliente/produto podem ser criadas/substituídas/excluídas pelo funcionário vinculado somente com a ação de módulo correspondente; prefixo de outro tenant permanece negado.
+- Sem migração de arquivos. A execução local anterior da suíte Storage falhou ao buscar profiles ausentes no Storage Emulator (`storage.rules:7`); validar os casos novos em execução isolada e CI e registrar esse limite se persistir.
 
 ## Validação e entrega
 
-- Regressões no Firestore Emulator para os três caminhos: operações permitidas, UID cruzado, delete, leitura/listagem e escrita em caminhos não inventariados.
-- Typecheck e suites de segurança indicadas pela skill de Firestore; integração completa e logs do Emulator sem `maximum of 1000 expressions` nem erros inesperados de Rules.
-- Revisar diff e documentação, abrir PR para `develop`, aguardar checks e review do Codex antes do merge.
-- Depois do deploy automático em Dev, validar com dados de teste a criação de orçamento, configurações e numeração; só então marcar a etapa concluída. Produção permanece fora do plano.
+- Firestore Emulator: owner, admin, funcionário com `pricing.view/edit`, funcionário em UID não vinculado, criação, leitura, update, delete e UID embutido incoerente.
+- Storage Emulator: proprietário/admin, funcionário vinculado e não vinculado; ações `view/create/edit/delete`; arquivos novos versus existentes; prefixo correto e prefixo de outro tenant; MIME e tamanho permanecem válidos.
+- Typecheck, suites de segurança exigidas e integração. Investigar toda negação inesperada e checar logs para `maximum of 1000 expressions`.
+- Atualizar `spec.md`/`tasks.md`, revisar os callsites do app, abrir PR e aguardar checks e review do Codex.
+- Após merge, validar em Dev com contas de teste: proprietário configura custos, admin acessa o alvo selecionado, funcionário não vê custos do owner, e funcionário vinculado executa apenas ações de arquivo permitidas. Produção fora do plano.
 
-## Riscos e reversão
+## Reversão
 
-Uma operação cliente ainda não mapeada sob `users/{uid}/...` pode passar a falhar. O inventário de referências e os testes de fluxos autorizados reduzem esse risco; após a PR, erros legítimos em Dev devem ser triados pelo caminho/documento exato, sem restaurar um catch-all amplo.
-
-Reverter a alteração das Rules restaura o comportamento anterior sem migração de dados. A revisão da matriz de `pricingSettings` e arquivos permanece na Etapa 6.
+Reverter a PR restaura as permissões anteriores, sem migração de dados. Se o Storage Emulator ou a UI revelar um fluxo legítimo ausente, adicionar a exceção específica por tenant/ação e cobri-la; não restaurar autorização genérica por pasta ou UID.

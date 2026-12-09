@@ -84,7 +84,7 @@
 - [x] Validar manualmente em Dev; o usuário confirmou que todos os fluxos testados funcionaram. Produção permanece fora do plano.
 - [x] Encaminhar para Functions as escritas complexas que ultrapassavam o limite; a alternativa de trocar o banco não é necessária para esta correção. Considerar PostgreSQL/Data Connect/Supabase somente mediante requisito de domínio que justifique uma migração arquitetural separada.
 
-## Etapa 5 — substituir a regra genérica de `/users/{uid}/...` — em implementação
+## Etapa 5 — substituir a regra genérica de `/users/{uid}/...` — concluída em 09/12/2026
 
 - [x] Inventariar consumidores cliente e separar usos de Firestore de caminhos Storage: `settings/profile`, `metadata/quoteCounters` e `metadata/counters` são os três caminhos Firestore encontrados.
 - [x] Confirmar que o contador de pedidos no cliente é fallback de testes; produção cria pedidos e incrementa contadores por Functions/Admin SDK. O incremento cliente de orçamentos permanece em uso.
@@ -92,11 +92,26 @@
 - [x] Adicionar regressões positivas e negativas para preferências, transação de criação de orçamentos, incrementos, mutações indevidas, UID cruzado e caminhos não inventariados.
 - [x] Executar regressões da Etapa 5 no Emulator: `firebase-regressions.test.ts -t 'Escopo explícito'` — 4/4 aprovadas. Nenhum `maximum of 1000 expressions` no log.
 - [x] Rodar `npm run typecheck` e suites unitárias obrigatórias (`security-attack-simulations` e `security-audit-fixes-verification`) — typecheck passou e 12/12 testes passaram. `git diff --check` passou.
-- [ ] Suíte de integração completa: 337 passaram e 12 falharam em quatro arquivos de Storage (`email-permissions`, `firebase-regressions`, `security-audit-rules-regressions`, `storage-attachments-security`). Os erros apontam para `storage.rules:7` ao consultar `userProfiles` no Storage Emulator; não houve alteração em `storage.rules`. O mesmo padrão já foi registrado em uma execução anterior de Storage, fora do escopo desta etapa. Nenhum estouro `maximum of 1000 expressions` foi encontrado.
+- [x] Executar a suíte de integração completa: 337 passaram e 12 falharam em quatro arquivos de Storage (`email-permissions`, `firebase-regressions`, `security-audit-rules-regressions`, `storage-attachments-security`). Os erros apontam para `storage.rules:7` ao consultar `userProfiles` no Storage Emulator; não houve alteração em `storage.rules` nesta etapa. O mesmo padrão já havia sido registrado em execução anterior de Storage. Nenhum estouro `maximum of 1000 expressions` foi encontrado; regressões específicas da Etapa 5 passaram.
 - [x] Impacto registrado: Copiloto/MCP continuam usando Functions/Admin SDK; contratos não mudaram. Uploads em caminhos `users/...` do Storage não são afetados pelas regras Firestore.
-- [ ] Abrir PR, aguardar checks e review do Codex antes de merge.
-- [ ] Após merge/deploy automático em Dev, validar o comportamento; aguardar confirmação do usuário para concluir. Produção fora do plano.
+- [x] PR #332 integrada após review do Codex sem achados e checks aprovados; deploy Firestore/Storage Rules em Dev concluiu com sucesso.
+- [x] Validação manual em Dev confirmada pelo usuário em 09/12/2026. Produção não foi envolvida.
 
-## Etapa 6 — pendente
+## Etapa 6 — `pricingSettings` e arquivos — em implementação
 
-- [ ] Definir matriz de permissões de `pricingSettings` e arquivos; Emulator e Dev.
+- [x] Registrar decisão do usuário: somente proprietário do documento e admins acessam `pricingSettings`; funcionário não lê nem grava, mesmo com `pricing.view`/`pricing.edit`.
+- [x] Inventariar leitores/escritores de `pricingSettings`: `firebasePricingService.getStudioSettings/saveStudioSettings`, tela `Pricing` e `StudioSettingsTab`. Não há caller cliente de exclusão.
+- [x] Inventariar prefixos Storage: imagens pessoais, products, customers, gallery, store/catalog, anexos, email_draft e public; identificar criação, substituição, exclusão e leitura pública versus autenticada.
+- [x] Detectar ausência de vínculo de tenant em Storage gallery e incompatibilidade que bloqueia fotos de produtos/clientes de funcionários vinculados ao dono do recurso.
+- [x] Implementar Rules para `pricingSettings` somente owner/admin; create/update validam o UID embutido e delete/list permanecem negados.
+- [x] Restringir a aba de custos privados no Pricing para owner/admin, passar o `targetUid` tanto para leitura quanto salvamento e manter defaults locais para funcionário.
+- [x] Cobrir o acesso Admin SDK de estimativas IA/MCP: funcionário não lê configuração privada em chamadas de ferramenta nem no recálculo transacional de receita; sem alteração de schemas/contratos.
+- [x] Separar create/update/delete em Storage e vincular ações de funcionário para produtos, clientes e galeria ao UID do tenant via `createdBy`/`invitedBy`.
+- [x] Regressão Firestore `pricingSettings` passou 1/1 no Emulator. Suíte completa remota de regras: 354 passaram, 6 foram ignorados; `storage-attachments-security.test.ts` passou 13/13 e os seis testes RTDB de presença passaram. Não houve `maximum of 1000 expressions`.
+- [x] Confirmado no Storage Emulator que `edit` permite atualizar metadados, enquanto upload de conteúdo para objeto existente permanece negado, conforme a política estabelecida em testes anteriores. Manteve-se essa fronteira; a criação de novo arquivo exige `create`. A precedência `createdBy`/fallback `invitedBy` segue o Firestore e a regressão de tenant do convidante passou.
+- [x] Review do Codex encontrou risco de salvar configurações do parceiro anterior ao trocar filtro durante o carregamento. O formulário agora é chaveado por UID, ignora respostas obsoletas e só habilita salvamento depois da leitura do alvo; review final do commit `fe40be4d` não encontrou achados maiores.
+- [x] Validação de implementação: `npm run typecheck`, `npm run build`, lint de Functions, suites unitárias obrigatórias 12/12 e suites IA/MCP 228/228 passaram. Nenhum `maximum of 1000 expressions` foi encontrado.
+- [ ] Validar regras/telas e Storage no Emulator; registrar limites atuais do Storage Emulator e conferir logs CEL.
+- [x] Rodar typecheck, build e `git diff --check` após corrigir o feedback do Codex. Suites unitárias obrigatórias e IA/MCP passaram antes do último ajuste da UI.
+- [x] PR #333 aberta para `develop`; PR Fast Checks, CodeQL, Semgrep, Rules Emulator, RTDB Presence e E2E passaram; review do Codex sem achados maiores.
+- [ ] Integrar PR #333, acompanhar o deploy automático em Dev e aguardar validação manual do usuário para privacidade de custos e acesso a arquivos por permissão. Produção fora do plano.
