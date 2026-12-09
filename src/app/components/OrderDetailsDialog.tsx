@@ -859,7 +859,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
     try {
       const attachment = await firebaseStorageService.uploadOrderAttachment(
         file,
-        user.uid,
+        order.userId || user.uid,
         order.id,
         setAttachmentUploadProgress,
       );

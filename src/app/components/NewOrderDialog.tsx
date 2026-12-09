@@ -579,7 +579,7 @@ export function NewOrderDialog({
             const file = pendingFiles[index];
             const attachment = await firebaseStorageService.uploadOrderAttachment(
               file,
-              user.uid,
+              createdOrder.userId || user.uid,
               createdOrder.id,
               progress => setAttachmentUploadProgress(
                 Math.round(((index + progress / 100) / pendingFiles.length) * 100),

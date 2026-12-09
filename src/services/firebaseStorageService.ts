@@ -368,7 +368,7 @@ export class FirebaseStorageService {
   /**
    * Upload de anexo de pedido (imagem convertida para WebP ou PDF original, máx 100MB)
    * @param file - Arquivo a enviar
-   * @param userId - ID do usuário
+   * @param userId - UID proprietário do pedido; para `email_draft`, o caminho usa o usuário autenticado
    * @param orderId - ID do pedido
    * @returns OrderAttachment com url original e thumbnail (se imagem)
    */
@@ -404,10 +404,16 @@ export class FirebaseStorageService {
     onProgress?.(5);
 
     const currentUid = auth.currentUser?.uid || userId;
+    // Anexos de pedido usam o UID proprietário do pedido como diretório do tenant.
+    // Rascunhos de e-mail continuam privados no diretório do usuário autenticado.
+    const storageUserId = orderId === 'email_draft' ? currentUid : userId;
+    if (orderId !== 'email_draft' && !storageUserId) {
+      throw new Error('Não foi possível identificar o proprietário do pedido para salvar o anexo.');
+    }
     const timestamp = Date.now();
     const safeName = fileToUpload.name.replace(/[^a-zA-Z0-9._-]/g, '_');
     const fileName = `${timestamp}_${safeName}`;
-    const storagePath = `users/${currentUid}/orders/${orderId}/${fileName}`;
+    const storagePath = `users/${storageUserId}/orders/${orderId}/${fileName}`;
     const storageRef = ref(storage, storagePath);
 
     const metadata: UploadMetadata = {
@@ -415,7 +421,7 @@ export class FirebaseStorageService {
       customMetadata: {
         originalName: file.name,
         uploadedAt: new Date().toISOString(),
-        userId: currentUid,
+        userId: storageUserId,
         ...(orderId === 'email_draft'
           ? { emailDraft: 'true', uploadedAtMs: String(Date.now()) }
           : {}),
@@ -452,7 +458,7 @@ export class FirebaseStorageService {
       try {
         const thumbBlob = await this.generateThumbnail(fileToUpload);
         if (thumbBlob) {
-          const thumbPath = `users/${currentUid}/orders/${orderId}/thumbnails/${timestamp}_thumb_${safeName.replace(/\.[^.]+$/, '')}.webp`;
+          const thumbPath = `users/${storageUserId}/orders/${orderId}/thumbnails/${timestamp}_thumb_${safeName.replace(/\.[^.]+$/, '')}.webp`;
           const thumbRef = ref(storage, thumbPath);
           await this.uploadValidatedBytes(thumbRef, thumbBlob, undefined, ['image/webp']);
           const rawThumbnail = await getDownloadURL(thumbRef);

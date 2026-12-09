@@ -138,6 +138,7 @@ Esses controles foram observados em código. A presença no repositório não pr
 - **Impacto:** divulgação de imagens, nomes, documentos ou URLs com capacidade de acesso.
 - **Prioridade:** alta se dados pessoais estiverem nesses caminhos; caso contrário, média.
 - **Ações:** inventariar objetos reais por prefixo; classificar cada pasta como pública/privada; mover arquivos sensíveis para caminhos privados; não usar nome de pasta nem URL secreta como única autorização; testar regras de leitura anônima.
+- **Etapa 2 — hardening local e auditoria de links:** novos anexos passam a usar o `userId` proprietário no prefixo e a regra exige pedido existente e correspondente. O usuário escolheu manter URLs da CDN. Em Dev, o dry-run leu 988 pedidos e encontrou 5 referências; todas já estavam no prefixo proprietário. A auditoria independente da galeria percorreu 21 itens, identificou 2 referências a anexos de pedido (ambas no prefixo proprietário) e 19 mídias de outros caminhos. Não há cópias/reescritas necessárias para os registros encontrados; nenhuma gravação ocorreu. A URL continua bearer: quem a possui pode baixar sem a sessão do app, e Storage Rules não revogam esse acesso. Testes Emulator cobrem a migração, mas não comprovam leitura privada. Não houve deploy.
 
 ### T6 — Upload de conteúdo disfarçado
 
