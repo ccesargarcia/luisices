@@ -43,7 +43,8 @@ service firebase.storage {
         && profile.get('active', true) == true
         && (!('tokensValidAfterTime' in profile)
           || request.auth.token.auth_time > profile.tokensValidAfterTime)
-        && profile.get('createdBy', profile.get('invitedBy', '')) == ownerUid
+        && ((('createdBy' in profile) && profile.get('createdBy', '') == ownerUid)
+          || (('invitedBy' in profile) && profile.get('invitedBy', '') == ownerUid))
         && hasPerm(permissions.get(module, false), action);
     }
 
