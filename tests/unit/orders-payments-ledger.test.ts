@@ -88,7 +88,7 @@ describe('Roteamento seguro das alterações financeiras de pedidos', () => {
     expect(state.transaction).not.toHaveBeenCalled();
   });
 
-  it('mantém atualização não financeira no fluxo transacional do cliente', async () => {
+  it('encaminha alteração operacional não financeira ao backend', async () => {
     state.transaction.mockImplementation(async (_db: unknown, callback: (transaction: any) => unknown) => callback({
       get: async () => ({ exists: () => true, data: () => state.order }),
       update: vi.fn(),
@@ -96,7 +96,11 @@ describe('Roteamento seguro das alterações financeiras de pedidos', () => {
     }));
     await firebaseOrderService.updateOrder('order-1', { notes: 'Observação' });
 
-    expect(state.callable).not.toHaveBeenCalled();
-    expect(state.transaction).toHaveBeenCalledTimes(1);
+    expect(state.callable).toHaveBeenCalledWith(expect.objectContaining({
+      orderId: 'order-1',
+      expectedVersion: 3,
+      updates: expect.objectContaining({ notes: 'Observação' }),
+    }));
+    expect(state.transaction).not.toHaveBeenCalled();
   });
 });

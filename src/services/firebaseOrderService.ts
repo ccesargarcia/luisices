@@ -60,6 +60,11 @@ async function callBetaOrderAdminApi<T>(action: string, payload: Record<string, 
 }
 
 const ORDERS_COLLECTION = 'orders';
+const COMPLEX_ORDER_UPDATE_FIELDS = new Set([
+  'customerName', 'customerPhone', 'customerId', 'productName', 'quantity', 'price',
+  'items', 'unitPrice', 'pricingMode', 'status', 'deliveryDate', 'notes', 'tags',
+  'payment', 'isExchange', 'exchangeNotes', 'exchangeItems', 'cardColor',
+]);
 
 export type OrderCreationConfirmation = Pick<Order, 'id' | 'orderNumber'>;
 
@@ -1049,72 +1054,55 @@ export class FirebaseOrderService {
   async updateOrderStatus(orderId: string, status: OrderStatus, expectedVersion?: number, archive?: boolean): Promise<void> {
     const userId = this.getCurrentUserId();
     const orderRef = doc(db, ORDERS_COLLECTION, orderId);
-    const saleRef = doc(db, 'salesLedger', orderId);
 
     // Verificar propriedade
     const initialSnap = await getDoc(orderRef);
     if (!initialSnap.exists() || !(await this.canAccessAssignedOrder(initialSnap.data(), userId))) {
       throw new Error('Pedido não encontrado ou sem permissão');
     }
+    const initialOrder = initialSnap.data();
+    const targetVersion = expectedVersion ?? this.currentOrderVersion(initialOrder);
+    const operationId = doc(collection(db, ORDERS_COLLECTION)).id;
+    const updatePayload = {
+      orderId,
+      expectedVersion: targetVersion,
+      updates: { status },
+      operationId,
+      ...(archive !== undefined ? { archive } : {}),
+    };
 
-    await runTransaction(db, async (transaction) => {
-      // 1. TODAS as leituras antes de qualquer escrita (exigência estrita do Firestore)
-      const orderSnap = await transaction.get(orderRef);
-      if (!orderSnap.exists()) {
-        throw new Error('Pedido não encontrado');
+    try {
+      const responseData = await executeWithGcpFallback(
+        'orderTrackingAdmin',
+        () => callBetaOrderAdminApi<{ success: boolean; alreadyApplied?: boolean }>('updateComplexOrder', updatePayload),
+        async () => {
+          const callable = httpsCallable<typeof updatePayload, { success: boolean; alreadyApplied?: boolean }>(
+            functions,
+            'updateComplexOrder',
+          );
+          const res = await callable(updatePayload);
+          return res?.data;
+        },
+      );
+      if (responseData?.success !== true) {
+        throw Object.assign(new Error('Não foi possível confirmar a resposta da atualização de status.'), { code: 'internal' });
       }
-      const saleSnap = await transaction.get(saleRef);
-      const orderData = orderSnap.data();
-      const currentVersion = this.currentOrderVersion(orderData);
-
-      if (expectedVersion !== undefined && currentVersion !== expectedVersion) {
-        throw new Error(`Conflito de concorrência: o pedido foi alterado por outro usuário (versão ${currentVersion} != esperada ${expectedVersion}).`);
+    } catch (err: any) {
+      if (['invalid-argument', 'permission-denied', 'not-found', 'unauthenticated', 'failed-precondition', 'already-exists'].includes(callableErrorCode(err))) {
+        throw err;
       }
-
-      const now = new Date().toISOString();
-
-      const orderUpdates: Record<string, any> = {
-        status,
-        version: this.nextOrderVersion(orderData),
-        updatedAt: now,
-      };
-
-      if (archive === true && status === 'completed' && orderData.payment?.status === 'paid') {
-        orderUpdates.isArchived = true;
-        orderUpdates.archivedAt = now;
-        orderUpdates.archivedBy = userId;
-      } else if (status !== 'completed' && orderData.isArchived) {
-        orderUpdates.isArchived = false;
-        orderUpdates.archivedAt = null;
-        orderUpdates.archivedBy = null;
+      if (isUncertainCallableError(err)) {
+        const unconfirmedError: any = new Error(
+          'A atualização de status não pôde ser confirmada devido ao tempo de resposta esgotado. ' +
+          'Verifique o pedido antes de tentar novamente.'
+        );
+        unconfirmedError.code = 'unconfirmed-update';
+        unconfirmedError.operationId = operationId;
+        unconfirmedError.isUnconfirmed = true;
+        throw unconfirmedError;
       }
-
-      // 2. TODAS as escritas após as leituras
-      transaction.update(orderRef, orderUpdates);
-
-      if (saleSnap.exists()) {
-        const existingSale = saleSnap.data();
-        const saleUpdates: Record<string, any> = {
-          status,
-          updatedAt: now,
-        };
-        if (orderData.userId && !existingSale.userId) {
-          saleUpdates.userId = orderData.userId;
-        }
-        if (orderData.assignedTo && !existingSale.assignedTo) {
-          saleUpdates.assignedTo = orderData.assignedTo;
-          saleUpdates.assignedToName = orderData.assignedToName || null;
-        }
-        transaction.update(saleRef, saleUpdates);
-      } else {
-        const fullOrder = { ...this.mapOrderDoc(orderSnap), status };
-        const saleRecord = firebaseLedgerService.mapOrderToSaleRecord(fullOrder as Order, userId);
-        transaction.set(saleRef, {
-          ...saleRecord,
-          isDeletedFromOrders: orderData.deletedAt != null,
-        });
-      }
-    });
+      throw err;
+    }
   }
 
   /**
@@ -1151,7 +1139,11 @@ export class FirebaseOrderService {
       && (updates.customerId ?? null) !== (initialOrderData.customerId ?? null);
     // Todas as alterações financeiras/itens passam pela Function. Isso evita
     // depender do custo CEL até mesmo para listas pequenas ou pedidos legados.
-    const requiresBackend = Boolean(operationId) || paymentChanged || exchangeChanged || customerChanged || affectsItemTotals;
+    const updateKeys = Object.keys(updates).filter((key) => updates[key as keyof typeof updates] !== undefined);
+    const backendSupportsAllUpdates = updateKeys.length > 0
+      && updateKeys.every((key) => COMPLEX_ORDER_UPDATE_FIELDS.has(key));
+    const requiresBackend = Boolean(operationId) || paymentChanged || exchangeChanged || customerChanged
+      || affectsItemTotals || backendSupportsAllUpdates;
     if (requiresBackend) {
       const sanitizedUpdates = {
         ...updates,
@@ -1631,110 +1623,55 @@ export class FirebaseOrderService {
   ): Promise<void> {
     const userId = this.getCurrentUserId();
     const orderRef = doc(db, ORDERS_COLLECTION, orderId);
-    const saleRef = doc(db, 'salesLedger', orderId);
 
     // Verificar propriedade
     const initialSnap = await getDoc(orderRef);
     if (!initialSnap.exists() || !(await this.canAccessAssignedOrder(initialSnap.data(), userId))) {
       throw new Error('Pedido não encontrado ou sem permissão');
     }
-
-    await runTransaction(db, async (transaction) => {
-      // 1. Leituras
-      const orderSnap = await transaction.get(orderRef);
-      if (!orderSnap.exists()) {
-        throw new Error('Pedido não encontrado');
-      }
-      const saleSnap = await transaction.get(saleRef);
-      const data = orderSnap.data();
-
-      const workflow: ProductionWorkflow = data.productionWorkflow || {
-        currentStep: 'design',
-        steps: {
-          design: { completed: false },
-          approval: { completed: false },
-          printing: { completed: false },
-          cutting: { completed: false },
-          assembly: { completed: false },
-          'quality-check': { completed: false },
-          packaging: { completed: false },
-        },
-        startedAt: new Date().toISOString(),
-      };
-
-      // Atualizar a etapa sem passar campos com valor undefined
-      const stepUpdate: any = {
+    const targetVersion = this.currentOrderVersion(initialSnap.data());
+    const operationId = doc(collection(db, ORDERS_COLLECTION)).id;
+    const updatePayload = {
+      orderId,
+      expectedVersion: targetVersion,
+      operationId,
+      updates: {},
+      productionStep: {
+        step,
         completed,
-      };
-      if (completed) {
-        stepUpdate.completedAt = new Date().toISOString();
-        const userName = auth.currentUser?.displayName || auth.currentUser?.email;
-        if (userName) {
-          stepUpdate.completedBy = userName;
-        }
+        ...(notes !== undefined ? { notes } : {}),
+      },
+    };
+
+    try {
+      const responseData = await executeWithGcpFallback(
+        'orderTrackingAdmin',
+        () => callBetaOrderAdminApi<{ success: boolean }>('updateComplexOrder', updatePayload),
+        async () => {
+          const callable = httpsCallable<typeof updatePayload, { success: boolean }>(functions, 'updateComplexOrder');
+          const res = await callable(updatePayload);
+          return res?.data;
+        },
+      );
+      if (responseData?.success !== true) {
+        throw Object.assign(new Error('Não foi possível confirmar a atualização da etapa de produção.'), { code: 'internal' });
       }
-      if (notes !== undefined && notes !== null && notes.trim() !== '') {
-        stepUpdate.notes = notes.trim();
+    } catch (err: any) {
+      if (['invalid-argument', 'permission-denied', 'not-found', 'unauthenticated', 'failed-precondition', 'already-exists'].includes(callableErrorCode(err))) {
+        throw err;
       }
-
-      workflow.steps[step] = {
-        ...workflow.steps[step],
-        ...stepUpdate,
-      };
-
-      // Atualizar currentStep para a próxima etapa incompleta
-      const stepOrder: ProductionStep[] = [
-        'design',
-        'approval',
-        'printing',
-        'cutting',
-        'assembly',
-        'quality-check',
-        'packaging',
-      ];
-
-      const nextIncompleteStep = stepOrder.find(s => !workflow.steps[s].completed);
-      if (nextIncompleteStep) {
-        workflow.currentStep = nextIncompleteStep;
+      if (isUncertainCallableError(err)) {
+        const unconfirmedError: any = new Error(
+          'A etapa de produção não pôde ser confirmada devido ao tempo de resposta esgotado. ' +
+          'Verifique o pedido antes de tentar novamente.'
+        );
+        unconfirmedError.code = 'unconfirmed-update';
+        unconfirmedError.operationId = operationId;
+        unconfirmedError.isUnconfirmed = true;
+        throw unconfirmedError;
       }
-
-      // Se todas as etapas estiverem completas, atualizar status do pedido
-      const allCompleted = stepOrder.every(s => workflow.steps[s].completed);
-      const now = new Date().toISOString();
-      const nextVersion = this.nextOrderVersion(data);
-      const updates: any = {
-        productionWorkflow: workflow,
-        version: nextVersion,
-        updatedAt: now,
-      };
-
-      if (allCompleted) {
-        updates.status = 'completed';
-      } else if (completed && data.status === 'pending') {
-        // Se começou alguma etapa e ainda está pendente, mover para em produção
-        updates.status = 'in-progress';
-      }
-
-      // 2. Escritas
-      transaction.update(orderRef, updates);
-
-      if (updates.status) {
-        if (saleSnap.exists()) {
-          transaction.update(saleRef, {
-            status: updates.status,
-            updatedAt: now,
-          });
-        } else {
-          // Reconstrução contábil caso o registro de faturamento não exista (pedido legado)
-          const fullOrder = { ...this.mapOrderDoc(orderSnap), ...updates };
-          const saleRecord = firebaseLedgerService.mapOrderToSaleRecord(fullOrder as Order, userId);
-          transaction.set(saleRef, {
-            ...saleRecord,
-            isDeletedFromOrders: data.deletedAt != null,
-          });
-        }
-      }
-    });
+      throw err;
+    }
   }
 
   /**
