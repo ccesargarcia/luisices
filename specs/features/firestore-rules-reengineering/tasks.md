@@ -97,7 +97,7 @@
 - [x] PR #332 integrada após review do Codex sem achados e checks aprovados; deploy Firestore/Storage Rules em Dev concluiu com sucesso.
 - [x] Validação manual em Dev confirmada pelo usuário em 09/12/2026. Produção não foi envolvida.
 
-## Etapa 6 — `pricingSettings` e arquivos — em implementação
+## Etapa 6 — `pricingSettings` e arquivos — concluída
 
 - [x] Registrar decisão do usuário: somente proprietário do documento e admins acessam `pricingSettings`; funcionário não lê nem grava, mesmo com `pricing.view`/`pricing.edit`.
 - [x] Inventariar leitores/escritores de `pricingSettings`: `firebasePricingService.getStudioSettings/saveStudioSettings`, tela `Pricing` e `StudioSettingsTab`. Não há caller cliente de exclusão.
@@ -111,7 +111,8 @@
 - [x] Confirmado no Storage Emulator que `edit` permite atualizar metadados, enquanto upload de conteúdo para objeto existente permanece negado, conforme a política estabelecida em testes anteriores. Manteve-se essa fronteira; a criação de novo arquivo exige `create`. A precedência `createdBy`/fallback `invitedBy` segue o Firestore e a regressão de tenant do convidante passou.
 - [x] Review do Codex encontrou risco de salvar configurações do parceiro anterior ao trocar filtro durante o carregamento. O formulário agora é chaveado por UID, ignora respostas obsoletas e só habilita salvamento depois da leitura do alvo; review final do commit `fe40be4d` não encontrou achados maiores.
 - [x] Validação de implementação: `npm run typecheck`, `npm run build`, lint de Functions, suites unitárias obrigatórias 12/12 e suites IA/MCP 228/228 passaram. Nenhum `maximum of 1000 expressions` foi encontrado.
-- [ ] Validar regras/telas e Storage no Emulator; registrar limites atuais do Storage Emulator e conferir logs CEL.
+- [x] Validar Rules e Storage no Emulator e conferir logs CEL: suíte remota 354 aprovados/6 ignorados, Storage 13/13, RTDB Presence 6/6; nenhum `maximum of 1000 expressions`.
 - [x] Rodar typecheck, build e `git diff --check` após corrigir o feedback do Codex. Suites unitárias obrigatórias e IA/MCP passaram antes do último ajuste da UI.
 - [x] PR #333 aberta para `develop`; PR Fast Checks, CodeQL, Semgrep, Rules Emulator, RTDB Presence e E2E passaram; review do Codex sem achados maiores.
-- [ ] Integrar PR #333, acompanhar o deploy automático em Dev e aguardar validação manual do usuário para privacidade de custos e acesso a arquivos por permissão. Produção fora do plano.
+- [x] Integrar PR #333 (`fcd7d2aa`) e acompanhar o deploy de Functions, Firestore e Storage Rules em Dev; concluído em 09/12/2026. Produção não foi envolvida.
+- [x] Validação manual confirmada pelo usuário em 10/12/2026: os subpassos executados funcionaram. O subpasso 3 da validação de arquivos (tentar upload no tenant de outro ateliê) foi pulado. A negação cross-tenant passou nos testes automatizados do Emulator, mas não foi confirmada pela interface.

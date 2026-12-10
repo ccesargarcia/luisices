@@ -1,9 +1,9 @@
 # Reengenharia incremental das regras do Firestore e Storage
 
 - **ID:** `firestore-rules-reengineering`
-- **Status geral:** Etapas 0 a 5 concluídas. Etapa 6 em implementação. Produção permanece fora do plano.
+- **Status geral:** Etapas 0 a 6 concluídas. Produção permaneceu fora do plano.
 - **Ambiente:** alterações e ataques iniciais usam somente Firebase Emulator com projeto `demo-*`. As validações manuais das etapas seguintes serão em Dev com contas e dados de teste. Não fazer deploy em Produção durante este plano.
-- **Base da Etapa 6:** branch `fix/pricing-settings-storage-tenant-rules` sobre `origin/develop` (`597df0a4`, PR #332 integrada e publicada em Dev). O usuário confirmou os testes manuais da Etapa 5 como bem-sucedidos.
+- **Entrega da Etapa 6:** PR #333 integrada em `develop` no commit `fcd7d2aa`; deploy de Functions, Firestore e Storage em Dev concluído em 09/12/2026. O usuário confirmou em 10/12/2026 que os fluxos manuais testados funcionaram e pulou somente a tentativa de upload em outro ateliê. Esse bloqueio segue coberto por teste do Emulator, sem confirmação manual.
 - **Referências:** `firestore.rules`, `storage.rules`, `tests/integration/security-tenant-scope.test.ts`, `tests/integration/security-audit-rules-regressions.test.ts`, `tests/integration/orders-backend-validation.test.ts`, `docs/MODELAGEM_AMEACAS_SEGURANCA.md`, `docs/SEGURANCA_LIMITE_CEL_PEDIDOS.md` e [integridade do ledger e agregados](../security-financial-write-authorization/spec.md).
 
 ## Objetivo
@@ -20,9 +20,9 @@ Reduzir os riscos de autorização e isolamento multi-tenant nas regras de Fires
 | 3 — Restringir `catalogOrders` | **Concluída** | PR #329 foi integrado após review do Codex sem achados e todos os checks passarem. Regras/Firebase, frontend Vercel Dev e Worker preview foram publicados com sucesso no SHA `716ca6c1`. O usuário confirmou em 09/12/2026 que o teste em Dev foi bem-sucedido e que conseguiu converter o pedido sem erro. |
 | 4 — Ledger e resumos financeiros | **Concluída** | PR #331 integrada em `develop` no commit `43c6d717`; alterações de pagamento/archive e assignment foram revalidadas após o review do Codex. O usuário confirmou que todos os fluxos manuais testados funcionaram. Produção não foi envolvida. |
 | 5 — Substituir regra genérica `/users/{uid}/...` | **Concluída** | PR #332 integrada em `develop` no commit `597df0a4`; checks e review do Codex passaram; deploy de Firestore/Storage Rules em `luisices-dev` concluiu com sucesso. Testes no Emulator, typecheck e unitários passaram; o usuário confirmou em 09/12/2026 que os testes em Dev foram bem-sucedidos. A suíte completa local teve 12 falhas preexistentes de Storage, sem alteração em `storage.rules` nesta etapa. |
-| 6 — Permissões de `pricingSettings` e arquivos | **Aguardando Dev** | PR #333 aberta para `develop`; PR Fast Checks, CodeQL, Semgrep, suíte remota de Rules (354 aprovados, 6 ignorados), RTDB Presence e E2E passaram. Review do Codex no SHA `fe40be4d` sem achados maiores. O proprietário e admins mantêm acesso a `pricingSettings`; Storage verifica tenant e ação, preservando edição de metadados e negação de substituição do conteúdo. Falta integrar, acompanhar deploy em Dev e validar manualmente. |
+| 6 — Permissões de `pricingSettings` e arquivos | **Concluída** | PR #333 integrada em `develop` no commit `fcd7d2aa`; review do Codex sem achados maiores e checks aprovados. Rules Emulator: 354 passaram e 6 foram ignorados; RTDB Presence e E2E passaram. Deploy de Functions, Firestore e Storage em Dev concluído. O usuário confirmou em 10/12/2026 os fluxos manuais, exceto a tentativa de upload em outro ateliê; o caso passou nos testes automatizados, mas não foi validado manualmente. |
 
-**Próxima ação do plano:** integrar a PR #333 e acompanhar o deploy em Dev; em seguida, validar em Dev a privacidade de `pricingSettings` e os fluxos de arquivo por módulo/tenant. Produção fica fora do plano. Separar o fonte de regras não aumenta o orçamento CEL. URLs com token seguem bearer e `email_draft` é separado.
+**Próxima ação do plano:** não há outra etapa planejada. O ciclo 0–6 foi concluído; a negação cross-tenant foi validada no Emulator, mas não manualmente na interface. Produção permaneceu fora do plano. Separar o fonte de regras não aumenta o orçamento CEL. URLs com token seguem bearer e `email_draft` é separado.
 
 ## Inventário concluído na Etapa 0
 
@@ -132,8 +132,9 @@ O fluxo de status, criação de ledger ausente, atualização de produção/arqu
 - `pricingSettings` contém salário desejado, custos fixos, jornada e margens. A tela Pricing carrega a configuração com `targetUid`; salvamento anterior ignorava esse alvo e gravava sempre no UID autenticado. A implementação inclui o alvo no serviço e restringe a aba ao perfil dono/admin.
 - Copiloto/MCP usam Admin SDK. As ferramentas de estimativa e o recálculo de receitas precisam aplicar a mesma privacidade; funcionários usam valores padrão e não consultam `pricingSettings`. Schemas/contratos das ferramentas não mudam.
 - A Storage Rules atual permite acesso amplo por qualquer funcionário autorizado a `users/{uid}/gallery`, sem verificar vínculo de tenant. Uploads em `products`/`customers` sob UID proprietário também são negados a funcionário vinculado, apesar de o frontend usar `activePartnerId` e as permissões do módulo.
-- A matriz em implementação preserva a leitura pública dos ativos públicos já consumidos por URLs CDN; dados de `customers` exigem leitura autenticada. Proprietário/admin gerenciam os próprios ativos; funcionário só atua no prefixo do ateliê vinculado e com a ação `create`, `edit` ou `delete` do módulo (`products`, `customers`, `gallery`). Os paths `store/*`, `email_draft`, anexos e `public/*` mantêm suas políticas próprias.
-- Diferenciar create/update evita que `create` substitua arquivo existente. A política reserva `edit` para metadados; upload de conteúdo em caminho existente segue negado, e remoção exige `delete`. A regressão de tenant falhou durante as primeiras rodadas por causa da forma de selecionar `invitedBy`; a precedência foi alinhada ao Firestore e a suíte remota passou 354 casos, com 6 ignorados. A tela aguarda as configurações do UID selecionado, descarta respostas de consultas antigas e bloqueia o salvamento até os dados daquele UID carregarem.
+- A matriz final preserva leitura pública para ativos consumidos por URLs CDN; dados de `customers` exigem leitura autenticada. Funcionários atuam apenas no prefixo do ateliê vinculado e com a ação do módulo (`products`, `customers`, `gallery`). Os paths `store/*`, `email_draft`, anexos e `public/*` mantêm suas políticas próprias.
+- `edit` cobre metadados; upload de conteúdo em caminho existente segue negado, e remoção exige `delete`. Os testes remotos passaram 354 casos e ignoraram 6; os testes de Storage passaram 13/13.
+- **Validação manual em Dev (10/12/2026):** o usuário confirmou os fluxos testados e pulou o subpasso de upload em outro ateliê. Esse cenário passou nos testes automatizados cross-tenant, mas não foi validado manualmente. Etapa 6 concluída.
 
 ## Portões de avanço
 
