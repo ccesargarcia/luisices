@@ -49,9 +49,13 @@ test('tenantLinkOf espelha a precedência das Rules', () => {
 // Fake mínimo do Firestore: apenas leitura, como o script usa.
 function fakeDb(collections, subcollections = {}) {
   const makeRef = (path) => ({
+    id: path.split('/').pop(),
     listCollections: async () =>
       (subcollections[path] || []).map((sub) => ({
         id: sub.id,
+        // listDocuments inclui documentos intermediários inexistentes.
+        listDocuments: async () =>
+          sub.docs.map((doc) => makeRef(`${path}/${sub.id}/${doc.id}`)),
         get: async () => ({
           docs: sub.docs.map((doc) => ({
             id: doc.id,
@@ -75,7 +79,19 @@ function fakeDb(collections, subcollections = {}) {
           return { empty: page.length === 0, size: page.length, docs: page };
         },
       });
-      return query(null);
+      const base = query(null);
+      return {
+        ...base,
+        // listDocuments inclui pais inexistentes com subcoleções (users/{uid}).
+        listDocuments: async () => {
+          const ids = new Set(docs.map((d) => d.id));
+          for (const path of Object.keys(subcollections)) {
+            const parts = path.split('/');
+            if (parts[0] === name && parts.length === 2) ids.add(parts[1]);
+          }
+          return [...ids].sort().map((id) => makeRef(`${name}/${id}`));
+        },
+      };
     },
   };
 }
@@ -138,6 +154,8 @@ test('runAudit aprova base coerente e reprova divergências plantadas', async ()
     catalogOrders: { cat1: { status: 'converted' } },
   }, {
     'users/owner1': [{ id: 'settings', docs: [{ id: 'profile' }, { id: 'segredo' }] }],
+    // Pai users/ghost não existe como documento; só tem subcoleção.
+    'users/ghost': [{ id: 'metadata', docs: [{ id: 'quoteCounters' }, { id: 'outro' }] }],
   });
   const badReport = await runAudit(dirty, 'demo');
   assert.ok(badReport.blockers >= 6, JSON.stringify(badReport, null, 2));
@@ -146,6 +164,7 @@ test('runAudit aprova base coerente e reprova divergências plantadas', async ()
   assert.equal(badReport.salesLedger.assignmentMismatch.count, 1);
   assert.equal(badReport.salesLedger.missingOrder.count, 1);
   assert.equal(badReport.pricingSettings.ownerIsEmployee.count, 1);
-  assert.equal(badReport.userPaths.unexpectedPaths.count, 1);
+  assert.equal(badReport.userPaths.unexpectedPaths.count, 2);
+  assert.equal(badReport.userPaths.usersScanned, 2);
   assert.equal(badReport.catalogOrders.convertedWithoutOrderId.count, 1);
 });

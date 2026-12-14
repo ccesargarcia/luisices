@@ -393,24 +393,31 @@ export async function auditUserPaths(db, report) {
     allowedPathsFound: {},
     unexpectedPaths: finding(),
   };
-  section.usersScanned = await scanCollection(db, 'users', async (uid, _data, ref) => {
+  // listDocuments() inclui referências de documentos-pai inexistentes:
+  // o app grava users/{uid}/metadata/quoteCounters sem criar users/{uid},
+  // e uma query comum em `users` nunca visitaria esses caminhos.
+  const userRefs = await db.collection('users').listDocuments();
+  section.usersScanned = userRefs.length;
+  for (const ref of userRefs) {
+    const uid = ref.id;
     const subcollections = await ref.listCollections();
     for (const sub of subcollections) {
-      const docs = await sub.get();
-      for (const doc of docs.docs) {
-        const path = `${sub.id}/${doc.id}`;
+      // Idem para documentos intermediários inexistentes (settings/metadata).
+      const docRefs = await sub.listDocuments();
+      for (const docRef of docRefs) {
+        const path = `${sub.id}/${docRef.id}`;
         if (ALLOWED_USER_PATHS.has(path)) {
           section.allowedPathsFound[path] = (section.allowedPathsFound[path] || 0) + 1;
         } else {
           hit(section.unexpectedPaths, `${uid}/${path}`);
         }
-        const nested = await doc.ref.listCollections();
+        const nested = await docRef.listCollections();
         for (const nestedSub of nested) {
           hit(section.unexpectedPaths, `${uid}/${path}/${nestedSub.id}/…`);
         }
       }
     }
-  });
+  }
   report.userPaths = section;
   report.blockers += section.unexpectedPaths.count;
 }
