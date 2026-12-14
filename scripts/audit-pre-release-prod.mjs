@@ -233,7 +233,8 @@ export async function auditOrdersAndLedger(db, report, profiles) {
       hit(orderSection.missingUserId, id);
       if (orderSection.missingUserIdDetail.length < 20) {
         const attachmentOwners = new Set();
-        for (const att of data.attachments || []) {
+        const attachments = Array.isArray(data.attachments) ? data.attachments : [];
+        for (const att of attachments) {
           const ref = parseAttachmentReference(att?.url ?? att?.path ?? att);
           if (ref.status === 'order-attachment' && ref.pathUserId) {
             attachmentOwners.add(ref.pathUserId);
@@ -246,6 +247,10 @@ export async function auditOrdersAndLedger(db, report, profiles) {
           // Preenchidos na varredura do ledger, abaixo.
           ledgerExists: false,
           ledgerHasUserId: false,
+          // 'admin' é placeholder de scripts/sync-sales-ledger.mjs, não um dono real.
+          ledgerUserIdIsSynthetic: false,
+          ledgerOwnerProfileExists: false,
+          ledgerOwnerRole: null,
           ledgerUserIdMatchesAttachmentOwner: false,
         };
         orderSection.missingUserIdDetail.push(detail);
@@ -302,6 +307,11 @@ export async function auditOrdersAndLedger(db, report, profiles) {
     if (missing) {
       missing.detail.ledgerExists = true;
       missing.detail.ledgerHasUserId = typeof data.userId === 'string' && !!data.userId;
+      missing.detail.ledgerUserIdIsSynthetic = data.userId === 'admin';
+      const ownerProfile = missing.detail.ledgerHasUserId ? profiles.get(data.userId) : null;
+      missing.detail.ledgerOwnerProfileExists = Boolean(ownerProfile);
+      missing.detail.ledgerOwnerRole =
+        ownerProfile && typeof ownerProfile.role === 'string' ? ownerProfile.role : null;
       missing.detail.ledgerUserIdMatchesAttachmentOwner =
         missing.detail.ledgerHasUserId && missing.attachmentOwners.has(data.userId);
     }

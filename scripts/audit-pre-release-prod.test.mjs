@@ -183,10 +183,46 @@ test('runAudit aprova base coerente e reprova divergências plantadas', async ()
       attachmentOwnerCount: 1,
       ledgerExists: true,
       ledgerHasUserId: true,
+      ledgerUserIdIsSynthetic: false,
+      ledgerOwnerProfileExists: true,
+      ledgerOwnerRole: 'user',
       ledgerUserIdMatchesAttachmentOwner: true,
     },
   ]);
   assert.deepEqual(badReport.orders.assignedToNotActiveEmployeeDetail, [
     { orderId: 'order2', assigneeRole: 'user', assigneeActive: true, assigneeIsOwner: false },
+  ]);
+});
+
+test('runAudit tolera attachments malformado e sinaliza dono sintético do ledger', async () => {
+  const db = fakeDb({
+    userProfiles: { owner1: { role: 'user', active: true } },
+    orders: {
+      // attachments não-array não pode derrubar a auditoria inteira.
+      orphan: { attachments: { url: 'x' } },
+    },
+    salesLedger: {
+      // 'admin' é o placeholder de sync-sales-ledger.mjs, não um dono real.
+      orphan: { userId: 'admin', paidAmount: 0, amount: 1 },
+    },
+    gallery: {},
+    pricingSettings: {},
+    users: {},
+    catalogOrders: {},
+  });
+  const report = await runAudit(db, 'demo');
+  assert.equal(report.orders.missingUserId.count, 1);
+  assert.deepEqual(report.orders.missingUserIdDetail, [
+    {
+      orderId: 'orphan',
+      assignedToPresent: false,
+      attachmentOwnerCount: 0,
+      ledgerExists: true,
+      ledgerHasUserId: true,
+      ledgerUserIdIsSynthetic: true,
+      ledgerOwnerProfileExists: false,
+      ledgerOwnerRole: null,
+      ledgerUserIdMatchesAttachmentOwner: false,
+    },
   ]);
 });

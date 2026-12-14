@@ -18,8 +18,8 @@ test('parseFixArgs exige confirmação explícita para --apply', () => {
   );
 });
 
-function fakeDb(orders, ledger) {
-  const store = { orders: { ...orders }, salesLedger: { ...ledger } };
+function fakeDb(orders, ledger, profiles = { owner1: { role: 'user', active: true } }) {
+  const store = { orders: { ...orders }, salesLedger: { ...ledger }, userProfiles: { ...profiles } };
   const docRef = (collection, id) => ({
     get: async () => ({
       exists: id in store[collection],
@@ -90,4 +90,24 @@ test('applyFixes grava só em pedido ainda sem userId', async () => {
   assert.deepEqual(applied, ['orphan']);
   assert.equal(orders.orphan.userId, 'owner1');
   assert.equal(orders.already.userId, 'owner2');
+});
+
+test('findFixableOrders rejeita dono sintético e perfil inexistente', async () => {
+  const db = fakeDb(
+    { synthetic: {}, ghost: {}, employee: {} },
+    {
+      synthetic: { userId: 'admin' },
+      ghost: { userId: 'ninguem' },
+      employee: { userId: 'emp1' },
+    },
+    { emp1: { role: 'funcionario', active: true } },
+  );
+  const { fixable, skipped, skippedDetail } = await findFixableOrders(db);
+  assert.deepEqual(fixable, []);
+  assert.deepEqual(skipped, ['synthetic', 'ghost', 'employee']);
+  assert.deepEqual(skippedDetail, [
+    { orderId: 'synthetic', reason: 'ledger-userId-sintetico' },
+    { orderId: 'ghost', reason: 'perfil-do-dono-inexistente' },
+    { orderId: 'employee', reason: 'perfil-do-dono-inativo-ou-funcionario' },
+  ]);
 });
