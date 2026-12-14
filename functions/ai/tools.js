@@ -2797,6 +2797,9 @@ class AiToolsExecutor {
 
     const db = this.repos.db;
     const idempotency = getMcpIdempotencyContext(db, scope, 'register_order_payment', args.idempotencyKey, args);
+    const paymentSource = ['chatgpt-mcp', 'mcp-api-key', 'mcp-external'].includes(scope.orderSource)
+      ? scope.orderSource
+      : 'chatgpt-mcp';
     const paymentEntry = {
       amount,
       date: new Date().toISOString(),
@@ -2804,7 +2807,7 @@ class AiToolsExecutor {
       notes: notes || null,
       idempotencyKey,
       registeredBy: scope.uid,
-      source: 'chatgpt-mcp',
+      source: paymentSource,
     };
     const result = await db.runTransaction(async (transaction) => {
       const orderRef = db.collection('orders').doc(order.id);
@@ -2856,11 +2859,23 @@ class AiToolsExecutor {
         history: newHistory,
       };
       const now = new Date().toISOString();
-      transaction.update(orderRef, {
+      const orderUpdate = {
         payment: updatedPayment,
         version: (Number.isSafeInteger(current.version) && current.version > 0 ? current.version : 1) + 1,
         updatedAt: now,
-      });
+      };
+      if (Array.isArray(current.tags)) {
+        const remainingTags = current.tags.filter((tag) => {
+          const tagName = typeof tag === 'string' ? tag : tag?.name;
+          return String(tagName || '').trim().toLowerCase() !== 'aguardando sinal';
+        });
+        if (remainingTags.length !== current.tags.length) orderUpdate.tags = remainingTags;
+      }
+      if (current.requiresFinancialApproval === true) {
+        const minimumDepositCents = Math.round(liveTotalCents * 0.3);
+        orderUpdate.requiresFinancialApproval = !(newPaidCents >= minimumDepositCents || newPaidCents >= liveTotalCents);
+      }
+      transaction.update(orderRef, orderUpdate);
       const eventRef = typeof orderRef.collection === 'function'
         ? orderRef.collection('paymentEvents').doc(idempotencyKey)
         : db.collection(`orders/${order.id}/paymentEvents`).doc(idempotencyKey);
@@ -2872,7 +2887,7 @@ class AiToolsExecutor {
         notes: notes || null,
         occurredAt: paymentEntry.date,
         actorUid: scope.uid,
-        source: 'chatgpt-mcp',
+        source: paymentSource,
         idempotencyKey,
         createdAt: now,
       });
