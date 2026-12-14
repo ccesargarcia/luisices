@@ -32,7 +32,8 @@ const OAUTH_ORIGIN = (req) => req?.mcpOAuthOrigin || (process.env.VERCEL_MCP_ORI
   ? process.env.VERCEL_MCP_ORIGIN
   : (process.env.GCLOUD_PROJECT === 'papelaria-dashboard' || process.env.GCP_PROJECT === 'papelaria-dashboard'
     ? 'https://api.luisices.com.br' : 'https://api.dev.luisices.com.br'));
-const ALLOWED_SCOPES = new Set(Object.values(MCP_SCOPES).map((scope) => scope.id));
+const ALL_SCOPE_IDS = Object.values(MCP_SCOPES).map((scope) => scope.id);
+const ALLOWED_SCOPES = new Set(ALL_SCOPE_IDS);
 const INTERNAL_OAUTH_CLIENT = Object.freeze({
   clientId: 'chatgpt-mcp',
   clientName: 'ChatGPT MCP (cliente interno legado)',
@@ -190,6 +191,19 @@ function assertOAuthClientProfile(uid, profile) {
 function getClientScopeCeiling(client) {
   if (!client || client.scope === undefined || client.scope === null || client.scope === '') return null;
   return parseScopes(client.scope) || [];
+}
+
+// Escopos pedidos quando o authorize omite `scope` (RFC 6749 §3.3: o
+// servidor define o padrão). O padrão é o teto gravado no cliente — manual
+// somente leitura continua somente leitura. Cliente dinâmico legado sem
+// `scope` gravado não tem teto (RF-15), então pede todos os suportados e o
+// consentimento + perfil decidem o efetivo. O cliente interno legado mantém
+// o padrão histórico mínimo.
+function getDefaultRequestedScopes(client) {
+  const ceiling = getClientScopeCeiling(client);
+  if (ceiling !== null) return ceiling;
+  if (client?.clientId === INTERNAL_OAUTH_CLIENT.clientId) return ['orders:read'];
+  return [...ALL_SCOPE_IDS];
 }
 
 // Efetivos = solicitados ∩ teto do cliente ∩ perfil (RF-15).
@@ -770,7 +784,13 @@ async function handleOAuthRegister(req, res, db) {
     if (body.response_types !== undefined && (!Array.isArray(body.response_types) || body.response_types.some((type) => type !== 'code') || !body.response_types.includes('code'))) {
       return authError(res, 400, 'invalid_client_metadata', 'O servidor aceita somente response_type=code.');
     }
-    let registeredScope;
+    // RFC 7591: `scope` é opcional no registro. Quando ausente, o servidor
+    // atribui todos os escopos suportados como teto do cliente e devolve o
+    // valor na resposta — ferramentas que registram sem scope e autorizam sem
+    // scope (caso Muse) não ficam presas ao mínimo. Isso não concede
+    // nada por si só: consentimento e perfil continuam limitando o efetivo
+    // (RF-15), e quem quer teto menor registra o scope explicitamente.
+    let registeredScope = ALL_SCOPE_IDS.join(' ');
     if (body.scope !== undefined) {
       const scopes = parseScopes(body.scope);
       if (!scopes) {
@@ -819,7 +839,7 @@ async function handleOAuthRegister(req, res, db) {
       grant_types: grantTypes,
       response_types: responseTypes,
       token_endpoint_auth_method: 'none',
-      ...(registeredScope ? { scope: registeredScope } : {}),
+      scope: registeredScope,
     });
   } catch (err) {
     console.error('[OAuth] Erro no registro de cliente:', err.message);
@@ -845,12 +865,17 @@ async function handleOAuthAuthorize(req, res, db, getAuth) {
   }
   const clientId = params.client_id;
   const redirectUri = params.redirect_uri;
-  const scopes = parseScopes(params.scope || 'orders:read');
+  // `scope` ausente não é erro: o padrão depende do cliente registrado e é
+  // resolvido no GET, depois de carregar o cliente. Scope presente continua
+  // validado e nunca é expandido.
+  const scopes = params.scope === undefined || params.scope === null || params.scope === ''
+    ? undefined
+    : parseScopes(params.scope);
   const state = String(params.state || '');
   const challenge = params.code_challenge;
   const resource = normalizeOAuthResource(params.resource, req);
   if (!db || !isOAuthClientId(clientId) || params.response_type !== 'code' || !validRedirectUri(redirectUri)
-      || !scopes || !resource || state.length > 1024 || !/^[A-Za-z0-9_-]{43,128}$/.test(String(challenge || ''))
+      || scopes === null || !resource || state.length > 1024 || !/^[A-Za-z0-9_-]{43,128}$/.test(String(challenge || ''))
       || params.code_challenge_method !== 'S256') {
     return authError(res, 400, 'invalid_request', 'Solicitação OAuth inválida; PKCE S256 é obrigatório.');
   }
@@ -864,9 +889,11 @@ async function handleOAuthAuthorize(req, res, db, getAuth) {
     if (client.grantTypes && !client.grantTypes.includes('authorization_code')) return authError(res, 400, 'unauthorized_client', 'Cliente não registrado para authorization_code.');
     if (client.responseTypes && !client.responseTypes.includes('code')) return authError(res, 400, 'unauthorized_client', 'Cliente não registrado para response_type=code.');
     if (!Array.isArray(client.redirectUris) || !client.redirectUris.includes(redirectUri)) return authError(res, 400, 'invalid_redirect_uri', 'Callback não cadastrado para este cliente.');
+    const requestedScopes = scopes === undefined ? getDefaultRequestedScopes(client) : scopes;
+    if (!requestedScopes.length) return authError(res, 400, 'invalid_scope', 'Cliente sem escopos registrados.');
     const requestId = `req_${crypto.randomBytes(24).toString('hex')}`;
     await db.collection('oauthAuthorizationRequests').doc(requestId).set({
-      requestId, clientId, redirectUri, resource, scope: scopes.join(' '), state, codeChallenge: challenge,
+      requestId, clientId, redirectUri, resource, scope: requestedScopes.join(' '), state, codeChallenge: challenge,
       codeChallengeMethod: 'S256', used: false, expiresAt: Date.now() + 10 * 60 * 1000,
     });
     const consentUrl = new URL('/oauth-consent', APP_ORIGIN(req));
@@ -1393,6 +1420,7 @@ module.exports = {
   getEffectiveUserScopes,
   getEffectiveClientScopes,
   getClientScopeCeiling,
+  getDefaultRequestedScopes,
   isExpiredUnusedManualClient,
   resolveOwnerTenantId,
   createManualOAuthClient,
