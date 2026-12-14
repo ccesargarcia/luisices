@@ -418,3 +418,72 @@ describe('OAuth authorization and client binding', () => {
     expect(result).toMatchObject({ success: false, status: 401, code });
   });
 });
+
+describe('OAuth dynamic client registration metadata (RFC 7591)', () => {
+  const registerWith = async (db: MemoryFirestore, body: Stored) => {
+    const res = response();
+    await handleOAuthRegister({ method: 'POST', body, ip: '127.0.0.1' } as any, res, db as any);
+    return res;
+  };
+
+  it('accepts standard metadata from a generic MCP client and echoes the normalized scope', async () => {
+    const db = new MemoryFirestore();
+    const result = await registerWith(db, {
+      client_name: 'Generic MCP Client',
+      redirect_uris: [callback],
+      token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      scope: 'orders:read  orders:read customers:read',
+      client_uri: 'https://example.com/mcp-client',
+      logo_uri: 'https://example.com/logo.png',
+      contacts: ['dev@example.com'],
+      tos_uri: 'https://example.com/terms',
+      policy_uri: 'https://example.com/privacy',
+      software_id: 'generic-mcp-client',
+      software_version: '1.2.3',
+      application_type: 'web',
+    });
+    expect(result.statusCode).toBe(201);
+    expect(result.body.client_id).toMatch(/^client_[a-f0-9]{24}$/);
+    expect(result.body.scope).toBe('orders:read customers:read');
+    const stored = db.records.get(`oauthClients/${result.body.client_id}`);
+    expect(stored?.scope).toBe('orders:read customers:read');
+    // Informative metadata is validated but not persisted.
+    expect(stored).not.toHaveProperty('client_uri');
+    expect(stored).not.toHaveProperty('contacts');
+  });
+
+  it('rejects a scope outside the allowed set', async () => {
+    const db = new MemoryFirestore();
+    const result = await registerWith(db, {
+      client_name: 'Generic MCP Client',
+      redirect_uris: [callback],
+      scope: 'orders:read unknown:scope',
+    });
+    expect(result.statusCode).toBe(400);
+    expect(result.body.error).toBe('invalid_client_metadata');
+  });
+
+  it('rejects a non-HTTPS client_uri', async () => {
+    const db = new MemoryFirestore();
+    const result = await registerWith(db, {
+      client_name: 'Generic MCP Client',
+      redirect_uris: [callback],
+      client_uri: 'http://example.com/mcp-client',
+    });
+    expect(result.statusCode).toBe(400);
+    expect(result.body.error).toBe('invalid_client_metadata');
+  });
+
+  it('keeps rejecting unknown metadata fields', async () => {
+    const db = new MemoryFirestore();
+    const result = await registerWith(db, {
+      client_name: 'Generic MCP Client',
+      redirect_uris: [callback],
+      unexpected_field: 'value',
+    });
+    expect(result.statusCode).toBe(400);
+    expect(result.body.error).toBe('invalid_client_metadata');
+  });
+});
