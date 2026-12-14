@@ -5,6 +5,7 @@ import {
   EMPLOYEE_PERMISSIONS,
   canAccessEmails,
   type Permission,
+  type UserProfile,
 } from '../../src/app/types';
 import {
   canAccessStoreCustomization,
@@ -12,7 +13,9 @@ import {
   canAccessStoreOrders,
   canAccessStoreProducts,
   canAccessWhatsApp,
+  canCreateOrderGalleryItem,
   canDeleteOrderRecord,
+  canDeleteStoreOrders,
   canEditOrderRecord,
 } from '../../src/app/utils/userPermissions';
 import { canUseMcpScope } from '../../src/app/utils/mcpProfilePermissions';
@@ -88,6 +91,21 @@ describe('Helpers de permissão da Lojinha Online e WhatsApp alinhados ao Firest
     expect(canAccessStoreOrders(settingsOnly)).toBe(false);
     expect(canAccessStoreModule(settingsOnly)).toBe(false);
   });
+
+  it('alinha exclusão de pedidos da loja ao papel e às permissões granulares', () => {
+    expect(canDeleteStoreOrders('admin', DEFAULT_USER_PERMISSIONS)).toBe(true);
+    expect(canDeleteStoreOrders('user', { ...DEFAULT_USER_PERMISSIONS, store: true })).toBe(true);
+    expect(canDeleteStoreOrders('funcionario', {
+      ...DEFAULT_USER_PERMISSIONS,
+      store: false,
+      storeProducts: { view: true, create: false, edit: false, delete: true },
+    })).toBe(true);
+    expect(canDeleteStoreOrders('funcionario', {
+      ...DEFAULT_USER_PERMISSIONS,
+      store: false,
+      storeProducts: { view: true, create: false, edit: false, delete: false },
+    })).toBe(false);
+  });
 });
 
 describe('Edição/status e exclusão de pedidos alinhadas às regras do Firestore', () => {
@@ -127,5 +145,34 @@ describe('Edição/status e exclusão de pedidos alinhadas às regras do Firesto
     expect(canDeleteOrderRecord('funcionario', DEFAULT_USER_PERMISSIONS, ownOrder, 'other-staff')).toBe(false);
     expect(canDeleteOrderRecord('user', canEditOnly, archivedOrder, 'owner-1')).toBe(false);
     expect(canDeleteOrderRecord('admin', canEditOnly, ownOrder, 'admin-1')).toBe(true);
+  });
+});
+
+describe('Vínculo automático de anexos de pedidos à Galeria', () => {
+  const employee: UserProfile = {
+    uid: 'employee',
+    email: 'employee@example.invalid',
+    displayName: 'Funcionário',
+    role: 'funcionario',
+    permissions: EMPLOYEE_PERMISSIONS,
+    active: true,
+    createdAt: '',
+    createdBy: 'atelier',
+  };
+
+  it('permite o acervo próprio ou do ateliê vinculado, mesmo com convite de outro ateliê', () => {
+    const profile = { ...employee, invitedBy: 'partner' };
+    expect(canCreateOrderGalleryItem(profile, employee.uid, employee.uid)).toBe(true);
+    expect(canCreateOrderGalleryItem(profile, employee.uid, 'atelier')).toBe(true);
+    expect(canCreateOrderGalleryItem(profile, employee.uid, 'partner')).toBe(false);
+  });
+
+  it('não tenta vincular sem permissão de criação e preserva acesso administrativo', () => {
+    const permissions = {
+      ...EMPLOYEE_PERMISSIONS,
+      gallery: { ...EMPLOYEE_PERMISSIONS.gallery, create: false },
+    };
+    expect(canCreateOrderGalleryItem({ ...employee, permissions }, employee.uid, 'atelier')).toBe(false);
+    expect(canCreateOrderGalleryItem({ ...employee, role: 'admin' }, employee.uid, 'partner')).toBe(true);
   });
 });

@@ -45,17 +45,22 @@ export class FirebaseGalleryService {
     return user.uid;
   }
 
-  private async canModifyItem(itemUserId: string, currentUserId: string): Promise<boolean> {
+  private async canModifyItem(
+    itemUserId: string,
+    currentUserId: string,
+    action: 'edit' | 'delete',
+  ): Promise<boolean> {
     if (itemUserId === currentUserId) return true;
     try {
       const profileSnap = await getDoc(doc(db, 'userProfiles', currentUserId));
       if (!profileSnap.exists()) return false;
       const profile = profileSnap.data();
       if (profile.role === 'admin') return true;
-      if (profile.role === 'funcionario' && profile.active && profile.permissions?.gallery?.delete) {
-        return true;
-      }
-      return false;
+      const tenantOwnerId = 'createdBy' in profile ? profile.createdBy : profile.invitedBy;
+      return profile.role === 'funcionario'
+        && profile.active
+        && tenantOwnerId === itemUserId
+        && profile.permissions?.gallery?.[action] === true;
     } catch {
       return false;
     }
@@ -63,7 +68,7 @@ export class FirebaseGalleryService {
 
   // ─── Read ────────────────────────────────────────────────────────────────────
 
-  async getItems(userId: string, isAdmin: boolean = false): Promise<GalleryItem[]> {
+  async getItems(userId: string, isAdmin: boolean = false, tenantOwnerId?: string): Promise<GalleryItem[]> {
     const q = isAdmin
       ? query(
           collection(db, this.collectionName),
@@ -71,7 +76,11 @@ export class FirebaseGalleryService {
         )
       : query(
           collection(db, this.collectionName),
-          where('userId', '==', userId),
+          where(
+            'userId',
+            tenantOwnerId && tenantOwnerId !== userId ? 'in' : '==',
+            tenantOwnerId && tenantOwnerId !== userId ? [userId, tenantOwnerId] : userId,
+          ),
           orderBy('createdAt', 'desc')
         );
     const snapshot = await getDocs(q);
@@ -170,7 +179,7 @@ export class FirebaseGalleryService {
     const userId = this.getCurrentUserId();
     const snap = await getDoc(doc(db, this.collectionName, id));
     if (!snap.exists()) throw new Error('Item da galeria não encontrado');
-    if (!(await this.canModifyItem(snap.data().userId, userId))) {
+    if (!(await this.canModifyItem(snap.data().userId, userId, 'edit'))) {
       throw new Error('Você não tem permissão para editar este item');
     }
     await updateDoc(doc(db, this.collectionName, id), updates);
@@ -182,7 +191,7 @@ export class FirebaseGalleryService {
     const userId = this.getCurrentUserId();
     const snap = await getDoc(doc(db, this.collectionName, id));
     if (!snap.exists()) throw new Error('Item da galeria não encontrado');
-    if (!(await this.canModifyItem(snap.data().userId, userId))) {
+    if (!(await this.canModifyItem(snap.data().userId, userId, 'delete'))) {
       throw new Error('Você não tem permissão para excluir este item');
     }
     await updateDoc(doc(db, this.collectionName, id), {

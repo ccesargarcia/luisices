@@ -154,31 +154,6 @@ export const firebaseCustomerService = {
   },
 
   /**
-   * Decrementar estatísticas do cliente (ao deletar pedido) de forma atômica com arredondamento monetário
-   */
-  async decrementCustomerStats(customerId: string, orderValue: number = 0): Promise<void> {
-    const customerRef = doc(db, 'customers', customerId);
-    const roundedValue = Math.round(Math.max(0, Number(orderValue || 0)) * 100) / 100;
-
-    await runTransaction(db, async (transaction) => {
-      const customerSnap = await transaction.get(customerRef);
-      if (!customerSnap.exists()) return;
-
-      const currentData = customerSnap.data() as Customer;
-      const currentOrders = currentData.totalOrders || 0;
-      const currentSpent = currentData.totalSpent || 0;
-
-      const newTotalOrders = Math.max(0, currentOrders - 1);
-      const newTotalSpent = Math.max(0, Math.round((currentSpent - roundedValue) * 100) / 100);
-
-      transaction.update(customerRef, {
-        totalOrders: newTotalOrders,
-        totalSpent: newTotalSpent,
-      });
-    });
-  },
-
-  /**
    * Buscar clientes com mais pedidos (top clientes)
    */
   async getTopCustomers(userId: string, limit: number = 10): Promise<Customer[]> {

@@ -44,6 +44,8 @@ Em projetos Vite com pasta `api/`, cada arquivo sem prefixo `_` gera 1 Serverles
 | [users-admin.ts](../api/users-admin.ts) | 15 ações de usuários, convites, senhas, sessões e claims | Ativo (`f9eb93b`) | Ativo (`T3` e `sendVerificationEmail` concluídos) |
 | [mcp-server.ts](../api/mcp-server.ts) | `chatGptToolsEndpoint` (`/.well-known/*`, `/oauth/*`, `/mcp`, `/openapi.json`, `/openapi.yaml`, `/tools/*`) | Ativo (`f9eb93b`) | Ativo (`T1`/`T2` + `53e2a48` concluídos em `gru1`) |
 
+> A branch `fix/security-financial-write-authorization` acrescenta `softDeleteOrder` ao dispatcher `order-tracking.ts`; essa ação ainda não está incluída nos estados remotos acima.
+
 ---
 
 ## 3. O que Ainda Falta Migrar e Concluir

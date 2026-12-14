@@ -1,7 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router';
 import { formatCurrency } from '../utils/currency';
-import { CatalogOrder, CatalogOrderStatus } from '../types';
+import { CatalogOrder, CatalogOrderOperationalStatus, CatalogOrderStatus } from '../types';
+import { useAuth } from '../../contexts/AuthContext';
+import { canDeleteStoreOrders } from '../utils/userPermissions';
 import { firebaseCatalogOrderService } from '../../services/firebaseCatalogOrderService';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { Button } from '../components/ui/button';
@@ -39,6 +41,8 @@ import { toast } from 'sonner';
 import { PaginationControls } from '../components/common/PaginationControls';
 
 export function StoreOrders() {
+  const { userProfile } = useAuth();
+  const canDeleteOrders = canDeleteStoreOrders(userProfile?.role, userProfile?.permissions);
   const [orders, setOrders] = useState<CatalogOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -161,13 +165,15 @@ export function StoreOrders() {
   };
 
   // Alteração rápida de status
-  const handleStatusChange = async (orderId: string, nextStatus: CatalogOrderStatus) => {
+  const handleStatusChange = async (orderId: string, nextStatus: CatalogOrderOperationalStatus): Promise<boolean> => {
     try {
       await firebaseCatalogOrderService.updateCatalogOrderStatus(orderId, nextStatus);
       toast.success('Status do pedido atualizado!');
+      return true;
     } catch (err) {
       console.error('Erro ao alterar status:', err);
       toast.error('Não foi possível alterar o status do pedido.');
+      return false;
     }
   };
 
@@ -520,7 +526,7 @@ export function StoreOrders() {
       ) : (
         <div className="space-y-4">
           {paginatedOrders.map((order) => {
-            const isConverted = order.status === 'converted';
+            const isConverted = order.status === 'converted' || Boolean(order.convertedOrderId);
 
             return (
               <Card
@@ -547,7 +553,7 @@ export function StoreOrders() {
 
                   {/* Ações Rápidas de Status */}
                   <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-                    {order.status === 'received' && (
+                    {!isConverted && order.status === 'received' && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -804,71 +810,77 @@ export function StoreOrders() {
               )}
 
               {/* Status do Pedido Selector */}
-              <div className="space-y-2 pt-2 border-t">
-                <Label className="text-xs font-bold text-muted-foreground">Alterar Status</Label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <Button
-                    size="sm"
-                    variant={detailOrder.status === 'received' ? 'default' : 'outline'}
-                    onClick={() => {
-                      handleStatusChange(detailOrder.id, 'received');
-                      setDetailOrder({ ...detailOrder, status: 'received' });
-                    }}
-                    className="text-xs h-8"
-                  >
-                    Recebido
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={detailOrder.status === 'in_contact' ? 'default' : 'outline'}
-                    onClick={() => {
-                      handleStatusChange(detailOrder.id, 'in_contact');
-                      setDetailOrder({ ...detailOrder, status: 'in_contact' });
-                    }}
-                    className="text-xs h-8"
-                  >
-                    Em Atendimento
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={detailOrder.status === 'converted' ? 'default' : 'outline'}
-                    onClick={() => {
-                      handleStatusChange(detailOrder.id, 'converted');
-                      setDetailOrder({ ...detailOrder, status: 'converted' });
-                    }}
-                    className="text-xs h-8"
-                  >
-                    Convertido
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={detailOrder.status === 'cancelled' ? 'default' : 'outline'}
-                    onClick={() => {
-                      handleStatusChange(detailOrder.id, 'cancelled');
-                      setDetailOrder({ ...detailOrder, status: 'cancelled' });
-                    }}
-                    className="text-xs h-8"
-                  >
-                    Cancelado
-                  </Button>
+              {detailOrder.status === 'converted' || detailOrder.convertedOrderId ? (
+                <p className="pt-2 border-t text-xs text-muted-foreground">
+                  Este pedido já foi convertido; o status é acompanhado no pedido oficial.
+                </p>
+              ) : (
+                <div className="space-y-2 pt-2 border-t">
+                  <Label className="text-xs font-bold text-muted-foreground">Alterar Status</Label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <Button
+                      size="sm"
+                      variant={detailOrder.status === 'received' ? 'default' : 'outline'}
+                      onClick={async () => {
+                        if (await handleStatusChange(detailOrder.id, 'received')) {
+                          setDetailOrder((current) => current?.id === detailOrder.id
+                            ? { ...current, status: 'received' }
+                            : current);
+                        }
+                      }}
+                      className="text-xs h-8"
+                    >
+                      Recebido
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={detailOrder.status === 'in_contact' ? 'default' : 'outline'}
+                      onClick={async () => {
+                        if (await handleStatusChange(detailOrder.id, 'in_contact')) {
+                          setDetailOrder((current) => current?.id === detailOrder.id
+                            ? { ...current, status: 'in_contact' }
+                            : current);
+                        }
+                      }}
+                      className="text-xs h-8"
+                    >
+                      Em Atendimento
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={detailOrder.status === 'cancelled' ? 'default' : 'outline'}
+                      onClick={async () => {
+                        if (await handleStatusChange(detailOrder.id, 'cancelled')) {
+                          setDetailOrder((current) => current?.id === detailOrder.id
+                            ? { ...current, status: 'cancelled' }
+                            : current);
+                        }
+                      }}
+                      className="text-xs h-8"
+                    >
+                      Cancelado
+                    </Button>
+                  </div>
                 </div>
-              </div>
+              )}
             </DialogBody>
 
             <DialogFooter className="p-4 sm:p-6 pt-3 border-t border-border flex items-center justify-between sm:justify-between w-full">
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => {
-                  setOrderToDelete(detailOrder);
-                  setDetailOrder(null);
-                }}
-              >
-                Excluir Pedido
-              </Button>
+              {canDeleteOrders && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    setOrderToDelete(detailOrder);
+                    setDetailOrder(null);
+                  }}
+                >
+                  Excluir Pedido
+                </Button>
+              )}
 
               <div className="flex items-center gap-2">
-                {detailOrder.status !== 'converted' && (
+                {detailOrder.status !== 'converted' && !detailOrder.convertedOrderId && (
                   <Button
                     size="sm"
                     onClick={() => {

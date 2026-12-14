@@ -407,6 +407,7 @@ export interface StoreProduct {
 }
 
 export type CatalogOrderStatus = 'received' | 'in_contact' | 'converted' | 'cancelled';
+export type CatalogOrderOperationalStatus = Exclude<CatalogOrderStatus, 'converted'>;
 
 export interface CatalogOrderItem {
   productId: string;
@@ -612,6 +613,7 @@ export interface UserProfile {
   status?: 'active' | 'paused' | 'hidden';
   createdAt: string;
   createdBy: string;
+  invitedBy?: string;
   updatedAt?: string;
   updatedBy?: string;
   authCreatedAt?: string;
@@ -825,6 +827,7 @@ export interface SaleRecord {
   deliveryDate?: string;
   status: OrderStatus; // 'completed' | 'in-progress' | 'pending' | 'cancelled'
   isDeletedFromOrders?: boolean; // Se o pedido foi removido da visão operacional
+  isFinanciallyVoided?: boolean; // Pedido removido antes de qualquer recebimento; preservado no ledger para auditoria
   notes?: string | null;
   tags?: Tag[] | null;
   createdAt: string;

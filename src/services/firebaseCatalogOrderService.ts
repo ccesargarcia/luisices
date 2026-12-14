@@ -16,11 +16,11 @@ import {
   query,
   orderBy,
   limit,
-  Timestamp,
+  serverTimestamp,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../lib/firebase';
-import { CatalogOrder, CatalogOrderStatus, Order } from '../app/types';
+import { CatalogOrder, CatalogOrderOperationalStatus, CatalogOrderStatus, Order } from '../app/types';
 import { executeEdgeOrGcpFallback, executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 import { getEdgePublicApiUrl, getVercelApiUrl } from '../app/utils/betaHost';
 import { firebaseOrderService } from './firebaseOrderService';
@@ -227,11 +227,11 @@ class FirebaseCatalogOrderService {
   /**
    * Atualiza o status de atendimento do pedido da lojinha
    */
-  async updateCatalogOrderStatus(orderId: string, status: CatalogOrderStatus): Promise<void> {
+  async updateCatalogOrderStatus(orderId: string, status: CatalogOrderOperationalStatus): Promise<void> {
     const docRef = doc(db, CATALOG_ORDERS_COLLECTION, orderId);
     await updateDoc(docRef, {
       status,
-      updatedAt: Timestamp.now(),
+      updatedAt: serverTimestamp(),
     });
   }
 

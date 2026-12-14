@@ -2,7 +2,8 @@ import { generateKeyPairSync, createHash, createSign } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import apiWorker from '../../cloudflare/api-worker/src/index.js';
 import apiBetaWorker from '../../cloudflare/api-beta-worker/src/index.js';
-import { resetEdgeTokenCacheForTests } from '../../cloudflare/api-worker/src/edgePublicApi.js';
+import { canReadGalleryItemEdge, resetEdgeTokenCacheForTests } from '../../cloudflare/api-worker/src/edgePublicApi.js';
+import { canReadGalleryItemEdge as canReadGalleryItemBetaEdge } from '../../cloudflare/api-beta-worker/src/edgePublicApi.js';
 import { resetEdgeTokenCacheForTests as resetBetaEdgeTokenCacheForTests } from '../../cloudflare/api-beta-worker/src/edgePublicApi.js';
 
 function createEphemeralServiceAccountJson(projectId = 'luisices-dev') {
@@ -17,6 +18,24 @@ function createEphemeralServiceAccountJson(projectId = 'luisices-dev') {
     private_key: privateKey,
   });
 }
+
+describe('autorização edge de mídia da galeria por tenant', () => {
+  it('permite o funcionário vinculado ao dono e nega um funcionário de outro tenant', () => {
+    const item = { userId: 'tenant-owner' };
+    const linkedEmployee = {
+      role: 'funcionario',
+      active: true,
+      createdBy: 'tenant-owner',
+      permissions: { gallery: { view: true } },
+    };
+    const unrelatedEmployee = { ...linkedEmployee, createdBy: 'other-owner' };
+
+    expect(canReadGalleryItemEdge('staff-1', linkedEmployee, item)).toBe(true);
+    expect(canReadGalleryItemEdge('staff-2', unrelatedEmployee, item)).toBe(false);
+    expect(canReadGalleryItemBetaEdge('staff-1', linkedEmployee, item)).toBe(true);
+    expect(canReadGalleryItemBetaEdge('staff-2', unrelatedEmployee, item)).toBe(false);
+  });
+});
 
 describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
   beforeEach(() => {

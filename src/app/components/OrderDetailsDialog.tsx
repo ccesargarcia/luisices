@@ -4,7 +4,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, ExchangeItem, GalleryItem, UserProfile, canAccessArchivedOrders, canAccessEmails } from '../types';
-import { canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
+import { canCreateOrderGalleryItem, canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
 import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle, Sparkles } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
@@ -494,12 +494,12 @@ Equipe ${settings?.businessName || 'Luisices'}`;
     const cname = order.customerName;
     if (!cid && !cname) { setCustomerGallery([]); return; }
     setGalleryLoading(true);
-    firebaseGalleryService.getItems(user.uid).then(items => {
+    firebaseGalleryService.getItems(user.uid, isAdmin, order.userId).then(items => {
       setCustomerGallery(items.filter(g =>
         (cid && g.customerId === cid) || (!cid && g.customerName === cname)
       ));
     }).catch(() => {}).finally(() => setGalleryLoading(false));
-  }, [order?.id, order?.customerId, order?.customerName, user]);
+  }, [order?.id, order?.userId, order?.customerId, order?.customerName, user, isAdmin]);
 
   if (!order) return null;
 
@@ -847,6 +847,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
   const handleUploadAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !order || !user) return;
+    const ownerUid = order.userId || user.uid;
     setIsUploadingAttachment(true);
     setAttachmentUploadProgress(0);
     const previewUrl = URL.createObjectURL(file);
@@ -860,16 +861,17 @@ Equipe ${settings?.businessName || 'Luisices'}`;
     try {
       const attachment = await firebaseStorageService.uploadOrderAttachment(
         file,
-        user.uid,
+        ownerUid,
         order.id,
         setAttachmentUploadProgress,
       );
       await firebaseOrderService.addAttachment(order.id, attachment);
       setLocalAttachments(prev => prev.map(a => a.url === previewUrl ? attachment : a));
       URL.revokeObjectURL(previewUrl);
-      if (!attachment.isPdf && (order.customerId || order.customerName)) {
+      if (!attachment.isPdf && (order.customerId || order.customerName)
+        && canCreateOrderGalleryItem(userProfile, user.uid, ownerUid)) {
         try {
-          const galleryItem = await firebaseGalleryService.createItem(user.uid, {
+          const galleryItem = await firebaseGalleryService.createItem(ownerUid, {
             title: file.name.replace(/\.[^.]+$/, ''),
             imageUrl: attachment.url,
             customerId: order.customerId,

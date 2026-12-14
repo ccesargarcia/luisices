@@ -21,6 +21,7 @@ const {
   handleCreateOrder,
   handleUpdateComplexOrder,
 } = require('../functions/orders/index.js');
+const { handleSoftDeleteOrder } = require('../functions/orders/softDeleteOrderCore.js');
 const {
   handleCalculateSuperfreteShipping,
   handleCreateSuperfreteLabel,
@@ -70,6 +71,7 @@ export default async function handler(
     const betaAction = await dispatchBetaOrderAction(action || '', callableRequest, firestore, {
       createOrder: (request, db) => handleCreateOrder(request, db as typeof firestore),
       updateComplexOrder: (request, db) => handleUpdateComplexOrder(request, db as typeof firestore),
+      softDeleteOrder: (request, db) => handleSoftDeleteOrder(request, db as typeof firestore),
       calculateSuperfreteShipping: (request) => handleCalculateSuperfreteShipping(request),
       createSuperfreteLabel: (request) => handleCreateSuperfreteLabel(request),
     });

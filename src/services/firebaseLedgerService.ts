@@ -2,16 +2,15 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
   setDoc,
   updateDoc,
   deleteDoc,
   query,
   where,
   orderBy,
-  writeBatch,
 } from 'firebase/firestore';
-import { db, auth } from '../lib/firebase';
+import { db, auth, functions } from '../lib/firebase';
+import { httpsCallable } from 'firebase/functions';
 import { Order, OrderStatus, SaleRecord } from '../app/types';
 
 const SALES_LEDGER_COLLECTION = 'salesLedger';
@@ -216,74 +215,23 @@ export const firebaseLedgerService = {
   /**
    * Sincroniza todos os pedidos existentes no Firestore para o salesLedger de forma retroativa
    */
-  async syncExistingOrdersToLedger(userId: string, isAdmin: boolean): Promise<{ synced: number }> {
-    const ordersRef = collection(db, 'orders');
-    const q = isAdmin
-      ? query(ordersRef)
-      : query(ordersRef, where('userId', '==', userId));
-
-    const snapshot = await getDocs(q);
+  async syncExistingOrdersToLedger(): Promise<{ synced: number; skipped: number }> {
     let synced = 0;
-
-    const BATCH_SIZE = 400;
-    const docs = snapshot.docs;
-
-    for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-      const chunk = docs.slice(i, i + BATCH_SIZE);
-      const batch = writeBatch(db);
-
-      for (const orderDoc of chunk) {
-        const raw = orderDoc.data();
-        const createdAt = raw.createdAt?.toDate
-          ? raw.createdAt.toDate().toISOString()
-          : (typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString());
-
-        const isExchange = Boolean(raw.isExchange);
-        const price = !isExchange && typeof raw.price === 'number' && !isNaN(raw.price) ? Math.max(0, raw.price) : 0;
-        const paidAmount = !isExchange && raw.payment?.paidAmount && !isNaN(raw.payment.paidAmount)
-          ? Math.max(0, raw.payment.paidAmount)
-          : 0;
-
-        const saleRecord: SaleRecord = {
-          id: orderDoc.id,
-          orderId: orderDoc.id,
-          orderNumber: raw.orderNumber || '',
-          userId: raw.userId || userId,
-          assignedTo: raw.assignedTo || null,
-          assignedToName: raw.assignedToName || null,
-          customerId: raw.customerId || null,
-          customerName: raw.customerName || 'Cliente não informado',
-          customerPhone: raw.customerPhone || null,
-          productName: raw.productName || 'Produto',
-          quantity: raw.quantity && raw.quantity > 0 ? raw.quantity : 1,
-          amount: price,
-          isExchange,
-          paymentStatus: raw.payment?.status || 'pending',
-          paidAmount,
-          paymentMethod: raw.payment?.method || null,
-          date: createdAt,
-          deliveryDate: raw.deliveryDate || null,
-          status: raw.status || 'pending',
-          isDeletedFromOrders: raw.deletedAt != null,
-          notes: raw.notes || null,
-          tags: raw.tags || null,
-          createdAt,
-          updatedAt: new Date().toISOString(),
-        };
-
-        const saleRef = doc(db, SALES_LEDGER_COLLECTION, orderDoc.id);
-        const cleanData: any = {};
-        Object.entries(saleRecord).forEach(([k, v]) => {
-          if (v !== undefined) cleanData[k] = v;
-        });
-
-        batch.set(saleRef, cleanData, { merge: true });
-        synced++;
+    let skipped = 0;
+    let cursor: string | undefined;
+    do {
+      const callable = httpsCallable<{ cursor?: string }, {
+        synced: number; skipped: number; nextCursor: string | null;
+      }>(functions, 'backfillSalesLedger');
+      const response = await callable(cursor ? { cursor } : {});
+      if (!response.data || !Number.isFinite(response.data.synced) || !Number.isFinite(response.data.skipped)) {
+        throw Object.assign(new Error('Resposta inválida ao sincronizar o histórico financeiro.'), { code: 'internal' });
       }
+      synced += response.data.synced;
+      skipped += response.data.skipped;
+      cursor = response.data.nextCursor || undefined;
+    } while (cursor);
 
-      await batch.commit();
-    }
-
-    return { synced };
+    return { synced, skipped };
   },
 };

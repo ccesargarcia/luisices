@@ -1,4 +1,5 @@
 import type { Customer, Order, SaleRecord } from '../types';
+import { isSaleFinanciallyVoided } from './saleFinancialDisposition';
 
 /** Reutiliza o ledger carregado; não abre consultas por cliente. */
 export function ledgerSaleToOrder(sale: SaleRecord): Order {
@@ -21,7 +22,12 @@ export function groupCustomerLedgerHistory(customers: Customer[], sales: SaleRec
   const owners = new Map(customers.map((customer) => [customer.id, customer.userId]));
   const grouped = new Map<string, Order[]>();
   for (const sale of sales) {
-    if (!sale.customerId || !sale.userId || owners.get(sale.customerId) !== sale.userId) continue;
+    if (
+      isSaleFinanciallyVoided(sale)
+      || !sale.customerId
+      || !sale.userId
+      || owners.get(sale.customerId) !== sale.userId
+    ) continue;
     const history = grouped.get(sale.customerId) || [];
     history.push(ledgerSaleToOrder(sale));
     grouped.set(sale.customerId, history);

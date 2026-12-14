@@ -708,13 +708,15 @@ function getGalleryStoragePathEdge(item, requestedPath) {
   return path;
 }
 
-function canReadGalleryItemEdge(uid, profile, item) {
+export function canReadGalleryItemEdge(uid, profile, item) {
   if (!uid || !profile || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)) {
     return false;
   }
   if (profile.role === 'admin') return true;
   const canViewGallery = profile.permissions?.gallery === true || profile.permissions?.gallery?.view === true;
-  return Boolean(canViewGallery && (item.userId === uid || profile.role === 'funcionario'));
+  const tenantOwnerId = Object.prototype.hasOwnProperty.call(profile, 'createdBy') ? profile.createdBy : profile.invitedBy;
+  const belongsToTenant = item.userId === tenantOwnerId;
+  return Boolean(canViewGallery && (item.userId === uid || (profile.role === 'funcionario' && belongsToTenant)));
 }
 
 export async function lookupFirebaseAuthUserEdge(projectId, accessToken, uid) {

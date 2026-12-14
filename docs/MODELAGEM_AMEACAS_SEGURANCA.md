@@ -1,6 +1,6 @@
 # Modelagem de ameaças — Luisices
 
-**Data da revisão:** 26/10/2026
+**Data da revisão:** 08/12/2026
 **Branch observada:** `develop`
 **Tipo de revisão:** análise estática do repositório; não foi feita avaliação de produção, teste de invasão ou auditoria da configuração do Google Cloud/Cloudflare.
 **Público:** responsável pelo produto, desenvolvimento e revisão técnica.
@@ -100,10 +100,11 @@ Esses controles foram observados em código. A presença no repositório não pr
 
 - **STRIDE:** elevação de privilégio, divulgação de informação.
 - **Cenário:** funcionário consulta/edita pedido, cliente, arquivo ou registro financeiro de outro proprietário manipulando IDs ou consultas.
-- **Controles observados:** regras e handlers verificam proprietário, `assignedTo`, status ativo e permissões por módulo; Functions críticas revalidam o acesso.
-- **Risco residual:** cada coleção, subcoleção, URL de mídia, ferramenta de IA/MCP e fluxo de exportação precisa repetir o mesmo escopo. Uma consulta ampla pode vazar dados mesmo que a tela filtre corretamente.
+- **Controles observados:** regras e handlers verificam proprietário, `assignedTo`, status ativo e permissões por módulo; Functions críticas revalidam o acesso. Nas coleções `customers`, `quotes`, `products` e `gallery`, o acesso cruzado do funcionário é limitado ao perfil que o cadastrou (`createdBy`) ou convidou (`invitedBy`), com permissão ativa para o módulo. Atualizações nessas coleções preservam `userId`; criação de item de galeria por funcionário também fica restrita ao tenant vinculado.
+- **Evidência local (etapa 1):** `tests/integration/security-tenant-scope.test.ts` cobre leitura/edição autorizada no tenant vinculado, negação de outro tenant, consulta de orçamentos limitada aos UIDs permitidos, imutabilidade de `userId` e criação de galeria. Os testes usam Firebase Emulator e dados sintéticos; não comprovam estado de Dev/Beta/produção.
+- **Risco residual:** o vínculo depende de os perfis de funcionário conterem `createdBy` ou `invitedBy` com o UID do administrador tenant. Perfis legados sem vínculo ficam restritos aos próprios documentos até validação/correção administrativa. Cada subcoleção, URL de mídia, ferramenta de IA/MCP e fluxo de exportação continua exigindo avaliação própria; uma consulta ampla pode vazar dados se não for limitada também no servidor.
 - **Prioridade:** alta, por impacto de privacidade.
-- **Ações:** manter testes negativos multiusuário para cada coleção/endpoint; testar funcionário atribuído e não atribuído; verificar acesso em exportações, relatórios, anexos e ferramentas de IA/MCP; usar dados sintéticos para testes.
+- **Ações:** manter testes negativos multiusuário para cada coleção/endpoint; validar em Dev que perfis existentes têm vínculo correto e testar funcionário vinculado e sem vínculo; verificar acesso em exportações, relatórios, anexos e ferramentas de IA/MCP; usar dados sintéticos para testes. Copiloto (Gemini) e MCP/ChatGPT não foram alterados nesta etapa: as mudanças cobrem regras de acesso direto do cliente e a consulta de orçamentos do frontend.
 
 ### T2 — Bypass do gateway em gravação de pedidos
 
@@ -117,18 +118,18 @@ Esses controles foram observados em código. A presença no repositório não pr
 ### T3 — Manipulação ou remoção de `salesLedger` pelo cliente
 
 - **STRIDE:** adulteração, negação de autoria.
-- **Cenário:** as regras permitem `create`/`update` do ledger sob condições de proprietário/admin/funcionário e permitem `delete` ao proprietário ou admin. A validação espelha campos financeiros do pedido em certas operações, mas a existência de acesso de escrita direta deve ser avaliada contra o propósito de histórico financeiro e reconciliação.
-- **Impacto:** relatórios ou trilhas podem ficar incompletos ou incoerentes se campos não financeiros puderem ser alterados, ou se uma venda puder ser apagada sem apagar o pedido.
-- **Prioridade:** alta para integridade financeira.
-- **Ações:** decidir quais campos de ledger realmente precisam de edição pelo navegador; mover campos financeiros e eventos para escrita exclusiva das Functions; restringir `affectedKeys`; bloquear exclusão física ou substituí-la por marcação auditada; adicionar testes de adulteração e exclusão.
+- **Cenário comprovado no Emulator antes da correção local:** um proprietário sem permissão de pedidos conseguia alterar campos descritivos do ledger e apagar o documento; o acesso direto a resumos e agregados também era possível em certos campos.
+- **Correção preparada nesta branch:** leitura de ledger exige `orders.view`; escrita de proprietário exige `orders.create` (criação/backfill espelhado) ou `orders.edit` (allowlist de campos); exclusão física fica restrita ao administrador. O soft delete operacional agora grava pedido, marca ledger e ajusta estatísticas em transação de servidor, com autorização e sessão verificadas novamente.
+- **Prioridade:** mitigação de código local; não prova publicação em Dev/Beta/Produção.
+- **Validação local (08/12/2026):** `npm run test:integration` passou no Emulator; os testes focados de pedidos/regras passaram 126 casos e o core transacional foi coberto. A tentativa autorizada do proprietário com `orders.edit` foi incluída e passou. O Emulator também registrou que algumas tentativas negativas de atualização do ledger esgotam o teto de 1.000 avaliações CEL; continuam negadas, mas esse log não prova que a condição RBAC foi a causa da negação. A revisão independente e o CI da PR continuam pendentes; não afirmar mitigação remota.
 
 ### T4 — Alteração de agregados financeiros de cliente
 
 - **STRIDE:** adulteração.
-- **Cenário:** a regra de `customers` permite atualização a usuários com permissão de edição, desde que o documento continue válido; revisar se `totalSpent` e `totalOrders` podem ser alterados diretamente, embora sejam atualizados como agregados pelo backend.
-- **Impacto:** relatórios e métricas do cliente deixam de corresponder aos pedidos.
-- **Prioridade:** média/alta.
-- **Ações:** tratar agregados como campos somente do backend; usar allowlist de campos mutáveis no update; validar recomputação e migração dos dados existentes antes de alterar regras.
+- **Cenário comprovado no Emulator antes da correção local:** um usuário com `customers.edit` conseguia sobrescrever `totalSpent` e `totalOrders`.
+- **Correção preparada nesta branch:** alterações diretas desses agregados são recusadas para perfis não administradores; os fluxos de criação/edição de pedidos continuam podendo atualizá-los pelo Admin SDK nas Functions.
+- **Prioridade:** mitigação de código local; não prova publicação remota.
+- **Validação local (08/12/2026):** Emulator Suite passou; testes unitários e de integração de pedidos passaram, incluindo ajuste idempotente de agregados. Revisão independente e CI da PR continuam pendentes. Não prova publicação remota.
 
 ### T5 — Exposição de arquivos por caminhos públicos
 
@@ -137,6 +138,7 @@ Esses controles foram observados em código. A presença no repositório não pr
 - **Impacto:** divulgação de imagens, nomes, documentos ou URLs com capacidade de acesso.
 - **Prioridade:** alta se dados pessoais estiverem nesses caminhos; caso contrário, média.
 - **Ações:** inventariar objetos reais por prefixo; classificar cada pasta como pública/privada; mover arquivos sensíveis para caminhos privados; não usar nome de pasta nem URL secreta como única autorização; testar regras de leitura anônima.
+- **Etapa 2 — hardening local e auditoria de links:** novos anexos passam a usar o `userId` proprietário no prefixo e a regra exige pedido existente e correspondente. O usuário escolheu manter URLs da CDN. Em Dev, o dry-run leu 988 pedidos e encontrou 5 referências; todas já estavam no prefixo proprietário. A auditoria independente da galeria percorreu 21 itens, identificou 2 referências a anexos de pedido (ambas no prefixo proprietário) e 19 mídias de outros caminhos. Não há cópias/reescritas necessárias para os registros encontrados; nenhuma gravação ocorreu. A URL continua bearer: quem a possui pode baixar sem a sessão do app, e Storage Rules não revogam esse acesso. Testes Emulator cobrem a migração, mas não comprovam leitura privada. Não houve deploy.
 
 ### T6 — Upload de conteúdo disfarçado
 

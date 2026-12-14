@@ -95,10 +95,14 @@ describe('Simulação Adversarial de Falhas de Segurança (Red Team)', () => {
     expect(galleryBlock).not.toMatch(/allow\s+delete:[^\n]*request\.auth\.uid\s*==\s*userId\s*\|\|/);
 
     // Criação e sobrescrita devem usar ações distintas em pedidos e galeria.
-    expect(ordersBlock).toMatch(/allow\s+create:\s*if[\s\S]*?ownerHasPerm\(userId, 'orders', 'create'\)/);
-    expect(ordersBlock).toMatch(/allow\s+update:\s*if[\s\S]*?ownerHasPerm\(userId, 'orders', 'edit'\)/);
+    expect(ordersBlock).toMatch(/allow\s+create:\s*if[\s\S]*?canAccessOrderAttachment\(orderId, 'create'\)/);
+    expect(ordersBlock).toMatch(/allow\s+update:\s*if[\s\S]*?canAccessOrderAttachment\(orderId, 'edit'\)/);
     expect(galleryBlock).toMatch(/allow\s+create:\s*if[\s\S]*?ownerHasPerm\(userId, 'gallery', 'create'\)/);
     expect(galleryBlock).toMatch(/allow\s+update:\s*if[\s\S]*?ownerHasPerm\(userId, 'gallery', 'edit'\)/);
+    const orderAccess = storageRules.match(/function\s+canAccessOrderAttachment\([^)]*\)\s*\{([\s\S]*?)\n\s*\}/)?.[1] || '';
+    expect(orderAccess).toMatch(/ownerHasPerm\([\s\S]*?'orders',\s*action\)/);
+    expect(orderAccess).toMatch(/isActiveEmployee\(\)/);
+    expect(orderAccess).toMatch(/assignedTo',\s*''\)\s*==\s*request\.auth\.uid/);
     const orderUpdate = ordersBlock.match(/allow\s+update:\s*if([\s\S]*?);/)?.[1] || '';
     const galleryUpdate = galleryBlock.match(/allow\s+update:\s*if([\s\S]*?);/)?.[1] || '';
     expect(orderUpdate).not.toContain("ownerHasPerm(userId, 'orders', 'create')");

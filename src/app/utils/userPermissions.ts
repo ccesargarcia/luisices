@@ -1,4 +1,4 @@
-import { DEFAULT_USER_PERMISSIONS, type Permission, type UserRole } from '../types';
+import { DEFAULT_USER_PERMISSIONS, type Permission, type UserRole, type UserProfile } from '../types';
 
 /** Retorna true quando o usuário pode editar o pedido (status/dados/anexos), espelhando `canUpdateOrder` em `firestore.rules`. */
 export function canEditOrderRecord(
@@ -11,6 +11,24 @@ export function canEditOrderRecord(
   if (!permissions?.orders?.edit || !order || !currentUid) return false;
   if (order.userId === currentUid) return true;
   return role === 'funcionario' && order.assignedTo === currentUid;
+}
+
+/** Espelha o escopo de criação da Galeria para anexos de pedidos. */
+export function canCreateOrderGalleryItem(
+  profile: UserProfile | null | undefined,
+  currentUid: string,
+  ownerUid: string,
+): boolean {
+  if (!profile || profile.active === false) return false;
+  if (profile.role === 'admin') return true;
+
+  const gallery = profile.permissions?.gallery;
+  const canCreate = typeof gallery === 'boolean' ? gallery : gallery?.create === true;
+  if (!canCreate) return false;
+  if (ownerUid === currentUid) return true;
+
+  const tenantOwnerId = Object.prototype.hasOwnProperty.call(profile, 'createdBy') ? profile.createdBy : profile.invitedBy;
+  return profile.role === 'funcionario' && tenantOwnerId === ownerUid;
 }
 
 /** Retorna true quando o usuário pode excluir (soft delete) o pedido, espelhando `hasOrderDeletePermission` e `canUpdateOrder` em `firestore.rules`. */
@@ -36,6 +54,11 @@ export function canDeleteOrderRecord(
 /** Retorna true quando o perfil pode acessar e gerenciar pedidos recebidos da lojinha (alinhado a `catalogOrders` em `firestore.rules`). */
 export function canAccessStoreOrders(p?: Permission | null): boolean {
   return Boolean(p?.store);
+}
+
+/** Retorna true quando o perfil pode excluir pedidos recebidos da lojinha, espelhando `canDeleteCatalogOrders` em `firestore.rules`. */
+export function canDeleteStoreOrders(role?: UserRole, p?: Permission | null): boolean {
+  return role === 'admin' || Boolean(p?.store || p?.storeProducts?.delete);
 }
 
 /** Retorna true quando o perfil pode visualizar produtos da vitrine/lojinha (alinhado a `storeProducts` em `firestore.rules`). */

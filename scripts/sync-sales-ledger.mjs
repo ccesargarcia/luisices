@@ -1,14 +1,8 @@
 #!/usr/bin/env node
 /**
- * Script para sincronizar pedidos existentes no Firestore com a coleção salesLedger
- *
- * Uso: node scripts/sync-sales-ledger.mjs
+ * Escrita direta desativada. O backfill autorizado usa a callable autenticada
+ * backfillSalesLedger e cria apenas registros ausentes.
  */
-
-import { initializeApp } from 'firebase/app';
-import { getFirestore, collection, getDocs, doc, writeBatch } from 'firebase/firestore';
-import { config } from 'dotenv';
-import { pathToFileURL } from 'node:url';
 
 export function buildSaleLedgerRecord(orderId, raw = {}, nowIso = new Date().toISOString()) {
   const createdAt = raw.createdAt?.toDate
@@ -57,60 +51,14 @@ export function buildSaleLedgerRecord(orderId, raw = {}, nowIso = new Date().toI
 }
 
 export async function syncSalesLedger() {
-  // Carregar variáveis de ambiente (.env.local ou .env)
-  config({ path: '.env.local' });
-  config({ path: '.env' });
-
-  const firebaseConfig = {
-    apiKey: process.env.VITE_FIREBASE_API_KEY,
-    authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN,
-    projectId: process.env.VITE_FIREBASE_PROJECT_ID,
-    storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET,
-    messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-    appId: process.env.VITE_FIREBASE_APP_ID,
-  };
-
-  const app = initializeApp(firebaseConfig);
-  const db = getFirestore(app);
-
-  console.log('🚀 Iniciando sincronização da coleção salesLedger...');
-
-  const ordersRef = collection(db, 'orders');
-  const snapshot = await getDocs(ordersRef);
-
-  console.log(`📦 Encontrados ${snapshot.docs.length} pedidos no Firestore.`);
-
-  let synced = 0;
-  const BATCH_SIZE = 400;
-  const docs = snapshot.docs;
-
-  for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-    const chunk = docs.slice(i, i + BATCH_SIZE);
-    const batch = writeBatch(db);
-
-    for (const orderDoc of chunk) {
-      const cleanData = buildSaleLedgerRecord(orderDoc.id, orderDoc.data());
-      const saleRef = doc(db, 'salesLedger', orderDoc.id);
-
-      batch.set(saleRef, cleanData, { merge: true });
-      synced++;
-    }
-
-    await batch.commit();
-    console.log(`  💾 Lote salvo (${synced}/${docs.length})...`);
-  }
-
-  console.log(`✅ Sucesso: ${synced} registros sincronizados em salesLedger!`);
-  process.exit(0);
+  throw new Error(
+    'A gravação direta do ledger foi desativada. Use o backfill autenticado do histórico financeiro pela aplicação.',
+  );
 }
 
-const isDirectExecution = Boolean(
-  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href,
-);
-
-if (isDirectExecution) {
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replaceAll('\\', '/'))) {
   syncSalesLedger().catch((err) => {
-    console.error('❌ Erro na sincronização:', err);
-    process.exit(1);
+    console.error(err?.message || err);
+    process.exitCode = 1;
   });
 }

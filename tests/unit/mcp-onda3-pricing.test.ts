@@ -4,6 +4,23 @@ const { AiToolsExecutor } = require('../../functions/ai/tools');
 const { AiDataRepositories } = require('../../functions/ai/repositories');
 
 describe('MCP Onda 3: precificação', () => {
+  it('não consulta custos privados de pricingSettings para funcionários', async () => {
+    const getPricingSettings = vi.fn(async () => ({ desiredSalary: 12000 }));
+    const tools = new AiToolsExecutor({ getPricingSettings });
+    const result = await tools.executePricingEstimate({}, {
+      uid: 'employee', role: 'funcionario', isEmployee: true, isUser: false, isAdmin: false,
+    });
+    expect(getPricingSettings).not.toHaveBeenCalled();
+    expect(result.inputs.desiredSalary).toMatchObject({ value: 3000, source: 'default' });
+  });
+
+  it('bloqueia leitura de pricingSettings pelo repositório Admin SDK para funcionários', async () => {
+    const doc = vi.fn();
+    const repos = new AiDataRepositories({ doc });
+    await expect(repos.getPricingSettings({ uid: 'employee', role: 'funcionario', isEmployee: true })).resolves.toBeNull();
+    expect(doc).not.toHaveBeenCalled();
+  });
+
   it('aplica taxa explícita sem presumir taxa a partir do método', async () => {
     const tools = new AiToolsExecutor({ getPricingSettings: async () => ({ defaultPaymentFeePercent: 4.5 }) });
     const args = { productName: 'Teste', quantity: 1, pricingMode: 'markup', markupPercent: 0, items: [{ name: 'Papel', quantity: 1, unitCost: 10 }], laborTimeMinutes: 0, hourlyRate: 0, paymentMethod: 'cartao' };
@@ -46,6 +63,26 @@ it('preserva modelo parcial e lê configuração dentro da transação', async (
   await repos.savePricingRecipe({ uid: 'u' }, { modelId: 'r1', paymentFeePercent: 0, isKit: true, kitComponents: [{ recipeId: 'r2', recipeName: 'Caixa', quantity: 1, unitCost: 4, suggestedUnitPrice: 8 }] }, { transaction });
   expect(transaction.get).toHaveBeenCalledWith(settingsRef);
   expect(transaction.set).toHaveBeenCalledWith(modelRef, expect.objectContaining({ productName: 'Original', isKit: true, materialsCost: 4, suggestedUnitPrice: 4, kitComponents: expect.any(Array) }), { merge: true });
+});
+
+it('recalcula receita de funcionário sem ler pricingSettings pelo acesso transacional Admin SDK', async () => {
+  const modelRef = { id: 'employee-recipe' };
+  const settingsRef = { id: 'employee-settings' };
+  const transaction = {
+    get: vi.fn(async (ref) => ref === settingsRef
+      ? { exists: true, data: () => ({ desiredSalary: 15000 }) }
+      : { exists: true, data: () => ({
+          userId: 'employee', productName: 'Papel', pricingMethod: 'markup_on_cost',
+          profitMarginPercent: 0, wasteMarginPercent: 0, paymentFeePercent: 0,
+          items: [{ name: 'Papel', unit: 'folha', unitCost: 10, quantityUsed: 1, totalCost: 10 }],
+        }) }),
+    set: vi.fn(),
+  };
+  const db = { collection: () => ({ doc: () => modelRef }), doc: () => settingsRef };
+  const repos = new AiDataRepositories(db);
+  await repos.savePricingRecipe({ uid: 'employee', role: 'funcionario', isEmployee: true }, { modelId: modelRef.id }, { transaction });
+  expect(transaction.get).toHaveBeenCalledTimes(1);
+  expect(transaction.get).not.toHaveBeenCalledWith(settingsRef);
 });
 
 it('preserva percentual proporcional e custos ao atualizar parcialmente uma receita', async () => {

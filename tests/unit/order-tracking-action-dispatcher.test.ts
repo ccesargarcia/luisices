@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { dispatchBetaOrderAction } from '../../api/_orderTrackingActionDispatcher';
 
 describe('Beta order API action dispatcher', () => {
-  it.each(['createOrder', 'updateComplexOrder', 'calculateSuperfreteShipping', 'createSuperfreteLabel'])(
+  it.each(['createOrder', 'updateComplexOrder', 'softDeleteOrder', 'calculateSuperfreteShipping', 'createSuperfreteLabel'])(
     'dispatches %s with the callable request and Firestore instance', async (action) => {
       const request = { auth: { uid: 'user-1' }, data: { orderId: 'order-1' } };
       const firestore = { name: 'admin-firestore' };
