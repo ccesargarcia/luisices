@@ -71,6 +71,7 @@ O problema são as ferramentas que **não** fazem registro dinâmico e pedem um 
   - A lógica de validação/criação é compartilhada: extrair de `handleOAuthRegister` uma função interna de criação de cliente reutilizada pelos dois caminhos, para as regras não divergirem.
 - **RF-13:** Desativar grava `enabled: false` no cliente e revoga os tokens/sessões associados (`oauthAccessTokens`, `oauthRefreshTokens`, sessões MCP do cliente: `revoked: true`/`active: false`). Hoje `enabled: false` já bloqueia authorize, token, refresh e uso do access token; a revogação explícita evita depender só dessa checagem e deixa a auditoria clara.
 - **RF-14:** Listagem retorna somente clientes do usuário autenticado (filtro por `ownerUserId`), nunca clientes de outro usuário/tenant.
+- **RF-15:** Os escopos gravados no cliente manual são um **teto**, não apenas um registro: no consentimento, na emissão do token e no refresh, os escopos efetivos são a interseção de (escopos solicitados) ∩ (escopos do cliente) ∩ (escopos que o perfil pode conceder). Hoje o fluxo aplica somente `getEffectiveUserScopes(requestedScopes, profile)`, sem consultar `client.scope`; sem esta exigência, uma ferramenta poderia pedir escopo de escrita permitido pelo perfil e recebê-lo mesmo com cliente gerado somente leitura. Cliente dinâmico legado sem `scope` gravado mantém o comportamento atual (sem teto de cliente); cliente dinâmico com `scope` gravado também respeita o teto.
 
 ## Dados e contratos afetados
 
@@ -108,7 +109,8 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 - **CA-5 (RF-10/RF-13):** Após desativar, novo authorize com esse `client_id` falha, refresh falha e access token previamente emitido é recusado; sessões do cliente constam revogadas.
 - **CA-6 (compatibilidade):** Cliente dinâmico legado sem dono continua conectando normalmente após a mudança; registro dinâmico público segue inalterado.
 - **CA-7 (expiração):** Cliente manual nunca usado além do prazo definido não autoriza mais e aparece como expirado na lista; cliente já usado não é afetado.
-- **CA-8 (fluxo completo em Dev):** Gerar cliente na página em Dev, conectar uma ferramenta com esse ID (consentimento + token), chamar uma tool de leitura com sucesso, desativar na página e confirmar que a chamada seguinte falha.
+- **CA-8 (RF-15):** Cliente manual gerado somente leitura, com ferramenta solicitando também escopo de escrita permitido pelo perfil, resulta em token somente com os escopos de leitura do cliente (ou recusa, se nenhum escopo restar); o mesmo vale no refresh. Cliente dinâmico legado sem `scope` continua como hoje.
+- **CA-9 (fluxo completo em Dev):** Gerar cliente na página em Dev, conectar uma ferramenta com esse ID (consentimento + token), chamar uma tool de leitura com sucesso, desativar na página e confirmar que a chamada seguinte falha.
 
 ## Plano de testes
 
@@ -116,8 +118,9 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
   - Endpoint autenticado: sem token, perfil inativo e `mcpAccess: false` recusam; escopo fora do perfil recusa/reduz; redirect inválido recusa; limite por usuário e teto de ativos recusam; criação grava vínculo e origem.
   - Desativação: somente dono desativa; revoga tokens/sessões; cliente desativado falha em authorize/token/refresh/uso.
   - Expiração de manual nunca usado e não-expiração de cliente usado.
+  - Teto de escopos do cliente (RF-15): consentimento, emissão e refresh intersectam com `client.scope`; cliente somente leitura nunca emite token com escrita, mesmo se o perfil permitir; legado sem `scope` não muda.
   - Regressão do registro dinâmico público (testes existentes continuam verdes).
-- E2E em Dev (manual ou automatizado, conforme cobertura atual): fluxo gerar → conectar → ler → desativar do CA-8, incluindo preset e redirect manual.
+- E2E em Dev (manual ou automatizado, conforme cobertura atual): fluxo gerar → conectar → ler → desativar do CA-9, incluindo preset e redirect manual.
 - Validação em Dev antes de promover, com review do Codex sem achados novos, conforme regra do projeto.
 
 ## Fora de escopo / futuro
