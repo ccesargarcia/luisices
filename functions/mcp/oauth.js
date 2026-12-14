@@ -81,6 +81,21 @@ function validRedirectUri(value) {
   }
 }
 
+// Metadados informativos RFC 7591 (client_uri, logo_uri, tos_uri, policy_uri):
+// somente HTTPS, sem credenciais nem fragmento. Não são persistidos.
+function validClientMetadataUri(value) {
+  if (typeof value !== 'string' || value.length > 2048) return false;
+  try {
+    const uri = new URL(value);
+    // Sem exigir serialização canônica: "https://example.com" e porta padrão
+    // explícita são URIs válidas, embora href as normalize.
+    return uri.protocol === 'https:' && !uri.username && !uri.password && !uri.hash
+      && !value.includes('#') && !/\s/.test(value) && !/^https?:\/\/[^/?#]*@/i.test(value);
+  } catch (_err) {
+    return false;
+  }
+}
+
 function parseScopes(value) {
   if (typeof value !== 'string' || value.length > 2048) return null;
   const scopes = [...new Set(value.trim().split(/\s+/).filter(Boolean))];
@@ -444,7 +459,14 @@ async function handleOAuthRegister(req, res, db) {
   try {
     if (req.method !== 'POST') return res.setHeader('Allow', 'POST').status(405).json({ error: 'method_not_allowed' });
     const body = req.body || {};
-    const allowedFields = ['redirect_uris', 'client_name', 'token_endpoint_auth_method', 'grant_types', 'response_types'];
+    // Campos padrão RFC 7591 enviados por clientes OAuth/MCP genéricos.
+    // Metadados informativos são validados e descartados (não persistidos);
+    // somente scope é gravado no cliente e devolvido na resposta.
+    const allowedFields = [
+      'redirect_uris', 'client_name', 'token_endpoint_auth_method', 'grant_types', 'response_types',
+      'scope', 'client_uri', 'logo_uri', 'contacts', 'tos_uri', 'policy_uri',
+      'software_id', 'software_version', 'application_type',
+    ];
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => !allowedFields.includes(key))) {
       return authError(res, 400, 'invalid_client_metadata', 'Metadados de cliente inválidos.');
     }
@@ -466,6 +488,31 @@ async function handleOAuthRegister(req, res, db) {
     if (body.response_types !== undefined && (!Array.isArray(body.response_types) || body.response_types.some((type) => type !== 'code') || !body.response_types.includes('code'))) {
       return authError(res, 400, 'invalid_client_metadata', 'O servidor aceita somente response_type=code.');
     }
+    let registeredScope;
+    if (body.scope !== undefined) {
+      const scopes = parseScopes(body.scope);
+      if (!scopes) {
+        return authError(res, 400, 'invalid_client_metadata', 'scope contém escopo não suportado.');
+      }
+      registeredScope = scopes.join(' ');
+    }
+    for (const field of ['client_uri', 'logo_uri', 'tos_uri', 'policy_uri']) {
+      if (body[field] !== undefined && !validClientMetadataUri(body[field])) {
+        return authError(res, 400, 'invalid_client_metadata', `${field} deve ser uma URI HTTPS válida, sem credenciais nem fragmento.`);
+      }
+    }
+    if (body.contacts !== undefined && (!Array.isArray(body.contacts) || body.contacts.length > 5
+      || body.contacts.some((contact) => typeof contact !== 'string' || contact.length > 254))) {
+      return authError(res, 400, 'invalid_client_metadata', 'contacts deve ser uma lista de até 5 strings de até 254 caracteres.');
+    }
+    for (const field of ['software_id', 'software_version']) {
+      if (body[field] !== undefined && (typeof body[field] !== 'string' || body[field].length > 128)) {
+        return authError(res, 400, 'invalid_client_metadata', `${field} deve ser uma string de até 128 caracteres.`);
+      }
+    }
+    if (body.application_type !== undefined && !['web', 'native'].includes(body.application_type)) {
+      return authError(res, 400, 'invalid_client_metadata', "application_type deve ser 'web' ou 'native'.");
+    }
     if (!await applyEndpointRateLimit(req, res, db, 'register', 60)) return undefined;
     const clientName = String(body.client_name || 'ChatGPT MCP Client').slice(0, 120);
     const redirectUris = body.redirect_uris;
@@ -484,6 +531,7 @@ async function handleOAuthRegister(req, res, db) {
       tokenEndpointAuthMethod: 'none',
       grantTypes,
       responseTypes,
+      ...(registeredScope ? { scope: registeredScope } : {}),
     };
 
     await db.collection('oauthClients').doc(clientId).set(clientData);
@@ -496,6 +544,7 @@ async function handleOAuthRegister(req, res, db) {
       grant_types: grantTypes,
       response_types: responseTypes,
       token_endpoint_auth_method: 'none',
+      ...(registeredScope ? { scope: registeredScope } : {}),
     });
   } catch (err) {
     console.error('[OAuth] Erro no registro de cliente:', err.message);
