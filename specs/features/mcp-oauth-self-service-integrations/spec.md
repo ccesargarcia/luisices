@@ -35,7 +35,7 @@ O problema são as ferramentas que **não** fazem registro dinâmico e pedem um 
 |---|---|---|
 | Dono/admin (`role: admin` ou dono do tenant) | Gerar, listar e desativar os próprios clientes; escolher qualquer escopo que o perfil pode conceder | Escopos `requiresAdmin` (`financial:read`, `team:read`) só para admin, como hoje |
 | Usuário comum (`role: user`) | Idem, dentro dos escopos do perfil | Sem escopos `requiresAdmin` |
-| Funcionário | **Decisão pendente do Caio** (ver Perguntas abertas) | Se permitido, somente com `permissions.mcpAccess !== false` e escopos limitados por `getEffectiveUserScopes` e `moduleAllowsMcpScope` |
+| Funcionário | Gerar, listar e desativar os próprios clientes, conforme seu permissionamento/acessos (decisão do Caio, 2026-12-14) | Somente com `permissions.mcpAccess !== false`; escopos concedíveis limitados ao que o perfil permite (`getEffectiveUserScopes`, `permissions.mcpScopes`, `moduleAllowsMcpScope`), nunca além; sem escopos `requiresAdmin` |
 | Ferramenta externa | Usar o `client_id` gerado no fluxo OAuth normal | Continua precisando do consentimento do usuário e do PKCE; o ID sozinho não concede acesso |
 
 ## Requisitos funcionais
@@ -55,13 +55,13 @@ O problema são as ferramentas que **não** fazem registro dinâmico e pedem um 
 - **RF-5:** O usuário escolhe os escopos em checkboxes agrupados por módulo (`module` de `MCP_SCOPES`: Pedidos & Produção, Clientes, Financeiro de Pedidos, Precificação & Orçamentos, etc.), exibindo `label` e `description` de cada escopo. O padrão pré-selecionado é **somente leitura** (escopos `*:read` e equivalentes de consulta que o perfil pode conceder); escopos de escrita nascem desmarcados.
 - **RF-6:** Escopos que o perfil não pode conceder (ex.: `requiresAdmin` para não-admin, ou fora de `permissions.mcpScopes`/`moduleAllowsMcpScope`) aparecem desabilitados com explicação, nunca apenas ocultos sem motivo. A validação definitiva é sempre no backend.
 - **RF-7:** Ao confirmar, o backend cria o cliente e a página exibe o `client_id` gerado com botão de copiar e instrução curta de onde colar na ferramenta. Não há segredo para exibir.
-- **RF-8:** Limite de clientes manuais ativos por usuário (proposta: 10; valor final é decisão pendente). Ao atingir o limite, a página orienta desativar um cliente antigo.
+- **RF-8:** Limite de **5 clientes manuais ativos por usuário** (decisão do Caio, 2026-12-14). Ao atingir o limite, a página orienta desativar um cliente antigo (desativação é irreversível, ver RF-11) antes de gerar outro.
 
 ### Listar e desativar
 
 - **RF-9:** A página lista os clientes do usuário (manuais e, quando houver vínculo, dinâmicos): nome, origem (manual/dinâmico), escopos, redirect URIs, criado em, estado (ativo/desativado/expirado sem uso).
-- **RF-10:** Desativar um cliente pede confirmação explicando o efeito (a ferramenta perde acesso imediatamente) e executa a revogação descrita em RF-13.
-- **RF-11:** Cliente desativado não pode ser reativado pela página na primeira versão; gerar um novo é o caminho. (Reativação pode ser avaliada depois; ver Perguntas abertas.)
+- **RF-10:** Desativar um cliente pede confirmação explicando o efeito (a ferramenta perde acesso imediatamente e a desativação é irreversível: para voltar a integrar, será preciso gerar um novo `client_id`) e executa a revogação descrita em RF-13.
+- **RF-11:** Desativar é **irreversível** (decisão do Caio, 2026-12-14): cliente desativado nunca é reativado, nem pela página nem pelo backend; para voltar a integrar a mesma ferramenta, o usuário gera um novo `client_id` e o configura na ferramenta. A página não oferece ação de reativar.
 
 ### Backend
 
@@ -87,12 +87,12 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 | `lastUsedAt` | timestamp | Futuro; não exigido nesta spec |
 
 - Compatibilidade/migração: clientes dinâmicos existentes não têm dono e continuam funcionando exatamente como hoje; nenhuma migração obrigatória. Eles simplesmente não aparecem na lista de nenhum usuário até que um vínculo seja estabelecido (ver Perguntas abertas sobre vincular no primeiro consentimento).
-- Expiração de cliente manual nunca usado: cliente manual que nunca completar um fluxo de autorização expira após um prazo (proposta: 30 dias; decisão pendente), via `expiresAt` já existente no documento (hoje gravado como `0` = sem expiração no registro dinâmico) e checagem no authorize/token. Cliente já usado não expira por essa regra.
+- Expiração de cliente manual nunca usado: cliente manual que nunca completar um fluxo de autorização expira após um prazo (parâmetro proposto nesta spec: 30 dias; o Caio ainda não se manifestou sobre este prazo), via `expiresAt` já existente no documento (hoje gravado como `0` = sem expiração no registro dinâmico) e checagem no authorize/token. Cliente já usado não expira por essa regra.
 - Firestore Rules: `oauthClients` continua acessível somente pelo backend; a página fala apenas com o endpoint autenticado, nunca lê/escreve a coleção direto do cliente.
 
 ## Segurança
 
-- **Quem pode usar:** usuário autenticado com perfil ativo e `permissions.mcpAccess !== false` (mesma trava do consentimento). Funcionário: decisão pendente do Caio.
+- **Quem pode usar:** qualquer usuário autenticado com acesso MCP — dono/admin, usuário comum e funcionário — com perfil ativo e `permissions.mcpAccess !== false` (mesma trava do consentimento). Funcionário pode gerar o próprio cliente conforme seu permissionamento/acessos (decisão do Caio, 2026-12-14): os escopos concedíveis são sempre limitados ao que o perfil dele permite, nunca além.
 - **Escopos:** o conjunto gravado no cliente é a interseção do pedido com o que o perfil pode conceder (`getEffectiveUserScopes`), incluindo `requiresAdmin`, `permissions.mcpScopes` e `moduleAllowsMcpScope`. No consentimento e no token, a interseção é reaplicada como hoje, então reduzir permissão do perfil reduz o acesso efetivo mesmo sem tocar no cliente.
 - **Redirect arbitrário:** risco principal de gerar cliente manual é registrar redirect de terceiro e induzir consentimento. Mitigações: validação idêntica à atual, presets para ferramentas conhecidas, aviso visual quando o redirect é manual/fora dos presets, e o consentimento continua exibindo nome do cliente e escopos antes de autorizar. O `client_id` sozinho, sem consentimento e sem PKCE, não concede acesso.
 - **Escopo amplo:** padrão somente leitura, escrita desmarcada, escopos sensíveis (`financial:read`, `team:read`) destacados. A página mostra um resumo em linguagem simples do que a ferramenta poderá fazer antes de gerar.
@@ -105,8 +105,9 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 - **CA-1 (RF-3/RF-7):** Usuário logado gera cliente pelo preset Muse e recebe um `client_id` no formato `client_<24 hex>`, copiável, com documento em `oauthClients` contendo `origin: 'manual'`, `ownerUserId` e escopos escolhidos.
 - **CA-2 (RF-4):** Redirect `http://` fora de loopback, com fragmento ou com credenciais é recusado com erro no formulário e nenhum cliente é criado.
 - **CA-3 (RF-5/RF-6):** Formulário abre com somente leitura pré-selecionado; usuário não-admin não consegue selecionar nem gravar `financial:read`/`team:read`, mesmo forjando a requisição ao endpoint (backend recusa ou reduz, com erro claro).
+- **CA-3b (atores/RF-8):** Funcionário com acesso MCP gera o próprio cliente somente com escopos dentro do seu permissionamento (escopo fora do perfil é recusado/reduzido pelo backend); ao atingir 5 clientes manuais ativos, gerar o sexto é recusado com orientação para desativar um antigo.
 - **CA-4 (RF-9/RF-14):** A lista mostra somente clientes do usuário autenticado; cliente de outro usuário não aparece nem pode ser desativado por ele (endpoint retorna 403/404).
-- **CA-5 (RF-10/RF-13):** Após desativar, novo authorize com esse `client_id` falha, refresh falha e access token previamente emitido é recusado; sessões do cliente constam revogadas.
+- **CA-5 (RF-10/RF-11/RF-13):** Após desativar, novo authorize com esse `client_id` falha, refresh falha e access token previamente emitido é recusado; sessões do cliente constam revogadas. Não existe caminho de reativação: a página não oferece a ação e o backend não volta `enabled` para `true`; integrar de novo exige gerar um novo `client_id`.
 - **CA-6 (compatibilidade):** Cliente dinâmico legado sem dono continua conectando normalmente após a mudança; registro dinâmico público segue inalterado.
 - **CA-7 (expiração):** Cliente manual nunca usado além do prazo definido não autoriza mais e aparece como expirado na lista; cliente já usado não é afetado.
 - **CA-8 (RF-15):** Cliente manual gerado somente leitura, com ferramenta solicitando também escopo de escrita permitido pelo perfil, resulta em token somente com os escopos de leitura do cliente (ou recusa, se nenhum escopo restar); o mesmo vale no refresh. Cliente dinâmico legado sem `scope` continua como hoje.
@@ -116,7 +117,8 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 
 - Unitários (padrão de `tests/unit/mcp-oauth-security.test.ts`):
   - Endpoint autenticado: sem token, perfil inativo e `mcpAccess: false` recusam; escopo fora do perfil recusa/reduz; redirect inválido recusa; limite por usuário e teto de ativos recusam; criação grava vínculo e origem.
-  - Desativação: somente dono desativa; revoga tokens/sessões; cliente desativado falha em authorize/token/refresh/uso.
+  - Desativação: somente dono desativa; revoga tokens/sessões; cliente desativado falha em authorize/token/refresh/uso; desativação é irreversível (nenhum caminho reativa; novo acesso só com novo `client_id`).
+  - Funcionário e limite: funcionário com acesso MCP cria cliente limitado ao seu permissionamento; sexto cliente manual ativo é recusado (teto de 5).
   - Expiração de manual nunca usado e não-expiração de cliente usado.
   - Teto de escopos do cliente (RF-15): consentimento, emissão e refresh intersectam com `client.scope`; cliente somente leitura nunca emite token com escrita, mesmo se o perfil permitir; legado sem `scope` não muda.
   - Regressão do registro dinâmico público (testes existentes continuam verdes).
@@ -127,7 +129,7 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 
 - Tela admin global de clientes OAuth (todos os usuários/tenants).
 - Exibir último uso, total de chamadas e expiração de tokens por cliente na página.
-- Reativar cliente desativado; editar escopos/redirect de cliente existente (gerar novo é o caminho).
+- Reativar cliente desativado (fora de escopo por decisão: desativação é irreversível; gerar novo `client_id` é o único caminho); editar escopos/redirect de cliente existente (gerar novo é o caminho).
 - Vincular automaticamente clientes dinâmicos ao usuário no primeiro consentimento (avaliar; ver Perguntas abertas).
 - Presets adicionais de ferramentas conforme demanda.
 
@@ -141,11 +143,13 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 ## Decisões e dúvidas
 
 - **Confirmado (Caio, 2026-12-14):** página de autosserviço “Integrações” em vez de tela admin de cadastro; registro dinâmico continua sendo o caminho principal.
-- **Proposta desta spec:** endpoint autenticado novo reaproveitando a validação do registro; padrão somente leitura; desativação com revogação de tokens; expiração de cliente manual nunca usado.
+- **Confirmado (Caio, 2026-12-14):** funcionário pode gerar o próprio cliente, conforme seu permissionamento/acessos — escopos concedíveis limitados ao que o perfil permite, nunca além.
+- **Confirmado (Caio, 2026-12-14):** teto de 5 clientes manuais ativos por usuário.
+- **Confirmado (Caio, 2026-12-14):** desativar é irreversível e somente com novo `client_id` a integração volta a funcionar; não há reativação.
+- **Proposta desta spec:** endpoint autenticado novo reaproveitando a validação do registro; padrão somente leitura; desativação com revogação de tokens; expiração de cliente manual nunca usado após 30 dias (parâmetro proposto, ainda sem manifestação do Caio).
 
 ### Perguntas abertas (decisão pendente do Caio)
 
-1. Funcionário pode gerar o próprio cliente, ou somente dono/admin? Se puder, com quais escopos máximos?
-2. Teto de clientes manuais ativos por usuário (proposta: 10) e prazo de expiração de cliente nunca usado (proposta: 30 dias) estão adequados?
-3. Cliente dinâmico deve ser vinculado ao usuário no primeiro consentimento para aparecer na lista dele (e poder ser desativado por ele), ou a lista mostra só clientes manuais?
-4. Desativar deve ser irreversível na primeira versão, ou a página deve permitir reativar?
+1. Quando uma ferramenta se conecta sozinha pelo registro dinâmico (ela cria o próprio `client_id` sem passar pela página) e o usuário autoriza essa ferramenta na tela de consentimento, esse cliente deve passar a aparecer na lista de integrações dele — para ele poder ver que a ferramenta está conectada e desativá-la pela página — ou a lista deve mostrar apenas os clientes criados manualmente na página?
+   - **Vincular no primeiro consentimento:** a lista vira o painel completo de governança do usuário (toda ferramenta autorizada aparece e pode ser desativada); em contrapartida, exige gravar o vínculo no consentimento e decidir o que fazer se outro usuário autorizar o mesmo cliente depois (um cliente dinâmico pode ser usado por mais de um usuário).
+   - **Somente manuais na lista:** implementação mais simples e sem ambiguidade de dono; em contrapartida, ferramentas conectadas automaticamente ficam invisíveis na página e sem botão de desativar (o usuário só revoga a sessão/token, não o cliente).
