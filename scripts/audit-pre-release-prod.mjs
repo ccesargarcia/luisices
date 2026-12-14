@@ -214,23 +214,67 @@ export async function auditProfiles(db, report) {
 
 export async function auditOrdersAndLedger(db, report, profiles) {
   const orders = new Map();
+  const missingDetailByOrder = new Map();
   const orderSection = {
     total: 0,
     missingUserId: finding(),
+    // Diagnóstico (sem dados pessoais) para decidir a correção dos bloqueadores.
+    missingUserIdDetail: [],
     assignedToProfileMissing: finding(),
     assignedToNotActiveEmployee: finding(),
+    assignedToNotActiveEmployeeDetail: [],
     softDeleted: 0,
     financiallyVoided: 0,
     voidedButPaid: finding(),
   };
   orderSection.total = await scanCollection(db, 'orders', (id, data) => {
     orders.set(id, data);
-    if (typeof data.userId !== 'string' || !data.userId) hit(orderSection.missingUserId, id);
+    if (typeof data.userId !== 'string' || !data.userId) {
+      hit(orderSection.missingUserId, id);
+      if (orderSection.missingUserIdDetail.length < 20) {
+        const attachmentOwners = new Set();
+        const attachments = Array.isArray(data.attachments) ? data.attachments : [];
+        for (const att of attachments) {
+          const ref = parseAttachmentReference(att?.url ?? att?.path ?? att);
+          if (ref.status === 'order-attachment' && ref.pathUserId) {
+            attachmentOwners.add(ref.pathUserId);
+          }
+        }
+        const detail = {
+          orderId: id,
+          assignedToPresent: typeof data.assignedTo === 'string' && !!data.assignedTo.trim(),
+          attachmentOwnerCount: attachmentOwners.size,
+          // Preenchidos na varredura do ledger, abaixo.
+          ledgerExists: false,
+          ledgerHasUserId: false,
+          // 'admin' é placeholder de scripts/sync-sales-ledger.mjs, não um dono real.
+          ledgerUserIdIsSynthetic: false,
+          ledgerOwnerProfileExists: false,
+          ledgerOwnerRole: null,
+          ledgerUserIdMatchesAttachmentOwner: false,
+        };
+        orderSection.missingUserIdDetail.push(detail);
+        missingDetailByOrder.set(id, { detail, attachmentOwners });
+      }
+    }
     if (typeof data.assignedTo === 'string' && data.assignedTo.trim()) {
       const assignee = profiles.get(data.assignedTo.trim());
       if (!assignee) hit(orderSection.assignedToProfileMissing, id);
-      else if (assignee.role !== 'funcionario' || !isActiveProfile(assignee)) {
+      else if (
+        data.assignedTo.trim() !== data.userId &&
+        (assignee.role !== 'funcionario' || !isActiveProfile(assignee))
+      ) {
+        // Responsável = próprio dono é autoatribuição, não bloqueador:
+        // nenhum funcionário ganha acesso por esse campo.
         hit(orderSection.assignedToNotActiveEmployee, id);
+        if (orderSection.assignedToNotActiveEmployeeDetail.length < 20) {
+          orderSection.assignedToNotActiveEmployeeDetail.push({
+            orderId: id,
+            assigneeRole: assignee.role || null,
+            assigneeActive: isActiveProfile(assignee),
+            assigneeIsOwner: data.assignedTo.trim() === data.userId,
+          });
+        }
       }
     }
     if (data.isDeletedFromOrders === true) orderSection.softDeleted += 1;
@@ -259,6 +303,18 @@ export async function auditOrdersAndLedger(db, report, profiles) {
     deletedUnpaidNotVoided: { count: 0, amountTotal: 0 },
   };
   ledger.total = await scanCollection(db, 'salesLedger', (id, data) => {
+    const missing = missingDetailByOrder.get(id);
+    if (missing) {
+      missing.detail.ledgerExists = true;
+      missing.detail.ledgerHasUserId = typeof data.userId === 'string' && !!data.userId;
+      missing.detail.ledgerUserIdIsSynthetic = data.userId === 'admin';
+      const ownerProfile = missing.detail.ledgerHasUserId ? profiles.get(data.userId) : null;
+      missing.detail.ledgerOwnerProfileExists = Boolean(ownerProfile);
+      missing.detail.ledgerOwnerRole =
+        ownerProfile && typeof ownerProfile.role === 'string' ? ownerProfile.role : null;
+      missing.detail.ledgerUserIdMatchesAttachmentOwner =
+        missing.detail.ledgerHasUserId && missing.attachmentOwners.has(data.userId);
+    }
     const order = orders.get(id);
     if (!order) {
       hit(ledger.missingOrder, id);
