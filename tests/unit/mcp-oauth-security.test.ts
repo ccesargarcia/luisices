@@ -16,7 +16,7 @@ import {
 } from '../../functions/mcp/oauth.js';
 import { buildBearerChallenge, executeScopedToolByName } from '../../functions/mcp/endpoint.js';
 import { clearMcpAuthCache, hashApiKey, validateMcpRequest } from '../../functions/mcp/auth.js';
-import { COLLECTIONS } from '../../functions/mcp/constants.js';
+import { COLLECTIONS, MCP_SCOPES } from '../../functions/mcp/constants.js';
 import { createHash } from 'node:crypto';
 
 type Stored = Record<string, any>;
@@ -511,6 +511,21 @@ describe('OAuth dynamic client registration metadata (RFC 7591)', () => {
     expect(stored).not.toHaveProperty('contacts');
   });
 
+  it('atribui todos os escopos suportados quando o registro omite scope', async () => {
+    const db = new MemoryFirestore();
+    const result = await registerWith(db, {
+      client_name: 'Muse',
+      redirect_uris: [callback],
+      token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+    });
+    const allScopes = Object.values(MCP_SCOPES).map((scope: any) => scope.id).join(' ');
+    expect(result.statusCode).toBe(201);
+    expect(result.body.scope).toBe(allScopes);
+    expect(db.records.get(`oauthClients/${result.body.client_id}`)?.scope).toBe(allScopes);
+  });
+
   it('rejects a scope outside the allowed set', async () => {
     const db = new MemoryFirestore();
     const result = await registerWith(db, {
@@ -746,6 +761,51 @@ describe('Autosserviço de integrações OAuth (clientes manuais)', () => {
     // Primeiro uso limpa a expiração do manual.
     expect(db.records.get(`oauthClients/${client.clientId}`)).toMatchObject({ expiresAt: 0 });
     expect(db.records.get(`oauthClients/${client.clientId}`)?.lastAuthorizedAt).toBeTruthy();
+  });
+
+  it('authorize sem scope usa o teto registrado; dinâmico sem scope pede todos e o perfil limita', async () => {
+    const db = new MemoryFirestore();
+    // Dinâmico registrado sem scope: teto = todos os suportados.
+    const dynamicId = await registerClientId(db);
+    await db.collection('userProfiles').doc('user-1').set(userProfile);
+    const startedDynamic = await beginAuthorization(db, dynamicId, { scope: undefined });
+    expect(startedDynamic.statusCode).toBe(303);
+    const dynamicRequestId = new URL(startedDynamic.redirectUrl).searchParams.get('request_id')!;
+    const allScopes = Object.values(MCP_SCOPES).map((scope: any) => scope.id).join(' ');
+    expect(db.records.get(`oauthAuthorizationRequests/${dynamicRequestId}`)?.scope).toBe(allScopes);
+    const info = response();
+    await handleOAuthConsentInfo(
+      { query: { request_id: dynamicRequestId }, headers: { authorization: 'Bearer <redacted>' } } as any,
+      info,
+      db as any,
+      (() => ({ verifyIdToken: async () => ({ uid: 'user-1', auth_time: Math.floor(Date.now() / 1000) }) })) as any,
+    );
+    // Efetivo continua limitado ao perfil, mesmo com teto completo.
+    expect(info.body.scopes).toEqual(['orders:read', 'orders:create', 'customers:read']);
+
+    // Manual somente leitura: authorize sem scope não expande além do teto.
+    const manual = await createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput, redirectUri: callback });
+    const startedManual = await beginAuthorization(db, manual.clientId, { scope: undefined });
+    expect(startedManual.statusCode).toBe(303);
+    const manualRequestId = new URL(startedManual.redirectUrl).searchParams.get('request_id')!;
+    expect(db.records.get(`oauthAuthorizationRequests/${manualRequestId}`)?.scope).toBe('orders:read');
+
+    // Dinâmico legado sem scope gravado: sem teto, pede todos os suportados.
+    const legacyId = `client_${'b'.repeat(24)}`;
+    await db.collection('oauthClients').doc(legacyId).set({
+      clientId: legacyId, clientName: 'Dinâmico legado', origin: 'dynamic', enabled: true,
+      redirectUris: [callback], grantTypes: ['authorization_code', 'refresh_token'], responseTypes: ['code'],
+      tokenEndpointAuthMethod: 'none', expiresAt: 0,
+    });
+    const startedLegacy = await beginAuthorization(db, legacyId, { scope: undefined });
+    expect(startedLegacy.statusCode).toBe(303);
+    const legacyRequestId = new URL(startedLegacy.redirectUrl).searchParams.get('request_id')!;
+    expect(db.records.get(`oauthAuthorizationRequests/${legacyRequestId}`)?.scope).toBe(allScopes);
+
+    // Scope explícito mínimo continua mínimo: nunca expandido.
+    const startedExplicit = await beginAuthorization(db, dynamicId, { scope: 'orders:read' });
+    const explicitRequestId = new URL(startedExplicit.redirectUrl).searchParams.get('request_id')!;
+    expect(db.records.get(`oauthAuthorizationRequests/${explicitRequestId}`)?.scope).toBe('orders:read');
   });
 
   it('teto de escopos vale na emissão do token e recusa interseção vazia (RF-15)', async () => {
