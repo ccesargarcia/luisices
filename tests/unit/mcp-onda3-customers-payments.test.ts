@@ -123,4 +123,68 @@ describe('Onda 3: clientes e pagamentos', () => {
     await expect(executor.executeRegisterOrderPayment({ ...args, amount: 2 }, scope)).rejects.toMatchObject({ code: 'already-exists' });
   });
 
+  it.each([
+    {
+      name: 'origem MCP externa, remove Aguardando Sinal no primeiro pagamento e mantém aprovação abaixo de 30%',
+      orderSource: 'mcp-external',
+      totalAmount: 2000,
+      paidAmount: 0,
+      amount: 100,
+      expectedSource: 'mcp-external',
+      expectedApproval: true,
+    },
+    {
+      name: 'origem ChatGPT e limpa aprovação ao atingir 30% acumulado',
+      orderSource: 'chatgpt-mcp',
+      totalAmount: 2000,
+      paidAmount: 500,
+      amount: 100,
+      expectedSource: 'chatgpt-mcp',
+      expectedApproval: false,
+    },
+    {
+      name: 'limpa aprovação ao quitar o pedido',
+      orderSource: 'mcp-api-key',
+      totalAmount: 100,
+      paidAmount: 0,
+      amount: 100,
+      expectedSource: 'mcp-api-key',
+      expectedApproval: false,
+    },
+  ])('$name', async ({ orderSource, totalAmount, paidAmount, amount, expectedSource, expectedApproval }) => {
+    const data = {
+      status: 'pending',
+      price: totalAmount,
+      userId: 'u1',
+      requiresFinancialApproval: true,
+      tags: [
+        { name: 'MCP externo', color: '#10a37f' },
+        { name: 'Aguardando Sinal', color: '#f59e0b' },
+        { name: 'teste', color: '#6366f1' },
+      ],
+      payment: { totalAmount, paidAmount, history: paidAmount > 0 ? [{ amount: paidAmount, method: 'pix' }] : [] },
+    };
+    const writes: Array<{ kind: string; name: string; data: any }> = [];
+    const makeRef = (name: string, id: string): any => ({ name, id, collection: (child: string) => ({ doc: (childId: string) => makeRef(`${name}/${id}/${child}`, childId) }) });
+    const db: any = { collection: (name: string) => ({ doc: (id: string) => makeRef(name, id) }) };
+    db.runTransaction = async (fn: any) => fn({
+      get: async (ref: any) => ref.name === 'orders' ? { exists: true, data: () => data } : { exists: false },
+      set: (ref: any, value: any) => writes.push({ kind: 'set', name: ref.name, data: value }),
+      update: (ref: any, value: any) => writes.push({ kind: 'update', name: ref.name, data: value }),
+      create: (ref: any, value: any) => writes.push({ kind: 'create', name: ref.name, data: value }),
+    });
+    const executor = new AiToolsExecutor({ getScopedOrderDocument: async () => ({ id: 'o1', data }), db });
+
+    await executor.executeRegisterOrderPayment(
+      { orderNumber: 'o1', amount, method: 'pix', idempotencyKey: `payment-source-${orderSource}`, confirmed: true },
+      { ...scope, orderSource },
+    );
+
+    const orderWrite = writes.find((w) => w.name === 'orders')?.data;
+    expect(orderWrite.payment.history.at(-1)).toMatchObject({ source: expectedSource });
+    expect(writes.find((w) => w.name === 'orders/o1/paymentEvents')?.data).toMatchObject({ source: expectedSource });
+    expect(orderWrite.tags.map((tag: any) => tag.name)).toEqual(['MCP externo', 'teste']);
+    expect(orderWrite.requiresFinancialApproval).toBe(expectedApproval);
+  });
+
 });
