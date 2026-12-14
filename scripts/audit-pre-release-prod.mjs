@@ -255,7 +255,12 @@ export async function auditOrdersAndLedger(db, report, profiles) {
     if (typeof data.assignedTo === 'string' && data.assignedTo.trim()) {
       const assignee = profiles.get(data.assignedTo.trim());
       if (!assignee) hit(orderSection.assignedToProfileMissing, id);
-      else if (assignee.role !== 'funcionario' || !isActiveProfile(assignee)) {
+      else if (
+        data.assignedTo.trim() !== data.userId &&
+        (assignee.role !== 'funcionario' || !isActiveProfile(assignee))
+      ) {
+        // Responsável = próprio dono é autoatribuição, não bloqueador:
+        // nenhum funcionário ganha acesso por esse campo.
         hit(orderSection.assignedToNotActiveEmployee, id);
         if (orderSection.assignedToNotActiveEmployeeDetail.length < 20) {
           orderSection.assignedToNotActiveEmployeeDetail.push({

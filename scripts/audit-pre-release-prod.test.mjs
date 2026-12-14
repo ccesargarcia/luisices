@@ -148,10 +148,13 @@ test('runAudit aprova base coerente e reprova divergências plantadas', async ()
         assignedTo: 'owner1',
         attachments: [{ url: 'https://cdn.luisices.com.br/users/owner1/orders/order2/f.webp' }],
       },
+      // Autoatribuição do dono: não é bloqueador.
+      order3: { userId: 'owner1', assignedTo: 'owner1' },
     },
     salesLedger: {
       order1: { userId: 'owner1', assignedTo: null, paidAmount: 0, amount: 10 },
       order2: { userId: 'owner1', assignedTo: 'owner1', paidAmount: 0, amount: 7 },
+      order3: { userId: 'owner1', assignedTo: 'owner1', paidAmount: 0, amount: 3 },
       ghost: { userId: 'owner1', paidAmount: 0, amount: 5 },
     },
     gallery: {},
