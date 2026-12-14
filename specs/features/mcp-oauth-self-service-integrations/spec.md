@@ -59,7 +59,7 @@ O problema são as ferramentas que **não** fazem registro dinâmico e pedem um 
 
 ### Listar e desativar
 
-- **RF-9:** A página lista os clientes do usuário (manuais e, quando houver vínculo, dinâmicos): nome, origem (manual/dinâmico), escopos, redirect URIs, criado em, estado (ativo/desativado/expirado sem uso).
+- **RF-9:** A página lista os clientes do usuário: manuais criados por ele e dinâmicos vinculados a ele no primeiro consentimento (RF-16). Cada item mostra nome, origem (manual/dinâmico), escopos, redirect URIs, criado em, estado (ativo/desativado/expirado sem uso). Cliente dinâmico vinculado pode ser desativado pela página como os manuais, com a mesma irreversibilidade (RF-11).
 - **RF-10:** Desativar um cliente pede confirmação explicando o efeito (a ferramenta perde acesso imediatamente e a desativação é irreversível: para voltar a integrar, será preciso gerar um novo `client_id`) e executa a revogação descrita em RF-13.
 - **RF-11:** Desativar é **irreversível** (decisão do Caio, 2026-12-14): cliente desativado nunca é reativado, nem pela página nem pelo backend; para voltar a integrar a mesma ferramenta, o usuário gera um novo `client_id` e o configura na ferramenta. A página não oferece ação de reativar.
 
@@ -70,7 +70,8 @@ O problema são as ferramentas que **não** fazem registro dinâmico e pedem um 
   - O endpoint autenticado recebe o ID token Firebase (mesmo padrão do consentimento em `handleOAuthAuthorize`), resolve o perfil, aplica `getEffectiveUserScopes` sobre os escopos pedidos e grava o vínculo.
   - A lógica de validação/criação é compartilhada: extrair de `handleOAuthRegister` uma função interna de criação de cliente reutilizada pelos dois caminhos, para as regras não divergirem.
 - **RF-13:** Desativar grava `enabled: false` no cliente e revoga os tokens/sessões associados (`oauthAccessTokens`, `oauthRefreshTokens`, sessões MCP do cliente: `revoked: true`/`active: false`). Hoje `enabled: false` já bloqueia authorize, token, refresh e uso do access token; a revogação explícita evita depender só dessa checagem e deixa a auditoria clara.
-- **RF-14:** Listagem retorna somente clientes do usuário autenticado (filtro por `ownerUserId`), nunca clientes de outro usuário/tenant.
+- **RF-14:** Listagem retorna somente clientes do usuário autenticado (filtro por `ownerUserId`, manuais e dinâmicos vinculados), nunca clientes de outro usuário/tenant.
+- **RF-16 (decisão do Caio, 2026-12-14 — opção A):** No primeiro consentimento bem-sucedido de um cliente dinâmico ainda sem dono, o backend grava o vínculo com o usuário que autorizou (`ownerUserId` e `ownerTenantId`, mantendo `origin: 'dynamic'`), na mesma transação que consome a solicitação de autorização. A partir daí o cliente aparece na lista de integrações desse usuário e pode ser desativado por ele como os manuais. Consentimentos posteriores de outros usuários não sobrescrevem o dono nem fazem o cliente aparecer na lista deles. Cliente dinâmico que nunca passou por consentimento permanece sem dono e fora de qualquer lista.
 - **RF-15:** Os escopos gravados no cliente manual são um **teto**, não apenas um registro: no consentimento, na emissão do token e no refresh, os escopos efetivos são a interseção de (escopos solicitados) ∩ (escopos do cliente) ∩ (escopos que o perfil pode conceder). Hoje o fluxo aplica somente `getEffectiveUserScopes(requestedScopes, profile)`, sem consultar `client.scope`; sem esta exigência, uma ferramenta poderia pedir escopo de escrita permitido pelo perfil e recebê-lo mesmo com cliente gerado somente leitura. Cliente dinâmico legado sem `scope` gravado mantém o comportamento atual (sem teto de cliente); cliente dinâmico com `scope` gravado também respeita o teto.
 
 ## Dados e contratos afetados
@@ -79,14 +80,14 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 
 | Campo | Tipo | Descrição |
 |---|---|---|
-| `ownerUserId` | string | Usuário que gerou o cliente manualmente; ausente em clientes dinâmicos legados |
+| `ownerUserId` | string | Usuário dono do cliente: quem o gerou manualmente ou, para cliente dinâmico, quem primeiro autorizou no consentimento (RF-16); ausente em dinâmicos ainda sem consentimento |
 | `ownerTenantId` | string | Tenant do dono no momento da criação, quando aplicável ao modelo atual |
 | `origin` | `'manual' \| 'dynamic'` | Como o cliente foi criado; ausente equivale a `dynamic` legado |
 | `createdBy` | string | UID de quem criou (igual a `ownerUserId` na primeira versão; separado para permitir criação por admin em nome de outro no futuro) |
 | `scope` | string | Escopos concedidos ao cliente, normalizados (o registro dinâmico já grava quando informado) |
 | `lastUsedAt` | timestamp | Futuro; não exigido nesta spec |
 
-- Compatibilidade/migração: clientes dinâmicos existentes não têm dono e continuam funcionando exatamente como hoje; nenhuma migração obrigatória. Eles simplesmente não aparecem na lista de nenhum usuário até que um vínculo seja estabelecido (ver Perguntas abertas sobre vincular no primeiro consentimento).
+- Compatibilidade/migração: clientes dinâmicos existentes não têm dono e continuam funcionando exatamente como hoje; nenhuma migração obrigatória. Eles não aparecem na lista de nenhum usuário até o primeiro consentimento, quando o vínculo é gravado (RF-16); clientes dinâmicos já existentes ganham dono no próximo consentimento bem-sucedido, sem migração prévia.
 - Expiração de cliente manual nunca usado: cliente manual que nunca completar um fluxo de autorização expira após um prazo (parâmetro proposto nesta spec: 30 dias; o Caio ainda não se manifestou sobre este prazo), via `expiresAt` já existente no documento (hoje gravado como `0` = sem expiração no registro dinâmico) e checagem no authorize/token. Cliente já usado não expira por essa regra.
 - Firestore Rules: `oauthClients` continua acessível somente pelo backend; a página fala apenas com o endpoint autenticado, nunca lê/escreve a coleção direto do cliente.
 
@@ -97,6 +98,7 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 - **Redirect arbitrário:** risco principal de gerar cliente manual é registrar redirect de terceiro e induzir consentimento. Mitigações: validação idêntica à atual, presets para ferramentas conhecidas, aviso visual quando o redirect é manual/fora dos presets, e o consentimento continua exibindo nome do cliente e escopos antes de autorizar. O `client_id` sozinho, sem consentimento e sem PKCE, não concede acesso.
 - **Escopo amplo:** padrão somente leitura, escrita desmarcada, escopos sensíveis (`financial:read`, `team:read`) destacados. A página mostra um resumo em linguagem simples do que a ferramenta poderá fazer antes de gerar.
 - **Rate limit:** reaproveitar o rate limit existente do registro (`register`, 60/hora por IP) e adicionar limite por usuário no endpoint autenticado (proposta: 10 criações/hora), além do teto de clientes ativos (RF-8).
+- **Cliente dinâmico compartilhado:** um mesmo cliente dinâmico pode ter sido autorizado por mais de um usuário, mas só o dono (primeiro consentimento) o vê e pode desativá-lo; desativar revoga tokens/sessões de todos os usuários daquele cliente. A confirmação de desativação de cliente dinâmico deve avisar esse efeito.
 - **Auditoria:** registrar criação e desativação (quem, quando, cliente, escopos, origem) no mecanismo de auditoria MCP existente (`McpAuditLog`/equivalente), sem gravar tokens.
 - **Sem segredo:** nada de client secret novo; não exibir nem logar tokens na página ou no endpoint.
 
@@ -108,7 +110,7 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 - **CA-3b (atores/RF-8):** Funcionário com acesso MCP gera o próprio cliente somente com escopos dentro do seu permissionamento (escopo fora do perfil é recusado/reduzido pelo backend); ao atingir 5 clientes manuais ativos, gerar o sexto é recusado com orientação para desativar um antigo.
 - **CA-4 (RF-9/RF-14):** A lista mostra somente clientes do usuário autenticado; cliente de outro usuário não aparece nem pode ser desativado por ele (endpoint retorna 403/404).
 - **CA-5 (RF-10/RF-11/RF-13):** Após desativar, novo authorize com esse `client_id` falha, refresh falha e access token previamente emitido é recusado; sessões do cliente constam revogadas. Não existe caminho de reativação: a página não oferece a ação e o backend não volta `enabled` para `true`; integrar de novo exige gerar um novo `client_id`.
-- **CA-6 (compatibilidade):** Cliente dinâmico legado sem dono continua conectando normalmente após a mudança; registro dinâmico público segue inalterado.
+- **CA-6 (compatibilidade/RF-16):** Cliente dinâmico legado sem dono continua conectando normalmente após a mudança; registro dinâmico público segue inalterado. No primeiro consentimento bem-sucedido, o cliente ganha `ownerUserId` do usuário que autorizou e passa a aparecer na lista dele; consentimento posterior de outro usuário não troca o dono nem lista o cliente para esse outro usuário. Desativar o dinâmico vinculado pela página revoga tokens/sessões e bloqueia novo authorize, como nos manuais.
 - **CA-7 (expiração):** Cliente manual nunca usado além do prazo definido não autoriza mais e aparece como expirado na lista; cliente já usado não é afetado.
 - **CA-8 (RF-15):** Cliente manual gerado somente leitura, com ferramenta solicitando também escopo de escrita permitido pelo perfil, resulta em token somente com os escopos de leitura do cliente (ou recusa, se nenhum escopo restar); o mesmo vale no refresh. Cliente dinâmico legado sem `scope` continua como hoje.
 - **CA-9 (fluxo completo em Dev):** Gerar cliente na página em Dev, conectar uma ferramenta com esse ID (consentimento + token), chamar uma tool de leitura com sucesso, desativar na página e confirmar que a chamada seguinte falha.
@@ -121,6 +123,7 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
   - Funcionário e limite: funcionário com acesso MCP cria cliente limitado ao seu permissionamento; sexto cliente manual ativo é recusado (teto de 5).
   - Expiração de manual nunca usado e não-expiração de cliente usado.
   - Teto de escopos do cliente (RF-15): consentimento, emissão e refresh intersectam com `client.scope`; cliente somente leitura nunca emite token com escrita, mesmo se o perfil permitir; legado sem `scope` não muda.
+  - Vínculo no consentimento (RF-16): primeiro consentimento grava dono em cliente dinâmico sem dono; consentimento de outro usuário não sobrescreve; listagem inclui dinâmico vinculado somente para o dono; desativar dinâmico vinculado revoga e bloqueia como manual.
   - Regressão do registro dinâmico público (testes existentes continuam verdes).
 - E2E em Dev (manual ou automatizado, conforme cobertura atual): fluxo gerar → conectar → ler → desativar do CA-9, incluindo preset e redirect manual.
 - Validação em Dev antes de promover, com review do Codex sem achados novos, conforme regra do projeto.
@@ -130,7 +133,6 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 - Tela admin global de clientes OAuth (todos os usuários/tenants).
 - Exibir último uso, total de chamadas e expiração de tokens por cliente na página.
 - Reativar cliente desativado (fora de escopo por decisão: desativação é irreversível; gerar novo `client_id` é o único caminho); editar escopos/redirect de cliente existente (gerar novo é o caminho).
-- Vincular automaticamente clientes dinâmicos ao usuário no primeiro consentimento (avaliar; ver Perguntas abertas).
 - Presets adicionais de ferramentas conforme demanda.
 
 ## Impacto na documentação
@@ -146,10 +148,9 @@ Novos campos em `oauthClients/{clientId}` (todos opcionais para compatibilidade)
 - **Confirmado (Caio, 2026-12-14):** funcionário pode gerar o próprio cliente, conforme seu permissionamento/acessos — escopos concedíveis limitados ao que o perfil permite, nunca além.
 - **Confirmado (Caio, 2026-12-14):** teto de 5 clientes manuais ativos por usuário.
 - **Confirmado (Caio, 2026-12-14):** desativar é irreversível e somente com novo `client_id` a integração volta a funcionar; não há reativação.
+- **Confirmado (Caio, 2026-12-14):** cliente dinâmico é vinculado ao usuário no primeiro consentimento (opção A) e aparece na lista de integrações dele, podendo ser desativado como os manuais.
 - **Proposta desta spec:** endpoint autenticado novo reaproveitando a validação do registro; padrão somente leitura; desativação com revogação de tokens; expiração de cliente manual nunca usado após 30 dias (parâmetro proposto, ainda sem manifestação do Caio).
 
-### Perguntas abertas (decisão pendente do Caio)
+### Perguntas abertas
 
-1. Quando uma ferramenta se conecta sozinha pelo registro dinâmico (ela cria o próprio `client_id` sem passar pela página) e o usuário autoriza essa ferramenta na tela de consentimento, esse cliente deve passar a aparecer na lista de integrações dele — para ele poder ver que a ferramenta está conectada e desativá-la pela página — ou a lista deve mostrar apenas os clientes criados manualmente na página?
-   - **Vincular no primeiro consentimento:** a lista vira o painel completo de governança do usuário (toda ferramenta autorizada aparece e pode ser desativada); em contrapartida, exige gravar o vínculo no consentimento e decidir o que fazer se outro usuário autorizar o mesmo cliente depois (um cliente dinâmico pode ser usado por mais de um usuário).
-   - **Somente manuais na lista:** implementação mais simples e sem ambiguidade de dono; em contrapartida, ferramentas conectadas automaticamente ficam invisíveis na página e sem botão de desativar (o usuário só revoga a sessão/token, não o cliente).
+- Nenhuma no momento. As quatro perguntas da revisão inicial foram decididas pelo Caio em 2026-12-14 (funcionário conforme permissionamento; teto de 5; vínculo de cliente dinâmico no primeiro consentimento; desativação irreversível). O prazo de expiração de cliente manual nunca usado (30 dias) segue como parâmetro proposto nesta spec, ainda sem manifestação do Caio.
