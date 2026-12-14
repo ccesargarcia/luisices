@@ -29,9 +29,12 @@ jobs:
     permissions:
       contents: read
     env:
-      GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-audit-read-only.json
       AUDIT_REPORT: auditoria-pre-release-prod.json
     steps:
+      # O contexto `runner` não existe no env do job; $RUNNER_TEMP sim, nos passos.
+      - name: Definir caminho da credencial temporária
+        run: echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-audit-read-only.json" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
