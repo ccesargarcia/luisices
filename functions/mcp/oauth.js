@@ -147,6 +147,288 @@ function getEffectiveUserScopes(requestedScopes, userProfile) {
   return validRequested.filter((s) => allowedForUser.includes(s) && moduleAllowsMcpScope(s, userProfile));
 }
 
+
+// ─── Autosserviço de integrações OAuth (clientes manuais e vínculo) ─────────
+// Spec: specs/features/mcp-oauth-self-service-integrations/spec.md
+const MANUAL_CLIENT_LIMIT = 5;
+const MANUAL_CLIENT_UNUSED_TTL_MS = 30 * 24 * 3600 * 1000;
+const MANUAL_CLIENT_CREATE_RATE_LIMIT_PER_HOUR = 10;
+
+function oauthClientError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+// Tenant do perfil no modelo atual: funcionário pertence ao tenant do
+// administrador que o cadastrou/convidou (createdBy/invitedBy, mesma regra
+// de employeeHasTenantPerm nas Firestore Rules); os demais são o próprio
+// tenant. Sem vínculo válido, o funcionário é o próprio tenant.
+function resolveOwnerTenantId(uid, profile) {
+  if (profile?.role === 'funcionario') {
+    const tenantId = profile.createdBy || profile.invitedBy;
+    if (typeof tenantId === 'string' && tenantId.trim()) return tenantId.trim();
+  }
+  return uid;
+}
+
+function assertOAuthClientProfile(uid, profile) {
+  if (!uid || typeof uid !== 'string') {
+    throw oauthClientError('unauthenticated', 'Requer autenticação.');
+  }
+  if (!profile || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)) {
+    throw oauthClientError('permission-denied', 'Sua conta está inativa ou suspensa.');
+  }
+  // Mesma trava do consentimento: vale também para admin.
+  if (profile.permissions?.mcpAccess === false) {
+    throw oauthClientError('permission-denied', 'Você não possui permissão para acessar as integrações de MCP/ChatGPT. Solicite liberação ao administrador.');
+  }
+}
+
+// Teto de escopos gravado no cliente (RF-15). Cliente legado sem `scope`
+// não tem teto (null); `scope` gravado inválido falha fechado (teto vazio).
+function getClientScopeCeiling(client) {
+  if (!client || client.scope === undefined || client.scope === null || client.scope === '') return null;
+  return parseScopes(client.scope) || [];
+}
+
+// Efetivos = solicitados ∩ teto do cliente ∩ perfil (RF-15).
+function getEffectiveClientScopes(requestedScopes, client, userProfile) {
+  const ceiling = getClientScopeCeiling(client);
+  const withinCeiling = ceiling === null
+    ? requestedScopes
+    : (Array.isArray(requestedScopes) ? requestedScopes.filter((scope) => ceiling.includes(scope)) : []);
+  return getEffectiveUserScopes(withinCeiling, userProfile);
+}
+
+function clientWasUsed(client) {
+  return Boolean(client?.lastAuthorizedAt || client?.usedAt);
+}
+
+// Expiração só para cliente manual nunca usado. Dinâmicos (expiresAt 0 ou
+// qualquer valor legado) e manuais já usados nunca expiram por esta regra.
+function isExpiredUnusedManualClient(client, now = Date.now()) {
+  return client?.origin === 'manual'
+    && !clientWasUsed(client)
+    && Number.isFinite(client.expiresAt)
+    && client.expiresAt > 0
+    && client.expiresAt <= now;
+}
+
+function getOAuthClientState(client, now = Date.now()) {
+  if (client?.enabled === false) return 'disabled';
+  if (isExpiredUnusedManualClient(client, now)) return 'expired';
+  return 'active';
+}
+
+function serializeOAuthClient(client, now = Date.now()) {
+  return {
+    clientId: client.clientId,
+    clientName: client.clientName || 'Cliente MCP',
+    redirectUris: Array.isArray(client.redirectUris) ? [...client.redirectUris] : [],
+    scopes: parseScopes(client.scope) || [],
+    origin: client.origin === 'manual' ? 'manual' : 'dynamic',
+    enabled: client.enabled !== false,
+    createdAt: client.createdAt || null,
+    expiresAt: Number.isFinite(client.expiresAt) ? client.expiresAt : 0,
+    state: getOAuthClientState(client, now),
+  };
+}
+
+// Criação compartilhada entre registro dinâmico (RFC 7591) e autosserviço
+// manual, para as regras de formato do documento não divergirem (RF-12).
+function buildOAuthClientData({ clientId, clientName, redirectUris, grantTypes, responseTypes, scope, origin, extra = {} }) {
+  return {
+    clientId,
+    clientName,
+    redirectUris,
+    createdAt: new Date().toISOString(),
+    expiresAt: 0,
+    enabled: true,
+    tokenEndpointAuthMethod: 'none',
+    grantTypes,
+    responseTypes,
+    origin,
+    ...(scope ? { scope } : {}),
+    ...extra,
+  };
+}
+
+async function createOAuthClientDocument(db, fields) {
+  const clientId = `client_${crypto.randomBytes(12).toString('hex')}`;
+  const clientData = buildOAuthClientData({ ...fields, clientId });
+  await db.collection('oauthClients').doc(clientId).set(clientData);
+  return clientData;
+}
+
+// Auditoria no mecanismo existente (mcpAuditLogs), sem tokens. Falha de
+// auditoria não desfaz a operação já concluída (mesmo padrão do endpoint).
+async function recordOAuthClientAudit(db, { event, uid, profile, client }) {
+  try {
+    let timestamp = new Date().toISOString();
+    try {
+      const { FieldValue } = require('firebase-admin/firestore');
+      if (FieldValue?.serverTimestamp) timestamp = FieldValue.serverTimestamp();
+    } catch { /* ambiente sem firebase-admin: usa ISO */ }
+    await db.collection('mcpAuditLogs').add({
+      toolName: event,
+      keyId: client.clientId,
+      callerUid: uid,
+      callerName: String(profile?.displayName || profile?.email || '').slice(0, 200),
+      clientProtocol: client.origin === 'manual' ? 'oauth-manual' : 'oauth-dynamic',
+      executionTimeMs: 0,
+      success: true,
+      errorMessage: null,
+      orderNumber: null,
+      event,
+      clientId: client.clientId,
+      origin: client.origin === 'manual' ? 'manual' : 'dynamic',
+      scopes: parseScopes(client.scope) || [],
+      ownerTenantId: client.ownerTenantId || null,
+      timestamp,
+    });
+  } catch (err) {
+    console.warn('[OAuth] Falha não-bloqueante ao registrar auditoria de cliente:', err.message);
+  }
+}
+
+/**
+ * Cria cliente manual vinculado ao usuário (autosserviço). Escopo pedido
+ * fora do perfil é recusado por inteiro (CA-3), nunca reduzido em silêncio.
+ */
+async function createManualOAuthClient(db, { uid, profile, clientName, redirectUri, scopes, now = Date.now() } = {}) {
+  assertOAuthClientProfile(uid, profile);
+  if (typeof clientName !== 'string' || !clientName.trim() || clientName.trim().length > 120) {
+    throw oauthClientError('invalid-argument', 'O nome do cliente deve conter de 1 a 120 caracteres.');
+  }
+  if (!validRedirectUri(redirectUri)) {
+    throw oauthClientError('invalid-argument', 'Callback inválido; HTTPS é obrigatório, com HTTP permitido somente em loopback local com porta, sem credenciais nem fragmento.');
+  }
+  const validScopeIds = Object.values(MCP_SCOPES).map((scope) => scope.id);
+  if (!Array.isArray(scopes) || scopes.length === 0 || new Set(scopes).size !== scopes.length
+      || scopes.some((scope) => typeof scope !== 'string' || !validScopeIds.includes(scope))) {
+    throw oauthClientError('invalid-argument', 'Selecione uma lista não vazia de escopos MCP válidos, sem duplicatas.');
+  }
+  const effectiveScopes = getEffectiveUserScopes(scopes, profile);
+  if (effectiveScopes.length !== scopes.length) {
+    const denied = scopes.filter((scope) => !effectiveScopes.includes(scope));
+    throw oauthClientError('permission-denied', `Um ou mais escopos não estão permitidos pelas permissões do seu perfil: ${denied.join(', ')}.`);
+  }
+  if (!await consumeSharedRateLimit(db, `mcp-management:${uid}:create-oauth-client`, MANUAL_CLIENT_CREATE_RATE_LIMIT_PER_HOUR)) {
+    throw oauthClientError('resource-exhausted', 'Limite de criação de clientes de integração excedido. Tente novamente mais tarde.');
+  }
+
+  const clientId = `client_${crypto.randomBytes(12).toString('hex')}`;
+  const clientData = buildOAuthClientData({
+    clientId,
+    clientName: clientName.trim(),
+    redirectUris: [redirectUri],
+    grantTypes: ['authorization_code', 'refresh_token'],
+    responseTypes: ['code'],
+    scope: effectiveScopes.join(' '),
+    origin: 'manual',
+    extra: {
+      ownerUserId: uid,
+      ownerTenantId: resolveOwnerTenantId(uid, profile),
+      createdBy: uid,
+      // Manual nunca usado expira em 30 dias; o primeiro consentimento
+      // limpa a expiração (expiresAt: 0) e marca lastAuthorizedAt.
+      expiresAt: now + MANUAL_CLIENT_UNUSED_TTL_MS,
+    },
+  });
+
+  // Teto de 5 manuais ativos (enabled e não expirados) checado na mesma
+  // transação da criação, para criações concorrentes não furarem o limite.
+  await db.runTransaction(async (tx) => {
+    const ownedSnap = await tx.get(db.collection('oauthClients').where('ownerUserId', '==', uid));
+    const activeManual = ownedSnap.docs
+      .map((doc) => doc.data())
+      .filter((client) => client.origin === 'manual' && getOAuthClientState(client, now) === 'active');
+    if (activeManual.length >= MANUAL_CLIENT_LIMIT) {
+      throw oauthClientError('resource-exhausted', `Você já tem ${MANUAL_CLIENT_LIMIT} clientes manuais ativos. Desative um cliente antigo antes de gerar outro (a desativação é irreversível).`);
+    }
+    tx.create(db.collection('oauthClients').doc(clientId), clientData);
+  });
+
+  await recordOAuthClientAudit(db, { event: 'oauth_client_create', uid, profile, client: clientData });
+  return serializeOAuthClient(clientData, now);
+}
+
+async function listOAuthClientsForUser(db, { uid, profile, now = Date.now() } = {}) {
+  assertOAuthClientProfile(uid, profile);
+  const snap = await db.collection('oauthClients').where('ownerUserId', '==', uid).get();
+  return snap.docs
+    .map((doc) => serializeOAuthClient({ clientId: doc.id, ...doc.data() }, now))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+async function revokeOAuthClientGrants(db, clientId, uid) {
+  const revokedAt = new Date().toISOString();
+  const affectedUserIds = new Set();
+  const plans = [
+    ['oauthAccessTokens', { revoked: true, revokedAt }],
+    ['oauthRefreshTokens', { revoked: true, revokedAt }],
+    ['oauthSessions', { active: false, revoked: true, revokedAt, revokedBy: uid, revocationReason: 'client_disabled' }],
+    // Códigos ainda não trocados também morrem com o cliente.
+    ['oauthAuthCodes', { used: true, revoked: true, revokedAt }],
+  ];
+  for (const [collectionName, update] of plans) {
+    const snap = await db.collection(collectionName).where('clientId', '==', clientId).get();
+    snap.docs.forEach((doc) => { if (doc.data().userId) affectedUserIds.add(doc.data().userId); });
+    for (let offset = 0; offset < snap.docs.length; offset += 400) {
+      const batch = db.batch();
+      snap.docs.slice(offset, offset + 400).forEach((doc) => batch.set(doc.ref, update, { merge: true }));
+      await batch.commit();
+    }
+  }
+  // mcpSessionActive do perfil reflete se restou alguma sessão ativa.
+  for (const userId of affectedUserIds) {
+    try {
+      const remaining = await db.collection('oauthSessions')
+        .where('userId', '==', userId)
+        .where('active', '==', true)
+        .limit(1)
+        .get();
+      if (remaining.empty) {
+        await db.collection(COLLECTIONS.USERS).doc(userId).set({ mcpSessionActive: false }, { merge: true });
+      }
+    } catch { /* melhor esforço, como na revogação de sessão existente */ }
+  }
+}
+
+/**
+ * Desativa (irreversível) um cliente do próprio usuário e revoga tokens,
+ * sessões e códigos associados. Cliente de outro usuário é not-found,
+ * sem vazar existência. Idempotente para o dono.
+ */
+async function disableOAuthClient(db, { uid, profile, clientId } = {}) {
+  assertOAuthClientProfile(uid, profile);
+  if (typeof clientId !== 'string' || !/^client_[a-f0-9]{24}$/.test(clientId)) {
+    throw oauthClientError('invalid-argument', 'Identificador do cliente inválido.');
+  }
+  const clientRef = db.collection('oauthClients').doc(clientId);
+  const snap = await clientRef.get();
+  const client = snap.exists ? snap.data() : null;
+  if (!client || client.ownerUserId !== uid) {
+    throw oauthClientError('not-found', 'Cliente de integração não localizado.');
+  }
+  const alreadyDisabled = client.enabled === false;
+  if (!alreadyDisabled) {
+    await clientRef.update({
+      enabled: false,
+      disabledAt: new Date().toISOString(),
+      disabledBy: uid,
+    });
+  }
+  // Revoga mesmo se já estava desativado: uma tentativa anterior pode ter
+  // falhado no meio e a repetição completa a revogação.
+  await revokeOAuthClientGrants(db, clientId, uid);
+  if (!alreadyDisabled) {
+    await recordOAuthClientAudit(db, { event: 'oauth_client_disable', uid, profile, client: { clientId, ...client } });
+  }
+  return { clientId };
+}
+
 function authError(res, status, error, description) {
   return res.status(status).json({ error, error_description: description });
 }
@@ -519,22 +801,15 @@ async function handleOAuthRegister(req, res, db) {
     const grantTypes = body.grant_types || ['authorization_code', 'refresh_token'];
     const responseTypes = body.response_types || ['code'];
 
-    const clientId = `client_${crypto.randomBytes(12).toString('hex')}`;
-
-    const clientData = {
-      clientId,
+    const clientData = await createOAuthClientDocument(db, {
       clientName,
       redirectUris,
-      createdAt: new Date().toISOString(),
-      expiresAt: 0,
-      enabled: true,
-      tokenEndpointAuthMethod: 'none',
       grantTypes,
       responseTypes,
-      ...(registeredScope ? { scope: registeredScope } : {}),
-    };
-
-    await db.collection('oauthClients').doc(clientId).set(clientData);
+      scope: registeredScope,
+      origin: 'dynamic',
+    });
+    const clientId = clientData.clientId;
 
     return res.status(201).json({
       client_id: clientId,
@@ -584,6 +859,7 @@ async function handleOAuthAuthorize(req, res, db, getAuth) {
     if (!await applyEndpointRateLimit(req, res, db, 'authorize', 30)) return undefined;
     const client = await getOAuthClient(db, clientId);
     if (!client || client.enabled === false) return authError(res, 400, 'invalid_client', 'Cliente OAuth desconhecido ou desativado.');
+    if (isExpiredUnusedManualClient(client)) return authError(res, 400, 'invalid_client', 'Cliente OAuth expirado por nunca ter sido usado. Gere um novo client_id nas integrações.');
     if (client.tokenEndpointAuthMethod && client.tokenEndpointAuthMethod !== 'none') return authError(res, 400, 'invalid_client', 'Método de autenticação do cliente não suportado.');
     if (client.grantTypes && !client.grantTypes.includes('authorization_code')) return authError(res, 400, 'unauthorized_client', 'Cliente não registrado para authorization_code.');
     if (client.responseTypes && !client.responseTypes.includes('code')) return authError(res, 400, 'unauthorized_client', 'Cliente não registrado para response_type=code.');
@@ -631,14 +907,30 @@ async function handleOAuthAuthorize(req, res, db, getAuth) {
       if (stored.used || !Number.isFinite(stored.expiresAt) || stored.expiresAt <= Date.now()) throw new Error('invalid_authorization_request');
       const [currentClient, currentProfileSnap] = await Promise.all([getOAuthClient(db, stored.clientId, tx), tx.get(profileRef)]);
       if (!currentClient || currentClient.enabled === false || !currentProfileSnap.exists || !currentClient.redirectUris?.includes(stored.redirectUri)) throw new Error('invalid_authorization_request');
+      if (isExpiredUnusedManualClient(currentClient)) throw new Error('client_expired');
       const currentProfile = currentProfileSnap.data();
       if (currentProfile.active === false || ['paused', 'inactive', 'disabled'].includes(currentProfile.status)
           || currentProfile.permissions?.mcpAccess === false || (currentProfile.tokensValidAfterTime && (!Number.isFinite(decoded.auth_time) || decoded.auth_time <= currentProfile.tokensValidAfterTime))) throw new Error('invalid_authorization_request');
       const requestedScopes = parseScopes(stored.scope);
       if (!requestedScopes) throw new Error('invalid_scope');
-      const effectiveScopes = getEffectiveUserScopes(requestedScopes, currentProfile);
+      const effectiveScopes = getEffectiveClientScopes(requestedScopes, currentClient, currentProfile);
       if (!effectiveScopes || effectiveScopes.length === 0) {
         throw new Error('access_denied_no_scopes');
+      }
+      // RF-16 + uso: na mesma transação, vincula cliente ainda sem dono a
+      // quem autorizou (nunca sobrescreve dono existente), marca o uso e
+      // limpa a expiração de manual usado. Cliente interno legado não tem
+      // documento em oauthClients.
+      if (stored.clientId !== INTERNAL_OAUTH_CLIENT.clientId) {
+        const nowMs = Date.now();
+        const clientUpdate = { lastAuthorizedAt: nowMs, usedAt: nowMs };
+        if (currentClient.origin === 'manual') clientUpdate.expiresAt = 0;
+        if (!currentClient.ownerUserId) {
+          clientUpdate.ownerUserId = decoded.uid;
+          clientUpdate.ownerTenantId = resolveOwnerTenantId(decoded.uid, currentProfile);
+          if (!currentClient.origin) clientUpdate.origin = 'dynamic';
+        }
+        tx.update(db.collection('oauthClients').doc(stored.clientId), clientUpdate);
       }
       tx.update(requestRef, { used: true, usedAt: Date.now(), userId: decoded.uid });
       tx.set(db.collection('oauthAuthCodes').doc(code), {
@@ -649,6 +941,7 @@ async function handleOAuthAuthorize(req, res, db, getAuth) {
       });
     });
   } catch (err) {
+    if (err.message === 'client_expired') return authError(res, 400, 'invalid_client', 'Cliente OAuth expirado por nunca ter sido usado. Gere um novo client_id nas integrações.');
     if (err.message === 'invalid_scope') return authError(res, 400, 'invalid_scope', 'Escopos de autorização inválidos.');
     if (err.message === 'access_denied_no_scopes') {
       return authError(res, 403, 'access_denied', 'O perfil atual não permite um ou mais escopos administrativos solicitados.');
@@ -671,6 +964,7 @@ async function handleOAuthConsentInfo(req, res, db, getAuth) {
   const request = requestSnap.data();
   const client = await getOAuthClient(db, request.clientId);
   if (!client || client.enabled === false) return authError(res, 400, 'invalid_client', 'Cliente OAuth desativado.');
+  if (isExpiredUnusedManualClient(client)) return authError(res, 400, 'invalid_client', 'Cliente OAuth expirado por nunca ter sido usado. Gere um novo client_id nas integrações.');
   if (client.grantTypes && !client.grantTypes.includes('authorization_code')) return authError(res, 400, 'unauthorized_client', 'Cliente não registrado para authorization_code.');
   const requestedScopes = parseScopes(request.scope);
   if (!requestedScopes) return authError(res, 400, 'invalid_scope', 'Escopos de autorização inválidos.');
@@ -698,7 +992,7 @@ async function handleOAuthConsentInfo(req, res, db, getAuth) {
     return authError(res, 403, 'access_denied', 'Conta inativa, sem permissão MCP ou com sessão revogada.');
   }
 
-  const effectiveScopes = getEffectiveUserScopes(requestedScopes, profile);
+  const effectiveScopes = getEffectiveClientScopes(requestedScopes, client, profile);
   return res.status(200).json({
     client_name: client.clientName || 'Cliente MCP',
     scopes: effectiveScopes,
@@ -730,8 +1024,8 @@ async function handleOAuthToken(req, res, db) {
     if (!/^[A-Za-z0-9._~-]{43,128}$/.test(String(verifier))) return authError(res, 400, 'invalid_grant', 'PKCE code_verifier inválido.');
     const codeRef = db.collection('oauthAuthCodes').doc(code);
     const registeredClient = await getOAuthClient(db, clientId);
-    if (!registeredClient || registeredClient.enabled === false || (registeredClient.tokenEndpointAuthMethod || 'none') !== 'none'
-        || registeredClient.grantTypes && !registeredClient.grantTypes.includes('authorization_code')) return authError(res, 400, 'invalid_client', 'Cliente OAuth desconhecido, desativado ou não suportado.');
+    if (!registeredClient || registeredClient.enabled === false || isExpiredUnusedManualClient(registeredClient) || (registeredClient.tokenEndpointAuthMethod || 'none') !== 'none'
+        || registeredClient.grantTypes && !registeredClient.grantTypes.includes('authorization_code')) return authError(res, 400, 'invalid_client', 'Cliente OAuth desconhecido, desativado, expirado ou não suportado.');
     if (!Array.isArray(registeredClient.redirectUris) || !registeredClient.redirectUris.includes(redirectUri)) return authError(res, 400, 'invalid_grant', 'redirect_uri não cadastrado para o cliente.');
 
     const accessToken = `lui_oauth_at_${crypto.randomBytes(32).toString('hex')}`;
@@ -751,14 +1045,14 @@ async function handleOAuthToken(req, res, db) {
         if (!currentClient || !userSnap.exists) throw new Error('invalid_grant');
         const profile = userSnap.data();
         if (data.used || !Number.isFinite(data.expiresAt) || data.expiresAt <= now || data.issuer !== issuer || data.clientId !== clientId || data.redirectUri !== redirectUri || normalizeOAuthResource(data.resource, req) !== resource
-            || currentClient.enabled === false || (currentClient.tokenEndpointAuthMethod || 'none') !== 'none'
+            || currentClient.enabled === false || isExpiredUnusedManualClient(currentClient, now) || (currentClient.tokenEndpointAuthMethod || 'none') !== 'none'
             || currentClient.grantTypes && !currentClient.grantTypes.includes('authorization_code')
             || !currentClient.redirectUris?.includes(redirectUri) || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)
             || profile.permissions?.mcpAccess === false || (profile.tokensValidAfterTime && (!Number.isFinite(data.authTime) || data.authTime <= profile.tokensValidAfterTime))) throw new Error('invalid_grant');
         if (data.codeChallengeMethod !== 'S256' || calculateS256Challenge(verifier) !== data.codeChallenge) throw new Error('invalid_grant');
         const requestedScopes = parseScopes(data.scope);
         if (!requestedScopes) throw new Error('invalid_scope');
-        const scopes = getEffectiveUserScopes(requestedScopes, profile);
+        const scopes = getEffectiveClientScopes(requestedScopes, currentClient, profile);
         if (scopes.length === 0) throw new Error('invalid_scope');
         resultScope = scopes.join(' ');
         const expiresAt = now + expiresInSeconds * 1000;
@@ -817,7 +1111,7 @@ async function handleOAuthToken(req, res, db) {
             || (profile.tokensValidAfterTime && (!Number.isFinite(refresh.authTime) || refresh.authTime <= profile.tokensValidAfterTime))) throw new Error('invalid_grant');
         const previousScopes = parseScopes(refresh.scope);
         if (!previousScopes) throw new Error('invalid_grant');
-        const scopes = getEffectiveUserScopes(previousScopes, profile);
+        const scopes = getEffectiveClientScopes(previousScopes, client, profile);
         if (!scopes || scopes.length === 0) throw new Error('invalid_grant');
         resultScope = scopes.join(' ');
         const expiresAt = now + expiresInSeconds * 1000;
@@ -1097,6 +1391,14 @@ module.exports = {
   handleOAuthRevoke,
   validateOAuthAccessToken,
   getEffectiveUserScopes,
+  getEffectiveClientScopes,
+  getClientScopeCeiling,
+  isExpiredUnusedManualClient,
+  resolveOwnerTenantId,
+  createManualOAuthClient,
+  listOAuthClientsForUser,
+  disableOAuthClient,
+  validRedirectUri,
   parseScopes,
   clearOAuthCaches,
 };

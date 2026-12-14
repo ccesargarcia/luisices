@@ -13,7 +13,7 @@ try {
 }
 const { COLLECTIONS, MCP_SCOPES, DEFAULT_RATE_LIMIT_PER_HOUR } = require('./constants');
 const { generateApiKey, invalidateKeyCache, clearMcpAuthCache } = require('./auth');
-const { consumeSharedRateLimit, getEffectiveUserScopes } = require('./oauth');
+const { consumeSharedRateLimit, getEffectiveUserScopes, createManualOAuthClient, listOAuthClientsForUser, disableOAuthClient } = require('./oauth');
 const { buildOpenApiSchema } = require('./openapi');
 const crypto = require('crypto');
 
@@ -798,6 +798,78 @@ const getMcpAuditLogs = onCall({ cors: true, maxInstances: 5 }, async (request) 
   };
 });
 
+
+/**
+ * Sessão para autosserviço de clientes OAuth: perfil ativo e
+ * permissions.mcpAccess !== false para todos os papéis (mesma trava do
+ * consentimento), inclusive admin e funcionário conforme permissionamento.
+ */
+async function assertOAuthClientUser(request) {
+  const session = await assertActiveSession(request);
+  const profile = session.profile;
+  if (!profile || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)) {
+    throw new HttpsError('permission-denied', 'Sua conta está inativa ou suspensa.');
+  }
+  if (profile.permissions?.mcpAccess === false) {
+    throw new HttpsError(
+      'permission-denied',
+      'Você não possui permissão para acessar as integrações de MCP/ChatGPT. Solicite liberação ao administrador.'
+    );
+  }
+  return { uid: session.uid, profile };
+}
+
+function rethrowOAuthClientError(err) {
+  const codes = ['unauthenticated', 'permission-denied', 'invalid-argument', 'resource-exhausted', 'not-found'];
+  if (err && codes.includes(err.code)) throw new HttpsError(err.code, err.message);
+  throw err;
+}
+
+/**
+ * Gera client_id manual vinculado ao usuário para ferramentas sem registro
+ * dinâmico. Escopos fora do perfil são recusados (nunca reduzidos em
+ * silêncio); teto de 5 manuais ativos e rate limit de 10 criações/hora.
+ */
+const createMcpOAuthClient = onCall({ cors: true, maxInstances: 5 }, async (request) => {
+  const { uid, profile } = await assertOAuthClientUser(request);
+  const db = getFirestore();
+  const { clientName, redirectUri, scopes } = getPayload(request, ['clientName', 'redirectUri', 'scopes']);
+  try {
+    const client = await createManualOAuthClient(db, { uid, profile, clientName, redirectUri, scopes });
+    return { success: true, client };
+  } catch (err) {
+    return rethrowOAuthClientError(err);
+  }
+});
+
+/** Lista somente os clientes do usuário (manuais e dinâmicos vinculados). */
+const listMcpOAuthClients = onCall({ cors: true, maxInstances: 5 }, async (request) => {
+  const { uid, profile } = await assertOAuthClientUser(request);
+  const db = getFirestore();
+  await enforceManagementRateLimit(db, uid, 'list-oauth-clients', 120);
+  try {
+    const clients = await listOAuthClientsForUser(db, { uid, profile });
+    return { success: true, clients };
+  } catch (err) {
+    return rethrowOAuthClientError(err);
+  }
+});
+
+/** Desativa irreversivelmente um cliente próprio e revoga seus grants. */
+const disableMcpOAuthClient = onCall({ cors: true, maxInstances: 5 }, async (request) => {
+  const { uid, profile } = await assertOAuthClientUser(request);
+  const db = getFirestore();
+  await enforceManagementRateLimit(db, uid, 'disable-oauth-client');
+  const { clientId } = getPayload(request, ['clientId']);
+  try {
+    const result = await disableOAuthClient(db, { uid, profile, clientId });
+    clearMcpAuthCache();
+    return { success: true, clientId: result.clientId };
+  } catch (err) {
+    return rethrowOAuthClientError(err);
+  }
+});
+
 /**
  * Retorna a especificação OpenAPI 3.0.3 autenticada para a documentação Swagger do painel.
  */
@@ -834,6 +906,9 @@ module.exports = {
   toggleGlobalMcp,
   setUserMcpEligibility,
   revokeMcpSession,
+  createMcpOAuthClient,
+  listMcpOAuthClients,
+  disableMcpOAuthClient,
   getMcpAuditLogs,
   getMcpOpenApiSchema,
 };

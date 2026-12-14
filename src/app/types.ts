@@ -1123,3 +1123,48 @@ export interface McpAuditLog {
   orderNumber?: string | null;
   timestamp: string;
 }
+
+// ─── Autosserviço de integrações OAuth/MCP ─────────────────────────────────
+// Spec: specs/features/mcp-oauth-self-service-integrations/spec.md
+// Cliente OAuth vinculado ao usuário: gerado manualmente nesta página
+// (origin 'manual') ou registrado dinamicamente pela ferramenta e vinculado
+// no primeiro consentimento (origin 'dynamic', RF-16). Sem client secret:
+// cliente público com PKCE, como no registro dinâmico.
+export type McpOAuthClientOrigin = 'manual' | 'dynamic';
+export type McpOAuthClientState = 'active' | 'disabled' | 'expired';
+
+export interface McpOAuthClient {
+  clientId: string;
+  clientName: string;
+  redirectUris: string[];
+  scopes: string[];
+  origin: McpOAuthClientOrigin;
+  enabled: boolean;
+  /** ISO string ou epoch (ms/s), conforme o backend serializar; null se ausente. */
+  createdAt: string | number | null;
+  /** ISO string ou epoch; 0/null = sem expiração. */
+  expiresAt: string | number | null;
+  /** Presente na listagem; a criação pode omitir (cliente recém-criado é ativo). */
+  state?: McpOAuthClientState;
+}
+
+export interface CreateMcpOAuthClientParams {
+  clientName: string;
+  redirectUri: string;
+  scopes: string[];
+}
+
+export interface CreateMcpOAuthClientResult {
+  success: boolean;
+  client: McpOAuthClient;
+}
+
+export interface ListMcpOAuthClientsResult {
+  success: boolean;
+  clients: McpOAuthClient[];
+}
+
+export interface DisableMcpOAuthClientResult {
+  success: boolean;
+  clientId: string;
+}

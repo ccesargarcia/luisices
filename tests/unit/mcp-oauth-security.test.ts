@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   calculateS256Challenge,
+  createManualOAuthClient,
+  disableOAuthClient,
+  getEffectiveClientScopes,
   getEffectiveUserScopes,
   handleOAuthAuthorize,
+  handleOAuthConsentInfo,
   handleOAuthRegister,
   handleOAuthToken,
+  isExpiredUnusedManualClient,
+  listOAuthClientsForUser,
+  resolveOwnerTenantId,
   validateOAuthAccessToken,
 } from '../../functions/mcp/oauth.js';
 import { buildBearerChallenge, executeScopedToolByName } from '../../functions/mcp/endpoint.js';
@@ -18,21 +25,66 @@ class MemoryFirestore {
   records = new Map<string, Stored>();
   tail: Promise<unknown> = Promise.resolve();
 
-  collection(name: string) {
+  docRef(name: string, id: string) {
+    const key = `${name}/${id}`;
     return {
-      doc: (id: string) => {
-        const key = `${name}/${id}`;
-        return {
-          key,
-          get: async () => this.snapshot(key),
-          set: async (data: Stored) => { this.records.set(key, { ...data }); },
-          update: async (data: Stored) => {
-            const current = this.records.get(key);
-            if (!current) throw new Error('missing document');
-            this.records.set(key, { ...current, ...data });
-          },
-        };
+      key,
+      id,
+      get: async () => this.snapshot(key),
+      set: async (data: Stored, options?: Stored) => {
+        this.records.set(key, options?.merge ? { ...this.records.get(key), ...data } : { ...data });
       },
+      update: async (data: Stored) => {
+        const current = this.records.get(key);
+        if (!current) throw new Error('missing document');
+        this.records.set(key, { ...current, ...data });
+      },
+    };
+  }
+
+  querySnapshot(name: string, filters: Array<[string, unknown]>, limitCount?: number) {
+    const docs = [...this.records.entries()]
+      .filter(([key, value]) => key.startsWith(`${name}/`) && filters.every(([field, expected]) => value[field] === expected))
+      .slice(0, limitCount)
+      .map(([key, value]) => ({
+        id: key.slice(name.length + 1),
+        ref: this.docRef(name, key.slice(name.length + 1)),
+        exists: true,
+        data: () => ({ ...value }),
+      }));
+    return { docs, empty: docs.length === 0, size: docs.length };
+  }
+
+  collection(name: string) {
+    const makeQuery = (filters: Array<[string, unknown]>, limitCount?: number): any => ({
+      __query: { name, filters, limitCount },
+      where: (field: string, _op: string, value: unknown) => makeQuery([...filters, [field, value]], limitCount),
+      limit: (count: number) => makeQuery(filters, count),
+      get: async () => this.querySnapshot(name, filters, limitCount),
+    });
+    return {
+      doc: (id: string) => this.docRef(name, id),
+      where: (field: string, op: string, value: unknown) => makeQuery([]).where(field, op, value),
+      add: async (data: Stored) => {
+        const id = `auto-${this.records.size}-${Math.random().toString(16).slice(2)}`;
+        this.records.set(`${name}/${id}`, { ...data });
+        return this.docRef(name, id);
+      },
+    };
+  }
+
+  batch() {
+    const writes: Array<() => void> = [];
+    return {
+      set: (ref: { key: string }, data: Stored, options?: Stored) => writes.push(() => {
+        this.records.set(ref.key, options?.merge ? { ...this.records.get(ref.key), ...data } : { ...data });
+      }),
+      update: (ref: { key: string }, data: Stored) => writes.push(() => {
+        const current = this.records.get(ref.key);
+        if (!current) throw new Error('missing document');
+        this.records.set(ref.key, { ...current, ...data });
+      }),
+      commit: async () => { writes.forEach((apply) => apply()); },
     };
   }
 
@@ -48,12 +100,17 @@ class MemoryFirestore {
     await previous;
     const writes: Array<() => void> = [];
     const tx = {
-      get: async (ref: { key: string }) => this.snapshot(ref.key),
+      get: async (ref: any) => ref.__query
+        ? this.querySnapshot(ref.__query.name, ref.__query.filters, ref.__query.limitCount)
+        : this.snapshot(ref.key),
       create: (ref: { key: string }, data: Stored) => writes.push(() => {
         if (this.records.has(ref.key)) throw new Error('document already exists');
         this.records.set(ref.key, { ...data });
       }),
-      set: (ref: { key: string }, data: Stored) => writes.push(() => this.records.set(ref.key, { ...data })),
+      set: (ref: { key: string }, data: Stored, options?: Stored) => writes.push(() => this.records.set(
+        ref.key,
+        options?.merge ? { ...this.records.get(ref.key), ...data } : { ...data },
+      )),
       update: (ref: { key: string }, data: Stored) => writes.push(() => {
         const current = this.records.get(ref.key);
         if (!current) throw new Error('missing document');
@@ -485,5 +542,380 @@ describe('OAuth dynamic client registration metadata (RFC 7591)', () => {
     });
     expect(result.statusCode).toBe(400);
     expect(result.body.error).toBe('invalid_client_metadata');
+  });
+});
+
+describe('Autosserviço de integrações OAuth (clientes manuais)', () => {
+  const adminProfile = { role: 'admin', active: true, email: 'admin@example.test', permissions: { mcpAccess: true, mcpScopes: ['orders:read', 'orders:create', 'customers:read', 'financial:read'] } };
+  const userProfile = { role: 'user', active: true, email: 'user@example.test', permissions: { ...employeePermissions, mcpScopes: ['orders:read', 'orders:create', 'customers:read'] } };
+  const employeeProfile = { role: 'funcionario', active: true, createdBy: 'owner-1', email: 'emp@example.test', permissions: { ...employeePermissions, mcpScopes: ['orders:read'] } };
+  const manualInput = { clientName: 'Muse', redirectUri: 'https://agent.meta.ai/api/hatch/oauth/callback', scopes: ['orders:read'] };
+
+  async function consent(db: MemoryFirestore, clientId: string, uid: string, profile: Stored, scope = 'orders:read') {
+    await db.collection('userProfiles').doc(uid).set(profile);
+    const started = await beginAuthorization(db, clientId, { scope });
+    if (started.statusCode !== 303) return started;
+    const requestId = new URL(started.redirectUrl).searchParams.get('request_id')!;
+    const res = response();
+    await handleOAuthAuthorize(
+      { method: 'POST', body: { request_id: requestId }, headers: { authorization: 'Bearer proof' }, ip: '127.0.0.1' } as any,
+      res,
+      db as any,
+      (() => ({ verifyIdToken: async () => ({ uid, email: profile.email, auth_time: Math.floor(Date.now() / 1000) }) })) as any,
+    );
+    return res;
+  }
+
+  it('cria cliente manual vinculado ao usuário com expiração de 30 dias e auditoria', async () => {
+    const db = new MemoryFirestore();
+    const before = Date.now();
+    const client = await createManualOAuthClient(db as any, { uid: 'admin-1', profile: adminProfile, ...manualInput });
+    expect(client.clientId).toMatch(/^client_[a-f0-9]{24}$/);
+    expect(client).toMatchObject({ clientName: 'Muse', origin: 'manual', enabled: true, scopes: ['orders:read'], state: 'active' });
+    expect(client.expiresAt).toBeGreaterThanOrEqual(before + 30 * 24 * 3600 * 1000);
+    const stored = db.records.get(`oauthClients/${client.clientId}`)!;
+    expect(stored).toMatchObject({
+      ownerUserId: 'admin-1', ownerTenantId: 'admin-1', createdBy: 'admin-1',
+      origin: 'manual', scope: 'orders:read', enabled: true,
+    });
+    expect(stored).not.toHaveProperty('lastAuthorizedAt');
+    const audit = [...db.records.entries()].filter(([key]) => key.startsWith('mcpAuditLogs/')).map(([, value]) => value);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ event: 'oauth_client_create', callerUid: 'admin-1', clientId: client.clientId, scopes: ['orders:read'] });
+    expect(JSON.stringify(audit[0])).not.toContain('lui_oauth');
+  });
+
+  it('resolve tenant do funcionário pelo createdBy/invitedBy e dos demais pelo próprio uid', () => {
+    expect(resolveOwnerTenantId('emp-1', employeeProfile)).toBe('owner-1');
+    expect(resolveOwnerTenantId('emp-2', { role: 'funcionario', invitedBy: 'owner-2' })).toBe('owner-2');
+    expect(resolveOwnerTenantId('emp-3', { role: 'funcionario' })).toBe('emp-3');
+    expect(resolveOwnerTenantId('user-1', userProfile)).toBe('user-1');
+    expect(resolveOwnerTenantId('admin-1', adminProfile)).toBe('admin-1');
+  });
+
+  it('funcionário gera cliente somente dentro do permissionamento', async () => {
+    const db = new MemoryFirestore();
+    const client = await createManualOAuthClient(db as any, { uid: 'emp-1', profile: employeeProfile, ...manualInput });
+    expect(db.records.get(`oauthClients/${client.clientId}`)).toMatchObject({ ownerUserId: 'emp-1', ownerTenantId: 'owner-1' });
+    await expect(createManualOAuthClient(db as any, {
+      uid: 'emp-1', profile: employeeProfile, ...manualInput, scopes: ['orders:create'],
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it.each([
+    ['sem autenticação', { uid: undefined, profile: userProfile }, 'unauthenticated'],
+    ['perfil inativo', { uid: 'u1', profile: { ...userProfile, active: false } }, 'permission-denied'],
+    ['perfil pausado', { uid: 'u1', profile: { ...userProfile, status: 'paused' } }, 'permission-denied'],
+    ['mcpAccess false', { uid: 'u1', profile: { ...userProfile, permissions: { ...userProfile.permissions, mcpAccess: false } } }, 'permission-denied'],
+    ['admin com mcpAccess false', { uid: 'a1', profile: { ...adminProfile, permissions: { ...adminProfile.permissions, mcpAccess: false } } }, 'permission-denied'],
+  ])('recusa criação: %s', async (_label, input, code) => {
+    const db = new MemoryFirestore();
+    await expect(createManualOAuthClient(db as any, { ...input, ...manualInput } as any)).rejects.toMatchObject({ code });
+    expect([...db.records.keys()].filter((key) => key.startsWith('oauthClients/'))).toHaveLength(0);
+  });
+
+  it('recusa escopo fora do perfil sem reduzir silenciosamente (CA-3)', async () => {
+    const db = new MemoryFirestore();
+    await expect(createManualOAuthClient(db as any, {
+      uid: 'user-1', profile: userProfile, ...manualInput, scopes: ['orders:read', 'financial:read'],
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    expect([...db.records.keys()].filter((key) => key.startsWith('oauthClients/'))).toHaveLength(0);
+  });
+
+  it.each([
+    'http://attacker.example/callback',
+    'https://example.test/callback#fragmento',
+    'https://user:pass@example.test/callback',
+    'não-é-url',
+  ])('recusa redirect inválido: %s', async (redirectUri) => {
+    const db = new MemoryFirestore();
+    await expect(createManualOAuthClient(db as any, {
+      uid: 'user-1', profile: userProfile, ...manualInput, redirectUri,
+    })).rejects.toMatchObject({ code: 'invalid-argument' });
+  });
+
+  it('aceita redirect loopback com porta e recusa nome/escopos inválidos', async () => {
+    const db = new MemoryFirestore();
+    const client = await createManualOAuthClient(db as any, {
+      uid: 'user-1', profile: userProfile, ...manualInput, redirectUri: 'http://localhost:8765/callback',
+    });
+    expect(client.redirectUris).toEqual(['http://localhost:8765/callback']);
+    for (const patch of [
+      { clientName: 'x'.repeat(121) },
+      { clientName: '   ' },
+      { scopes: [] },
+      { scopes: ['orders:read', 'orders:read'] },
+      { scopes: ['unknown:scope'] },
+    ]) {
+      await expect(createManualOAuthClient(db as any, {
+        uid: 'user-1', profile: userProfile, ...manualInput, ...patch,
+      })).rejects.toMatchObject({ code: 'invalid-argument' });
+    }
+  });
+
+  it('aplica teto de 5 manuais ativos; desativar ou expirar libera vaga', async () => {
+    const db = new MemoryFirestore();
+    const created = [];
+    for (let i = 0; i < 5; i += 1) {
+      created.push(await createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput, clientName: `Ferramenta ${i}` }));
+    }
+    await expect(createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput }))
+      .rejects.toMatchObject({ code: 'resource-exhausted' });
+    await disableOAuthClient(db as any, { uid: 'user-1', profile: userProfile, clientId: created[0].clientId });
+    await expect(createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput })).resolves.toBeTruthy();
+
+    const expiredDb = new MemoryFirestore();
+    for (let i = 0; i < 5; i += 1) {
+      await expiredDb.collection('oauthClients').doc(`client_${String(i).padStart(24, '0')}`).set({
+        clientId: `client_${String(i).padStart(24, '0')}`, ownerUserId: 'user-1', origin: 'manual',
+        enabled: true, expiresAt: Date.now() - 1000, scope: 'orders:read', redirectUris: [callback],
+      });
+    }
+    await expect(createManualOAuthClient(expiredDb as any, { uid: 'user-1', profile: userProfile, ...manualInput })).resolves.toBeTruthy();
+  });
+
+  it('aplica rate limit de 10 criações por hora por usuário', async () => {
+    const db = new MemoryFirestore();
+    for (let i = 0; i < 10; i += 1) {
+      const client = await createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput });
+      await disableOAuthClient(db as any, { uid: 'user-1', profile: userProfile, clientId: client.clientId });
+    }
+    await expect(createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput }))
+      .rejects.toMatchObject({ code: 'resource-exhausted', message: expect.stringContaining('Limite de criação') });
+  });
+
+  it('lista somente clientes do usuário, com origem e estado', async () => {
+    const db = new MemoryFirestore();
+    const mine = await createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput });
+    await createManualOAuthClient(db as any, { uid: 'user-2', profile: userProfile, ...manualInput });
+    await db.collection('oauthClients').doc('client_aaaaaaaaaaaaaaaaaaaaaaaa').set({
+      clientId: 'client_aaaaaaaaaaaaaaaaaaaaaaaa', clientName: 'Dinâmico legado', ownerUserId: 'user-1',
+      enabled: true, expiresAt: 0, redirectUris: [callback], createdAt: new Date().toISOString(),
+    });
+    await db.collection('oauthClients').doc('client_bbbbbbbbbbbbbbbbbbbbbbbb').set({
+      clientId: 'client_bbbbbbbbbbbbbbbbbbbbbbbb', clientName: 'Expirado', ownerUserId: 'user-1', origin: 'manual',
+      enabled: true, expiresAt: Date.now() - 1000, scope: 'orders:read', redirectUris: [callback],
+    });
+    const clients = await listOAuthClientsForUser(db as any, { uid: 'user-1', profile: userProfile });
+    expect(clients.map((client) => client.clientId)).toContain(mine.clientId);
+    expect(clients).toHaveLength(3);
+    expect(clients.find((client) => client.clientName === 'Dinâmico legado')).toMatchObject({ origin: 'dynamic', state: 'active', scopes: [] });
+    expect(clients.find((client) => client.clientName === 'Expirado')).toMatchObject({ origin: 'manual', state: 'expired' });
+  });
+
+  it('vincula cliente dinâmico no primeiro consentimento sem sobrescrever dono (RF-16)', async () => {
+    const db = new MemoryFirestore();
+    const clientId = await registerClientId(db);
+    expect(db.records.get(`oauthClients/${clientId}`)).toMatchObject({ origin: 'dynamic', expiresAt: 0 });
+    expect(db.records.get(`oauthClients/${clientId}`)).not.toHaveProperty('ownerUserId');
+
+    const first = await consent(db, clientId, 'emp-1', employeeProfile);
+    expect(first.statusCode).toBe(200);
+    expect(db.records.get(`oauthClients/${clientId}`)).toMatchObject({
+      ownerUserId: 'emp-1', ownerTenantId: 'owner-1', origin: 'dynamic',
+    });
+    expect(db.records.get(`oauthClients/${clientId}`)?.lastAuthorizedAt).toBeTruthy();
+
+    const second = await consent(db, clientId, 'user-2', userProfile);
+    expect(second.statusCode).toBe(200);
+    expect(db.records.get(`oauthClients/${clientId}`)?.ownerUserId).toBe('emp-1');
+    expect(await listOAuthClientsForUser(db as any, { uid: 'user-2', profile: userProfile })).toHaveLength(0);
+    const mine = await listOAuthClientsForUser(db as any, { uid: 'emp-1', profile: employeeProfile });
+    expect(mine.map((client) => client.clientId)).toEqual([clientId]);
+  });
+
+  it('teto de escopos do cliente vale no consentimento e no consent-info (RF-15)', async () => {
+    const db = new MemoryFirestore();
+    const client = await createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput, redirectUri: callback });
+    await db.collection('userProfiles').doc('user-1').set(userProfile);
+    const started = await beginAuthorization(db, client.clientId, { scope: 'orders:read orders:create' });
+    const requestId = new URL(started.redirectUrl).searchParams.get('request_id')!;
+    const info = response();
+    await handleOAuthConsentInfo(
+      { query: { request_id: requestId }, headers: { authorization: 'Bearer proof' } } as any,
+      info,
+      db as any,
+      (() => ({ verifyIdToken: async () => ({ uid: 'user-1', auth_time: Math.floor(Date.now() / 1000) }) })) as any,
+    );
+    expect(info.body.scopes).toEqual(['orders:read']);
+
+    const authorized = await consent(db, client.clientId, 'user-1', userProfile, 'orders:read orders:create');
+    expect(authorized.statusCode).toBe(200);
+    const code = new URL(authorized.body.redirect_uri).searchParams.get('code')!;
+    expect(db.records.get(`oauthAuthCodes/${code}`)?.scope).toBe('orders:read');
+    // Primeiro uso limpa a expiração do manual.
+    expect(db.records.get(`oauthClients/${client.clientId}`)).toMatchObject({ expiresAt: 0 });
+    expect(db.records.get(`oauthClients/${client.clientId}`)?.lastAuthorizedAt).toBeTruthy();
+  });
+
+  it('teto de escopos vale na emissão do token e recusa interseção vazia (RF-15)', async () => {
+    const db = new MemoryFirestore();
+    const client = await createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput, redirectUri: callback });
+    await db.collection('userProfiles').doc('user-1').set(userProfile);
+    const code = `lui_code_${'a'.repeat(48)}`;
+    await db.collection('oauthAuthCodes').doc(code).set({
+      code, clientId: client.clientId, redirectUri: callback, resource: devOrigin, userId: 'user-1',
+      authTime: Math.floor(Date.now() / 1000), scope: 'orders:read orders:create',
+      codeChallenge: calculateS256Challenge(verifier), codeChallengeMethod: 'S256',
+      issuer: devOrigin, used: false, expiresAt: Date.now() + 300000,
+    });
+    const exchanged = response();
+    await handleOAuthToken({ method: 'POST', body: {
+      grant_type: 'authorization_code', code, client_id: client.clientId, redirect_uri: callback,
+      code_verifier: verifier, resource: devOrigin,
+    }, ip: '127.0.0.9' } as any, exchanged, db as any);
+    expect(exchanged.statusCode).toBe(200);
+    expect(exchanged.body.scope).toBe('orders:read');
+
+    const emptyCode = `lui_code_${'b'.repeat(48)}`;
+    await db.collection('oauthAuthCodes').doc(emptyCode).set({
+      code: emptyCode, clientId: client.clientId, redirectUri: callback, resource: devOrigin, userId: 'user-1',
+      authTime: Math.floor(Date.now() / 1000), scope: 'customers:read',
+      codeChallenge: calculateS256Challenge(verifier), codeChallengeMethod: 'S256',
+      issuer: devOrigin, used: false, expiresAt: Date.now() + 300000,
+    });
+    const denied = response();
+    await handleOAuthToken({ method: 'POST', body: {
+      grant_type: 'authorization_code', code: emptyCode, client_id: client.clientId, redirect_uri: callback,
+      code_verifier: verifier, resource: devOrigin,
+    }, ip: '127.0.0.9' } as any, denied, db as any);
+    expect(denied.statusCode).toBe(400);
+    expect(denied.body.error).toBe('invalid_scope');
+  });
+
+  it('teto de escopos vale no refresh; legado sem scope não tem teto (RF-15)', async () => {
+    expect(getEffectiveClientScopes(['orders:read', 'orders:create'], { enabled: true }, userProfile))
+      .toEqual(['orders:read', 'orders:create']);
+    expect(getEffectiveClientScopes(['orders:read', 'orders:create'], { scope: 'orders:read' }, userProfile))
+      .toEqual(['orders:read']);
+
+    const db = new MemoryFirestore();
+    const client = await createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput, redirectUri: callback });
+    await db.collection('userProfiles').doc('user-1').set(userProfile);
+    const oldRefresh = refreshToken('ceiling-refresh');
+    const sessionId = 'sess_ceiling_refresh_1';
+    await db.collection('oauthSessions').doc(sessionId).set({
+      sessionId, userId: 'user-1', clientId: client.clientId, iss: devOrigin, aud: devOrigin,
+      active: true, revoked: false, expiresAt: Date.now() + 3600000,
+      refreshTokenHash: createHash('sha256').update(oldRefresh).digest('hex'),
+    });
+    await db.collection('oauthRefreshTokens').doc(createHash('sha256').update(oldRefresh).digest('hex')).set({
+      sessionId, userId: 'user-1', clientId: client.clientId, resource: devOrigin, iss: devOrigin, aud: devOrigin,
+      authTime: Math.floor(Date.now() / 1000), scope: 'orders:read orders:create',
+      expiresAt: Date.now() + 3600000, revoked: false,
+    });
+    const refreshed = response();
+    await handleOAuthToken({ method: 'POST', body: {
+      grant_type: 'refresh_token', refresh_token: oldRefresh, client_id: client.clientId, resource: devOrigin,
+    }, ip: '127.0.0.10' } as any, refreshed, db as any);
+    expect(refreshed.statusCode).toBe(200);
+    expect(refreshed.body.scope).toBe('orders:read');
+  });
+
+  it('manual nunca usado expirado não autoriza nem troca código; usado e dinâmico não expiram (CA-7)', async () => {
+    const db = new MemoryFirestore();
+    const expired = await createManualOAuthClient(db as any, {
+      uid: 'user-1', profile: userProfile, ...manualInput, redirectUri: callback,
+      now: Date.now() - 31 * 24 * 3600 * 1000,
+    });
+    expect(isExpiredUnusedManualClient(db.records.get(`oauthClients/${expired.clientId}`))).toBe(true);
+    const started = await beginAuthorization(db, expired.clientId);
+    expect(started.statusCode).toBe(400);
+    expect(started.body.error).toBe('invalid_client');
+
+    await db.collection('userProfiles').doc('user-1').set(userProfile);
+    const code = `lui_code_${'c'.repeat(48)}`;
+    await db.collection('oauthAuthCodes').doc(code).set({
+      code, clientId: expired.clientId, redirectUri: callback, resource: devOrigin, userId: 'user-1',
+      authTime: Math.floor(Date.now() / 1000), scope: 'orders:read',
+      codeChallenge: calculateS256Challenge(verifier), codeChallengeMethod: 'S256',
+      issuer: devOrigin, used: false, expiresAt: Date.now() + 300000,
+    });
+    const denied = response();
+    await handleOAuthToken({ method: 'POST', body: {
+      grant_type: 'authorization_code', code, client_id: expired.clientId, redirect_uri: callback,
+      code_verifier: verifier, resource: devOrigin,
+    }, ip: '127.0.0.11' } as any, denied, db as any);
+    expect(denied.statusCode).toBe(400);
+    expect(denied.body.error).toBe('invalid_client');
+
+    // Manual já usado não expira mesmo com expiresAt vencido residual.
+    expect(isExpiredUnusedManualClient({ origin: 'manual', expiresAt: Date.now() - 1, lastAuthorizedAt: Date.now() - 1000 })).toBe(false);
+    // Dinâmico com expiresAt qualquer (legado) não expira por esta regra.
+    const dynamicId = await registerClientId(db);
+    await db.collection('oauthClients').doc(dynamicId).update({ expiresAt: Date.now() - 1000 });
+    const dynamicStarted = await beginAuthorization(db, dynamicId);
+    expect(dynamicStarted.statusCode).toBe(303);
+  });
+
+  it('desativar é só do dono, revoga tokens/sessões/códigos, é idempotente e irreversível (CA-5)', async () => {
+    const db = new MemoryFirestore();
+    const client = await createManualOAuthClient(db as any, { uid: 'user-1', profile: userProfile, ...manualInput, redirectUri: callback });
+    await db.collection('userProfiles').doc('user-1').set(userProfile);
+    const token = accessToken('disable-client');
+    const refresh = refreshToken('disable-client');
+    const sessionId = 'sess_disable_client_1';
+    await db.collection('oauthAccessTokens').doc(createHash('sha256').update(token).digest('hex')).set({
+      userId: 'user-1', clientId: client.clientId, sessionId, scopes: ['orders:read'],
+      iss: devOrigin, aud: devOrigin, authTime: Math.floor(Date.now() / 1000), expiresAt: Date.now() + 3600000,
+    });
+    await db.collection('oauthRefreshTokens').doc(createHash('sha256').update(refresh).digest('hex')).set({
+      userId: 'user-1', clientId: client.clientId, sessionId, resource: devOrigin, iss: devOrigin, aud: devOrigin,
+      authTime: Math.floor(Date.now() / 1000), scope: 'orders:read', expiresAt: Date.now() + 3600000, revoked: false,
+    });
+    await db.collection('oauthSessions').doc(sessionId).set({
+      sessionId, userId: 'user-1', clientId: client.clientId, iss: devOrigin, aud: devOrigin,
+      active: true, revoked: false, expiresAt: Date.now() + 3600000,
+      accessTokenHash: createHash('sha256').update(token).digest('hex'),
+      refreshTokenHash: createHash('sha256').update(refresh).digest('hex'),
+    });
+    const code = `lui_code_${'d'.repeat(48)}`;
+    await db.collection('oauthAuthCodes').doc(code).set({ clientId: client.clientId, userId: 'user-1', used: false });
+
+    await expect(disableOAuthClient(db as any, { uid: 'user-2', profile: userProfile, clientId: client.clientId }))
+      .rejects.toMatchObject({ code: 'not-found' });
+    await expect(disableOAuthClient(db as any, { uid: 'user-1', profile: userProfile, clientId: 'client_000000000000000000000000' }))
+      .rejects.toMatchObject({ code: 'not-found' });
+    await expect(disableOAuthClient(db as any, { uid: 'user-1', profile: userProfile, clientId: 'chatgpt-mcp' }))
+      .rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(db.records.get(`oauthClients/${client.clientId}`)?.enabled).toBe(true);
+
+    await expect(disableOAuthClient(db as any, { uid: 'user-1', profile: userProfile, clientId: client.clientId }))
+      .resolves.toEqual({ clientId: client.clientId });
+    expect(db.records.get(`oauthClients/${client.clientId}`)).toMatchObject({ enabled: false, disabledBy: 'user-1' });
+    expect(db.records.get(`oauthAccessTokens/${createHash('sha256').update(token).digest('hex')}`)?.revoked).toBe(true);
+    expect(db.records.get(`oauthRefreshTokens/${createHash('sha256').update(refresh).digest('hex')}`)?.revoked).toBe(true);
+    expect(db.records.get(`oauthAuthCodes/${code}`)).toMatchObject({ used: true, revoked: true });
+    expect(db.records.get(`oauthSessions/${sessionId}`)).toMatchObject({ active: false, revoked: true });
+
+    const validation = await validateOAuthAccessToken(token, db as any);
+    expect(validation.success).toBe(false);
+    const started = await beginAuthorization(db, client.clientId);
+    expect(started.statusCode).toBe(400);
+    const refreshed = response();
+    await handleOAuthToken({ method: 'POST', body: {
+      grant_type: 'refresh_token', refresh_token: refresh, client_id: client.clientId, resource: devOrigin,
+    }, ip: '127.0.0.12' } as any, refreshed, db as any);
+    expect(refreshed.statusCode).toBe(400);
+
+    // Idempotente e sem caminho de reativação.
+    await expect(disableOAuthClient(db as any, { uid: 'user-1', profile: userProfile, clientId: client.clientId }))
+      .resolves.toEqual({ clientId: client.clientId });
+    expect(db.records.get(`oauthClients/${client.clientId}`)?.enabled).toBe(false);
+    const clients = await listOAuthClientsForUser(db as any, { uid: 'user-1', profile: userProfile });
+    expect(clients[0]).toMatchObject({ state: 'disabled', enabled: false });
+    const audit = [...db.records.entries()].filter(([key]) => key.startsWith('mcpAuditLogs/')).map(([, value]) => value);
+    expect(audit.map((entry) => entry.event)).toEqual(['oauth_client_create', 'oauth_client_disable']);
+  });
+
+  it('desativar dinâmico vinculado revoga como manual', async () => {
+    const db = new MemoryFirestore();
+    const clientId = await registerClientId(db);
+    const authorized = await consent(db, clientId, 'user-1', userProfile);
+    expect(authorized.statusCode).toBe(200);
+    await disableOAuthClient(db as any, { uid: 'user-1', profile: userProfile, clientId });
+    expect(db.records.get(`oauthClients/${clientId}`)?.enabled).toBe(false);
+    const started = await beginAuthorization(db, clientId);
+    expect(started.statusCode).toBe(400);
   });
 });
