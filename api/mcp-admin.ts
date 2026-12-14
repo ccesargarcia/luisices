@@ -18,6 +18,9 @@ const ACTION_MAP: Record<string, (req: unknown) => Promise<unknown>> = {
   toggleGlobal: mcpCallables.toggleGlobalMcp,
   setUserEligibility: mcpCallables.setUserMcpEligibility,
   revokeSession: mcpCallables.revokeMcpSession,
+  createOAuthClient: mcpCallables.createMcpOAuthClient,
+  listOAuthClients: mcpCallables.listMcpOAuthClients,
+  disableOAuthClient: mcpCallables.disableMcpOAuthClient,
   getAuditLogs: mcpCallables.getMcpAuditLogs,
   getOpenApiSchema: mcpCallables.getMcpOpenApiSchema,
 };

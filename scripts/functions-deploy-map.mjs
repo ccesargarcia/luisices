@@ -94,6 +94,9 @@ export const DOMAIN_FUNCTIONS = {
     'revokeMcpSession',
     'getMcpAuditLogs',
     'getMcpOpenApiSchema',
+    'createMcpOAuthClient',
+    'listMcpOAuthClients',
+    'disableMcpOAuthClient',
     'chatGptToolsEndpoint',
   ],
 };

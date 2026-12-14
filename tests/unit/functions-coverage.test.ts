@@ -18,8 +18,8 @@ function getIndexExports(): string[] {
 describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', () => {
   const indexExports = getIndexExports();
 
-  it('functions/index.js exporta exatamente 65 Cloud Functions', () => {
-    expect(indexExports.length).toBe(65);
+  it('functions/index.js exporta exatamente 68 Cloud Functions', () => {
+    expect(indexExports.length).toBe(68);
   });
 
   it('tests/fixtures/functions-exports.json reflete 100% dos exports de index.js sem omissões', () => {
@@ -34,7 +34,7 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(extraInFixture, 'Funções no fixture inexistentes em index.js').toEqual([]);
   });
 
-  it('scripts/functions-deploy-map.mjs (Dev): fallback particionado cobre 100% das 65 funções com zero duplicatas', () => {
+  it('scripts/functions-deploy-map.mjs (Dev): fallback particionado cobre 100% das 68 funções com zero duplicatas', () => {
     const chunks = getFallbackChunks('dev');
     const flattened = chunks.flatMap(c => c.functions);
 
@@ -45,10 +45,10 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(flattened.length, 'Não deve haver duplicatas nos chunks').toBe(setFlat.size);
     expect(missing, 'Nenhuma função exportada deve ficar de fora do fallback de dev').toEqual([]);
     expect(unexpected, 'Nenhuma função inexistente deve constar no mapa').toEqual([]);
-    expect(setFlat.size).toBe(65);
+    expect(setFlat.size).toBe(68);
   });
 
-  it('scripts/functions-deploy-map.mjs (Produção): cobre exatamente as 63 funções elegíveis para prod', () => {
+  it('scripts/functions-deploy-map.mjs (Produção): cobre exatamente as 66 funções elegíveis para prod', () => {
     const chunks = getFallbackChunks('prod');
     const flattened = chunks.flatMap(c => c.functions);
 
@@ -59,16 +59,17 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     const unexpectedInProd = flattened.filter(fn => DEV_ONLY_SANDBOX_FUNCTIONS.includes(fn));
 
     expect(flattened.length).toBe(setFlat.size);
-    expect(missing, 'Todas as 63 funções elegíveis devem estar no fallback de produção').toEqual([]);
+    expect(missing, 'Todas as 66 funções elegíveis devem estar no fallback de produção').toEqual([]);
     expect(unexpectedInProd, 'Funções Sandbox SuperFrete não devem estar no fallback de produção').toEqual([]);
-    expect(setFlat.size).toBe(63);
+    expect(setFlat.size).toBe(66);
   });
 
-  it('o escopo seletivo do MCP contém as 11 funções do módulo e o escopo de IA inclui IA + MCP sem duplicatas', () => {
+  it('o escopo seletivo do MCP contém as 14 funções do módulo e o escopo de IA inclui IA + MCP sem duplicatas', () => {
     const expectedMcp = [
       'getMcpSettingsStatus', 'createMcpApiKey', 'updateMcpApiKeyScopes', 'toggleMcpApiKey',
       'revokeMcpApiKey', 'toggleGlobalMcp', 'setUserMcpEligibility', 'revokeMcpSession',
-      'getMcpAuditLogs', 'getMcpOpenApiSchema', 'chatGptToolsEndpoint'
+      'getMcpAuditLogs', 'getMcpOpenApiSchema', 'createMcpOAuthClient', 'listMcpOAuthClients',
+      'disableMcpOAuthClient', 'chatGptToolsEndpoint'
     ].sort();
 
     expect([...DOMAIN_FUNCTIONS.mcp].sort()).toEqual(expectedMcp);

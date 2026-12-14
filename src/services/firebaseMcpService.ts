@@ -12,6 +12,10 @@ import {
   CreateMcpKeyParams,
   CreateMcpKeyResult,
   McpAuditLog,
+  CreateMcpOAuthClientParams,
+  CreateMcpOAuthClientResult,
+  ListMcpOAuthClientsResult,
+  DisableMcpOAuthClientResult,
 } from '../app/types';
 
 async function callBetaMcpApi<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -197,6 +201,66 @@ export class FirebaseMcpService {
           'revokeMcpSession'
         );
         const result = await callable({ targetUid });
+        return result.data;
+      },
+    );
+  }
+
+  /**
+   * Gera um cliente OAuth manual vinculado ao usuário logado (autosserviço de
+   * integrações), para ferramentas sem registro dinâmico. O backend valida
+   * redirect, escopos concedíveis pelo perfil e o teto de clientes manuais
+   * ativos; erros chegam como exceção com a mensagem do backend.
+   */
+  async createOAuthClient(params: CreateMcpOAuthClientParams): Promise<CreateMcpOAuthClientResult> {
+    return executeWithGcpFallback(
+      'mcpAdmin',
+      () => callBetaMcpApi<CreateMcpOAuthClientResult>('createOAuthClient', { ...params }),
+      async () => {
+        const callable = httpsCallable<CreateMcpOAuthClientParams, CreateMcpOAuthClientResult>(
+          functions,
+          'createMcpOAuthClient'
+        );
+        const result = await callable(params);
+        return result.data;
+      },
+    );
+  }
+
+  /**
+   * Lista os clientes OAuth do usuário logado: manuais criados por ele e
+   * dinâmicos vinculados no primeiro consentimento.
+   */
+  async listOAuthClients(): Promise<ListMcpOAuthClientsResult> {
+    return executeWithGcpFallback(
+      'mcpAdmin',
+      () => callBetaMcpApi<ListMcpOAuthClientsResult>('listOAuthClients'),
+      async () => {
+        const callable = httpsCallable<undefined, ListMcpOAuthClientsResult>(
+          functions,
+          'listMcpOAuthClients'
+        );
+        const result = await callable();
+        return result.data;
+      },
+    );
+  }
+
+  /**
+   * Desativa um cliente OAuth do usuário logado de forma irreversível,
+   * revogando os tokens/sessões associados. Não há reativação: integrar de
+   * novo exige gerar um novo client_id.
+   */
+  async disableOAuthClient(clientId: string): Promise<DisableMcpOAuthClientResult> {
+    return executeWithGcpFallback(
+      'mcpAdmin',
+      () => callBetaMcpApi<DisableMcpOAuthClientResult>('disableOAuthClient', { clientId }),
+      async () => {
+        const callable = httpsCallable<{ clientId: string }, DisableMcpOAuthClientResult>(
+          functions,
+          'disableMcpOAuthClient'
+        );
+        const result = await callable({ clientId });
         return result.data;
       },
     );

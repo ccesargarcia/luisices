@@ -11,30 +11,61 @@
     "revokeDeviceSession",
     "repairUserClaims"
   ],
-  "./users/createUserInvitation": ["createUserInvitation"],
-  "./users/sendVerificationEmail": ["sendVerificationEmail"],
-  "./users/validateUserInvitation": ["validateUserInvitation"],
-  "./users/completeUserInvitation": ["completeUserInvitation"],
-  "./users/registerDeviceSession": ["registerDeviceSession"],
-  "./email/send": ["sendCustomEmail"],
-  "./email/webhook": ["resendReceivingWebhook"],
-  "./email/cleanup": ["cleanupEmailDrafts"],
+  "./users/createUserInvitation": [
+    "createUserInvitation"
+  ],
+  "./users/sendVerificationEmail": [
+    "sendVerificationEmail"
+  ],
+  "./users/validateUserInvitation": [
+    "validateUserInvitation"
+  ],
+  "./users/completeUserInvitation": [
+    "completeUserInvitation"
+  ],
+  "./users/registerDeviceSession": [
+    "registerDeviceSession"
+  ],
+  "./email/send": [
+    "sendCustomEmail"
+  ],
+  "./email/webhook": [
+    "resendReceivingWebhook"
+  ],
+  "./email/cleanup": [
+    "cleanupEmailDrafts"
+  ],
   "./email/usage": [
     "getEmailUsage"
   ],
-  "./whatsapp/send": ["sendWhatsAppDirectMessage"],
-  "./whatsapp/delete": ["deleteWhatsAppMessage"],
-  "./whatsapp/sync": ["syncWhatsAppChatMessages"],
-  "./whatsapp/status": ["getWhatsAppInstanceStatus"],
-  "./whatsapp/conversations": ["markWhatsAppChatRead", "ensureWhatsAppConversation"],
-  "./whatsapp/webhook": ["evolutionWhatsAppWebhook"],
+  "./whatsapp/send": [
+    "sendWhatsAppDirectMessage"
+  ],
+  "./whatsapp/delete": [
+    "deleteWhatsAppMessage"
+  ],
+  "./whatsapp/sync": [
+    "syncWhatsAppChatMessages"
+  ],
+  "./whatsapp/status": [
+    "getWhatsAppInstanceStatus"
+  ],
+  "./whatsapp/conversations": [
+    "markWhatsAppChatRead",
+    "ensureWhatsAppConversation"
+  ],
+  "./whatsapp/webhook": [
+    "evolutionWhatsAppWebhook"
+  ],
   "./orders": [
     "submitPublicCatalogOrder",
     "updateComplexOrder",
     "backfillSalesLedger",
     "createOrder"
   ],
-  "./orders/softDeleteOrder": ["softDeleteOrder"],
+  "./orders/softDeleteOrder": [
+    "softDeleteOrder"
+  ],
   "./orders/tracking": [
     "createOrderTrackingLink",
     "listOrderTrackingLinks",
@@ -81,7 +112,10 @@
     "setUserMcpEligibility",
     "revokeMcpSession",
     "getMcpAuditLogs",
-    "getMcpOpenApiSchema"
+    "getMcpOpenApiSchema",
+    "createMcpOAuthClient",
+    "listMcpOAuthClients",
+    "disableMcpOAuthClient"
   ],
   "./mcp/endpoint": [
     "chatGptToolsEndpoint"
