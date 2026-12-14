@@ -1,0 +1,99 @@
+name: Correção pré-release (backfill userId)
+
+# Backfill pontual: pedidos sem userId cujo salesLedger tem dono real
+# (perfil ativo em userProfiles, nunca placeholder sintético).
+# Dry-run por padrão; aplicar exige confirm_project + apply=true.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_project:
+        description: 'Digite papelaria-dashboard para confirmar'
+        required: true
+        type: string
+      apply:
+        description: 'Aplicar a correção (false = dry-run, só lista)'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fix-pre-release-blockers
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    name: Backfill userId do pedido órfão
+    if: inputs.confirm_project == 'papelaria-dashboard'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Definir caminho da credencial temporária
+        run: echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-fix.json" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Testar os scripts (sem rede)
+        run: node --test scripts/audit-pre-release-prod.test.mjs scripts/fix-pre-release-blockers.test.mjs
+
+      - name: Preparar credencial temporária
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD || secrets.PROD_FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
+          if (!raw) {
+            throw new Error('FIREBASE_SERVICE_ACCOUNT_PROD não está configurado.');
+          }
+          const parsed = JSON.parse(raw);
+          if (parsed.project_id !== 'papelaria-dashboard') {
+            throw new Error(
+              `Credencial é do projeto ${parsed.project_id || '(desconhecido)'}, ` +
+                'mas a correção exige papelaria-dashboard. Abortando sem ler nada.',
+            );
+          }
+          fs.writeFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, raw, { mode: 0o600 });
+          console.log('Credencial de produção validada (project_id confere).');
+          NODE
+
+      - name: Executar correção
+        env:
+          APPLY: ${{ inputs.apply }}
+        run: |
+          if [ "$APPLY" = "true" ]; then
+            node scripts/fix-pre-release-blockers.mjs \
+              --project=papelaria-dashboard \
+              --apply \
+              --confirm-apply=papelaria-dashboard | tee correcao-pre-release.json
+          else
+            node scripts/fix-pre-release-blockers.mjs \
+              --project=papelaria-dashboard | tee correcao-pre-release.json
+          fi
+
+      - name: Publicar relatório como artefato
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: correcao-pre-release
+          path: correcao-pre-release.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Remover credencial temporária
+        if: always()
+        run: rm -f "$GOOGLE_APPLICATION_CREDENTIALS"

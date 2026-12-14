@@ -1,0 +1,126 @@
+name: Auditoria pré-release (produção, read-only)
+
+# Auditoria somente leitura dos dados de produção (papelaria-dashboard)
+# contra as premissas das regras novas, antes de promover develop → main.
+# Nunca escreve no Firestore: o script recusa --apply e só faz consultas.
+# O relatório (contagens e IDs, sem dados de clientes) vai para o artefato
+# da execução e para o resumo do job. Exit code 2 = bloqueadores encontrados.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_project:
+        description: 'Digite papelaria-dashboard para confirmar a auditoria read-only em produção'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-pre-release-prod
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Auditar produção (read-only)
+    if: inputs.confirm_project == 'papelaria-dashboard'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      AUDIT_REPORT: auditoria-pre-release-prod.json
+    steps:
+      # O contexto `runner` não existe no env do job; $RUNNER_TEMP sim, nos passos.
+      - name: Definir caminho da credencial temporária
+        run: echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-audit-read-only.json" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Testar o script de auditoria (sem rede)
+        run: node --test scripts/audit-pre-release-prod.test.mjs
+
+      - name: Preparar credencial temporária
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD || secrets.PROD_FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
+          if (!raw) {
+            throw new Error('FIREBASE_SERVICE_ACCOUNT_PROD não está configurado.');
+          }
+          const parsed = JSON.parse(raw);
+          if (parsed.project_id !== 'papelaria-dashboard') {
+            throw new Error(
+              `Credencial é do projeto ${parsed.project_id || '(desconhecido)'}, ` +
+                'mas a auditoria exige papelaria-dashboard. Abortando sem ler nada.',
+            );
+          }
+          fs.writeFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, raw, { mode: 0o600 });
+          console.log('Credencial de produção validada (project_id confere).');
+          NODE
+
+      - name: Executar auditoria read-only
+        id: audit
+        run: |
+          set +e
+          node scripts/audit-pre-release-prod.mjs \
+            --project=papelaria-dashboard \
+            --confirm-read-only=papelaria-dashboard \
+            --out="$AUDIT_REPORT"
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "Auditoria terminou com exit code $code (0=sem bloqueadores, 2=bloqueadores, 1=erro)."
+          exit 0
+
+      - name: Resumo da auditoria
+        if: always()
+        run: |
+          if [ -f "$AUDIT_REPORT" ]; then
+            {
+              echo '## Auditoria pré-release — produção (read-only)'
+              echo ''
+              echo "- Projeto: \`$(jq -r '.projectId' "$AUDIT_REPORT")\`"
+              echo "- Gerado em: $(jq -r '.generatedAt' "$AUDIT_REPORT")"
+              echo "- **Veredito: $(jq -r '.verdict' "$AUDIT_REPORT")** (bloqueadores: $(jq -r '.blockers' "$AUDIT_REPORT"))"
+              echo ''
+              echo 'Relatório completo (contagens e IDs) no artefato desta execução.'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## Auditoria pré-release — relatório não gerado (erro de execução)' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publicar relatório como artefato
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: auditoria-pre-release-prod
+          path: ${{ env.AUDIT_REPORT }}
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Remover credencial temporária
+        if: always()
+        run: rm -f "$GOOGLE_APPLICATION_CREDENTIALS"
+
+      - name: Falhar se houver bloqueadores ou erro
+        if: steps.audit.outputs.exit_code != '0'
+        run: |
+          code="${{ steps.audit.outputs.exit_code }}"
+          if [ "$code" = "2" ]; then
+            echo '::error::Auditoria encontrou bloqueadores. Corrija os dados/regras e rode novamente antes de promover develop → main.'
+          else
+            echo "::error::Auditoria terminou com erro (exit code $code). Veja o log do passo de execução."
+          fi
+          exit 1
