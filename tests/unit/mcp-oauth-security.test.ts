@@ -435,7 +435,7 @@ describe('OAuth dynamic client registration metadata (RFC 7591)', () => {
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       scope: 'orders:read  orders:read customers:read',
-      client_uri: 'https://example.com/mcp-client',
+      client_uri: 'https://example.com',
       logo_uri: 'https://example.com/logo.png',
       contacts: ['dev@example.com'],
       tos_uri: 'https://example.com/terms',

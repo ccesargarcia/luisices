@@ -87,8 +87,10 @@ function validClientMetadataUri(value) {
   if (typeof value !== 'string' || value.length > 2048) return false;
   try {
     const uri = new URL(value);
+    // Sem exigir serialização canônica: "https://example.com" e porta padrão
+    // explícita são URIs válidas, embora href as normalize.
     return uri.protocol === 'https:' && !uri.username && !uri.password && !uri.hash
-      && !value.includes('#') && !/^https?:\/\/[^/?#]*@/i.test(value) && uri.href === value;
+      && !value.includes('#') && !/\s/.test(value) && !/^https?:\/\/[^/?#]*@/i.test(value);
   } catch (_err) {
     return false;
   }
