@@ -421,6 +421,17 @@ describe('inicialização das Functions com SDK real', () => {
     },
   );
 
+  it('softDeleteOrder carrega o core de exclusão sem inicializar o domínio completo de pedidos', () => {
+    checkStartup(`
+      const handler = functions.softDeleteOrder;
+      assert.equal(handler, require('./orders/softDeleteOrder').softDeleteOrder);
+      assert.equal(require.cache[require.resolve('./orders')], undefined,
+        'soft delete não deve carregar o módulo amplo de pedidos');
+      assert.ok(require.cache[require.resolve('./orders/softDeleteOrderCore')]);
+      assert.equal(handler.__endpoint.maxInstances, 10);
+    `);
+  });
+
   it('inicializa REST antes do primeiro getFirestore e reutiliza a instância', () => {
     checkStartup(`
       const { getFirestore, initializeFirestore } = require('firebase-admin/firestore');

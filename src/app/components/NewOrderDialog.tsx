@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Plus, Loader2, Repeat2, Paperclip, Upload, ImageIcon, ExternalLink, AlertTriangle, Sparkles } from 'lucide-react';
 import { OrderStatus, PaymentStatus, PaymentMethod, Customer, Tag, OrderAttachment, Product, ExchangeItem } from '../types';
 import { TagInput } from './TagInput';
+import { canCreateOrderGalleryItem } from '../utils/userPermissions';
 import { TAG_COLORS } from '../utils/tagColors';
 import { Switch } from './ui/switch';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
@@ -291,9 +292,13 @@ export function NewOrderDialog({
     if (open && user) {
       firebaseCustomerService.getCustomers(user.uid).then(setCustomers);
       firebaseProductService.getProducts().then(setCatalogProducts);
-      firebaseGalleryService.getItems(user.uid).then(setGalleryItems).catch(() => {});
+      firebaseGalleryService.getItems(
+        user.uid,
+        userProfile?.role === 'admin',
+        userProfile?.role === 'funcionario' ? (userProfile.createdBy || userProfile.invitedBy) : undefined,
+      ).then(setGalleryItems).catch(() => {});
     }
-  }, [open, user]);
+  }, [open, user, userProfile?.role, userProfile?.createdBy, userProfile?.invitedBy]);
 
   // Preencher dados do cliente selecionado
   useEffect(() => {
@@ -572,6 +577,8 @@ export function NewOrderDialog({
       toast.success('Pedido salvo com sucesso.');
 
       if (pendingFiles.length > 0) {
+        const ownerUid = createdOrder.userId || user.uid;
+        const canLinkToGallery = canCreateOrderGalleryItem(userProfile, user.uid, ownerUid);
         setIsUploadingAttachment(true);
         setAttachmentUploadProgress(0);
         try {
@@ -579,16 +586,16 @@ export function NewOrderDialog({
             const file = pendingFiles[index];
             const attachment = await firebaseStorageService.uploadOrderAttachment(
               file,
-              user.uid,
+              ownerUid,
               createdOrder.id,
               progress => setAttachmentUploadProgress(
                 Math.round(((index + progress / 100) / pendingFiles.length) * 100),
               ),
             );
             await firebaseOrderService.addAttachment(createdOrder.id, attachment);
-            if (!attachment.isPdf && (customerId || formData.customerName)) {
+            if (!attachment.isPdf && (customerId || formData.customerName) && canLinkToGallery) {
               try {
-                await firebaseGalleryService.createItem(user.uid, {
+                await firebaseGalleryService.createItem(ownerUid, {
                   title: file.name.replace(/\.[^.]+$/, ''),
                   imageUrl: attachment.url,
                   customerId,

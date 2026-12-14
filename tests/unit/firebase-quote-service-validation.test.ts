@@ -100,6 +100,7 @@ describe('Validação do serviço de orçamentos', () => {
           data: () => ({
             role: 'funcionario',
             active: true,
+            createdBy: 'another-owner',
             permissions: { quotes: { view: true, edit: true, delete: false } },
           }),
         };

@@ -3,7 +3,6 @@ import { Link } from 'react-router';
 import { Order, canAccessArchivedOrders } from '../types';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
-import { firebaseCustomerService } from '../../services/firebaseCustomerService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { formatCurrency } from '../utils/currency';
@@ -329,9 +328,6 @@ export function ArchivedOrders() {
       await Promise.all(
         toDelete.map(async (order) => {
           await firebaseOrderService.deleteOrder(order.id);
-          if (!order.isExchange && order.customerId && order.price && order.status === 'pending' && (!order.payment || order.payment.status === 'pending')) {
-            await firebaseCustomerService.decrementCustomerStats(order.customerId, order.price).catch(() => {});
-          }
         })
       );
       toast.success(`${toDelete.length} pedido${toDelete.length === 1 ? '' : 's'} excluído${toDelete.length === 1 ? '' : 's'}!`);

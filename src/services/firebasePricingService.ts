@@ -238,9 +238,10 @@ class FirebasePricingService {
   }
 
   async saveStudioSettings(
-    settings: Partial<Omit<StudioPricingSettings, 'userId'>>
+    settings: Partial<Omit<StudioPricingSettings, 'userId'>>,
+    targetUserId?: string,
   ): Promise<StudioPricingSettings> {
-    const userId = this.getCurrentUserId();
+    const userId = targetUserId || this.getCurrentUserId();
     const docRef = doc(db, SETTINGS_COLLECTION, userId);
     const updated: StudioPricingSettings = sanitizeForFirestore({
       ...DEFAULT_PRICING_SETTINGS,

@@ -31,8 +31,10 @@
   "./orders": [
     "submitPublicCatalogOrder",
     "updateComplexOrder",
+    "backfillSalesLedger",
     "createOrder"
   ],
+  "./orders/softDeleteOrder": ["softDeleteOrder"],
   "./orders/tracking": [
     "createOrderTrackingLink",
     "listOrderTrackingLinks",

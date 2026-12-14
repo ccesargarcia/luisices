@@ -169,3 +169,11 @@ Para impedir a reintrodução de vulnerabilidades já mitigadas em auditorias SA
 
 ### 6.8 Higiene de Supply Chain e Lockfiles
 - Manter apenas os lockfiles oficiais do gerenciador usado no repositório (`package-lock.json` na raiz e em `functions/`). Não commitar lockfiles órfãos de outros gerenciadores (ex.: `bun.lock`) para evitar alertas falsos de Supply Chain.
+
+## 7. Evidência e migração segura de regras financeiras
+
+- isOwner() não é uma autorização de ação: ao revisar regras, confira a permissão do módulo em cada operação de salesLedger, salesMonthlySummaries e agregados de clientes. Um proprietário com sessão válida ainda pode precisar ter orders.view/edit/delete ou a permissão financeira definida pelo produto.
+- Prova local no Firestore Emulator (2026-12-08, dados sintéticos; sem acesso a Dev/Beta/produção): proprietário sem permissões de pedidos conseguiu ler salesLedger, alterar customerName e excluí-lo; conseguiu alterar um resumo mensal; perfil com customers.edit conseguiu sobrescrever totalOrders e totalSpent. Os testes existentes de orders-backend-validation.test.ts passaram 75/75 e mantiveram bloqueadas as escritas diretas em paymentEvents. A branch de remediação restringe essas gravações e move o soft delete para operação transacional; aguarda CI/review e não comprova publicação.
+- Antes de adicionar bloqueios de Rules, inventarie o frontend e migre os efeitos legítimos. Nesta branch, criação/edição autoritativas já atualizam agregados via Functions/Admin SDK, exclusão decrementa-os no backend e fallback local de createOrder só existe nos testes. Backfill do ledger continua coberto por uma permissão de criação e projeção validada; confirme o caminho no Emulator.
+- Verifique o log do Emulator além do exit code: tentativas negadas podem exceder 1.000 expressões CEL. Uma negação por custo de Rules não prova que a política de permissão está avaliada de modo saudável; teste os caminhos positivos correspondentes e reduza custo sem retirar RBAC.
+- Uma prova positiva de fluxo pela interface não atesta negação de acesso cruzado. Faça testes negativos com dois tenants e identities separadas, documente exatamente o ambiente e não extrapole resultado local para configuração publicada.

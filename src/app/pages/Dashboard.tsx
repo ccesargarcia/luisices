@@ -39,7 +39,6 @@ import { AdminTeamFilter } from '../components/AdminTeamFilter';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseUserService } from '../../services/firebaseUserService';
-import { firebaseCustomerService } from '../../services/firebaseCustomerService';
 import { orderTrackingService } from '../../services/orderTrackingService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserSettings } from '../../hooks/useUserSettings';
@@ -332,13 +331,7 @@ export function Dashboard() {
 
   const handleDeleteOrder = async (orderId: string) => {
     try {
-      const order = orders.find(o => o.id === orderId);
       await firebaseOrderService.deleteOrder(orderId);
-      // Preserva histórico se já gerou receita/foi concluído;
-      // apenas decrementa do cliente se era um rascunho pendente nunca pago
-      if (!order?.isExchange && order?.customerId && order.price && order.status === 'pending' && (!order.payment || order.payment.status === 'pending')) {
-        await firebaseCustomerService.decrementCustomerStats(order.customerId, order.price).catch(() => {});
-      }
       setDetailsOpen(false);
       setSelectedOrder(null);
       toast.success('Pedido removido!');
@@ -739,9 +732,6 @@ export function Dashboard() {
       await Promise.all(
         ordersToDelete.map(async (order) => {
           await firebaseOrderService.deleteOrder(order.id);
-          if (!order.isExchange && order.customerId && order.price && order.status === 'pending' && (!order.payment || order.payment.status === 'pending')) {
-            await firebaseCustomerService.decrementCustomerStats(order.customerId, order.price).catch(() => {});
-          }
         }),
       );
 

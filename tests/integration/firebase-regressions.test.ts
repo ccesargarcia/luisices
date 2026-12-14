@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initializeTestEnvironment, assertSucceeds, RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection, Timestamp, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getMetadata } from 'firebase/storage';
 import { assertPermissionDenied } from '../helpers/assertPermissionDenied';
 import { DEFAULT_USER_PERMISSIONS } from '../../src/app/types';
 import { initializeApp, deleteApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { handleUpdateComplexOrder, handleCreateOrder } from '../../functions/orders/index.js';
+import { handleSoftDeleteOrder } from '../../functions/orders/softDeleteOrderCore.js';
 
 let adminApp: App;
 let adminDb: Firestore;
@@ -41,12 +42,23 @@ vi.mock('firebase/functions', () => ({
         return { data: result };
       };
     }
+    if (name === 'softDeleteOrder') {
+      return async (data: any) => {
+        const uid = client.auth.currentUser?.uid || 'owner';
+        const result = await handleSoftDeleteOrder({
+          auth: { uid, token: { auth_time: 1 } },
+          data,
+        }, adminDb);
+        return { data: result };
+      };
+    }
     return vi.fn().mockResolvedValue({ data: { success: true } });
   }),
 }));
 import { firebaseSettingsService } from '../../src/services/firebaseSettingsService';
 import { getSalesLedgerQuery } from '../../src/services/firebaseLedgerService';
 import { firebaseOrderService } from '../../src/services/firebaseOrderService';
+import { firebaseQuoteService } from '../../src/services/firebaseQuoteService';
 import { firebaseCatalogOrderService } from '../../src/services/firebaseCatalogOrderService';
 import { firebasePricingService } from '../../src/services/firebasePricingService';
 
@@ -296,6 +308,19 @@ describe('Acompanhamento de produção (productionTracking - Achado 4)', () => {
 });
 
 describe('Isolamento financeiro', () => {
+  it('impede o cliente de forjar a classificação financeira do ledger', async () => {
+    await seed('userProfiles/owner', profile('owner'));
+    await seed('orders/financial-disposition', { ...order, deletedAt: null });
+    await seed('salesLedger/financial-disposition', {
+      userId: 'owner', orderId: 'financial-disposition', amount: 100, paidAmount: 0,
+      paymentStatus: 'pending', status: 'pending', isDeletedFromOrders: false,
+    });
+
+    await assertPermissionDenied(() => updateDoc(doc(dbFor('owner') as any, 'salesLedger/financial-disposition'), {
+      isFinanciallyVoided: true,
+    }));
+  });
+
   it('impede assumir ou alterar valores de registros sem pedido correspondente', async () => {
     await seed('salesLedger/sale', { userId: 'owner', assignedTo: 'old-employee', amount: 100 });
     await assertPermissionDenied(() => setDoc(doc(dbFor('other') as any, 'salesLedger/sale'), { userId: 'other', amount: 1 }));
@@ -381,6 +406,108 @@ describe('Pedidos e ledger atômicos', () => {
 
     const preservedSale = (await getDoc(doc(client.db, 'salesLedger', 'delete-with-ledger'))).data();
     expect(preservedSale).toMatchObject({ amount: 100, paidAmount: 25, userId: 'owner' });
+    expect(preservedSale?.isFinanciallyVoided).toBe(false);
+  });
+
+  it('soft delete ajusta estatísticas uma única vez na transação do servidor', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
+    });
+    await seed('customers/customer-delete', {
+      userId: 'owner', name: 'Cliente', totalOrders: 2, totalSpent: 150,
+    });
+    await seed('orders/delete-with-customer', {
+      ...order, customerId: 'customer-delete', price: 25.35, version: 3,
+    });
+
+    asUser('owner');
+    await firebaseOrderService.deleteOrder('delete-with-customer');
+    await firebaseOrderService.deleteOrder('delete-with-customer');
+
+    expect((await getDoc(doc(client.db, 'orders', 'delete-with-customer'))).data()).toMatchObject({ version: 4 });
+    expect((await getDoc(doc(client.db, 'customers', 'customer-delete'))).data())
+      .toMatchObject({ totalOrders: 1, totalSpent: 124.65 });
+  });
+
+  it('marca como financeiramente anulado apenas pedido pendente sem pagamento e conserva o ledger', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
+    });
+    await seed('customers/customer-void', {
+      userId: 'owner', name: 'Cliente', totalOrders: 1, totalSpent: 100,
+    });
+    await seed('orders/delete-unpaid', {
+      ...order,
+      customerId: 'customer-void',
+      payment: { status: 'pending', paidAmount: 0, history: null },
+    });
+    await seed('salesLedger/delete-unpaid', {
+      userId: 'owner', orderId: 'delete-unpaid', customerId: 'customer-void',
+      amount: 100, paidAmount: 0, paymentStatus: 'pending', status: 'pending', isDeletedFromOrders: false,
+    });
+
+    asUser('owner');
+    await firebaseOrderService.deleteOrder('delete-unpaid');
+
+    expect((await getDoc(doc(client.db, 'salesLedger', 'delete-unpaid'))).data()).toMatchObject({
+      amount: 100,
+      isDeletedFromOrders: true,
+      isFinanciallyVoided: true,
+    });
+    expect((await getDoc(doc(client.db, 'customers', 'customer-void'))).data())
+      .toMatchObject({ totalOrders: 0, totalSpent: 0 });
+  });
+
+  it('persiste decisão negativa e preserva métricas quando pedido e ledger divergem sobre pagamento', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: true } },
+    });
+    await seed('customers/customer-partial', {
+      userId: 'owner', name: 'Cliente', totalOrders: 1, totalSpent: 100,
+    });
+    await seed('orders/delete-partial', {
+      ...order,
+      customerId: 'customer-partial',
+      payment: { status: 'pending', paidAmount: 25, history: [{ amount: 25, method: 'pix' }] },
+    });
+    await seed('salesLedger/delete-partial', {
+      userId: 'owner', orderId: 'delete-partial', customerId: 'customer-partial',
+      amount: 100, paidAmount: 0, paymentStatus: 'pending', status: 'pending', isDeletedFromOrders: false,
+    });
+
+    asUser('owner');
+    await firebaseOrderService.deleteOrder('delete-partial');
+
+    expect((await getDoc(doc(client.db, 'salesLedger', 'delete-partial'))).data()).toMatchObject({
+      amount: 100,
+      paidAmount: 0,
+      isDeletedFromOrders: true,
+      isFinanciallyVoided: false,
+    });
+    expect((await getDoc(doc(client.db, 'customers', 'customer-partial'))).data())
+      .toMatchObject({ totalOrders: 1, totalSpent: 100 });
+  });
+
+  it('soft delete do core recusa usuário sem delete sem alterar pedido ou ledger', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, orders: { ...DEFAULT_USER_PERMISSIONS.orders, delete: false } },
+    });
+    await seed('orders/delete-denied', { ...order, version: 2 });
+    await seed('salesLedger/delete-denied', {
+      userId: 'owner', orderId: 'delete-denied', amount: 100, isDeletedFromOrders: false,
+    });
+
+    await expect(handleSoftDeleteOrder({
+      auth: { uid: 'owner', token: { auth_time: 1 } },
+      data: { orderId: 'delete-denied' },
+    }, adminDb)).rejects.toMatchObject({ code: 'permission-denied' });
+
+    expect((await adminDb.doc('orders/delete-denied').get()).data()).toMatchObject({ version: 2, deletedAt: null });
+    expect((await adminDb.doc('salesLedger/delete-denied').get()).data()?.isDeletedFromOrders).toBe(false);
   });
 
   it.each([false, true])('reatribui pedido e ledger juntos (coletivo=%s), criando ledger legado ausente', async (bulk) => {
@@ -435,13 +562,63 @@ describe('Pedidos e ledger atômicos', () => {
     const results = await Promise.all(Array.from({ length: 3 }, () =>
       firebaseCatalogOrderService.convertToProductionOrder(catalog, 'Cliente', '11999999999', '2026-12-01')));
     expect(new Set(results.map(r => r.id)).size).toBe(1);
-    // Mesmo se o status voltar para received, o vínculo impede uma nova conversão.
-    await updateDoc(doc(client.db, 'catalogOrders/catalog'), { status: 'received' });
+    // O cliente não pode desfazer o estado nem remover o vínculo gravado pela transação.
+    await assertPermissionDenied(() => updateDoc(doc(client.db, 'catalogOrders/catalog'), {
+      status: 'received', updatedAt: serverTimestamp(),
+    }));
     const again = await firebaseCatalogOrderService.convertToProductionOrder(catalog, 'Cliente', '', '2026-12-01');
     expect(again.id).toBe(results[0].id);
     asUser('admin');
     expect((await getDocs(collection(client.db, 'orders'))).size).toBe(1);
     expect((await getDocs(collection(client.db, 'salesLedger'))).size).toBe(1);
+  });
+
+  it('permite somente status operacionais e preserva preço e vínculo de conversão', async () => {
+    await seed('userProfiles/owner', {
+      ...profile('owner'),
+      permissions: { ...DEFAULT_USER_PERMISSIONS, store: true },
+    });
+    await seed('catalogOrders/status', {
+      status: 'received', subtotal: 100, convertedOrderId: null,
+      items: [{ productId: 'p', price: 100, quantity: 1 }],
+    });
+    asUser('owner');
+
+    await assertSucceeds(firebaseCatalogOrderService.updateCatalogOrderStatus('status', 'in_contact'));
+    await assertSucceeds(firebaseCatalogOrderService.updateCatalogOrderStatus('status', 'cancelled'));
+    await assertPermissionDenied(() => updateDoc(doc(client.db, 'catalogOrders/status'), {
+      status: 'received', subtotal: 1, updatedAt: serverTimestamp(),
+    }));
+    await assertPermissionDenied(() => updateDoc(doc(client.db, 'catalogOrders/status'), {
+      status: 'converted', convertedOrderId: 'forged-order', updatedAt: serverTimestamp(),
+    }));
+    await assertPermissionDenied(() => updateDoc(doc(client.db, 'catalogOrders/status'), {
+      status: 'received', unexpected: true, updatedAt: serverTimestamp(),
+    }));
+  });
+
+  it('separa permissão de exclusão de pedidos da loja e respeita storeProducts.delete', async () => {
+    await seed('userProfiles/store-manager', {
+      ...profile('store-manager'), permissions: { ...DEFAULT_USER_PERMISSIONS, store: true },
+    });
+    await seed('userProfiles/delete-manager', {
+      ...profile('delete-manager'), permissions: { ...DEFAULT_USER_PERMISSIONS, store: false,
+        storeProducts: { view: true, create: false, edit: false, delete: true } },
+    });
+    await seed('userProfiles/store-viewer', {
+      ...profile('store-viewer'), permissions: { ...DEFAULT_USER_PERMISSIONS, store: false,
+        storeProducts: { view: true, create: false, edit: false, delete: false } },
+    });
+    await seed('catalogOrders/manager-delete', { status: 'received' });
+    await seed('catalogOrders/granular-delete', { status: 'received' });
+    await seed('catalogOrders/denied-delete', { status: 'received' });
+
+    asUser('store-manager');
+    await assertSucceeds(deleteDoc(doc(client.db, 'catalogOrders/manager-delete')));
+    asUser('delete-manager');
+    await assertSucceeds(deleteDoc(doc(client.db, 'catalogOrders/granular-delete')));
+    asUser('store-viewer');
+    await assertPermissionDenied(() => deleteDoc(doc(client.db, 'catalogOrders/denied-delete')));
   });
 
   it('nega conversão sem deixar pedido, contador ou venda parcial', async () => {
@@ -552,6 +729,103 @@ describe('Pausar e retomar vendas', () => {
     expect((await getDoc(doc(client.db, 'storeSettings/public'))).data()).not.toHaveProperty('logo');
     expect((await getDoc(doc(client.db, 'storeSettings/public'))).data()).not.toHaveProperty('banner');
     expect((await getDoc(doc(client.db, 'storeSettings/public'))).data()).not.toHaveProperty('featureFlags');
+  });
+});
+
+describe('Escopo explícito da coleção users', () => {
+  it('preserva a leitura e escrita do settings/profile próprio e impede trocar seu userId', async () => {
+    asUser('owner');
+    const ownSettings = doc(client.db, 'users/owner/settings/profile');
+    await assertSucceeds(setDoc(ownSettings, { userId: 'owner', businessName: 'Ateliê de teste' }));
+    expect((await getDoc(ownSettings)).data()).toMatchObject({ userId: 'owner', businessName: 'Ateliê de teste' });
+    await assertSucceeds(updateDoc(ownSettings, { featureFlags: { enableOnlineOrders: true } }));
+    await assertPermissionDenied(() => updateDoc(ownSettings, { userId: 'other' }));
+    await assertPermissionDenied(() => deleteDoc(ownSettings));
+    await assertPermissionDenied(() => getDoc(doc(client.db, 'users/other/settings/profile')));
+  });
+
+  it('mantém a numeração sequencial de orçamentos pela transação do cliente', async () => {
+    asUser('owner');
+    const first = await firebaseQuoteService.createQuote({
+      customerName: 'Cliente Etapa 5',
+      customerPhone: '11999990000',
+      items: [{ name: 'Produto de teste', quantity: 1, unitPrice: 25 }],
+      totalPrice: 25,
+      deliveryDate: '2026-12-30',
+    });
+    const second = await firebaseQuoteService.createQuote({
+      customerName: 'Cliente Etapa 5',
+      customerPhone: '11999990000',
+      items: [{ name: 'Produto de teste', quantity: 1, unitPrice: 25 }],
+      totalPrice: 25,
+      deliveryDate: '2026-12-30',
+    });
+    expect(first.quoteNumber).toBe('ORC-0001');
+    expect(second.quoteNumber).toBe('ORC-0002');
+    expect((await getDoc(doc(client.db, 'users/owner/metadata/quoteCounters'))).data()?.quoteCount).toBe(2);
+  });
+
+  it('limita o contador de pedidos ao próprio documento e a incrementos unitários', async () => {
+    asUser('owner');
+    const counter = doc(client.db, 'users/owner/metadata/counters');
+    await assertSucceeds(setDoc(counter, { orderCounter: 1 }));
+    await assertSucceeds(updateDoc(counter, { orderCounter: 2 }));
+    await assertPermissionDenied(() => updateDoc(counter, { orderCounter: 4 }));
+    await assertPermissionDenied(() => updateDoc(counter, { unexpected: true }));
+    await assertPermissionDenied(() => deleteDoc(counter));
+    await assertPermissionDenied(() => getDoc(doc(client.db, 'users/other/metadata/counters')));
+  });
+
+  it('nega a raiz, documentos não inventariados e subcoleções Firestore sem consumidor cliente', async () => {
+    await seed('users/other/settings/profile', { userId: 'other', businessName: 'Outro ateliê' });
+    asUser('owner');
+
+    for (const path of [
+      'users/owner',
+      'users/owner/settings/custom',
+      'users/owner/metadata/custom',
+      'users/owner/orders/order-1/private/document',
+      'users/other/settings/profile',
+    ]) {
+      await assertPermissionDenied(() => getDoc(doc(client.db, path)));
+      await assertPermissionDenied(() => setDoc(doc(client.db, path), { secret: 'no-client-access' }));
+    }
+    await assertPermissionDenied(() => getDocs(collection(client.db, 'users/owner/metadata')));
+  });
+});
+
+describe('Privacidade das configurações de precificação', () => {
+  it('reserva pricingSettings ao proprietário não funcionário e a admins', async () => {
+    const settings = doc(dbFor('owner') as any, 'pricingSettings/owner');
+    await assertSucceeds(setDoc(settings, { userId: 'owner', desiredSalary: 3000 }));
+    await assertSucceeds(getDoc(settings));
+    await assertSucceeds(updateDoc(settings, { desiredSalary: 3500 }));
+    await assertPermissionDenied(() => deleteDoc(settings));
+    await assertPermissionDenied(() => getDocs(collection(dbFor('owner') as any, 'pricingSettings')));
+    await assertPermissionDenied(() => setDoc(doc(dbFor('owner') as any, 'pricingSettings/other'), {
+      userId: 'other', desiredSalary: 1,
+    }));
+
+    await seed('userProfiles/employee', {
+      ...profile('employee', 'funcionario'),
+      createdBy: 'owner',
+      permissions: { pricing: { view: true, create: true, edit: true, delete: true } },
+    });
+    const employeeDb = dbFor('employee');
+    await assertPermissionDenied(() => getDoc(doc(employeeDb as any, 'pricingSettings/owner')));
+    await assertPermissionDenied(() => setDoc(doc(employeeDb as any, 'pricingSettings/owner'), {
+      userId: 'owner', desiredSalary: 1,
+    }));
+    await assertPermissionDenied(() => getDoc(doc(employeeDb as any, 'pricingSettings/employee')));
+    await assertPermissionDenied(() => setDoc(doc(employeeDb as any, 'pricingSettings/employee'), {
+      userId: 'employee', desiredSalary: 1,
+    }));
+
+    const adminDbForTest = dbFor('admin');
+    await assertSucceeds(getDoc(doc(adminDbForTest as any, 'pricingSettings/owner')));
+    await assertPermissionDenied(() => getDocs(collection(adminDbForTest as any, 'pricingSettings')));
+    await assertSucceeds(updateDoc(doc(adminDbForTest as any, 'pricingSettings/owner'), { desiredSalary: 4000 }));
+    await assertPermissionDenied(() => deleteDoc(doc(adminDbForTest as any, 'pricingSettings/owner')));
   });
 });
 
@@ -861,6 +1135,7 @@ describe('Reverificação e Correções Críticas (R1, R2, R3, R11)', () => {
     await seed('userProfiles/editor-staff', {
       role: 'funcionario',
       active: true,
+      createdBy: 'owner',
       permissions: {
         ...DEFAULT_USER_PERMISSIONS,
         gallery: { view: true, create: false, edit: true, delete: false },
@@ -869,6 +1144,7 @@ describe('Reverificação e Correções Críticas (R1, R2, R3, R11)', () => {
     await seed('userProfiles/deleter-staff', {
       role: 'funcionario',
       active: true,
+      createdBy: 'owner',
       permissions: {
         ...DEFAULT_USER_PERMISSIONS,
         gallery: { view: true, create: false, edit: false, delete: true },

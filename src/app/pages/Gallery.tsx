@@ -138,7 +138,11 @@ export function Gallery() {
 
     // A galeria aparece assim que seus itens chegam; dados de clientes não
     // devem bloquear a renderização das imagens.
-    firebaseGalleryService.getItems(user.uid, isAdmin)
+    firebaseGalleryService.getItems(
+      user.uid,
+      isAdmin,
+      userProfile?.role === 'funcionario' ? (userProfile.createdBy || userProfile.invitedBy) : undefined,
+    )
       .then((galleryItems) => { if (!cancelled) setItems(galleryItems); })
       .catch((err) => {
         if (cancelled) return;

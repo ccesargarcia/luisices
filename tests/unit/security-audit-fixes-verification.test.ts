@@ -73,9 +73,9 @@ describe('Auditoria de Segurança 2026: Verificação de Regras e Imutabilidade'
     // Verifica que soft-delete com deletedAt exige gallery.delete e edição de metadados exige gallery.edit
     expect(helperBody).toContain("changed.hasAny(['deletedAt'])");
     expect(helperBody).toContain("userHasPerm('gallery', 'delete')");
-    expect(helperBody).toContain("employeeHasGalleryPerm('delete')");
+    expect(helperBody).toContain("employeeHasTenantPerm(resource.data.get('userId', ''), 'gallery', 'delete')");
     expect(helperBody).toContain("userHasPerm('gallery', 'edit')");
-    expect(helperBody).toContain("employeeHasGalleryPerm('edit')");
+    expect(helperBody).toContain("employeeHasTenantPerm(resource.data.get('userId', ''), 'gallery', 'edit')");
   });
 });
 

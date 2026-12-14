@@ -89,7 +89,7 @@ Este quadro não é uma concessão de acesso. Regras executáveis: [Firestore](.
 
 ## Pedidos: gravação e recuperação
 
-Toda criação do painel, incluindo importações e duplicações, usa `createOrder`. A Function valida autorização/dados e grava pedido, ledger, contador, estatísticas e eventos iniciais na transação. O Firestore nega criação direta pelo cliente. Edições financeiras, alterações de itens e mudanças de cliente vinculado usam `updateComplexOrder`; a edição do modal também usa essa Function quando há `operationId`, mesmo se os valores já aparecem no documento. Outros fluxos não financeiros continuam nas regras de atualização permitidas.
+Toda criação do painel, incluindo importações e duplicações, usa `createOrder`. A Function valida autorização/dados e grava pedido, ledger, contador, estatísticas e eventos iniciais na transação. O Firestore nega criação direta pelo cliente. `updateComplexOrder` trata edições financeiras, itens, cliente vinculado, status, workflow de produção e archive/unarchive; operações idempotentes preservam o comando e a versão. Atualizações simples de pedido compatíveis com a allowlist do backend também passam por essa Function; campos legados não suportados continuam sujeitos à allowlist restrita das Rules. O backfill `backfillSalesLedger` cria registros ausentes sem sobrescrever ledger existente.
 
 As mutações via Admin SDK não consomem avaliações das regras client-side. Isso retira esses cálculos do caminho sujeito ao limite CEL, mantendo as regras como barreira para acessos diretos. O limite funcional permanece de 1 a 10 itens estruturados; pedidos simples/legados sem lista são aceitos quando válidos.
 

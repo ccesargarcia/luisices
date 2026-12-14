@@ -42,6 +42,7 @@ export function Pricing() {
   const { userProfile, isAdmin, hasPermission } = useAuth();
   const { activePartnerId, isFilterActive, selectedFilterLabel, clearUserFilter } = useOrders();
   const targetUid = activePartnerId || userProfile?.uid;
+  const canAccessStudioSettings = isAdmin || userProfile?.role === 'user' || userProfile?.role == null;
 
   // Permissões granulares de acesso ao módulo de Precificação & Custos
   const canView = isAdmin || hasPermission((p) => canAccessPricing(p, 'view'));
@@ -50,8 +51,10 @@ export function Pricing() {
   const canDelete = isAdmin || hasPermission((p) => canAccessPricing(p, 'delete'));
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const validPricingTabs = ['supplies', 'recipes', 'history', 'studioSettings'] as const;
-  type PricingTabType = typeof validPricingTabs[number];
+  type PricingTabType = 'supplies' | 'recipes' | 'history' | 'studioSettings';
+  const validPricingTabs: readonly PricingTabType[] = canAccessStudioSettings
+    ? ['supplies', 'recipes', 'history', 'studioSettings']
+    : ['supplies', 'recipes', 'history'];
 
   const tabParam = searchParams.get('tab') as PricingTabType;
   const initialTab: PricingTabType = validPricingTabs.includes(tabParam) ? tabParam : 'supplies';
@@ -73,11 +76,18 @@ export function Pricing() {
     }
   }, [searchParams]);
 
+  useEffect(() => {
+    if (!canAccessStudioSettings && activeTab === 'studioSettings') {
+      setActiveTab('supplies');
+    }
+  }, [activeTab, canAccessStudioSettings]);
+
   const [recipes, setRecipes] = useState<ProductPricingRecipe[]>([]);
   const [supplies, setSupplies] = useState<SupplyItem[]>([]);
   const [historyItems, setHistoryItems] = useState<PurchaseHistoryItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [studioSettings, setStudioSettings] = useState<StudioPricingSettings | null>(null);
+  const [studioSettingsUserId, setStudioSettingsUserId] = useState<string | null>(null);
 
   const [loadingRecipes, setLoadingRecipes] = useState(true);
   const [loadingSupplies, setLoadingSupplies] = useState(true);
@@ -89,13 +99,27 @@ export function Pricing() {
 
   useEffect(() => {
     if (!canView) return;
+    let active = true;
 
     setLoadingSupplies(true);
     setLoadingRecipes(true);
     setLoadingHistory(true);
 
     // Carregar configurações do ateliê
-    firebasePricingService.getStudioSettings(targetUid).then(setStudioSettings).catch(console.error);
+    if (canAccessStudioSettings) {
+      setStudioSettings(null);
+      setStudioSettingsUserId(null);
+      firebasePricingService.getStudioSettings(targetUid).then((settings) => {
+        if (!active) return;
+        setStudioSettings(settings);
+        setStudioSettingsUserId(targetUid || null);
+      }).catch((error) => {
+        if (active) console.error(error);
+      });
+    } else {
+      setStudioSettings(null);
+      setStudioSettingsUserId(null);
+    }
 
     // Carregar produtos para vinculação
     firebaseProductService.getProducts(targetUid).then(setProducts).catch(console.error);
@@ -119,11 +143,12 @@ export function Pricing() {
     }, targetUid);
 
     return () => {
+      active = false;
       unsubSupplies();
       unsubRecipes();
       unsubHistory();
     };
-  }, [canView, targetUid]);
+  }, [canAccessStudioSettings, canView, targetUid]);
 
   const refreshProducts = async () => {
     try {
@@ -332,10 +357,12 @@ export function Pricing() {
             <Calculator className="size-3.5 sm:size-4 shrink-0" />
             <span className="truncate">Fichas & Precificação</span>
           </TabsTrigger>
-          <TabsTrigger value="studioSettings" className="text-xs sm:text-sm gap-1.5 sm:gap-2 py-2 px-2 sm:px-3">
-            <Settings2 className="size-3.5 sm:size-4 shrink-0" />
-            <span className="truncate">Custos Fixos & Hora</span>
-          </TabsTrigger>
+          {canAccessStudioSettings && (
+            <TabsTrigger value="studioSettings" className="text-xs sm:text-sm gap-1.5 sm:gap-2 py-2 px-2 sm:px-3">
+              <Settings2 className="size-3.5 sm:size-4 shrink-0" />
+              <span className="truncate">Custos Fixos & Hora</span>
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* Aba 1: Cadastro de Custos (Insumos) */}
@@ -379,13 +406,20 @@ export function Pricing() {
         </TabsContent>
 
         {/* Aba 4: Custos do Ateliê & Hora */}
-        <TabsContent value="studioSettings" className="space-y-4 focus-visible:outline-none">
-          <StudioSettingsTab
-            initialSettings={studioSettings}
-            canEdit={canEdit}
-            onSettingsSaved={(saved) => setStudioSettings(saved)}
-          />
-        </TabsContent>
+        {canAccessStudioSettings && (
+          <TabsContent value="studioSettings" className="space-y-4 focus-visible:outline-none">
+            <StudioSettingsTab
+              key={targetUid || 'current-user'}
+              initialSettings={studioSettingsUserId === targetUid ? studioSettings : null}
+              settingsUserId={targetUid}
+              canEdit={canEdit}
+              onSettingsSaved={(saved) => {
+                setStudioSettings(saved);
+                setStudioSettingsUserId(targetUid || null);
+              }}
+            />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

@@ -35,7 +35,6 @@ import { QuoteIllustratedNoteDialog } from '../components/quotes/QuoteIllustrate
 import { applyColorTheme, type ColorThemeKey } from '../utils/colorThemes';
 import { AdminTeamFilter } from '../components/AdminTeamFilter';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
-import { firebaseCustomerService } from '../../services/firebaseCustomerService';
 import { toast } from 'sonner';
 import { cn } from '../components/ui/utils';
 import { useAuth } from '../../contexts/AuthContext';
@@ -316,11 +315,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
 
   const handleDeleteOrder = async (orderId: string) => {
     try {
-      const order = orders.find((o) => o.id === orderId);
       await firebaseOrderService.deleteOrder(orderId);
-      if (!order?.isExchange && order?.customerId && order.price && order.status === 'pending' && (!order.payment || order.payment.status === 'pending')) {
-        await firebaseCustomerService.decrementCustomerStats(order.customerId, order.price).catch(() => {});
-      }
       setDetailsOpen(false);
       setSelectedOrder(null);
     } catch (err) {

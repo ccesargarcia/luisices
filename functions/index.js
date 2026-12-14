@@ -59,7 +59,9 @@ expose('evolutionWhatsAppWebhook', () => require('./whatsapp/webhook').evolution
 // ─── Pedidos e Vitrine Pública ─────────────────────────────────────────────
 expose('submitPublicCatalogOrder', () => require('./orders').submitPublicCatalogOrder);
 expose('updateComplexOrder', () => require('./orders').updateComplexOrder);
+expose('backfillSalesLedger', () => require('./orders').backfillSalesLedger);
 expose('createOrder', () => require('./orders').createOrder);
+expose('softDeleteOrder', () => require('./orders/softDeleteOrder').softDeleteOrder);
 expose('getPublicCatalogProducts', () => require('./orders/catalog').getPublicCatalogProducts);
 expose('createOrderTrackingLink', () => require('./orders/tracking').createOrderTrackingLink);
 expose('listOrderTrackingLinks', () => require('./orders/tracking').listOrderTrackingLinks);
