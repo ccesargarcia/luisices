@@ -804,7 +804,7 @@ const getMcpAuditLogs = onCall({ cors: true, maxInstances: 5 }, async (request) 
  * permissions.mcpAccess !== false para todos os papéis (mesma trava do
  * consentimento), inclusive admin e funcionário conforme permissionamento.
  */
-async function assertOAuthClientUser(request) {
+async function loadIntegrationProfile(request) {
   const session = await assertActiveSession(request);
   const profile = session.profile;
   if (!profile || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)) {
@@ -831,7 +831,7 @@ function rethrowOAuthClientError(err) {
  * silêncio); teto de 5 manuais ativos e rate limit de 10 criações/hora.
  */
 const createMcpOAuthClient = onCall({ cors: true, maxInstances: 5 }, async (request) => {
-  const { uid, profile } = await assertOAuthClientUser(request);
+  const { uid, profile } = await loadIntegrationProfile(request);
   const db = getFirestore();
   const { clientName, redirectUri, scopes } = getPayload(request, ['clientName', 'redirectUri', 'scopes']);
   try {
@@ -844,7 +844,7 @@ const createMcpOAuthClient = onCall({ cors: true, maxInstances: 5 }, async (requ
 
 /** Lista somente os clientes do usuário (manuais e dinâmicos vinculados). */
 const listMcpOAuthClients = onCall({ cors: true, maxInstances: 5 }, async (request) => {
-  const { uid, profile } = await assertOAuthClientUser(request);
+  const { uid, profile } = await loadIntegrationProfile(request);
   const db = getFirestore();
   await enforceManagementRateLimit(db, uid, 'list-oauth-clients', 120);
   try {
@@ -857,7 +857,7 @@ const listMcpOAuthClients = onCall({ cors: true, maxInstances: 5 }, async (reque
 
 /** Desativa irreversivelmente um cliente próprio e revoga seus grants. */
 const disableMcpOAuthClient = onCall({ cors: true, maxInstances: 5 }, async (request) => {
-  const { uid, profile } = await assertOAuthClientUser(request);
+  const { uid, profile } = await loadIntegrationProfile(request);
   const db = getFirestore();
   await enforceManagementRateLimit(db, uid, 'disable-oauth-client');
   const { clientId } = getPayload(request, ['clientId']);
