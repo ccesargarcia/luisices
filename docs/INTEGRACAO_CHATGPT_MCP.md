@@ -182,6 +182,10 @@ A API suporta dois métodos equivalentes de autenticação no cabeçalho `Author
    * Sintaxe: `Authorization: Bearer <ACCESS_TOKEN>`
    * Emitidos através do fluxo OAuth 2.1 com suporte a PKCE (`/oauth/authorize` e `/oauth/token`).
 
+#### Registro de cliente OAuth: automático e manual
+
+Ferramentas modernas usam o registro dinâmico (RFC 7591, `POST /oauth/register`) e o usuário só autoriza na tela de consentimento — esse continua sendo o caminho principal. Para ferramentas que não fazem registro dinâmico e pedem um `client_id` colado manualmente, o usuário gera o ID em **Configurações → MCP → Integrações**: escolhe a ferramenta (presets Muse/ChatGPT ou redirect manual validado), os escopos (padrão somente leitura, sempre limitados ao permissionamento do perfil) e copia o `client_id` gerado. Não há client secret (cliente público + PKCE). Na mesma página ele lista os próprios clientes — incluindo os dinâmicos vinculados no primeiro consentimento — e pode desativar qualquer um; a desativação é irreversível, revoga tokens/sessões e voltar a integrar exige gerar um novo `client_id`. Limite de 5 clientes manuais ativos por usuário; cliente manual nunca usado expira em 30 dias.
+
 ---
 
 ### 3.2 Matriz de Escopos Granulares (`MCP_SCOPES`)

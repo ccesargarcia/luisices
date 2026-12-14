@@ -1,7 +1,7 @@
 # Autosserviço de integrações OAuth/MCP
 
 - **ID:** `mcp-oauth-self-service-integrations`
-- **Status:** Em revisão
+- **Status:** Em andamento (implementação em PR para develop; validação em Dev pendente)
 - **Responsável:** Não definido
 - **Atualizado em:** 2026-12-14
 - **Referências:** `functions/mcp/oauth.js`, `functions/mcp/constants.js`, `src/app/pages/Settings.tsx`, `src/app/components/settings/McpSettingsSection.tsx`, `src/app/routes.tsx` (rota `/oauth-consent`), `docs/INTEGRACAO_CHATGPT_MCP.md`

@@ -60,6 +60,7 @@ import {
 
 import { useAuth } from '../../../contexts/AuthContext';
 import { migrateLegacyMcpRawKeys, removeMcpRawKey, saveMcpRawKey } from '../../utils/mcpRawKeySessionStorage';
+import { OAuthIntegrationsSection } from './OAuthIntegrationsSection';
 
 interface McpSettingsSectionProps {
   isAdmin: boolean;
@@ -412,6 +413,7 @@ export function McpSettingsSection({ isAdmin }: McpSettingsSectionProps) {
 
   if (!loading && !status) {
     return (
+      <div className="space-y-6">
       <Card className="luisices-glass border-amber-500/30">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
@@ -442,6 +444,11 @@ export function McpSettingsSection({ isAdmin }: McpSettingsSectionProps) {
           </Button>
         </CardContent>
       </Card>
+
+      {/* Autosserviço de integrações OAuth: lista/desativação seguem
+          acessíveis mesmo se o status do MCP falhar. */}
+      <OAuthIntegrationsSection isAdmin={isAdmin} status={status} />
+      </div>
     );
   }
 
@@ -1018,6 +1025,9 @@ export function McpSettingsSection({ isAdmin }: McpSettingsSectionProps) {
           </div>
         </CardContent>
       </Card>
+
+      {/* ─── INTEGRAÇÕES OAUTH (AUTOSSERVIÇO) ─────────────────────────────── */}
+      <OAuthIntegrationsSection isAdmin={isAdmin} status={status} />
 
       {/* ─── MODAL: CRIAR NOVA CHAVE DE ACESSO ──────────────────────────────── */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
