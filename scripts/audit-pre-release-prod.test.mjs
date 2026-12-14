@@ -143,9 +143,15 @@ test('runAudit aprova base coerente e reprova divergências plantadas', async ()
         assignedTo: 'emp1',
         attachments: [{ url: 'https://cdn.luisices.com.br/users/emp1/orders/order1/f.webp' }],
       },
+      // Sem userId; dono recuperável pelo ledger e pelo prefixo do anexo.
+      order2: {
+        assignedTo: 'owner1',
+        attachments: [{ url: 'https://cdn.luisices.com.br/users/owner1/orders/order2/f.webp' }],
+      },
     },
     salesLedger: {
       order1: { userId: 'owner1', assignedTo: null, paidAmount: 0, amount: 10 },
+      order2: { userId: 'owner1', assignedTo: 'owner1', paidAmount: 0, amount: 7 },
       ghost: { userId: 'owner1', paidAmount: 0, amount: 5 },
     },
     gallery: {},
@@ -167,4 +173,17 @@ test('runAudit aprova base coerente e reprova divergências plantadas', async ()
   assert.equal(badReport.userPaths.unexpectedPaths.count, 2);
   assert.equal(badReport.userPaths.usersScanned, 2);
   assert.equal(badReport.catalogOrders.convertedWithoutOrderId.count, 1);
+  assert.deepEqual(badReport.orders.missingUserIdDetail, [
+    {
+      orderId: 'order2',
+      assignedToPresent: true,
+      attachmentOwnerCount: 1,
+      ledgerExists: true,
+      ledgerHasUserId: true,
+      ledgerUserIdMatchesAttachmentOwner: true,
+    },
+  ]);
+  assert.deepEqual(badReport.orders.assignedToNotActiveEmployeeDetail, [
+    { orderId: 'order2', assigneeRole: 'user', assigneeActive: true, assigneeIsOwner: false },
+  ]);
 });
