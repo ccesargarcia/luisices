@@ -68,12 +68,13 @@ function cleanHumanText(text: string): string {
     .replace(/[`'"]?(calculate_pricing_estimate|query_orders_view|extract_order_draft|generate_whatsapp_message|daily_briefing|get_financial_summary|get_user_summary|query_customers|search_gallery_portfolio)[`'"]?/gi, 'assistente');
 }
 
-const PROGRESS_STEPS = [
-  'Analisando sua solicitação...',
-  'Consultando pedidos e acervo do ateliê...',
-  'Calculando prazos e valores...',
-  'Formatando resposta...',
-];
+function copilotWaitingMessage(elapsedSeconds: number): string {
+  // Status honesto: o backend ainda não transmite a etapa real. Só o tempo
+  // decorrido é conhecido no cliente.
+  return elapsedSeconds >= 8
+    ? 'Ainda processando sua solicitação. Consultas ao ateliê podem levar alguns segundos...'
+    : 'Consultando o Copiloto...';
+}
 
 const SUGGESTIONS = [
   '📋 Resumo do Dia (Prazos e produção)',
@@ -346,8 +347,7 @@ export function AiCopilotSheet({
   const [input, setInput] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [cooldownSeconds, setCooldownSeconds] = useState(0);
-  const [progressStepIndex, setProgressStepIndex] = useState(0);
+  const [waitingSeconds, setWaitingSeconds] = useState(0);
   const [selectedOrderForDetails, setSelectedOrderForDetails] = useState<Order | null>(null);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
   const [attachedImage, setAttachedImage] = useState<{
@@ -392,28 +392,15 @@ export function AiCopilotSheet({
     }
   }, [messages, storageKey]);
 
-  // Cooldown de 3 segundos decrementado a cada segundo
-  useEffect(() => {
-    if (cooldownSeconds <= 0) return;
-
-    const timer = setInterval(() => {
-      setCooldownSeconds((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [cooldownSeconds]);
-
-  // Alterna mensagens de progresso a cada 1.5s enquanto carrega
   useEffect(() => {
     if (!loading) {
-      setProgressStepIndex(0);
+      setWaitingSeconds(0);
       return;
     }
-
+    const startedAt = Date.now();
     const interval = setInterval(() => {
-      setProgressStepIndex((prev) => (prev + 1) % PROGRESS_STEPS.length);
-    }, 1500);
-
+      setWaitingSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
     return () => clearInterval(interval);
   }, [loading]);
 
@@ -487,7 +474,7 @@ export function AiCopilotSheet({
   };
 
   const handleSend = async (textToSend?: string) => {
-    if (loading || cooldownSeconds > 0) return;
+    if (loading) return;
 
     const messageText = (textToSend || input).trim();
     if ((!messageText && !attachedImage) || loading) return;
@@ -548,7 +535,6 @@ export function AiCopilotSheet({
       setMessages(prev => [...prev, errorMsg]);
     } finally {
       setLoading(false);
-      setCooldownSeconds(3);
     }
   };
 
@@ -945,10 +931,10 @@ export function AiCopilotSheet({
               <div className="rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm bg-muted/80 text-foreground border rounded-tl-none flex items-center gap-2.5 shadow-xs">
                 <Loader2 className="size-4 animate-spin text-amber-500 shrink-0" />
                 <span
-                  key={progressStepIndex}
+                  key={waitingSeconds >= 8 ? 'long-wait' : 'waiting'}
                   className="animate-in fade-in duration-300 font-medium text-foreground/90 transition-all"
                 >
-                  {PROGRESS_STEPS[progressStepIndex]}
+                  {copilotWaitingMessage(waitingSeconds)}
                 </span>
               </div>
             </div>
@@ -984,7 +970,7 @@ export function AiCopilotSheet({
                     setShowSuggestions(false);
                     handleSend(sug);
                   }}
-                  disabled={loading || cooldownSeconds > 0}
+                  disabled={loading}
                   className="text-left text-xs whitespace-nowrap px-3 py-1.5 rounded-full border border-border/70 bg-card hover:bg-primary/5 hover:border-primary/30 text-foreground/90 transition-colors shrink-0 shadow-2xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {sug}
@@ -997,7 +983,7 @@ export function AiCopilotSheet({
         {/* Input Footer */}
         <div className="p-3 border-t bg-card/70 backdrop-blur-xs flex-shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {/* Opção discreta para reabrir sugestões se o usuário desejar */}
-          {!showSuggestions && messages.length <= 3 && !loading && cooldownSeconds <= 0 && !input.trim() && (
+          {!showSuggestions && messages.length <= 3 && !loading && !input.trim() && (
             <div className="mb-2 flex items-center justify-start">
               <button
                 type="button"
@@ -1061,7 +1047,7 @@ export function AiCopilotSheet({
               className="shrink-0 h-[40px] w-[40px] text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
               title="Anexar foto ou referência para a IA analisar"
-              disabled={loading || cooldownSeconds > 0}
+              disabled={loading}
             >
               <Paperclip className="size-4" />
             </Button>
@@ -1073,7 +1059,7 @@ export function AiCopilotSheet({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  if (!loading && cooldownSeconds <= 0) {
+                  if (!loading) {
                     handleSend();
                   }
                 }
@@ -1082,26 +1068,22 @@ export function AiCopilotSheet({
               placeholder={
                 loading
                   ? "Processando resposta..."
-                  : cooldownSeconds > 0
-                  ? `Aguarde ${cooldownSeconds}s para nova mensagem...`
                   : attachedImage
                   ? "Adicione instruções sobre a foto ou aperte Enter para analisar..."
                   : "Digite sua dúvida, cole texto ou anexe/cole uma foto... (Enter envia)"
               }
               className="text-xs sm:text-sm bg-background min-h-[40px] max-h-24 resize-none py-2.5 leading-tight"
-              disabled={loading || cooldownSeconds > 0}
+              disabled={loading}
             />
             <Button
               type="submit"
               size="icon"
-              disabled={(!input.trim() && !attachedImage) || loading || cooldownSeconds > 0}
+              disabled={(!input.trim() && !attachedImage) || loading}
               className="shrink-0 h-[40px] min-w-[40px] px-2"
-              title={cooldownSeconds > 0 ? `Aguarde ${cooldownSeconds}s...` : 'Enviar mensagem'}
+              title='Enviar mensagem'
             >
               {loading ? (
                 <Loader2 className="size-4 animate-spin" />
-              ) : cooldownSeconds > 0 ? (
-                <span className="text-[11px] font-mono font-semibold">{cooldownSeconds}s</span>
               ) : (
                 <Send className="size-4" />
               )}

@@ -1,7 +1,7 @@
 # Plano de desempenho e resiliência do Copiloto Gemini
 
-**Status:** fases 1 e 3 iniciadas no working tree, ainda sem validação automatizada ou deploy.
-**Escopo:** `aiAgentChat` e chamadas de texto do módulo de IA. Todos os modelos devem permanecer na família **Gemini 3.x**.
+**Status:** otimização enxuta implementada em branch para `develop`, aguardando checks/review e validação em dev após eventual merge aprovado; sem deploy por este PR.
+**Escopo:** `aiAgentChat` e chamadas de texto do módulo de IA. Somente Flash da geração 3 utilizável no projeto: `gemini-3.8-flash` principal e `gemini-3.6-flash` como fallback. Flash-Lite não está disponível e versões anteriores ao Gemini 3 não funcionam.
 **Restrições:** manter autorização e execução de ferramentas no backend; não introduzir outro provedor; não usar versões Gemini anteriores à família 3.x; preservar as respostas determinísticas de ferramentas e limites de orçamento.
 
 ### Avaliação do Gemini 4 Argon
@@ -31,8 +31,8 @@ O Sentry já mostrou uma ocorrência com aproximadamente 40,7 s no handler, dos 
 1. Configurar `thinkingLevel: LOW` para o Copiloto e sua síntese opcional. O nível é uma política inicial para conversa operacional; não altera regras de autorização nem a execução de ferramentas.
 2. Definir orçamento total para chat, prazo menor para a tentativa primária e prazos de fallback menores. A tentativa deve ser abortada também durante a leitura do corpo da resposta.
 3. Passar `FALLBACK_CHAT_MODELS` completo ao cliente e manter a quantidade de tentativas limitada pelo orçamento de tempo.
-4. Usar fallbacks estáveis documentados da família Gemini 3.x. A lista inicial foi ajustada para `gemini-3.6-flash`, `gemini-3.5-flash-lite` e `gemini-3.1-flash-lite`, removendo um ID Pro que não consta na [lista oficial atual de modelos](https://ai.google.dev/gemini-api/docs/models) e o modelo Preview. Para `408`, `429`, `5xx`, timeout e falha de rede, aplicar espera curta, exponencial e com jitter antes de tentar outro modelo. Não repetir erros de autenticação, payload inválido ou cobrança; um `404` de modelo deve permitir seguir para o próximo modelo configurado.
-5. Validar em runtime que o modelo primário configurado por ambiente e todos os fallbacks pertencem à família `gemini-3...`. Uma configuração incompatível deve falhar com erro explícito, sem chamar versões antigas.
+4. Usar fallbacks estáveis documentados da família Gemini 3.x. A lista foi limpa para um único fallback, `gemini-3.6-flash`; Flash-Lite foi removido por indisponibilidade no Luisices e nenhum modelo pré-3 é aceito. Para `408`, `429`, `5xx`, timeout e falha de rede, aplicar espera curta, exponencial e com jitter antes de tentar outro modelo. Não repetir erros de autenticação, payload inválido ou cobrança; um `404` de modelo deve permitir seguir para o próximo modelo configurado.
+5. Validar em runtime que o modelo primário configurado por ambiente e todos os fallbacks são Flash 3.x sem Lite. Uma configuração incompatível deve falhar com erro explícito, sem chamar versões antigas.
 6. Não enviar chamadas de escrita ao Firestore através do modelo: o modelo apenas propõe chamadas; o executor backend continua responsável por autorização, validação e execução.
 
 **Implementação iniciada:** `config.js`, `index.js`, `handlers.js`, `geminiClient.js` e `usage.js` receberam os ajustes acima no working tree. Os valores iniciais são 30 s de orçamento de chat, 12 s para o modelo primário, 9 s para cada fallback e espera inicial de 250 ms com jitter. Devem ser tratados como valores de partida sujeitos a validação.
@@ -113,3 +113,35 @@ O Sentry já mostrou uma ocorrência com aproximadamente 40,7 s no handler, dos 
 - Rodar os testes focados do módulo de IA e, depois, regressão de contratos/autorizações.
 - Atualizar documentação geral do Copiloto e métricas do Sentry após a validação.
 - Não fazer commit, push ou deploy até haver validação explícita dos resultados.
+
+
+
+## Fase 1 entregue para revisão em dezembro de 2026
+
+Escopo pequeno e revisável:
+
+- Modelos limpos: `gemini-3.8-flash` principal, `gemini-3.6-flash` como único fallback, sem Flash-Lite nem pré-3.
+- Preços internos com vigência em 2027-01-01, captura de `cachedContentTokenCount` e tarifa de cache aplicada somente ao subconjunto em cache.
+- Catálogo/insumos sob demanda e em paralelo com a reserva de orçamento; prefixo de instrução estável, com data/catálogo variável no fim da mensagem.
+- Cache simples em memória por instância/escopo para resumo de catálogo/insumos e `pricingSettings` (60 segundos), sem Redis e sem cache novo para financeiro/status/pagamento.
+- Frontend sem cooldown fixo de 3 segundos e sem etapas fictícias de progresso.
+
+### Cache e índices do Firestore
+
+Cache já existente: resposta estática de 3 minutos e pedidos em memória por 20 segundos para chamadores sem `skipCache`. Cache novo: resumo de catálogo/insumos e `pricingSettings` por 60 segundos, com chave por uid/papel/permissões, limite de entradas e invalidação por TTL ou `clearCopilotCaches`.
+
+Índices já existentes cobrem as queries compostas reais auditadas: pedidos por `userId`/`assignedTo`/`createdBy` + `deletedAt` + `createdAt`, pedidos por essas partições + `deletedAt` + `deliveryDate`, agenda por `deletedAt` + `deliveryDate`, clientes por `userId` + `createdAt`/`totalSpent`/`phone`/`phoneDigits`, galeria por `userId` + `createdAt` e por `userId` + `customerId` + `createdAt`, além de `salesLedger` e `salesMonthlySummaries`. Consultas de igualdade simples usam índices automáticos de campo único.
+
+Nenhum índice novo foi adicionado: não foi encontrada query exata do Copiloto sem cobertura com benefício claro. Índice comum não resolve busca por substring em nome/cidade/email/telefone nem leitura/agregação de milhares de documentos.
+
+### Fases seguintes opcionais
+
+| Fase | Benefício esperado | Complexidade/risco |
+|---|---|---|
+| Atalhos determinísticos para 2–3 leituras inequívocas | Elimina Gemini/orçamento nessas consultas | Média: roteamento, ambiguidade e contratos |
+| Subconjunto de ferramentas por intenção | Menos tokens de declaração | Média: risco de omitir ferramenta necessária |
+| Ferramentas independentes em paralelo | Menor latência em múltiplas chamadas | Média: ordem, erros e efeitos futuros |
+| Streaming/status real | Melhor percepção de velocidade | Alta: contrato Vercel/callable/fallback |
+| Estado estruturado da conversa | Follow-ups mais funcionais | Alta: persistência, privacidade e expiração |
+| Busca normalizada/agregados | Menos leitura do Firestore | Alta: migração/backfill e consistência |
+| Retry idempotente Vercel/GCP | Evita duplicação após timeout | Alta: idempotência persistida e limpeza |

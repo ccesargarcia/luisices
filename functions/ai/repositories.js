@@ -3,7 +3,7 @@
  */
 
 const { filterOrdersByScope, filterCustomersByScope, filterGalleryByScope } = require('./authorization');
-const { TOOL_LIMITS } = require('./config');
+const { TOOL_LIMITS, CACHE_CONFIG } = require('./config');
 let traceMcpStep = (_phase, work) => work();
 try {
   ({ traceMcpStep } = require('../mcp/tracing'));
@@ -228,14 +228,76 @@ async function readAllPages(queryFactory, { pageSize = 250, maxDocs = 5000, allo
   }
 }
 
-// Cache volátil em memória para evitar leituras repetidas do Firestore em interações contínuas
+// Cache volátil em memória para evitar leituras repetidas do Firestore em interações contínuas.
+// Pedidos/status/pagamento mantêm somente a janela curta já existente (20s);
+// nenhum cache novo é aplicado a financeiro ou status neste módulo.
 const SCOPED_ORDERS_CACHE = new Map();
 const SCOPED_ORDERS_TTL_MS = 20 * 1000; // 20 segundos
+
+function repositoryScopeKey(scope = {}) {
+  return JSON.stringify({
+    uid: scope.uid || 'anon',
+    role: scope.role || '',
+    isAdmin: scope.isAdmin === true,
+    isEmployee: scope.isEmployee === true,
+    canViewPricing: scope.canViewPricing === true,
+    tenantId: scope.tenantId || scope.ownerId || '',
+  });
+}
+
+function cloneCacheValue(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value));
+}
+
+// Os entrypoints criam AiDataRepositories por requisição. O cache precisa
+// sobreviver entre requisições do mesmo processo, mas nunca cruzar Firestore/
+// ambiente: WeakMap pela identidade do db + chave de escopo dentro dele.
+const REPOSITORY_CACHES_BY_DB = new WeakMap();
+
+function repositoryCachesFor(db) {
+  if (!db || (typeof db !== 'object' && typeof db !== 'function')) {
+    return { catalogKnowledgeCache: new Map(), pricingSettingsCache: new Map() };
+  }
+  let caches = REPOSITORY_CACHES_BY_DB.get(db);
+  if (!caches) {
+    caches = { catalogKnowledgeCache: new Map(), pricingSettingsCache: new Map() };
+    REPOSITORY_CACHES_BY_DB.set(db, caches);
+  }
+  return caches;
+}
+
+function pruneBoundedCache(cache, maxEntries) {
+  const now = Date.now();
+  for (const [key, entry] of cache.entries()) {
+    if (!entry || entry.expiresAt <= now) cache.delete(key);
+  }
+  while (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
 
 class AiDataRepositories {
   constructor(firestoreInstance, authInstance = null) {
     this.db = firestoreInstance;
     this.auth = authInstance;
+    const caches = repositoryCachesFor(firestoreInstance);
+    this.catalogKnowledgeCache = caches.catalogKnowledgeCache;
+    this.pricingSettingsCache = caches.pricingSettingsCache;
+  }
+
+  clearCopilotCaches(scope = null) {
+    if (!scope) {
+      this.catalogKnowledgeCache.clear();
+      this.pricingSettingsCache.clear();
+      return;
+    }
+    const scopeKey = repositoryScopeKey(scope);
+    this.catalogKnowledgeCache.delete(scopeKey);
+    this.pricingSettingsCache.delete(scopeKey);
   }
 
   /**
@@ -261,7 +323,7 @@ class AiDataRepositories {
     const useCache = options.skipCache !== true;
     const rangeKey = hasCreatedAtRange ? `:${rangeStart.toISOString()}..${rangeEnd.toISOString()}` : '';
     const missingKey = includeMissingCreatedAt ? ':with-missing' : '';
-    const cacheKey = `${scope?.isAdmin ? 'admin' : (scope?.uid || 'anon')}:${options.maxLimit || 'full'}:${isPartialAllowed ? 'partial' : 'complete'}${rangeKey}${missingKey}`;
+    const cacheKey = `${repositoryScopeKey(scope)}:${options.maxLimit || 'full'}:${isPartialAllowed ? 'partial' : 'complete'}${rangeKey}${missingKey}`;
     const cached = SCOPED_ORDERS_CACHE.get(cacheKey);
     if (useCache && cached && cached.expiresAt > Date.now()) {
       return cached.data;
@@ -419,6 +481,7 @@ class AiDataRepositories {
           return includeMissingCreatedAt && o.status !== 'cancelled';
         });
         if (useCache) {
+          pruneBoundedCache(SCOPED_ORDERS_CACHE, CACHE_CONFIG.REPOSITORY_MAX_ENTRIES);
           SCOPED_ORDERS_CACHE.set(cacheKey, {
             data: filteredFallback,
             expiresAt: Date.now() + SCOPED_ORDERS_TTL_MS,
@@ -439,6 +502,7 @@ class AiDataRepositories {
     });
 
     if (useCache) {
+      pruneBoundedCache(SCOPED_ORDERS_CACHE, CACHE_CONFIG.REPOSITORY_MAX_ENTRIES);
       SCOPED_ORDERS_CACHE.set(cacheKey, {
         data: filtered,
         expiresAt: Date.now() + SCOPED_ORDERS_TTL_MS,
@@ -819,9 +883,20 @@ class AiDataRepositories {
    */
   async getPricingSettings(scope) {
     if (!this.db || !scope || scope.isEmployee === true || scope.role === 'funcionario') return null;
+    const cacheKey = repositoryScopeKey(scope);
+    const cached = this.pricingSettingsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cloneCacheValue(cached.data);
     try {
       const doc = await this.db.doc(`pricingSettings/${scope.uid}`).get();
-      if (doc.exists) return doc.data();
+      if (doc.exists) {
+        const data = doc.data();
+        pruneBoundedCache(this.pricingSettingsCache, CACHE_CONFIG.REPOSITORY_MAX_ENTRIES);
+        this.pricingSettingsCache.set(cacheKey, {
+          data: cloneCacheValue(data),
+          expiresAt: Date.now() + CACHE_CONFIG.PRICING_SETTINGS_TTL_MS,
+        });
+        return data;
+      }
     } catch (err) {
       console.warn('[getPricingSettings] Erro ao ler pricingSettings:', err.message);
     }
@@ -832,6 +907,9 @@ class AiDataRepositories {
    * Carrega contexto resumido autorizado do catálogo (R05)
    */
   async getCatalogKnowledge(scope) {
+    const cacheKey = repositoryScopeKey(scope);
+    const cached = this.catalogKnowledgeCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.data;
     try {
       // A galeria tem ferramenta de busca sob demanda. Carregar uma amostra em
       // toda conversa acrescentava até três consultas sem melhorar perguntas
@@ -858,7 +936,15 @@ class AiDataRepositories {
         });
       }
 
-      return lines.length > 0 ? `\n\n--- DADOS DE CATÁLOGO & INSUMOS AUTORIZADOS ---\n${lines.join('\n')}\n--- FIM DOS DADOS ---` : '';
+      const catalogKnowledge = lines.length > 0 ? `\n\n--- DADOS DE CATÁLOGO & INSUMOS AUTORIZADOS ---\n${lines.join('\n')}\n--- FIM DOS DADOS ---` : '';
+      if (catalogKnowledge) {
+        pruneBoundedCache(this.catalogKnowledgeCache, CACHE_CONFIG.REPOSITORY_MAX_ENTRIES);
+        this.catalogKnowledgeCache.set(cacheKey, {
+          data: catalogKnowledge,
+          expiresAt: Date.now() + CACHE_CONFIG.CATALOG_TTL_MS,
+        });
+      }
+      return catalogKnowledge;
     } catch (err) {
       console.warn('[getCatalogKnowledge] Erro ao compilar resumo:', err.message);
       return '\n\n[AVISO DE DADOS] Não foi possível consultar todo o contexto de catálogo/insumos/galeria. Não afirme que uma busca foi completa nem que um item inexiste; peça nova tentativa ou confirmação manual.\n';
