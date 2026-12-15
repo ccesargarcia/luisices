@@ -5,13 +5,12 @@ describe('IA-09: Observabilidade, Telemetria e Gestão de Custos', () => {
   it('deve calcular corretamente o custo com base nas tarifas vigentes da Geração 3', () => {
     // gemini-3.8-flash: 0.75 / milhão prompt, 3.75 / milhão resposta
     // 100.000 prompt = $0.075, 50.000 resp = $0.1875 -> total $0.2625
-    const cost = calculateTokenCost('gemini-3.8-flash', 100000, 50000);
+    const cost = calculateTokenCost('gemini-3.8-flash', 100000, 50000, 0, 0, new Date('2026-12-15T00:00:00Z'));
     expect(cost).toBeCloseTo(0.2625, 4);
 
-    // gemini-3.1-flash-lite: 0.25 / milhão prompt, 1.50 / milhão resposta
-    // 100.000 prompt = $0.025, 50.000 resp = $0.075 -> total $0.1000
-    const costLite = calculateTokenCost('gemini-3.1-flash-lite', 100000, 50000);
-    expect(costLite).toBeCloseTo(0.1000, 4);
+    // Fallback utilizável: gemini-3.6-flash, mesma tarifa vigente do 3.8.
+    const costFallback = calculateTokenCost('gemini-3.6-flash', 100000, 50000, 0, 0, new Date('2026-12-15T00:00:00Z'));
+    expect(costFallback).toBeCloseTo(0.2625, 4);
   });
 
   it('deve sanitizar o log de uso, garantindo que não contenha chaves, imagens base64 ou dados privados', async () => {

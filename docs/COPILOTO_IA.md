@@ -1,6 +1,6 @@
 # Copiloto de IA: capacidades, prompt e evolução
 
-Revisão: **13/11/2026**. A implementação descrita abaixo é baseada no código presente no repositório. O estado de publicação em cada ambiente deve ser confirmado no pipeline e no próprio ambiente.
+Revisão: **15/12/2026**. A implementação descrita abaixo é baseada no código presente no repositório. O estado de publicação em cada ambiente deve ser confirmado no pipeline e no próprio ambiente.
 
 ## Onde o comportamento é definido
 
@@ -9,7 +9,7 @@ Nos hosts Beta e Dev reconhecidos pela build Vercel, o envio do chat e o enrique
 | Arquivo | Papel |
 |---|---|
 | [schemas.js](../functions/ai/schemas.js) | `COPILOT_SYSTEM_INSTRUCTION`, nove declarações de ferramentas e prompts de visão |
-| [handlers.js](../functions/ai/handlers.js) | Seleção das ferramentas, templates de resposta, síntese e contratos de retorno |
+| [handlers.js](../functions/ai/handlers.js) | Catálogo sob demanda, templates de resposta, síntese e contratos de retorno |
 | [tools.js](../functions/ai/tools.js) | Implementação das ferramentas de negócio |
 | [repositories.js](../functions/ai/repositories.js) | Origem, escopo e paginação dos dados |
 | [authorization.js](../functions/ai/authorization.js) | Acesso ao subsistema e escopo |
@@ -35,7 +35,15 @@ Alterar somente o prompt não modifica uma resposta que o handler monta diretame
 
 O chat retorna `reply`, `orderDraft`, `whatsappDraft`, `pricingEstimate` e/ou `galleryItems`, conforme a operação. Os botões da UI executam passos posteriores: um rascunho exibido não significa pedido salvo ou mensagem enviada.
 
-Há também `enrichGalleryItemWithAi` e `enrichStoreProductWithAi`, acionados pelos fluxos visuais. Eles não fazem parte das nove ferramentas oferecidas ao modelo do chat. O painel administrativo de consumo foi removido e novas gravações de analytics de tokens foram desativadas. O callable legado `getAiUsage` permanece temporariamente para leitura de dados históricos e não é chamado pelo frontend. O handler interno de texto de personalização não é exportado como callable em `functions/index.js`; não anunciá-lo como endpoint disponível.
+## Fase 1 de desempenho: contexto e cache
+
+O modelo principal é `gemini-3.8-flash` e o único fallback configurado é `gemini-3.6-flash`. Flash-Lite não está disponível para o Luisices e versões anteriores ao Gemini 3 são rejeitadas antes da rede. Tarifas internas consideram a virada de 2027-01-01 e a tarifa menor dos tokens em cache; a resposta expõe `modelUsed`, `cachedContentTokens` e `catalogLoaded` para medição básica.
+
+A amostra de produtos/insumos só é carregada para preço, produto, insumo, material, catálogo, estoque ou criação de pedido, em paralelo com a reserva de orçamento. Financeiro, pedidos, clientes, resumo do dia e galeria não pagam essa leitura. Instrução estável fica separada; data e catálogo variável vão no fim da mensagem para favorecer o cache implícito, sem implementar cache explícito sem prova de custo/benefício.
+
+Caches em memória, por instância e sem Redis: resposta estática por 3 minutos; pedidos já existentes por 20 segundos para chamadores que não pedem `skipCache`; resumo de catálogo/insumos e `pricingSettings` por 60 segundos, com chave por uid, papel e permissões e invalidação por TTL ou `clearCopilotCaches`. Financeiro, status e pagamento das ferramentas continuam lendo a fonte com `skipCache`; nenhum cache novo serve esses dados velhos. O frontend não impõe cooldown após a resposta e mostra apenas espera honesta, sem inventar a etapa do backend.
+
+Fora desta fase, para decisão posterior: atalhos determinísticos sem LLM, subconjunto de ferramentas por intenção, ferramentas em paralelo, streaming/status real, estado estruturado da conversa, busca normalizada, agregados financeiros, cache compartilhado e redesenho de retry Vercel/GCP.
 
 ## Orientações aplicadas ao system prompt
 

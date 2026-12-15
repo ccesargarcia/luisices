@@ -4,15 +4,27 @@
  */
 
 const { FieldValue: AdminFieldValue } = require('firebase-admin/firestore');
-const { MODEL_PRICING_USD, BUSINESS_TIMEZONE, PROVIDER_TIMEZONE, MODEL_CONFIG } = require('./config');
+const { BUSINESS_TIMEZONE, PROVIDER_TIMEZONE, MODEL_CONFIG, getModelPricingUsd } = require('./config');
 
 /**
  * Calcula custo estimado em USD com base na tabela tarifária oficial
  */
-function calculateTokenCost(model = 'default', promptTokens = 0, candidatesTokens = 0, reasoningTokens = 0) {
-  const pricing = MODEL_PRICING_USD[model] || MODEL_PRICING_USD['default'];
-  const totalCandidateTokens = candidatesTokens + reasoningTokens;
-  const promptCost = (promptTokens / 1_000_000) * pricing.promptPerMillion;
+function calculateTokenCost(
+  model = 'default',
+  promptTokens = 0,
+  candidatesTokens = 0,
+  reasoningTokens = 0,
+  cachedContentTokens = 0,
+  at = new Date(),
+) {
+  const pricing = getModelPricingUsd(model, at);
+  const safePromptTokens = Math.max(0, Number(promptTokens) || 0);
+  const safeCachedTokens = Math.min(safePromptTokens, Math.max(0, Number(cachedContentTokens) || 0));
+  const uncachedPromptTokens = safePromptTokens - safeCachedTokens;
+  const totalCandidateTokens = Math.max(0, Number(candidatesTokens) || 0)
+    + Math.max(0, Number(reasoningTokens) || 0);
+  const promptCost = (uncachedPromptTokens / 1_000_000) * pricing.promptPerMillion
+    + (safeCachedTokens / 1_000_000) * pricing.cachedPromptPerMillion;
   const candidatesCost = (totalCandidateTokens / 1_000_000) * pricing.candidatesPerMillion;
   return Number((promptCost + candidatesCost).toFixed(6));
 }
@@ -57,6 +69,7 @@ async function recordAiUsage(db, record = {}) {
     requestedModel = '',
     usedModel = MODEL_CONFIG.PRIMARY_CHAT_MODEL || 'gemini-3.8-flash',
     promptTokens = 0,
+    cachedContentTokens = 0,
     candidatesTokens = 0,
     reasoningTokens = 0,
     totalTokens = promptTokens + candidatesTokens + reasoningTokens,
@@ -69,7 +82,7 @@ async function recordAiUsage(db, record = {}) {
     attempts = [],
   } = record;
 
-  const costUsd = calculateTokenCost(usedModel, promptTokens, candidatesTokens, reasoningTokens);
+  const costUsd = calculateTokenCost(usedModel, promptTokens, candidatesTokens, reasoningTokens, cachedContentTokens);
   const now = new Date();
   const { dailyKey, monthlyKey } = getDateKeys(now);
 
@@ -79,6 +92,7 @@ async function recordAiUsage(db, record = {}) {
     requestedModel,
     model: usedModel,
     promptTokens,
+    cachedContentTokens,
     candidatesTokens,
     reasoningTokens,
     totalTokens,
@@ -89,6 +103,9 @@ async function recordAiUsage(db, record = {}) {
       status: attempt.status || status,
       usageKnown: Boolean(attempt.usageKnown),
       promptTokens: Number(attempt.promptTokens) || 0,
+      cachedContentTokens: Number(attempt.cachedContentTokens) || 0,
+      provider: attempt.provider || null,
+      durationMs: Number(attempt.durationMs) || 0,
       candidatesTokens: Number(attempt.candidatesTokens) || 0,
       reasoningTokens: Number(attempt.reasoningTokens) || 0,
       totalTokens: Number(attempt.totalTokens) || 0,
@@ -114,6 +131,7 @@ async function recordAiUsage(db, record = {}) {
       status,
       usageKnown: true,
       promptTokens,
+      cachedContentTokens,
       candidatesTokens,
       reasoningTokens,
       totalTokens,
@@ -141,9 +159,9 @@ async function recordAiUsage(db, record = {}) {
 
     // Conta tentativas por modelo, inclusive falhas; só soma custo/token quando o provedor informou uso.
     for (const attempt of usageAttempts) {
-      const modelKey = String(attempt.model || usedModel || 'gemini-2.5-flash').replace(/\./g, '_');
+      const modelKey = String(attempt.model || usedModel || MODEL_CONFIG.PRIMARY_CHAT_MODEL).replace(/\./g, '_');
       const attemptCost = attempt.usageKnown
-        ? calculateTokenCost(attempt.model || usedModel, attempt.promptTokens, attempt.candidatesTokens, attempt.reasoningTokens)
+        ? calculateTokenCost(attempt.model || usedModel, attempt.promptTokens, attempt.candidatesTokens, attempt.reasoningTokens, attempt.cachedContentTokens)
         : 0;
       await dailyRef.set({
         [`models.${modelKey}.requests`]: FieldValue.increment ? FieldValue.increment(1) : 1,
@@ -205,7 +223,7 @@ async function getAiUsageSummary(db) {
           const dt = (typeof d.data === 'function' ? d.data() : d) || {};
           return {
             id: d.id,
-            model: dt.model || 'gemini-2.5-flash',
+            model: dt.model || MODEL_CONFIG.PRIMARY_CHAT_MODEL,
             action: dt.action || 'chat',
             promptTokens: dt.promptTokens || 0,
             candidatesTokens: dt.candidatesTokens || 0,
@@ -264,20 +282,6 @@ async function getAiUsageSummary(db) {
       id: 'gemini-3.6-flash',
       name: 'Gemini 3.6 Flash',
       description: 'Fallback estável para tarefas operacionais e chamadas de ferramentas.',
-      category: 'Produção (Fallback)',
-      isDefault: false,
-    },
-    {
-      id: 'gemini-3.5-flash-lite',
-      name: 'Gemini 3.5 Flash Lite',
-      description: 'Modelo leve com pool de cota isolado para alta taxa de requisições.',
-      category: 'Econômico / Lite',
-      isDefault: false,
-    },
-    {
-      id: 'gemini-3.1-flash-lite',
-      name: 'Gemini 3.1 Flash-Lite',
-      description: 'Fallback estável e leve para respostas operacionais.',
       category: 'Produção (Fallback)',
       isDefault: false,
     },
