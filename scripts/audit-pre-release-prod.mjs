@@ -512,6 +512,27 @@ export async function auditCatalogOrders(db, report, orders) {
 // Execução
 // ---------------------------------------------------------------------------
 
+
+export async function auditOAuthRefreshDiag(db, report) {
+  const pick = (d, keys) => Object.fromEntries(keys.map((k) => [k, d?.[k] ?? null]));
+  const sessions = await db.collection('oauthSessions').orderBy('createdAt', 'desc').limit(30).get();
+  report.oauthSessions = sessions.docs.map((doc) => ({
+    id: doc.id,
+    ...pick(doc.data(), ['clientId','clientName','createdAt','lastUsedAt','expiresAt','active','revoked','revokedAt','revokedBy','revocationReason','generation','graceUntil','totalCalls','resource']),
+    hasPreviousRefresh: Boolean(doc.data().previousRefreshTokenHash),
+    scopeCount: Array.isArray(doc.data().scopes) ? doc.data().scopes.length : null,
+  }));
+  const reuse = await db.collection('mcpAuditLogs').where('event', '==', 'oauth_refresh_reuse_detected').limit(20).get();
+  report.oauthReuseEvents = reuse.docs.map((doc) => ({ id: doc.id, ...pick(doc.data(), ['timestamp','clientId','sessionId','generation','refreshTokenHashPrefix']) }));
+  const clients = await db.collection('oauthClients').orderBy('createdAt', 'desc').limit(20).get();
+  report.oauthClients = clients.docs.map((doc) => ({ id: doc.id, ...pick(doc.data(), ['clientName','origin','createdAt','enabled','expiresAt','lastAuthorizedAt','usedAt','ownerTenantId']) }));
+  const refresh = await db.collection('oauthRefreshTokens').orderBy('createdAt', 'desc').limit(40).get();
+  report.oauthRefreshTokens = refresh.docs.map((doc) => ({
+    hashPrefix: doc.id.slice(0, 12),
+    ...pick(doc.data(), ['clientId','sessionId','createdAt','expiresAt','revoked','replacedAt','replacedByGeneration','generation','reuseDetectedAt']),
+  }));
+}
+
 export async function runAudit(db, projectId) {
   const report = {
     projectId,
@@ -525,6 +546,7 @@ export async function runAudit(db, projectId) {
   await auditPricingSettings(db, report, profiles);
   await auditUserPaths(db, report);
   await auditCatalogOrders(db, report, orders);
+  await auditOAuthRefreshDiag(db, report);
   report.verdict = report.blockers === 0 ? 'SEM BLOQUEADORES' : 'BLOQUEADORES ENCONTRADOS';
   return report;
 }
