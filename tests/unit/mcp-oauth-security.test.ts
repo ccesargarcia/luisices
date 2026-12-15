@@ -980,7 +980,7 @@ describe('Autosserviço de integrações OAuth (clientes manuais)', () => {
   });
 });
 
-describe('Renovação OAuth: graça de 90s, reuso e scope (refresh_token)', () => {
+describe('Renovação OAuth: graça de 90s, replay do predecessor (7d), reuso e scope (refresh_token)', () => {
   const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
   const baseTime = new Date('2026-12-14T20:00:00.000Z').getTime();
   let infoSpy: any;
@@ -1076,6 +1076,7 @@ describe('Renovação OAuth: graça de 90s, reuso e scope (refresh_token)', () =
       previousRefreshTokenHash: hashOf(grant.refresh),
       previousAccessTokenHash: hashOf(grant.access),
       graceUntil: baseTime + 90 * 1000,
+      previousRefreshReplayUntil: baseTime + 7 * 24 * 3600 * 1000,
       accessTokenHash: hashOf(rotated.body.access_token),
       refreshTokenHash: hashOf(rotated.body.refresh_token),
       expiresAt: grant.expiresAt,
@@ -1107,21 +1108,50 @@ describe('Renovação OAuth: graça de 90s, reuso e scope (refresh_token)', () =
       .toMatchObject({ generation: 1, graceUntil: baseTime + 90 * 1000, revoked: false });
     expect(loggedEntries()).toContainEqual(expect.objectContaining({ outcome: 'grace_replay', reason: 'refresh_grace_replay' }));
 
-    // Replay não estende a graça: 91s após a rotação já é reuso.
+    // Replay não estende janela nenhuma; aos 91s o predecessor ainda
+    // replaya (janela longa de 7d), só o access anterior expira aos 90s.
     vi.setSystemTime(baseTime + 91 * 1000);
     const late = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
-    expect(late.statusCode).toBe(400);
-    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.revoked).toBe(true);
+    expect(late.statusCode).toBe(200);
+    expect(late.body.refresh_token).toBe(rotated.body.refresh_token);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`))
+      .toMatchObject({ revoked: false, graceUntil: baseTime + 90 * 1000, previousRefreshReplayUntil: baseTime + 7 * 24 * 3600 * 1000 });
   });
 
-  it('reuso fora da janela revoga sessão/família, registra evento e o par vigente para de validar', async () => {
+  it('predecessor reapresentado 6h depois (padrão do surrogate) devolve o par vigente, prorroga o access e não revoga', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(rotated.statusCode).toBe(200);
+    vi.setSystemTime(baseTime + 6 * 3600 * 1000);
+    const replay = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.access_token).toBe(rotated.body.access_token);
+    expect(replay.body.refresh_token).toBe(rotated.body.refresh_token);
+    expect(replay.body.expires_in).toBe(3600);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`))
+      .toMatchObject({ generation: 1, revoked: false, active: true });
+    expect((await validateOAuthAccessToken(rotated.body.access_token, db as any)).success).toBe(true);
+    const audit = [...db.records.entries()]
+      .filter(([key]) => key.startsWith('mcpAuditLogs/')).map(([, value]) => value);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ event: 'oauth_refresh_predecessor_replay', success: true, generation: 1 });
+    expect(loggedEntries()).toContainEqual(
+      expect.objectContaining({ outcome: 'grace_replay', reason: 'refresh_predecessor_replay_late' }),
+    );
+    const next = await refreshCall(db, { refresh_token: rotated.body.refresh_token, client_id: grant.clientId });
+    expect(next.statusCode).toBe(200);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.generation).toBe(2);
+  });
+
+  it('predecessor após a janela de 7 dias revoga sessão/família, registra evento e o par vigente para de validar', async () => {
     const db = new MemoryFirestore();
     const grant = await seedGrant(db);
     const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
     expect(rotated.statusCode).toBe(200);
     expect((await validateOAuthAccessToken(rotated.body.access_token, db as any)).success).toBe(true);
 
-    vi.setSystemTime(baseTime + 91 * 1000);
+    vi.setSystemTime(baseTime + 7 * 24 * 3600 * 1000 + 1000);
     const reuse = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
     expect(reuse.statusCode).toBe(400);
     expect(reuse.body.error).toBe('invalid_grant');
@@ -1414,7 +1444,7 @@ describe('Renovação OAuth: graça de 90s, reuso e scope (refresh_token)', () =
     await refreshCall(db, {
       refresh_token: rotated.body.refresh_token, client_id: grant.clientId, scope: 'customers:read',
     });
-    vi.setSystemTime(baseTime + 91 * 1000);
+    vi.setSystemTime(baseTime + 7 * 24 * 3600 * 1000 + 1000);
     await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
 
     const entries = loggedEntries();
