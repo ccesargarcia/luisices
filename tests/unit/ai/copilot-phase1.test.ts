@@ -69,7 +69,7 @@ describe('Copiloto fase 1: catálogo sob demanda', () => {
       data: { candidates: [{ content: { parts: [{ text: 'ok' }] } }] },
     }));
     const handler = createAiAgentChatHandler({ repositories, toolsExecutor: {}, geminiClient: { generateContent } });
-    const result = await handler(request('resumo financeiro do mês'));
+    const result = await handler(request('detalha o financeiro por categoria'));
     expect(repositories.getCatalogKnowledge).not.toHaveBeenCalled();
     expect(result).toMatchObject({ catalogLoaded: false, cachedContentTokens: 0 });
   });

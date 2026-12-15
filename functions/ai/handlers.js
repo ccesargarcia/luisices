@@ -5,11 +5,51 @@
 const { getCallerScope, validateAiAccess, validateGalleryAccess } = require('./authorization');
 const { TOOLS_DECLARATIONS, COPILOT_SYSTEM_INSTRUCTION, GALLERY_VISION_PROMPT, STORE_PRODUCT_VISION_PROMPT } = require('./schemas');
 const { INPUT_LIMITS, TIMEOUTS, MODEL_CONFIG, TOOL_LIMITS, BUSINESS_TIMEZONE } = require('./config');
+const { matchDeterministicRoute } = require('./deterministicRoutes');
 
 function needsCatalogContext(message = '') {
   const normalized = String(message).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return /\b(produtos?|insumos?|materiais|catalogo|estoque|precos?|precificacao|orcamento|simular|simulacao|quanto cobrar|quanto custa|quanto vale|custa|custam|vale|valem|custo|margem)\b/.test(normalized)
     || /\b(criar|novo|nova|cadastrar|montar|preparar|registrar)\b.*\b(pedido|encomenda)\b/.test(normalized);
+}
+
+function formatBrl(value) {
+  return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function formatDailyBriefing(briefing) {
+  let text = `📋 **Raio-X Operacional do Dia (${briefing.todayDate}):**\n\n`;
+  if (briefing.delayedCount > 0) {
+    text += `⚠️ **Atenção: ${briefing.delayedCount} pedido(s) atrasados!**\n`;
+  } else {
+    text += `✅ **Nenhum pedido em atraso no momento!**\n\n`;
+  }
+  text += `📦 **Entregas Hoje:** ${briefing.todayDeliveriesCount}\n🔄 **Em Produção:** ${briefing.inProgressCount}\n💰 **Pendente a Receber:** R$ ${briefing.pendingPaymentTotal.toFixed(2)}`;
+  return text;
+}
+
+function formatFinancialSummary(fin, args = {}) {
+  if (fin.collaboratorNotFound) {
+    return `🔍 **Colaborador não localizado:**\n\nNão encontrei registros para "${args.userIdentifier}".`;
+  }
+  return `**Resumo financeiro — ${fin.periodLabel || fin.period}:**\n• Pedidos concluídos: ${formatBrl(fin.faturamentoRealizado)}\n• Total de pedidos não cancelados: ${formatBrl(fin.volumeTotalEmitido)}\n• Já recebido nesses pedidos: ${formatBrl(fin.totalRecebido)}\n• Falta receber: ${formatBrl(fin.totalPendenteReceber)}\n• Ticket médio: ${formatBrl(fin.ticketMedio)}\nOs pedidos são selecionados pela data de criação; o recebido é o acumulado atual e não representa entradas ocorridas somente nesse período.`;
+}
+
+function formatOrdersView(result, emptyText = '🔍 Não encontrei nenhum pedido correspondente na base de dados.') {
+  const orders = result.orders || [];
+  if (orders.length === 0) return emptyText;
+  const list = orders.map((o) => `• **${o.orderNumber}** — ${o.customerName} (${o.productName || o.productSummary}) | R$ ${o.totalPrice.toFixed(2)} | Status: ${o.status}`).join('\n');
+  return `📦 **Encontrei ${orders.length} pedido(s):**\n\n${list}${result.hasMore ? `\n\n*(Exibindo ${orders.length} de ${result.totalFound} pedidos)*` : ''}`;
+}
+
+function businessDateWithOffset(offsetDays = 0, now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: BUSINESS_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(now);
+  const part = (type) => parts.find((entry) => entry.type === type)?.value || '';
+  const base = new Date(Date.UTC(Number(part('year')), Number(part('month')) - 1, Number(part('day'))));
+  base.setUTCDate(base.getUTCDate() + offsetDays);
+  return base.toISOString().slice(0, 10);
 }
 
 function cleanAiOutput(text = '') {
@@ -254,6 +294,52 @@ function createAiAgentChatHandler(deps = {}) {
       throw err;
     }
 
+
+    // 2b. Atalhos determinísticos (fase 2): consultas de leitura inequívocas
+    // executam a ferramenta existente direto, sem Gemini e sem reserva de
+    // orçamento. Com histórico ou imagem, o contexto pode mudar o sentido,
+    // então o fluxo normal decide. Erros da ferramenta (permissão, validação
+    // ou leitura) propagam sem mascarar e sem fallback ao Gemini, que
+    // chamaria a mesma leitura e esconderia a indisponibilidade.
+    const hasHistoryInput = Array.isArray(history) && history.length > 0;
+    const hasImageInput = Boolean(image && image.base64);
+    const deterministicRoute = (!hasHistoryInput && !hasImageInput)
+      ? matchDeterministicRoute(cleanMessage)
+      : null;
+    if (deterministicRoute && toolsExecutor) {
+      let reply;
+      if (deterministicRoute.name === 'daily_briefing') {
+        reply = formatDailyBriefing(await toolsExecutor.executeDailyBriefing({}, scope));
+      } else if (deterministicRoute.name === 'get_financial_summary') {
+        reply = formatFinancialSummary(
+          await toolsExecutor.executeFinancialSummary(deterministicRoute.args, scope),
+          deterministicRoute.args,
+        );
+      } else if (deterministicRoute.name === 'query_orders_view') {
+        const deliveryDate = businessDateWithOffset(deterministicRoute.args.deliveryDayOffset);
+        const result = await toolsExecutor.executeQueryOrdersView(
+          { startDate: deliveryDate, endDate: deliveryDate },
+          scope,
+        );
+        const dayLabel = deterministicRoute.args.deliveryDayOffset === 1 ? 'amanhã' : 'hoje';
+        reply = formatOrdersView(result, `📦 Nenhuma entrega prevista para ${dayLabel} (${deliveryDate}).`);
+      }
+      if (reply) {
+        return {
+          success: true,
+          reply,
+          orderDraft: null,
+          whatsappDraft: null,
+          pricingEstimate: null,
+          galleryItems: null,
+          modelUsed: null,
+          cachedContentTokens: 0,
+          catalogLoaded: false,
+          deterministicRoute: deterministicRoute.name,
+        };
+      }
+    }
+
     // 3. Verificação Symmetrical de Cache (R06)
     const hasHistory = Array.isArray(history) && history.length > 0;
     const hasImage = Boolean(image && image.base64);
@@ -429,34 +515,11 @@ function createAiAgentChatHandler(deps = {}) {
             const hasDefaults = Object.values(extractedPricing.inputs || {}).some((input) => input.source === 'default' || input.invalidConfiguration);
             answers.push(`**Simulação para ${extractedPricing.productName} (${extractedPricing.quantity} un):**\n• Preço sugerido por unidade: ${unitFmt}\n• Total sugerido: ${totalFmt}${hasDefaults ? '\nUsei alguns valores padrão; confira o detalhamento antes de aplicar.' : ''}\nÉ uma estimativa e ainda não foi salva como orçamento.`);
           } else if (name === 'daily_briefing') {
-            const briefing = await toolsExecutor.executeDailyBriefing(args, scope);
-            let text = `📋 **Raio-X Operacional do Dia (${briefing.todayDate}):**\n\n`;
-            if (briefing.delayedCount > 0) {
-              text += `⚠️ **Atenção: ${briefing.delayedCount} pedido(s) atrasados!**\n`;
-            } else {
-              text += `✅ **Nenhum pedido em atraso no momento!**\n\n`;
-            }
-            text += `📦 **Entregas Hoje:** ${briefing.todayDeliveriesCount}\n🔄 **Em Produção:** ${briefing.inProgressCount}\n💰 **Pendente a Receber:** R$ ${briefing.pendingPaymentTotal.toFixed(2)}`;
-            answers.push(text);
+            answers.push(formatDailyBriefing(await toolsExecutor.executeDailyBriefing(args, scope)));
           } else if (name === 'get_financial_summary') {
-            const fin = await toolsExecutor.executeFinancialSummary(args, scope);
-            if (fin.collaboratorNotFound) {
-              answers.push(`🔍 **Colaborador não localizado:**\n\nNão encontrei registros para "${args.userIdentifier}".`);
-            } else {
-              const fatFmt = Number(fin.faturamentoRealizado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-              const recFmt = Number(fin.totalRecebido || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-              const penFmt = Number(fin.totalPendenteReceber || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-              answers.push(`**Resumo financeiro — ${fin.periodLabel || fin.period}:**\n• Pedidos concluídos: ${fatFmt}\n• Total de pedidos não cancelados: ${Number(fin.volumeTotalEmitido || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}\n• Já recebido nesses pedidos: ${recFmt}\n• Falta receber: ${penFmt}\n• Ticket médio: ${Number(fin.ticketMedio || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}\nOs pedidos são selecionados pela data de criação; o recebido é o acumulado atual e não representa entradas ocorridas somente nesse período.`);
-            }
+            answers.push(formatFinancialSummary(await toolsExecutor.executeFinancialSummary(args, scope), args));
           } else if (name === 'query_orders_view') {
-            const result = await toolsExecutor.executeQueryOrdersView(args, scope);
-            const orders = result.orders || [];
-            if (orders.length === 0) {
-              answers.push('🔍 Não encontrei nenhum pedido correspondente na base de dados.');
-            } else {
-              const list = orders.map((o) => `• **${o.orderNumber}** — ${o.customerName} (${o.productName || o.productSummary}) | R$ ${o.totalPrice.toFixed(2)} | Status: ${o.status}`).join('\n');
-              answers.push(`📦 **Encontrei ${orders.length} pedido(s):**\n\n${list}${result.hasMore ? `\n\n*(Exibindo ${orders.length} de ${result.totalFound} pedidos)*` : ''}`);
-            }
+            answers.push(formatOrdersView(await toolsExecutor.executeQueryOrdersView(args, scope)));
           } else if (name === 'search_gallery_portfolio') {
             const galleryResult = await toolsExecutor.executeSearchGalleryPortfolio(args, scope);
             const items = Array.isArray(galleryResult) ? galleryResult : (galleryResult.items || []);
@@ -550,6 +613,7 @@ function createAiAgentChatHandler(deps = {}) {
         modelUsed: geminiResp.modelUsed || null,
         cachedContentTokens,
         catalogLoaded: catalogNeeded,
+        deterministicRoute: null,
       };
 
       const executedAnyTool = functionCalls && functionCalls.length > 0;
@@ -847,4 +911,5 @@ module.exports = {
   downloadImageAsBase64,
   cleanAiOutput,
   needsCatalogContext,
+  businessDateWithOffset,
 };
