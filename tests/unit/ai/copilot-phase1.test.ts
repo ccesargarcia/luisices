@@ -56,6 +56,8 @@ describe('Copiloto fase 1: catálogo sob demanda', () => {
     expect(needsCatalogContext('simular preço de uma caixa')).toBe(true);
     expect(needsCatalogContext('quais insumos estão acabando?')).toBe(true);
     expect(needsCatalogContext('criar novo pedido para Maria')).toBe(true);
+    expect(needsCatalogContext('Quais são os preços das caixas?')).toBe(true);
+    expect(needsCatalogContext('Quanto custa a caixa explosão?')).toBe(true);
   });
 
   it('não carrega catálogo em consulta financeira', async () => {

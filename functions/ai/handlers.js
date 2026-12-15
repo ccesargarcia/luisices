@@ -8,7 +8,7 @@ const { INPUT_LIMITS, TIMEOUTS, MODEL_CONFIG, TOOL_LIMITS, BUSINESS_TIMEZONE } =
 
 function needsCatalogContext(message = '') {
   const normalized = String(message).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  return /\b(produtos?|insumos?|materiais|catalogo|estoque|preco|precificacao|orcamento|simular|simulacao|quanto cobrar|custo|margem)\b/.test(normalized)
+  return /\b(produtos?|insumos?|materiais|catalogo|estoque|precos?|precificacao|orcamento|simular|simulacao|quanto cobrar|quanto custa|quanto vale|custa|custam|vale|valem|custo|margem)\b/.test(normalized)
     || /\b(criar|novo|nova|cadastrar|montar|preparar|registrar)\b.*\b(pedido|encomenda)\b/.test(normalized);
 }
 
