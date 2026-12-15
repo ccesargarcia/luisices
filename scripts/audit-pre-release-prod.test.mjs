@@ -70,12 +70,17 @@ function fakeDb(collections, subcollections = {}) {
       const docs = Object.entries(collections[name] || {})
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([id, data]) => ({ id, data: () => data, ref: makeRef(`${name}/${id}`) }));
-      const query = (startAfterId) => ({
-        orderBy: () => query(startAfterId),
-        limit: () => query(startAfterId),
-        startAfter: (cursor) => query(cursor.id),
+      const query = (startAfterId, filters = []) => ({
+        orderBy: () => query(startAfterId, filters),
+        limit: () => query(startAfterId, filters),
+        where: (field, op, value) => query(startAfterId, [...filters, { field, op, value }]),
+        startAfter: (cursor) => query(cursor.id, filters),
         get: async () => {
-          const page = docs.filter((d) => !startAfterId || d.id > startAfterId);
+          const page = docs.filter(
+            (d) =>
+              (!startAfterId || d.id > startAfterId) &&
+              filters.every(({ field, op, value }) => op !== '==' || d.data()[field] === value),
+          );
           return { empty: page.length === 0, size: page.length, docs: page };
         },
       });
