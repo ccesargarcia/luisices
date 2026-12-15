@@ -43,7 +43,11 @@ A amostra de produtos/insumos só é carregada para preço, produto, insumo, mat
 
 Caches em memória do processo, separados por Firestore/ambiente e sem Redis: resposta estática por 3 minutos; pedidos já existentes por 20 segundos para chamadores que não pedem `skipCache`; resumo de catálogo/insumos e `pricingSettings` por 60 segundos, com chave por uid, papel e permissões e invalidação por TTL ou `clearCopilotCaches`. Financeiro, status e pagamento das ferramentas continuam lendo a fonte com `skipCache`; nenhum cache novo serve esses dados velhos. O frontend não impõe cooldown após a resposta e mostra apenas espera honesta, sem inventar a etapa do backend.
 
-Fora desta fase, para decisão posterior: atalhos determinísticos sem LLM, subconjunto de ferramentas por intenção, ferramentas em paralelo, streaming/status real, estado estruturado da conversa, busca normalizada, agregados financeiros, cache compartilhado e redesenho de retry Vercel/GCP.
+Fora desta fase, para decisão posterior: subconjunto de ferramentas por intenção, ferramentas em paralelo, streaming/status real, estado estruturado da conversa, busca normalizada, agregados financeiros, cache compartilhado e redesenho de retry Vercel/GCP.
+
+## Fase 2 de desempenho: atalhos determinísticos
+
+Consultas de leitura inequívocas, sem histórico e sem imagem, executam a ferramenta existente direto, sem chamar o Gemini e sem reservar orçamento de tokens: resumo/agenda do dia (`daily_briefing`), resumo financeiro de hoje ou do mês (`get_financial_summary`) e entregas/pedidos de hoje ou amanhã (`query_orders_view` filtrado pela data de entrega). O roteador (`functions/ai/deterministicRoutes.js`) casa somente a mensagem inteira normalizada; análise aberta, escrita, cliente específico, múltiplas intenções ou qualquer ambiguidade caem no fluxo Gemini. Autenticação, tenant, papel, permissões e escopo são os mesmos das ferramentas, com leitura atual da fonte (`skipCache` nas ferramentas). A resposta mantém o contrato do frontend, com `modelUsed: null`, `catalogLoaded: false` e `deterministicRoute` nomeando a ferramenta; no fluxo Gemini, `deterministicRoute` é `null`. Erros da ferramenta propagam sem mascarar e sem fallback ao Gemini.
 
 ## Orientações aplicadas ao system prompt
 
