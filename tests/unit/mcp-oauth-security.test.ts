@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   calculateS256Challenge,
   createManualOAuthClient,
@@ -977,5 +977,459 @@ describe('Autosserviço de integrações OAuth (clientes manuais)', () => {
     expect(db.records.get(`oauthClients/${clientId}`)?.enabled).toBe(false);
     const started = await beginAuthorization(db, clientId);
     expect(started.statusCode).toBe(400);
+  });
+});
+
+describe('Renovação OAuth: graça de 90s, reuso e scope (refresh_token)', () => {
+  const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
+  const baseTime = new Date('2026-12-14T20:00:00.000Z').getTime();
+  let infoSpy: any;
+  let warnSpy: any;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(baseTime);
+    infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const loggedEntries = () => [...infoSpy.mock.calls, ...warnSpy.mock.calls]
+    .map((call) => String(call[0]))
+    .filter((line) => line.includes('"oauth_refresh"'))
+    .map((line) => JSON.parse(line));
+
+  async function seedGrant(db: MemoryFirestore, {
+    clientId = `client_${'1'.repeat(24)}`,
+    clientScope,
+    granted = ['orders:read', 'orders:create'],
+    profileScopes = granted,
+    label = 'grant',
+    userId = 'refresh-user',
+    sessionId = `sess_${label.replace(/[^A-Za-z0-9_-]/g, '_')}`,
+    expiresAt = baseTime + 10 * 24 * 3600 * 1000,
+  }: {
+    clientId?: string; clientScope?: string; granted?: string[]; profileScopes?: string[];
+    label?: string; userId?: string; sessionId?: string; expiresAt?: number;
+  } = {}) {
+    const access = accessToken(`${label}-access`);
+    const refresh = refreshToken(`${label}-refresh`);
+    await db.collection('oauthClients').doc(clientId).set({
+      clientId, enabled: true, tokenEndpointAuthMethod: 'none',
+      grantTypes: ['authorization_code', 'refresh_token'], redirectUris: [callback],
+      ...(clientScope ? { scope: clientScope, origin: 'manual' } : {}),
+    });
+    await db.collection(COLLECTIONS.USERS).doc(userId).set({
+      role: 'funcionario', active: true, email: `${userId}@example.test`,
+      permissions: { ...employeePermissions, mcpScopes: profileScopes },
+    });
+    await db.collection('oauthSessions').doc(sessionId).set({
+      sessionId, userId, clientId, resource: devOrigin, iss: devOrigin, aud: devOrigin,
+      active: true, revoked: false, expiresAt, generation: 0,
+      accessTokenHash: hashOf(access), refreshTokenHash: hashOf(refresh),
+      scope: granted.join(' '), scopes: granted,
+    });
+    await db.collection('oauthAccessTokens').doc(hashOf(access)).set({
+      accessTokenHash: hashOf(access), refreshTokenHash: hashOf(refresh), sessionId, clientId,
+      resource: devOrigin, userId, authTime: Math.floor(baseTime / 1000),
+      scope: granted.join(' '), scopes: granted, iss: devOrigin, aud: devOrigin,
+      expiresAt: baseTime + 3600 * 1000, generation: 0,
+    });
+    await db.collection('oauthRefreshTokens').doc(hashOf(refresh)).set({
+      refreshTokenHash: hashOf(refresh), accessTokenHash: hashOf(access), sessionId, clientId,
+      resource: devOrigin, userId, authTime: Math.floor(baseTime / 1000),
+      scope: granted.join(' '), scopes: granted, iss: devOrigin, aud: devOrigin,
+      expiresAt, revoked: false, generation: 0,
+    });
+    return { access, refresh, clientId, userId, sessionId, expiresAt };
+  }
+
+  async function refreshCall(db: MemoryFirestore, body: Stored, headers: Stored = {}) {
+    const res = response();
+    await handleOAuthToken(
+      { method: 'POST', body: { grant_type: 'refresh_token', resource: devOrigin, ...body }, headers, ip: '127.0.1.1' } as any,
+      res,
+      db as any,
+    );
+    return res;
+  }
+
+  const countDocs = (db: MemoryFirestore, collection: string) =>
+    [...db.records.keys()].filter((key) => key.startsWith(`${collection}/`)).length;
+
+  it('refresh normal rotaciona, grava anterior+graça e preserva expiração absoluta', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(rotated.statusCode).toBe(200);
+    expect(rotated.body.access_token).not.toBe(grant.access);
+    expect(rotated.body.refresh_token).not.toBe(grant.refresh);
+    expect(rotated.body).toMatchObject({ token_type: 'Bearer', expires_in: 3600, scope: 'orders:read orders:create' });
+
+    const session = db.records.get(`oauthSessions/${grant.sessionId}`)!;
+    expect(session).toMatchObject({
+      generation: 1,
+      previousRefreshTokenHash: hashOf(grant.refresh),
+      previousAccessTokenHash: hashOf(grant.access),
+      graceUntil: baseTime + 90 * 1000,
+      accessTokenHash: hashOf(rotated.body.access_token),
+      refreshTokenHash: hashOf(rotated.body.refresh_token),
+      expiresAt: grant.expiresAt,
+    });
+    expect(db.records.get(`oauthRefreshTokens/${hashOf(grant.refresh)}`))
+      .toMatchObject({ revoked: true, replacedAt: baseTime, replacedByGeneration: 1 });
+    // Teto absoluto de 30 dias da concessão: sem janela deslizante.
+    expect(db.records.get(`oauthRefreshTokens/${hashOf(rotated.body.refresh_token)}`)?.expiresAt).toBe(grant.expiresAt);
+    expect(loggedEntries()).toContainEqual(expect.objectContaining({ outcome: 'rotated', reason: 'refresh_rotated' }));
+  });
+
+  it('reuso do anterior dentro de 90s devolve o mesmo par, sem cunhar novo nem estender a janela', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(rotated.statusCode).toBe(200);
+    const accessDocs = countDocs(db, 'oauthAccessTokens');
+    const refreshDocs = countDocs(db, 'oauthRefreshTokens');
+
+    vi.setSystemTime(baseTime + 89 * 1000);
+    const replay = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.access_token).toBe(rotated.body.access_token);
+    expect(replay.body.refresh_token).toBe(rotated.body.refresh_token);
+    expect(replay.body.expires_in).toBe(3600 - 89);
+    expect(countDocs(db, 'oauthAccessTokens')).toBe(accessDocs);
+    expect(countDocs(db, 'oauthRefreshTokens')).toBe(refreshDocs);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`))
+      .toMatchObject({ generation: 1, graceUntil: baseTime + 90 * 1000, revoked: false });
+    expect(loggedEntries()).toContainEqual(expect.objectContaining({ outcome: 'grace_replay', reason: 'refresh_grace_replay' }));
+
+    // Replay não estende a graça: 91s após a rotação já é reuso.
+    vi.setSystemTime(baseTime + 91 * 1000);
+    const late = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(late.statusCode).toBe(400);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.revoked).toBe(true);
+  });
+
+  it('reuso fora da janela revoga sessão/família, registra evento e o par vigente para de validar', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(rotated.statusCode).toBe(200);
+    expect((await validateOAuthAccessToken(rotated.body.access_token, db as any)).success).toBe(true);
+
+    vi.setSystemTime(baseTime + 91 * 1000);
+    const reuse = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(reuse.statusCode).toBe(400);
+    expect(reuse.body.error).toBe('invalid_grant');
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)).toMatchObject({
+      active: false, revoked: true, revocationReason: 'refresh_token_reuse', graceDerivationNonce: null,
+    });
+    expect(db.records.get(`oauthAccessTokens/${hashOf(rotated.body.access_token)}`)?.revoked).toBe(true);
+    expect(db.records.get(`oauthRefreshTokens/${hashOf(rotated.body.refresh_token)}`)?.revoked).toBe(true);
+
+    const audit = [...db.records.entries()]
+      .filter(([key]) => key.startsWith('mcpAuditLogs/')).map(([, value]) => value);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      event: 'oauth_refresh_reuse_detected', clientId: grant.clientId, sessionId: grant.sessionId, success: false,
+    });
+    expect(JSON.stringify(audit[0])).not.toContain(grant.refresh);
+    expect(JSON.stringify(audit[0])).not.toContain(rotated.body.refresh_token);
+    expect(loggedEntries()).toContainEqual(expect.objectContaining({ outcome: 'reuse_detected', reason: 'refresh_token_reuse' }));
+
+    expect((await validateOAuthAccessToken(rotated.body.access_token, db as any)).success).toBe(false);
+    const currentRefresh = await refreshCall(db, { refresh_token: rotated.body.refresh_token, client_id: grant.clientId });
+    expect(currentRefresh.statusCode).toBe(400);
+    expect(db.records.get(`userProfiles/${grant.userId}`)?.mcpSessionActive).toBe(false);
+  });
+
+  it('access anterior válido dentro da graça (estreitado ao par vigente) e inválido fora', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const rotated = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, scope: 'orders:read',
+    });
+    expect(rotated.statusCode).toBe(200);
+    expect(rotated.body.scope).toBe('orders:read');
+
+    vi.setSystemTime(baseTime + 60 * 1000);
+    const previous = await validateOAuthAccessToken(grant.access, db as any);
+    expect(previous.success).toBe(true);
+    if (previous.success) expect(previous.keyData.scopes).toEqual(['orders:read']);
+
+    vi.setSystemTime(baseTime + 91 * 1000);
+    const expiredGrace = await validateOAuthAccessToken(grant.access, db as any);
+    expect(expiredGrace).toMatchObject({ success: false, status: 401, code: 'SESSION_REVOKED' });
+    expect((await validateOAuthAccessToken(rotated.body.access_token, db as any)).success).toBe(true);
+  });
+
+  it('duas renovações concorrentes com o mesmo refresh terminam com o mesmo par válido', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const [first, second] = await Promise.all([
+      refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId }),
+      refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId }),
+    ]);
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(second.body.access_token).toBe(first.body.access_token);
+    expect(second.body.refresh_token).toBe(first.body.refresh_token);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)).toMatchObject({ generation: 1, revoked: false });
+    expect(countDocs(db, 'oauthRefreshTokens')).toBe(2);
+    expect((await validateOAuthAccessToken(first.body.access_token, db as any)).success).toBe(true);
+  });
+
+  it('scope no refresh só estreita: igual, menor, expansão e inválido', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+
+    const expansion = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, scope: 'orders:read customers:read',
+    });
+    expect(expansion.statusCode).toBe(400);
+    expect(expansion.body.error).toBe('invalid_scope');
+    const invalid = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, scope: 'orders:read unknown:scope',
+    });
+    expect(invalid.body.error).toBe('invalid_scope');
+    const malformed = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, scope: ['orders:read'],
+    });
+    expect(malformed.body.error).toBe('invalid_scope');
+    // Recusas não rotacionam nem revogam.
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`))
+      .toMatchObject({ generation: 0, revoked: false, refreshTokenHash: hashOf(grant.refresh) });
+
+    const narrowed = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, scope: 'orders:read',
+    });
+    expect(narrowed.statusCode).toBe(200);
+    expect(narrowed.body.scope).toBe('orders:read');
+
+    // Estreitamento é permanente: o novo refresh não reexpande.
+    const reexpand = await refreshCall(db, {
+      refresh_token: narrowed.body.refresh_token, client_id: grant.clientId, scope: 'orders:create',
+    });
+    expect(reexpand.statusCode).toBe(400);
+    expect(reexpand.body.error).toBe('invalid_scope');
+    const stillValid = await refreshCall(db, {
+      refresh_token: narrowed.body.refresh_token, client_id: grant.clientId, scope: 'orders:read',
+    });
+    expect(stillValid.statusCode).toBe(200);
+    expect(stillValid.body.scope).toBe('orders:read');
+    expect(loggedEntries()).toContainEqual(expect.objectContaining({ outcome: 'rejected', reason: 'scope_expansion' }));
+    expect(loggedEntries()).toContainEqual(expect.objectContaining({ outcome: 'rejected', reason: 'scope_invalid' }));
+  });
+
+  it('scope no replay de graça estreita monotonicamente e nunca expande além do par emitido', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(rotated.body.scope).toBe('orders:read orders:create');
+
+    const narrowedReplay = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, scope: 'orders:read',
+    });
+    expect(narrowedReplay.statusCode).toBe(200);
+    expect(narrowedReplay.body.access_token).toBe(rotated.body.access_token);
+    expect(narrowedReplay.body.refresh_token).toBe(rotated.body.refresh_token);
+    expect(narrowedReplay.body.scope).toBe('orders:read');
+    expect(db.records.get(`oauthRefreshTokens/${hashOf(rotated.body.refresh_token)}`)?.scope).toBe('orders:read');
+
+    const plainReplay = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(plainReplay.statusCode).toBe(200);
+    expect(plainReplay.body.scope).toBe('orders:read');
+    const expandingReplay = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, scope: 'orders:create',
+    });
+    expect(expandingReplay.statusCode).toBe(400);
+    expect(expandingReplay.body.error).toBe('invalid_scope');
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.revoked).toBe(false);
+  });
+
+  it('parâmetro desconhecido inofensivo não quebra; client_secret e Basic continuam recusados', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+
+    const withSecret = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, client_secret: 'segredo-qualquer',
+    });
+    expect(withSecret.statusCode).toBe(401);
+    expect(withSecret.body.error).toBe('invalid_client');
+    const withBasic = await refreshCall(
+      db,
+      { refresh_token: grant.refresh, client_id: grant.clientId },
+      { authorization: 'Basic Y2xpZW50OnNlY3JldA==' },
+    );
+    expect(withBasic.statusCode).toBe(401);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.generation).toBe(0);
+
+    const rotated = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId,
+      prompt: 'none', ui_locales: 'pt-BR', custom_param: 'valor',
+    });
+    expect(rotated.statusCode).toBe(200);
+    const rotatedLog = loggedEntries().find((entry) => entry.outcome === 'rotated');
+    expect(rotatedLog?.unknownParams).toEqual(expect.arrayContaining(['prompt', 'ui_locales', 'custom_param']));
+    expect(JSON.stringify(loggedEntries())).not.toContain('segredo-qualquer');
+  });
+
+  it('vínculos são revalidados no replay: cliente errado e perfil desativado falham sem revogar', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const otherClientId = `client_${'2'.repeat(24)}`;
+    await db.collection('oauthClients').doc(otherClientId).set({
+      clientId: otherClientId, enabled: true, tokenEndpointAuthMethod: 'none',
+      grantTypes: ['authorization_code', 'refresh_token'], redirectUris: [callback],
+    });
+    const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(rotated.statusCode).toBe(200);
+
+    const wrongClient = await refreshCall(db, { refresh_token: grant.refresh, client_id: otherClientId });
+    expect(wrongClient.statusCode).toBe(400);
+    expect(wrongClient.body.error).toBe('invalid_grant');
+    const wrongResource = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, resource: `${devOrigin}/outro`,
+    });
+    expect(wrongResource.statusCode).toBe(400);
+
+    await db.collection(COLLECTIONS.USERS).doc(grant.userId).update({ active: false });
+    const inactiveProfile = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(inactiveProfile.statusCode).toBe(400);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.revoked).toBe(false);
+    expect(loggedEntries()).toContainEqual(expect.objectContaining({ outcome: 'rejected', reason: 'client_mismatch' }));
+    expect(loggedEntries()).toContainEqual(
+      expect.objectContaining({ outcome: 'rejected', reason: 'profile_inactive_or_mcp_denied' }),
+    );
+
+    await db.collection(COLLECTIONS.USERS).doc(grant.userId).update({ active: true });
+    const replay = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.refresh_token).toBe(rotated.body.refresh_token);
+  });
+
+  it('teto manual (RF-15) vale na rotação e no replay de graça', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db, { clientScope: 'orders:read' });
+    const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(rotated.statusCode).toBe(200);
+    expect(rotated.body.scope).toBe('orders:read');
+
+    const expandingReplay = await refreshCall(db, {
+      refresh_token: grant.refresh, client_id: grant.clientId, scope: 'orders:create',
+    });
+    expect(expandingReplay.statusCode).toBe(400);
+    expect(expandingReplay.body.error).toBe('invalid_scope');
+    const replay = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.scope).toBe('orders:read');
+    expect(replay.body.refresh_token).toBe(rotated.body.refresh_token);
+
+    // Teto reduzido durante a graça é revalidado: interseção vazia não emite par.
+    await db.collection('oauthClients').doc(grant.clientId).update({ scope: 'customers:read' });
+    const ceilingReplay = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(ceilingReplay.statusCode).toBe(400);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.revoked).toBe(false);
+  });
+
+  it('legado em claro (sessão e documentos indexados pelo token) rotaciona e replaya na graça', async () => {
+    const db = new MemoryFirestore();
+    const clientId = `client_${'3'.repeat(24)}`;
+    const sessionId = 'sess_legado_refresh';
+    const access = accessToken('legacy-access');
+    const refresh = refreshToken('legacy-refresh');
+    await db.collection('oauthClients').doc(clientId).set({
+      clientId, enabled: true, tokenEndpointAuthMethod: 'none',
+      grantTypes: ['authorization_code', 'refresh_token'], redirectUris: [callback],
+    });
+    await db.collection(COLLECTIONS.USERS).doc('legacy-user').set({
+      role: 'funcionario', active: true,
+      permissions: { ...employeePermissions, mcpScopes: ['orders:read'] },
+    });
+    await db.collection('oauthSessions').doc(sessionId).set({
+      sessionId, userId: 'legacy-user', clientId, iss: devOrigin, aud: devOrigin,
+      active: true, revoked: false, expiresAt: baseTime + 3600 * 1000,
+      accessToken: access, refreshToken: refresh,
+    });
+    await db.collection('oauthAccessTokens').doc(access).set({
+      accessToken: access, sessionId, clientId, userId: 'legacy-user',
+      authTime: Math.floor(baseTime / 1000), scope: 'orders:read', scopes: ['orders:read'],
+      iss: devOrigin, aud: devOrigin, expiresAt: baseTime + 3600 * 1000,
+    });
+    await db.collection('oauthRefreshTokens').doc(refresh).set({
+      refreshToken: refresh, accessToken: access, sessionId, clientId, userId: 'legacy-user',
+      resource: devOrigin, authTime: Math.floor(baseTime / 1000), scope: 'orders:read',
+      scopes: ['orders:read'], iss: devOrigin, aud: devOrigin,
+      expiresAt: baseTime + 3600 * 1000, revoked: false,
+    });
+
+    const rotated = await refreshCall(db, { refresh_token: refresh, client_id: clientId });
+    expect(rotated.statusCode).toBe(200);
+    const session = db.records.get(`oauthSessions/${sessionId}`)!;
+    expect(session).toMatchObject({
+      generation: 1, previousRefreshTokenHash: hashOf(refresh), previousAccessTokenHash: hashOf(access),
+      accessToken: null, refreshToken: null,
+    });
+    expect((await validateOAuthAccessToken(access, db as any)).success).toBe(true);
+    const replay = await refreshCall(db, { refresh_token: refresh, client_id: clientId });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.access_token).toBe(rotated.body.access_token);
+    expect(replay.body.refresh_token).toBe(rotated.body.refresh_token);
+  });
+
+  it('substituído que não é o imediatamente anterior: dentro de 90s recusa sem revogar, fora revoga', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const first = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    const second = await refreshCall(db, { refresh_token: first.body.refresh_token, client_id: grant.clientId });
+    expect(second.statusCode).toBe(200);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.generation).toBe(2);
+
+    const grandparent = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(grandparent.statusCode).toBe(400);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`)?.revoked).toBe(false);
+    expect((await validateOAuthAccessToken(second.body.access_token, db as any)).success).toBe(true);
+    expect(loggedEntries()).toContainEqual(
+      expect.objectContaining({ outcome: 'rejected', reason: 'superseded_within_grace_not_previous' }),
+    );
+
+    vi.setSystemTime(baseTime + 91 * 1000);
+    const lateGrandparent = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    expect(lateGrandparent.statusCode).toBe(400);
+    expect(db.records.get(`oauthSessions/${grant.sessionId}`))
+      .toMatchObject({ revoked: true, revocationReason: 'refresh_token_reuse' });
+  });
+
+  it('logs estruturados de todos os desfechos não contêm token em claro nem nonce', async () => {
+    const db = new MemoryFirestore();
+    const grant = await seedGrant(db);
+    const rotated = await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    const nonce = db.records.get(`oauthSessions/${grant.sessionId}`)?.graceDerivationNonce;
+    expect(nonce).toMatch(/^[a-f0-9]{64}$/);
+    await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+    await refreshCall(db, {
+      refresh_token: rotated.body.refresh_token, client_id: grant.clientId, scope: 'customers:read',
+    });
+    vi.setSystemTime(baseTime + 91 * 1000);
+    await refreshCall(db, { refresh_token: grant.refresh, client_id: grant.clientId });
+
+    const entries = loggedEntries();
+    expect(entries.map((entry) => entry.outcome)).toEqual(
+      expect.arrayContaining(['rotated', 'grace_replay', 'rejected', 'reuse_detected']),
+    );
+    const serialized = JSON.stringify(entries);
+    for (const secret of [grant.access, grant.refresh, rotated.body.access_token, rotated.body.refresh_token]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(serialized).not.toContain('graceDerivationNonce');
+    expect(serialized).not.toContain(nonce);
+    for (const entry of entries) {
+      expect(entry.refreshTokenHashPrefix).toMatch(/^[a-f0-9]{12}$/);
+      expect(entry.reason).toBeTruthy();
+    }
   });
 });

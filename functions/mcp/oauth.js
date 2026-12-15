@@ -52,6 +52,97 @@ function tokenDocumentId(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
+// ─── Renovação OAuth: graça de 90s, replay idempotente e detecção de reuso ──
+// Rotação continua estrita (refresh de uso único), mas o refresh
+// imediatamente anterior reapresentado dentro de 90s devolve o MESMO par já
+// emitido (retry/concorrência/resposta perdida), e o access imediatamente
+// anterior continua válido só dentro dessa janela. Reuso de refresh já
+// substituído fora da janela revoga a sessão/família (RFC 9700).
+const REFRESH_GRACE_MS = 90 * 1000;
+const REFRESH_KNOWN_PARAMS = ['grant_type', 'refresh_token', 'client_id', 'resource', 'scope'];
+// Parâmetros de autenticação/confusão nunca são "desconhecidos inofensivos":
+// cliente é público (none); client_secret/Basic já são recusados antes.
+const REFRESH_REJECTED_PARAMS = ['client_assertion', 'client_assertion_type', 'assertion', 'password'];
+
+// Par derivado deterministicamente na rotação, sem guardar token em claro e
+// sem segredo de ambiente novo: HMAC-SHA256 chaveado pelo refresh apresentado
+// (256 bits, só quem o detém pode chavear), com mensagem de domínio
+// (versão + sessionId + geração + tipo + nonce de graça da geração).
+// Por que isso não adiciona risco além do replay de graça em si:
+// - Quem só tem o refresh anterior NÃO deriva o par offline: falta o nonce
+//   aleatório de 256 bits da geração, que só existe no documento da sessão,
+//   nunca é enviado ao cliente nem registrado em log. O único caminho para
+//   esse detentor é apresentar o token ao servidor dentro da graça, com
+//   vínculos (cliente/usuário/recurso/perfil/teto) revalidados — exatamente
+//   o replay de graça aprovado, que devolve o mesmo par e nada novo cunha.
+// - Quem só tem o banco (hashes + nonce + sessionId) não deriva nada: falta
+//   a chave, que é o refresh em claro, nunca persistido.
+// - Vazamento combinado (refresh anterior em claro + snapshot do banco)
+//   deriva no máximo o par daquela geração: a geração seguinte usa nonce
+//   novo ainda inexistente no snapshot, e usar o par derivado depois da
+//   próxima rotação cai nas regras de graça/reuso (fora da janela, revoga).
+//   Sem o nonce, sessionId+geração permitiriam derivar a cadeia inteira.
+// O nonce é apagado na revogação por reuso e substituído a cada rotação.
+function deriveRefreshPair(presentedRefreshToken, sessionId, generation, graceNonce) {
+  const derive = (type) => crypto
+    .createHmac('sha256', String(presentedRefreshToken))
+    .update(['luisices-oauth-refresh-v1', String(sessionId), String(generation), type, String(graceNonce)].join('\0'))
+    .digest('hex');
+  return {
+    accessToken: `lui_oauth_at_${derive('access')}`,
+    refreshToken: `lui_oauth_rt_${derive('refresh')}`,
+  };
+}
+
+function refreshLogContext(body, extra = {}) {
+  const unknownParams = Object.keys(body || {})
+    .filter((key) => !REFRESH_KNOWN_PARAMS.includes(key))
+    .slice(0, 10)
+    .map((key) => String(key).slice(0, 64));
+  return {
+    ...(typeof body?.client_id === 'string' ? { clientId: body.client_id.slice(0, 128) } : {}),
+    ...(typeof body?.refresh_token === 'string' && /^lui_oauth_rt_[a-f0-9]{64}$/.test(body.refresh_token)
+      ? { refreshTokenHashPrefix: tokenDocumentId(body.refresh_token).slice(0, 12) } : {}),
+    ...(unknownParams.length ? { unknownParams } : {}),
+    ...extra,
+  };
+}
+
+// Log estruturado de desfecho do refresh: motivo interno sempre, token em
+// claro nunca (só prefixo do hash), nonce de graça nunca, valor de parâmetro
+// desconhecido/segredo nunca (só nomes). sessionId é identificador, não
+// segredo — a derivação também exige o nonce, que não é logado.
+function logOAuthRefresh(outcome, reason, context = {}) {
+  const entry = {
+    event: 'oauth_refresh',
+    outcome,
+    reason,
+    timestamp: new Date().toISOString(),
+    ...context,
+  };
+  const line = JSON.stringify(entry);
+  if (outcome === 'reuse_detected') console.warn(line);
+  else console.info(line);
+}
+
+function refreshFailure(oauthError, reason, context = {}) {
+  const err = new Error(reason);
+  err.oauthError = oauthError;
+  err.reason = reason;
+  err.logContext = context;
+  return err;
+}
+
+function storedScopes(doc) {
+  if (!doc) return null;
+  if (typeof doc.scope === 'string' && doc.scope) return parseScopes(doc.scope);
+  if (Array.isArray(doc.scopes) && doc.scopes.length
+      && doc.scopes.every((scope) => typeof scope === 'string' && ALLOWED_SCOPES.has(scope))) {
+    return [...new Set(doc.scopes)];
+  }
+  return null;
+}
+
 function normalizeOAuthResource(value, req) {
   const expectedResource = OAUTH_ORIGIN(req);
   if (value === undefined || value === null || value === '') return expectedResource;
@@ -1039,9 +1130,17 @@ async function handleOAuthToken(req, res, db) {
   const resource = normalizeOAuthResource(body.resource, req);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Pragma', 'no-cache');
-  if (!db || !await applyEndpointRateLimit(req, res, db, 'token', 120)) return undefined;
+  if (!db || !await applyEndpointRateLimit(req, res, db, 'token', 120)) {
+    if (grantType === 'refresh_token') logOAuthRefresh('rejected', db ? 'rate_limited' : 'db_unavailable', refreshLogContext(body));
+    return undefined;
+  }
   const tokenAuthorization = req.headers?.authorization || req.headers?.Authorization || '';
-  if (body.client_secret !== undefined || /^Basic\s/i.test(tokenAuthorization)) return authError(res, 401, 'invalid_client', 'O servidor aceita somente clientes públicos sem segredo.');
+  if (body.client_secret !== undefined || /^Basic\s/i.test(tokenAuthorization)) {
+    if (grantType === 'refresh_token') {
+      logOAuthRefresh('rejected', body.client_secret !== undefined ? 'client_secret_not_allowed' : 'basic_auth_not_allowed', refreshLogContext(body));
+    }
+    return authError(res, 401, 'invalid_client', 'O servidor aceita somente clientes públicos sem segredo.');
+  }
 
   if (grantType === 'authorization_code') {
     if (Object.keys(body).some((key) => !['grant_type', 'code', 'redirect_uri', 'client_id', 'code_verifier', 'resource'].includes(key)) || !resource) return authError(res, 400, 'invalid_request', 'Parâmetros inválidos para authorization_code.');
@@ -1086,9 +1185,9 @@ async function handleOAuthToken(req, res, db) {
         const refreshExpiresAt = now + 30 * 24 * 3600 * 1000;
         const accessTokenHash = tokenDocumentId(accessToken);
         const refreshTokenHash = tokenDocumentId(refreshToken);
-        const tokenDoc = { accessTokenHash, refreshTokenHash, sessionId, clientId, resource, userId: data.userId, authTime: data.authTime, userEmail: profile.email || '', userName: profile.displayName || profile.email || 'Usuário', scope: resultScope, scopes, iss: issuer, aud: resource, createdAt: new Date().toISOString(), expiresAt };
-        const sessionDoc = { sessionId, accessTokenHash, refreshTokenHash, clientId, resource, clientName: registeredClient.clientName || 'Cliente MCP', userId: data.userId, userEmail: tokenDoc.userEmail, userName: tokenDoc.userName, userRole: profile.role || 'user', scope: resultScope, scopes, active: true, revoked: false, iss: issuer, aud: resource, createdAt: new Date().toISOString(), expiresAt: refreshExpiresAt, lastUsedAt: new Date().toISOString(), totalCalls: 0 };
-        const refreshDoc = { refreshTokenHash, accessTokenHash, sessionId, clientId, resource, userId: data.userId, authTime: data.authTime, userEmail: tokenDoc.userEmail, scope: resultScope, scopes, iss: issuer, aud: resource, createdAt: new Date().toISOString(), expiresAt: refreshExpiresAt, revoked: false };
+        const tokenDoc = { accessTokenHash, refreshTokenHash, sessionId, clientId, resource, userId: data.userId, authTime: data.authTime, userEmail: profile.email || '', userName: profile.displayName || profile.email || 'Usuário', scope: resultScope, scopes, iss: issuer, aud: resource, createdAt: new Date().toISOString(), expiresAt, generation: 0 };
+        const sessionDoc = { sessionId, accessTokenHash, refreshTokenHash, clientId, resource, clientName: registeredClient.clientName || 'Cliente MCP', userId: data.userId, userEmail: tokenDoc.userEmail, userName: tokenDoc.userName, userRole: profile.role || 'user', scope: resultScope, scopes, active: true, revoked: false, iss: issuer, aud: resource, createdAt: new Date().toISOString(), expiresAt: refreshExpiresAt, lastUsedAt: new Date().toISOString(), totalCalls: 0, generation: 0, previousAccessTokenHash: null, previousRefreshTokenHash: null, graceUntil: null, graceDerivationNonce: null };
+        const refreshDoc = { refreshTokenHash, accessTokenHash, sessionId, clientId, resource, userId: data.userId, authTime: data.authTime, userEmail: tokenDoc.userEmail, scope: resultScope, scopes, iss: issuer, aud: resource, createdAt: new Date().toISOString(), expiresAt: refreshExpiresAt, revoked: false, generation: 0 };
         tx.update(codeRef, { used: true, usedAt: now });
         tx.create(db.collection('oauthAccessTokens').doc(accessTokenHash), tokenDoc);
         tx.create(db.collection('oauthRefreshTokens').doc(refreshTokenHash), refreshDoc);
@@ -1102,58 +1201,305 @@ async function handleOAuthToken(req, res, db) {
   }
 
   if (grantType === 'refresh_token') {
-    if (Object.keys(body).some((key) => !['grant_type', 'refresh_token', 'client_id', 'resource'].includes(key)) || !resource) return authError(res, 400, 'invalid_request', 'Parâmetros inválidos para refresh_token.');
+    const baseLogContext = refreshLogContext(body);
+    // `scope` opcional (RFC 6749 §6) só estreita; parâmetro desconhecido
+    // inofensivo é ignorado e logado pelo nome, para cliente conforme não
+    // quebrar por falar o protocolo completo. Autenticação/confusão, não.
+    const rejectedParam = Object.keys(body).find((key) => REFRESH_REJECTED_PARAMS.includes(key));
+    if (rejectedParam || !resource) {
+      logOAuthRefresh('rejected', rejectedParam ? `rejected_param:${rejectedParam}` : 'resource_invalid', baseLogContext);
+      return authError(res, 400, 'invalid_request', 'Parâmetros inválidos para refresh_token.');
+    }
     const { refresh_token: oldRefreshToken, client_id: clientId } = body;
-    if (typeof oldRefreshToken !== 'string' || !/^lui_oauth_rt_[a-f0-9]{64}$/.test(oldRefreshToken) || !isOAuthClientId(clientId)) return authError(res, 400, 'invalid_request', 'refresh_token e client_id válidos são obrigatórios.');
-    const oldRef = db.collection('oauthRefreshTokens').doc(tokenDocumentId(oldRefreshToken));
+    if (typeof oldRefreshToken !== 'string' || !/^lui_oauth_rt_[a-f0-9]{64}$/.test(oldRefreshToken) || !isOAuthClientId(clientId)) {
+      logOAuthRefresh('rejected', 'refresh_or_client_id_invalid', baseLogContext);
+      return authError(res, 400, 'invalid_request', 'refresh_token e client_id válidos são obrigatórios.');
+    }
+    const requestedScopes = body.scope === undefined ? null : parseScopes(body.scope);
+    if (body.scope !== undefined && !requestedScopes) {
+      logOAuthRefresh('rejected', 'scope_invalid', baseLogContext);
+      return authError(res, 400, 'invalid_scope', 'Escopo solicitado inválido ou não suportado.');
+    }
+    const presentedHash = tokenDocumentId(oldRefreshToken);
+    const oldRef = db.collection('oauthRefreshTokens').doc(presentedHash);
     const legacyOldRef = db.collection('oauthRefreshTokens').doc(oldRefreshToken);
-    const newAccessToken = `lui_oauth_at_${crypto.randomBytes(32).toString('hex')}`;
-    const newRefreshToken = `lui_oauth_rt_${crypto.randomBytes(32).toString('hex')}`;
-    const now = Date.now();
-    const expiresInSeconds = 3600;
-    let resultScope = '';
+    let outcome;
     try {
-      await db.runTransaction(async (tx) => {
+      outcome = await db.runTransaction(async (tx) => {
+        // `now` dentro da transação: em retry por contenção, a janela de
+        // graça e as expirações são avaliadas no instante da tentativa.
+        const now = Date.now();
         let oldTokenRef = oldRef;
         let snap = await tx.get(oldRef);
         if (!snap.exists) {
+          // Legado: documento indexado pelo token em claro.
           oldTokenRef = legacyOldRef;
           snap = await tx.get(legacyOldRef);
         }
-        if (!snap.exists) throw new Error('invalid_grant');
+        if (!snap.exists) throw refreshFailure('invalid_grant', 'refresh_not_found');
         const refresh = snap.data();
+        if (typeof refresh.sessionId !== 'string' || !refresh.sessionId
+            || typeof refresh.userId !== 'string' || !refresh.userId) {
+          throw refreshFailure('invalid_grant', 'refresh_binding_missing');
+        }
         const sessionRef = db.collection('oauthSessions').doc(refresh.sessionId);
         const userRef = db.collection(COLLECTIONS.USERS).doc(refresh.userId);
         const [sessionSnap, userSnap, client] = await Promise.all([tx.get(sessionRef), tx.get(userRef), getOAuthClient(db, clientId, tx)]);
-        if (!sessionSnap.exists || !userSnap.exists || !client) throw new Error('invalid_grant');
+        if (!sessionSnap.exists) throw refreshFailure('invalid_grant', 'session_not_found', { sessionId: refresh.sessionId });
         const session = sessionSnap.data();
-        const profile = userSnap.data();
-        if (refresh.revoked || !Number.isFinite(refresh.expiresAt) || refresh.expiresAt <= now || refresh.clientId !== clientId || refresh.iss !== issuer || refresh.aud !== issuer || normalizeOAuthResource(refresh.resource, req) !== resource
-            || session.revoked || session.active === false || !Number.isFinite(session.expiresAt) || session.expiresAt <= now || session.userId !== refresh.userId
-            || (session.refreshTokenHash ? session.refreshTokenHash !== tokenDocumentId(oldRefreshToken) : session.refreshToken !== oldRefreshToken)
-            || session.clientId !== clientId || session.iss !== issuer || session.aud !== issuer
-            || client.enabled === false || (client.tokenEndpointAuthMethod || 'none') !== 'none'
-            || client.grantTypes && !client.grantTypes.includes('refresh_token')
-            || profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status) || profile.permissions?.mcpAccess === false
-            || (profile.tokensValidAfterTime && (!Number.isFinite(refresh.authTime) || refresh.authTime <= profile.tokensValidAfterTime))) throw new Error('invalid_grant');
-        const previousScopes = parseScopes(refresh.scope);
-        if (!previousScopes) throw new Error('invalid_grant');
-        const scopes = getEffectiveClientScopes(previousScopes, client, profile);
-        if (!scopes || scopes.length === 0) throw new Error('invalid_grant');
-        resultScope = scopes.join(' ');
+        const profile = userSnap.exists ? userSnap.data() : null;
+        const generation = Number.isFinite(session.generation) ? session.generation : 0;
+        const context = { sessionId: refresh.sessionId, userId: refresh.userId, generation };
+        const fail = (oauthError, reason) => { throw refreshFailure(oauthError, reason, context); };
+
+        // Vínculos de atribuição primeiro: sem eles, nem replay de graça nem
+        // revogação por reuso acontecem (token vazado sem o cliente/recurso
+        // corretos não derruba a sessão nem recebe par).
+        if (refresh.clientId !== clientId || session.clientId !== clientId) fail('invalid_grant', 'client_mismatch');
+        if (session.userId !== refresh.userId) fail('invalid_grant', 'user_mismatch');
+        if (refresh.iss !== issuer || refresh.aud !== issuer || session.iss !== issuer || session.aud !== issuer) {
+          fail('invalid_grant', 'issuer_audience_mismatch');
+        }
+        if (normalizeOAuthResource(refresh.resource, req) !== resource
+            || (session.resource !== undefined && session.resource !== null
+              && normalizeOAuthResource(session.resource, req) !== resource)) {
+          fail('invalid_grant', 'resource_mismatch');
+        }
+        if (session.revoked || session.active === false) fail('invalid_grant', 'session_revoked');
+        if (!Number.isFinite(refresh.expiresAt) || refresh.expiresAt <= now
+            || !Number.isFinite(session.expiresAt) || session.expiresAt <= now) {
+          fail('invalid_grant', 'expired');
+        }
+
+        const isCurrent = session.refreshTokenHash
+          ? session.refreshTokenHash === presentedHash
+          : session.refreshToken === oldRefreshToken;
+        const isPrevious = Boolean(session.previousRefreshTokenHash)
+          && session.previousRefreshTokenHash === presentedHash;
+        const graceUntil = Number.isFinite(session.graceUntil) ? session.graceUntil : null;
+        const withinGrace = isPrevious && graceUntil !== null && now <= graceUntil;
+        const replacedAt = Number.isFinite(refresh.replacedAt) ? refresh.replacedAt : null;
+        const superseded = !isCurrent && (Boolean(refresh.revoked) || replacedAt !== null
+          || (Number.isFinite(refresh.generation) && refresh.generation < generation));
+
+        // Reuso fora da janela: revoga sessão/família e registra evento de
+        // segurança. Token substituído há menos de 90s mas que não é o
+        // imediatamente anterior (ex.: rotação anterior ao deploy desta
+        // correção, sem material de replay, ou cadeia de rotações rápidas)
+        // é recusado sem revogar: pode ser corrida legítima e quem já tem o
+        // par vigente não pode ser derrubado por um retry atrasado. Depois
+        // da janela, a mesma apresentação revoga.
+        const reuseDetected = (isPrevious && !withinGrace)
+          || (isCurrent && Boolean(refresh.revoked))
+          || (superseded && !isPrevious && (replacedAt === null || now - replacedAt > REFRESH_GRACE_MS));
+        if (reuseDetected) {
+          const currentAccessRef = session.accessTokenHash
+            ? db.collection('oauthAccessTokens').doc(session.accessTokenHash) : null;
+          const currentRefreshRef = session.refreshTokenHash
+            ? db.collection('oauthRefreshTokens').doc(session.refreshTokenHash) : null;
+          const previousAccessRef = session.previousAccessTokenHash
+              && session.previousAccessTokenHash !== session.accessTokenHash
+            ? db.collection('oauthAccessTokens').doc(session.previousAccessTokenHash) : null;
+          const [currentAccessSnap, currentRefreshSnap, previousAccessSnap] = await Promise.all([
+            currentAccessRef ? tx.get(currentAccessRef) : Promise.resolve(null),
+            currentRefreshRef ? tx.get(currentRefreshRef) : Promise.resolve(null),
+            previousAccessRef ? tx.get(previousAccessRef) : Promise.resolve(null),
+          ]);
+          const revokedAt = new Date(now).toISOString();
+          tx.update(sessionRef, {
+            active: false, revoked: true, revokedAt, revokedBy: 'oauth_reuse_detection',
+            revocationReason: 'refresh_token_reuse', graceUntil: null, graceDerivationNonce: null,
+            accessToken: null, refreshToken: null,
+          });
+          // Sessão revogada é a trava autoritativa de validateOAuthAccessToken
+          // para qualquer geração; marcar vigente/anterior é consistência
+          // administrativa sem varrer a família inteira (limite da transação).
+          if (currentAccessSnap?.exists) tx.update(currentAccessRef, { revoked: true, revokedAt });
+          if (currentRefreshSnap?.exists) tx.update(currentRefreshRef, { revoked: true, revokedAt });
+          if (previousAccessSnap?.exists) tx.update(previousAccessRef, { revoked: true, revokedAt });
+          if (!isCurrent) tx.update(oldTokenRef, { revoked: true, revokedAt, reuseDetectedAt: now });
+          const auditId = `oauth_refresh_reuse_${String(refresh.sessionId).replace(/[^A-Za-z0-9_-]/g, '_')}_${generation}_${presentedHash.slice(0, 12)}`;
+          tx.set(db.collection('mcpAuditLogs').doc(auditId), {
+            toolName: 'oauth_refresh_reuse_detected',
+            keyId: clientId,
+            callerUid: refresh.userId,
+            callerName: String(profile?.displayName || profile?.email || '').slice(0, 200),
+            clientProtocol: 'oauth',
+            executionTimeMs: 0,
+            success: false,
+            errorMessage: 'refresh_token_reuse',
+            orderNumber: null,
+            event: 'oauth_refresh_reuse_detected',
+            clientId,
+            sessionId: refresh.sessionId,
+            generation,
+            refreshTokenHashPrefix: presentedHash.slice(0, 12),
+            scopes: storedScopes(session) || [],
+            timestamp: revokedAt,
+          });
+          return { kind: 'reuse_detected', context, userId: refresh.userId };
+        }
+        if (superseded && !withinGrace) fail('invalid_grant', 'superseded_within_grace_not_previous');
+        if (!isCurrent && !withinGrace) fail('invalid_grant', 'session_hash_mismatch');
+
+        // Revalidação completa vale para rotação normal E replay de graça:
+        // cliente habilitado com o grant, perfil ativo com acesso MCP e
+        // authTime ainda válido. Teto/perfil entram no escopo efetivo abaixo.
+        if (!client) fail('invalid_grant', 'client_not_found');
+        if (client.enabled === false) fail('invalid_grant', 'client_disabled');
+        if ((client.tokenEndpointAuthMethod || 'none') !== 'none') fail('invalid_grant', 'client_auth_method_not_allowed');
+        if (client.grantTypes && !client.grantTypes.includes('refresh_token')) fail('invalid_grant', 'client_grant_not_allowed');
+        if (!profile) fail('invalid_grant', 'user_not_found');
+        if (profile.active === false || ['paused', 'inactive', 'disabled'].includes(profile.status)
+            || profile.permissions?.mcpAccess === false) fail('invalid_grant', 'profile_inactive_or_mcp_denied');
+        if (profile.tokensValidAfterTime
+            && (!Number.isFinite(refresh.authTime) || refresh.authTime <= profile.tokensValidAfterTime)) {
+          fail('invalid_grant', 'auth_time_revoked');
+        }
+
+        // Escopo: solicitado ⊆ concedido (senão expansão = invalid_scope);
+        // efetivo = base ∩ teto do cliente (RF-15) ∩ perfil. Nunca expande.
+        const effectiveScopesFor = (grantedScopes) => {
+          if (!grantedScopes) fail('invalid_grant', 'granted_scope_invalid');
+          if (requestedScopes && requestedScopes.some((scope) => !grantedScopes.includes(scope))) {
+            fail('invalid_scope', 'scope_expansion');
+          }
+          const scopes = getEffectiveClientScopes(requestedScopes || grantedScopes, client, profile);
+          if (!scopes || scopes.length === 0) {
+            if (requestedScopes) fail('invalid_scope', 'scope_empty_after_intersection');
+            fail('invalid_grant', 'scope_no_longer_allowed');
+          }
+          return scopes;
+        };
+
+        if (withinGrace) {
+          // Replay idempotente: recalcula o mesmo par, sem cunhar novo e sem
+          // estender a janela. Escopo é o do par já emitido; pedido mais
+          // estreito (ou teto/perfil mais estreitos) só reduz o armazenado,
+          // monotonicamente — nunca reexpande em replay seguinte.
+          if (!session.graceDerivationNonce || typeof session.graceDerivationNonce !== 'string'
+              || !session.accessTokenHash || !session.refreshTokenHash) {
+            fail('invalid_grant', 'grace_replay_unavailable');
+          }
+          const pair = deriveRefreshPair(oldRefreshToken, refresh.sessionId, generation, session.graceDerivationNonce);
+          if (tokenDocumentId(pair.accessToken) !== session.accessTokenHash
+              || tokenDocumentId(pair.refreshToken) !== session.refreshTokenHash) {
+            fail('invalid_grant', 'grace_replay_unavailable');
+          }
+          const currentAccessRef = db.collection('oauthAccessTokens').doc(session.accessTokenHash);
+          const currentRefreshRef = db.collection('oauthRefreshTokens').doc(session.refreshTokenHash);
+          const [currentAccessSnap, currentRefreshSnap] = await Promise.all([
+            tx.get(currentAccessRef), tx.get(currentRefreshRef),
+          ]);
+          if (!currentAccessSnap.exists || !currentRefreshSnap.exists) fail('invalid_grant', 'current_pair_missing');
+          const currentAccess = currentAccessSnap.data();
+          const currentRefresh = currentRefreshSnap.data();
+          if (currentAccess.revoked || currentRefresh.revoked
+              || currentAccess.sessionId !== refresh.sessionId || currentRefresh.sessionId !== refresh.sessionId
+              || currentAccess.clientId !== clientId || currentRefresh.clientId !== clientId
+              || currentAccess.userId !== refresh.userId || currentRefresh.userId !== refresh.userId
+              || !Number.isFinite(currentAccess.expiresAt)
+              || !Number.isFinite(currentRefresh.expiresAt) || currentRefresh.expiresAt <= now) {
+            fail('invalid_grant', 'current_pair_invalid');
+          }
+          const issuedScopes = storedScopes(currentRefresh) || storedScopes(session);
+          const scopes = effectiveScopesFor(issuedScopes);
+          const resultScope = scopes.join(' ');
+          if (resultScope !== (issuedScopes || []).join(' ')) {
+            tx.update(currentAccessRef, { scope: resultScope, scopes });
+            tx.update(currentRefreshRef, { scope: resultScope, scopes });
+            tx.update(sessionRef, { scope: resultScope, scopes });
+          }
+          return {
+            kind: 'grace_replay',
+            context,
+            accessToken: pair.accessToken,
+            refreshToken: pair.refreshToken,
+            expiresInSeconds: Math.max(0, Math.min(3600, Math.ceil((currentAccess.expiresAt - now) / 1000))),
+            resultScope,
+          };
+        }
+
+        // Rotação normal: par novo já nasce derivado do refresh apresentado
+        // (ver deriveRefreshPair), para o replay de graça recalcular o mesmo.
+        const previousScopes = storedScopes(refresh);
+        const scopes = effectiveScopesFor(previousScopes);
+        const resultScope = scopes.join(' ');
+        const expiresInSeconds = 3600;
         const expiresAt = now + expiresInSeconds * 1000;
+        // Teto absoluto: nunca além da expiração do refresh apresentado
+        // (30 dias da concessão original); a expiração da sessão não muda.
         const refreshExpiresAt = Math.min(refresh.expiresAt, now + 30 * 24 * 3600 * 1000);
-        const accessTokenHash = tokenDocumentId(newAccessToken);
-        const refreshTokenHash = tokenDocumentId(newRefreshToken);
-        tx.update(oldTokenRef, { revoked: true, replacedAt: now });
-        tx.create(db.collection('oauthAccessTokens').doc(accessTokenHash), { accessTokenHash, refreshTokenHash, sessionId: refresh.sessionId, clientId, resource, userId: refresh.userId, authTime: refresh.authTime, userEmail: profile.email || '', userName: profile.displayName || profile.email || 'Usuário', scope: resultScope, scopes, iss: issuer, aud: resource, createdAt: new Date().toISOString(), expiresAt });
-        tx.create(db.collection('oauthRefreshTokens').doc(refreshTokenHash), { refreshTokenHash, accessTokenHash, sessionId: refresh.sessionId, clientId, resource, userId: refresh.userId, authTime: refresh.authTime, userEmail: profile.email || '', scope: resultScope, scopes, iss: issuer, aud: resource, createdAt: new Date().toISOString(), expiresAt: refreshExpiresAt, revoked: false });
-        tx.update(sessionRef, { accessTokenHash, refreshTokenHash, resource, aud: resource, scope: resultScope, scopes, lastUsedAt: new Date().toISOString() });
+        const newGeneration = generation + 1;
+        const graceNonce = crypto.randomBytes(32).toString('hex');
+        const pair = deriveRefreshPair(oldRefreshToken, refresh.sessionId, newGeneration, graceNonce);
+        const accessTokenHash = tokenDocumentId(pair.accessToken);
+        const refreshTokenHash = tokenDocumentId(pair.refreshToken);
+        const previousAccessTokenHash = session.accessTokenHash
+          || (typeof session.accessToken === 'string' && session.accessToken ? tokenDocumentId(session.accessToken) : null)
+          || refresh.accessTokenHash
+          || (typeof refresh.accessToken === 'string' && refresh.accessToken ? tokenDocumentId(refresh.accessToken) : null);
+        const newGraceUntil = Math.min(now + REFRESH_GRACE_MS, refreshExpiresAt, session.expiresAt);
+        tx.update(oldTokenRef, {
+          revoked: true, replacedAt: now, replacedByGeneration: newGeneration,
+          ...(Number.isFinite(refresh.generation) ? {} : { generation }),
+        });
+        tx.create(db.collection('oauthAccessTokens').doc(accessTokenHash), { accessTokenHash, refreshTokenHash, sessionId: refresh.sessionId, clientId, resource, userId: refresh.userId, authTime: refresh.authTime, userEmail: profile.email || '', userName: profile.displayName || profile.email || 'Usuário', scope: resultScope, scopes, iss: issuer, aud: resource, createdAt: new Date(now).toISOString(), expiresAt, generation: newGeneration });
+        tx.create(db.collection('oauthRefreshTokens').doc(refreshTokenHash), { refreshTokenHash, accessTokenHash, sessionId: refresh.sessionId, clientId, resource, userId: refresh.userId, authTime: refresh.authTime, userEmail: profile.email || '', scope: resultScope, scopes, iss: issuer, aud: resource, createdAt: new Date(now).toISOString(), expiresAt: refreshExpiresAt, revoked: false, generation: newGeneration });
+        tx.update(sessionRef, {
+          accessTokenHash, refreshTokenHash, resource, aud: resource, scope: resultScope, scopes,
+          lastUsedAt: new Date(now).toISOString(), generation: newGeneration,
+          previousAccessTokenHash, previousRefreshTokenHash: presentedHash,
+          graceUntil: newGraceUntil, graceDerivationNonce: graceNonce,
+          // Limpa legado em claro da sessão; hashes passam a ser a referência.
+          accessToken: null, refreshToken: null,
+        });
+        return {
+          kind: 'rotated',
+          context: { ...context, generation: newGeneration },
+          accessToken: pair.accessToken,
+          refreshToken: pair.refreshToken,
+          expiresInSeconds,
+          resultScope,
+        };
       });
-    } catch (_err) {
+    } catch (err) {
+      const oauthError = err.oauthError === 'invalid_scope' ? 'invalid_scope' : 'invalid_grant';
+      // Nunca logar err.message: pode conter caminho de documento legado
+      // indexado pelo token em claro.
+      logOAuthRefresh('rejected', err.reason || 'internal_error', {
+        ...baseLogContext, ...(err.logContext || {}),
+      });
+      return authError(res, 400, oauthError, oauthError === 'invalid_scope'
+        ? 'Escopo solicitado inválido, não suportado ou além do concedido.'
+        : 'Refresh token expirado, já utilizado, revogado ou vinculado a outro cliente/ambiente.');
+    }
+    if (outcome.kind === 'reuse_detected') {
+      logOAuthRefresh('reuse_detected', 'refresh_token_reuse', { ...baseLogContext, ...outcome.context });
+      // Reflete a revogação no perfil se não restou sessão ativa (melhor
+      // esforço, mesmo padrão da revogação pelo cliente).
+      try {
+        const remaining = await db.collection('oauthSessions')
+          .where('userId', '==', outcome.userId)
+          .where('active', '==', true)
+          .limit(1)
+          .get();
+        if (remaining.empty) {
+          await db.collection(COLLECTIONS.USERS).doc(outcome.userId).set({ mcpSessionActive: false }, { merge: true });
+        }
+      } catch { /* sessão já revogada; flag do perfil é cosmética */ }
       return authError(res, 400, 'invalid_grant', 'Refresh token expirado, já utilizado, revogado ou vinculado a outro cliente/ambiente.');
     }
-    return res.status(200).json({ access_token: newAccessToken, token_type: 'Bearer', expires_in: expiresInSeconds, refresh_token: newRefreshToken, scope: resultScope });
+    logOAuthRefresh(outcome.kind, outcome.kind === 'grace_replay' ? 'refresh_grace_replay' : 'refresh_rotated', {
+      ...baseLogContext, ...outcome.context, scope: outcome.resultScope,
+    });
+    return res.status(200).json({
+      access_token: outcome.accessToken,
+      token_type: 'Bearer',
+      expires_in: outcome.expiresInSeconds,
+      refresh_token: outcome.refreshToken,
+      scope: outcome.resultScope,
+    });
   }
   return authError(res, 400, 'unsupported_grant_type', 'Utilize authorization_code ou refresh_token.');
 }
@@ -1313,7 +1659,14 @@ async function validateOAuthAccessToken(accessToken, db, mcpOAuthOrigin = null) 
   ]);
   if (!sessionSnap.exists) return { success: false, status: 401, code: 'SESSION_NOT_FOUND', message: 'Sessão OAuth vinculada não encontrada.' };
   const sessionData = sessionSnap.data();
-  if (sessionData.accessTokenHash && sessionData.accessTokenHash !== accessTokenHash) {
+  // Access imediatamente anterior só vale dentro da graça de 90s da rotação
+  // (e até a própria expiração, checada acima); fora dela, substituído.
+  const isPreviousAccess = Boolean(sessionData.accessTokenHash)
+    && sessionData.accessTokenHash !== accessTokenHash
+    && sessionData.previousAccessTokenHash === accessTokenHash
+    && Number.isFinite(sessionData.graceUntil)
+    && Date.now() <= sessionData.graceUntil;
+  if (sessionData.accessTokenHash && sessionData.accessTokenHash !== accessTokenHash && !isPreviousAccess) {
     return { success: false, status: 401, code: 'SESSION_REVOKED', message: 'Token de acesso substituído ou revogado.' };
   }
   if (sessionData.iss !== expectedIssuer) return { success: false, status: 401, code: 'INVALID_SESSION_ISSUER', message: 'Emissor (issuer) da sessão OAuth não confere com o ambiente.' };
@@ -1368,8 +1721,15 @@ async function validateOAuthAccessToken(accessToken, db, mcpOAuthOrigin = null) 
   }
   if (tokenScopes.some((value) => !ALLOWED_SCOPES.has(value))) return { success: false, status: 401, code: 'INVALID_SCOPE', message: 'Token OAuth contém escopos desconhecidos.' };
 
+  // Na graça, o access anterior não pode ser mais amplo que o par vigente:
+  // se a rotação estreitou (pedido, teto ou perfil), o anterior estreita junto.
+  const hadTokenScopes = tokenScopes.length > 0;
+  if (isPreviousAccess && Array.isArray(sessionData.scopes)) {
+    tokenScopes = tokenScopes.filter((value) => sessionData.scopes.includes(value));
+  }
+
   const currentEffectiveScopes = getEffectiveUserScopes(tokenScopes, userProfile);
-  if (tokenScopes.length > 0 && currentEffectiveScopes.length === 0) {
+  if (hadTokenScopes && currentEffectiveScopes.length === 0) {
     return {
       success: false,
       status: 403,
