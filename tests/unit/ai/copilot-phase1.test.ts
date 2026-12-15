@@ -110,7 +110,8 @@ describe('Copiloto fase 1: catálogo sob demanda', () => {
 
 describe('Copiloto fase 1: cache simples por escopo', () => {
   it('cacheia catálogo por uid/permissões, expira e invalida sem cruzar escopos', async () => {
-    const repos = new AiDataRepositories({});
+    const db = {};
+    const repos = new AiDataRepositories(db);
     let productReads = 0;
     const supplyReads: string[] = [];
     repos.getStoreProducts = async () => {
@@ -131,6 +132,13 @@ describe('Copiloto fase 1: cache simples por escopo', () => {
     expect(employeeCatalog).not.toContain('Insumo admin-1');
     expect(productReads).toBe(2);
     expect(supplyReads).toEqual(['admin-1', 'employee-1']);
+
+    // Entrypoints criam um repositório por requisição: mesmo db, mesmo cache.
+    const nextRequestRepos = new AiDataRepositories(db);
+    nextRequestRepos.getStoreProducts = repos.getStoreProducts;
+    nextRequestRepos.getSupplies = repos.getSupplies;
+    expect(await nextRequestRepos.getCatalogKnowledge(admin)).toBe(firstAdmin);
+    expect(productReads).toBe(2);
 
     repos.clearCopilotCaches(admin);
     await repos.getCatalogKnowledge(admin);

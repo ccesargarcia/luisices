@@ -251,6 +251,23 @@ function cloneCacheValue(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+// Os entrypoints criam AiDataRepositories por requisição. O cache precisa
+// sobreviver entre requisições do mesmo processo, mas nunca cruzar Firestore/
+// ambiente: WeakMap pela identidade do db + chave de escopo dentro dele.
+const REPOSITORY_CACHES_BY_DB = new WeakMap();
+
+function repositoryCachesFor(db) {
+  if (!db || (typeof db !== 'object' && typeof db !== 'function')) {
+    return { catalogKnowledgeCache: new Map(), pricingSettingsCache: new Map() };
+  }
+  let caches = REPOSITORY_CACHES_BY_DB.get(db);
+  if (!caches) {
+    caches = { catalogKnowledgeCache: new Map(), pricingSettingsCache: new Map() };
+    REPOSITORY_CACHES_BY_DB.set(db, caches);
+  }
+  return caches;
+}
+
 function pruneBoundedCache(cache, maxEntries) {
   const now = Date.now();
   for (const [key, entry] of cache.entries()) {
@@ -267,9 +284,9 @@ class AiDataRepositories {
   constructor(firestoreInstance, authInstance = null) {
     this.db = firestoreInstance;
     this.auth = authInstance;
-    // Cache por instância: não cruza Firestore/ambiente nem escopo/permissões.
-    this.catalogKnowledgeCache = new Map();
-    this.pricingSettingsCache = new Map();
+    const caches = repositoryCachesFor(firestoreInstance);
+    this.catalogKnowledgeCache = caches.catalogKnowledgeCache;
+    this.pricingSettingsCache = caches.pricingSettingsCache;
   }
 
   clearCopilotCaches(scope = null) {
