@@ -176,6 +176,33 @@ describe('Copiloto: análise financeira comparável', () => {
     );
   });
 
+  it('distingue base de comparação, mês nomeado e filtros não suportados', () => {
+    const now = new Date('2026-12-15T15:00:00-03:00');
+    const comparison = planFinancialAnalysis(
+      'compara o financeiro deste mês com o mês anterior', [], now,
+    );
+    expect(comparison.currentArgs).toEqual({ period: 'month' });
+    expect(comparison.previousArgs).toEqual({ period: 'last_month_same_period' });
+
+    const namedMonth = planFinancialAnalysis(
+      'analisa o financeiro de Setembro de 2026', [], now,
+    );
+    expect(namedMonth.currentArgs).toEqual({ period: '2026-09' });
+    expect(namedMonth.userIdentifier).toBeNull();
+
+    const lowercaseCollaborator = planFinancialAnalysis(
+      'analisa por que o financeiro da maria caiu', [], now,
+    );
+    expect(lowercaseCollaborator.userIdentifier).toBe('maria');
+
+    expect(planFinancialAnalysis(
+      'compare as vendas do cliente João em setembro e outubro', [], now,
+    )).toBeNull();
+    expect(planFinancialAnalysis(
+      'analisa por que as vendas de caixas caíram', [], now,
+    )).toBeNull();
+  });
+
   it('período mesmo intervalo termina no mesmo dia/hora do mês anterior', () => {
     const interval = getPeriodInterval(
       'last_month_same_period',

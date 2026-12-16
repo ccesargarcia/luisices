@@ -67,13 +67,40 @@ function extractExplicitMonths(text, now = new Date()) {
   return found.sort((a, b) => a.key.localeCompare(b.key));
 }
 
+const NON_IDENTIFIER_WORDS = new Set([
+  ...MONTHS.map(([name]) => name),
+  'mes', 'ano', 'semana', 'hoje', 'ontem', 'loja', 'atelie', 'empresa',
+  'equipe', 'cliente', 'clientes', 'produto', 'produtos', 'categoria',
+]);
+
 function extractUserIdentifier(text = '') {
   const original = String(text);
-  const match = original.match(/\b(?:financeiro|faturamento|vendas|desempenho)\s+(?:do|da|de)\s+([A-ZÀ-ÖØ-Þ][\p{L}'-]+(?:\s+[A-ZÀ-ÖØ-Þ][\p{L}'-]+){0,2})/u);
+  const explicit = original.match(/\bcolaborador(?:a)?\s+([\p{L}'-]+(?:\s+[\p{L}'-]+){0,2})/iu);
+  const possessive = original.match(/\b(?:financeiro|faturamento|vendas|desempenho)\s+(?:do|da)\s+([\p{L}'-]+(?:\s+[\p{L}'-]+){0,2})/iu);
+  const match = explicit || possessive;
   if (!match) return null;
-  const candidate = match[1].trim();
-  if (/^(mês|mes|ano|semana|hoje|ontem)$/i.test(candidate)) return null;
-  return candidate;
+  const words = match[1].trim().split(/\s+/);
+  const stopWords = new Set(['em', 'no', 'na', 'com', 'porque', 'por', 'que', 'caiu', 'subiu', 'este', 'esta', 'mes', 'ano', 'semana']);
+  const candidateWords = [];
+  for (const word of words) {
+    if (stopWords.has(normalizeMessage(word))) break;
+    candidateWords.push(word);
+  }
+  if (candidateWords.length === 0) return null;
+  if (NON_IDENTIFIER_WORDS.has(normalizeMessage(candidateWords[0]))) return null;
+  return candidateWords.join(' ');
+}
+
+function hasUnsupportedFilter(message = '') {
+  const normalized = normalizeMessage(message);
+  if (/\b(cliente|clientes|produto|produtos|categoria|tema|cidade|canal|status|loja|whatsapp|instagram|shopee|mercado livre)\b/.test(normalized)) {
+    return true;
+  }
+  // "vendas de caixas" é filtro de produto, não colaborador. Meses são
+  // período e continuam suportados.
+  const productMatch = normalized.match(/\bvendas de ([a-z]+)\b/);
+  if (productMatch && !MONTHS.some(([name]) => name === productMatch[1])) return true;
+  return false;
 }
 
 function historyUserTexts(history = []) {
@@ -104,9 +131,13 @@ function isFinancialAnalysisIntent(message = '', history = []) {
  */
 function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   if (!isFinancialAnalysisIntent(message, history)) return null;
+  if (hasUnsupportedFilter(message)) return null;
 
   const normalized = normalizeMessage(message);
   const userHistory = historyUserTexts(history);
+  const lastUserHistory = userHistory[userHistory.length - 1] || '';
+  if (lastUserHistory && hasUnsupportedFilter(lastUserHistory)
+    && !/\b(financeiro|faturamento|vendas|desempenho)\b/.test(normalized)) return null;
   const contextText = [...userHistory].reverse().find((text) => (
     extractExplicitMonths(text, now).length > 0
     || /\b(mes passado|mes anterior|semana passada|esta semana|este mes|mes atual)\b/.test(normalizeMessage(text))
@@ -155,6 +186,12 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
       previousPeriod = monthKey(previous.year, previous.month);
       basis = 'mês mencionado contra o mês imediatamente anterior, ambos completos';
     }
+  } else if (/\b(este mes|deste mes|mes atual)\b/.test(periodNormalized)
+    || /\bcom (o )?(mes passado|mes anterior)\b/.test(periodNormalized)) {
+    currentPeriod = 'month';
+    previousPeriod = 'last_month_same_period';
+    contextPeriod = 'last_month';
+    basis = 'mês atual até hoje contra o mesmo intervalo de dias do mês anterior';
   } else if (/\b(mes passado|mes anterior)\b/.test(periodNormalized)) {
     const previousMonth = shiftMonth(year, month, -1);
     const beforeThat = shiftMonth(year, month, -2);
