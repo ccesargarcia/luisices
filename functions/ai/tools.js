@@ -220,6 +220,18 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
     };
   }
 
+  if (cleanPeriod === 'seven_days_before_previous') {
+    const end = new Date(d.getTime() - 14 * 24 * 60 * 60 * 1000);
+    const start = new Date(d.getTime() - 21 * 24 * 60 * 60 * 1000);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `7 dias antes da semana passada (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
   if (cleanPeriod === 'last_month_same_period' || cleanPeriod === 'mes_anterior_mesmo_periodo') {
     const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
     const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;

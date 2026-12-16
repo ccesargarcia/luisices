@@ -239,6 +239,16 @@ describe('Copiloto: análise financeira comparável', () => {
     expect(globalScope.userIdentifier).toBeNull();
     expect(globalScope.selfScope).toBe(false);
 
+    const previousWeek = planFinancialAnalysis('compara o financeiro da semana passada', [], now);
+    expect(previousWeek.currentArgs).toEqual({ period: 'previous_7_days' });
+    expect(previousWeek.previousArgs).toEqual({ period: 'seven_days_before_previous' });
+
+    const sharedYear = planFinancialAnalysis(
+      'compara o financeiro de setembro e outubro de 2025', [], now,
+    );
+    expect(sharedYear.currentArgs).toEqual({ period: '2025-10' });
+    expect(sharedYear.previousArgs).toEqual({ period: '2025-09' });
+
     const personalFollowUp = planFinancialAnalysis('analisa por que caiu', [
       { role: 'user', text: 'analisa o financeiro da Maria em setembro' },
       { role: 'user', text: 'compara o meu financeiro este mês' },

@@ -55,14 +55,22 @@ function extractExplicitMonths(text, now = new Date()) {
   for (const match of normalized.matchAll(/\b(20\d{2})[-/](0?[1-9]|1[0-2])\b/g)) {
     push(Number(match[1]), Number(match[2]));
   }
+  const namedMonths = [];
   for (const [name, month] of MONTHS) {
     const pattern = new RegExp(`\\b${name}\\b(?:\\s+de)?(?:\\s+(20\\d{2}))?`, 'g');
     for (const match of normalized.matchAll(pattern)) {
-      // Sem ano, mês futuro em relação ao atual provavelmente é do ano passado
-      // numa pergunta retrospectiva; mês atual/passado é deste ano.
-      const year = match[1] ? Number(match[1]) : (month > currentMonth ? currentYear - 1 : currentYear);
-      push(year, month);
+      namedMonths.push({ month, explicitYear: match[1] ? Number(match[1]) : null });
     }
+  }
+  const sharedYears = [...new Set(namedMonths.map((entry) => entry.explicitYear).filter(Boolean))];
+  for (const { month, explicitYear } of namedMonths) {
+    // "setembro e outubro de 2025": o ano final vale para os dois meses.
+    // Sem ano, mês futuro em relação ao atual provavelmente é do ano passado
+    // numa pergunta retrospectiva; mês atual/passado é deste ano.
+    const year = explicitYear
+      || (namedMonths.length > 1 && sharedYears.length === 1 ? sharedYears[0] : null)
+      || (month > currentMonth ? currentYear - 1 : currentYear);
+    push(year, month);
   }
   return found.sort((a, b) => a.key.localeCompare(b.key));
 }
@@ -259,9 +267,16 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     previousPeriod = monthKey(beforeThat.year, beforeThat.month);
     basis = `mês anterior completo (${monthKey(previousMonth.year, previousMonth.month)}) contra o mês anterior a ele, ambos completos`;
   } else if (/\bsemana\b/.test(periodNormalized)) {
-    currentPeriod = 'week';
-    previousPeriod = 'previous_7_days';
-    basis = 'últimos 7 dias contra os 7 dias anteriores';
+    if (/\b(semana passada|semana anterior)\b/.test(periodNormalized)
+      && !/\b(esta semana|semana atual|com a semana passada|com a semana anterior)\b/.test(periodNormalized)) {
+      currentPeriod = 'previous_7_days';
+      previousPeriod = 'seven_days_before_previous';
+      basis = 'semana passada contra os 7 dias anteriores a ela';
+    } else {
+      currentPeriod = 'week';
+      previousPeriod = 'previous_7_days';
+      basis = 'últimos 7 dias contra os 7 dias anteriores';
+    }
   } else if (/\bhoje\b/.test(periodNormalized) && !/\bmes\b/.test(periodNormalized)) {
     currentPeriod = 'today';
     previousPeriod = 'yesterday';
