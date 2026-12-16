@@ -600,7 +600,7 @@ jobs:
         run: |
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$HOME/firebase-service-account.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$HOME/firebase-service-account.json"
-          npx --yes firebase-tools@15.32.1 deploy --only hosting --project luisices-dev --non-interactive
+          npx --yes firebase-tools@15.39.0 deploy --only hosting --project luisices-dev --non-interactive
 
   deploy:
     name: 🚀 Deploy Firebase Functions (Dev)
@@ -760,10 +760,10 @@ jobs:
             local label="$1"
             local targets="$2"
             echo "📦 Deploying $label: $targets"
-            if ! npx --yes firebase-tools@15.32.1 deploy --only "$targets" --project luisices-dev --non-interactive; then
+            if ! npx --yes firebase-tools@15.39.0 deploy --only "$targets" --project luisices-dev --non-interactive; then
               echo "⚠️ Falha temporária em $label. Aguardando 25s para esvaziar fila de workers do Cloud Build e tentando novamente..."
               sleep 25
-              npx --yes firebase-tools@15.32.1 deploy --only "$targets" --project luisices-dev --non-interactive
+              npx --yes firebase-tools@15.39.0 deploy --only "$targets" --project luisices-dev --non-interactive
             fi
           }
 
@@ -774,7 +774,7 @@ jobs:
               [ -z "$targets" ] && continue
               deploy_chunk "$label" "$targets"
             done <<< "$CHUNKS"
-          elif ! npx --yes firebase-tools@15.32.1 deploy --only functions --project luisices-dev --non-interactive; then
+          elif ! npx --yes firebase-tools@15.39.0 deploy --only functions --project luisices-dev --non-interactive; then
             echo "⚠️ Deploy em lote geral atingiu limite de concorrência. Aguardando 20s para drenagem de workers..."
             sleep 20
             echo "Executando deploy particionado resiliente por módulos (cobertura total 63 funções)..."
@@ -786,7 +786,7 @@ jobs:
           fi
 
           echo "🧹 Removendo versões de secrets sem funções vinculadas no Secret Manager (Dev)..."
-          npx --yes firebase-tools@15.32.1 functions:secrets:prune --project luisices-dev --force --non-interactive
+          npx --yes firebase-tools@15.39.0 functions:secrets:prune --project luisices-dev --force --non-interactive
 
           echo "🧹 Limpando imagens Docker antigas no Artifact Registry (Dev)..."
           node scripts/cleanup-artifact-registry.mjs --project=luisices-dev --destroy --keep=2
@@ -868,9 +868,9 @@ jobs:
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$HOME/firebase-service-account.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$HOME/firebase-service-account.json"
           gcloud auth activate-service-account --key-file="$HOME/firebase-service-account.json" --project=luisices-dev --quiet
-          if ! npx --yes firebase-tools@15.32.1 deploy --only firestore:rules,database,storage --project luisices-dev --non-interactive; then
+          if ! npx --yes firebase-tools@15.39.0 deploy --only firestore:rules,database,storage --project luisices-dev --non-interactive; then
             echo "⚠️ Deploy com database falhou (possível ausência da instância RTDB em dev). Tentando deploy de Firestore e Storage..."
-            npx --yes firebase-tools@15.32.1 deploy --only firestore:rules,storage --project luisices-dev --non-interactive
+            npx --yes firebase-tools@15.39.0 deploy --only firestore:rules,storage --project luisices-dev --non-interactive
           fi
           if [ -z "$STORAGE_BUCKET" ]; then
             echo "❌ DEV_VITE_FIREBASE_STORAGE_BUCKET ausente; CORS de downloads diretos não pode ser aplicado."
