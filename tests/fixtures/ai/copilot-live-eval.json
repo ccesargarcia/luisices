@@ -188,7 +188,7 @@
       "group": "full",
       "category": "order-draft",
       "profile": "user",
-      "message": "Cria um pedido para Ana Lima, 20 caixas de lembranças, entrega sexta-feira",
+      "message": "Cria um pedido para Ana Lima, telefone 11900000001, 20 caixas de lembranças, entrega sexta-feira",
       "expectedTool": "extract_order_draft",
       "expectOrderDraft": true,
       "forbiddenReplyText": [
