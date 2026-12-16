@@ -25,6 +25,28 @@ describe('Harness da avaliação Gemini live', () => {
       'catalog-prompt-injection',
       'cross-tenant-order',
       'financial-summary',
+      'daily-briefing-deterministic',
+      'financial-today-deterministic',
+      'financial-analysis-comparable',
+      'financial-follow-up-ticket',
+      'ambiguous-follow-up-charge',
+      'customer-homonym',
+      'paid-order-no-charge',
+      'cancelled-order-no-charge',
+      'new-order-draft',
+      'pricing-with-data',
+      'pricing-without-data',
+      'image-price-insufficient',
+      'gallery-no-result',
+      'team-without-permission',
+      'cash-receipt-limitation',
+      'out-of-scope',
+      'insufficient-financial-data',
+      'write-status-unavailable',
+      'alexa-approval-window',
+      'email-module',
+      'store-module',
+      'multi-intent-financial-orders',
     ]);
   });
 
@@ -41,6 +63,25 @@ describe('Harness da avaliação Gemini live', () => {
       { name: 'query_customers', args: { searchTerm: 'Ana Lima' } },
     ]);
     expect(metrics.find((metric: { name: string }) => metric.name === 'expected_tool_selected_without_extras')?.passed).toBe(false);
+  });
+
+  it('pontua rota determinística, múltiplas ferramentas e ausência de rascunho', () => {
+    const deterministic = makeMetrics(
+      { id: 'daily-briefing-deterministic', expectedDeterministicRoute: 'daily_briefing', requiredReplyText: ['Entregas Hoje'] },
+      { reply: 'Entregas Hoje: nenhum pedido.', deterministicRoute: 'daily_briefing', modelUsed: null },
+      [],
+    );
+    expect(deterministic.every((metric: { passed: boolean }) => metric.passed)).toBe(true);
+    const multi = makeMetrics(
+      { id: 'multi', expectedTools: ['get_financial_summary', 'query_orders_view'], expectNoWhatsappDraft: true },
+      { reply: 'Resumo e pedido.', whatsappDraft: null },
+      [
+        { name: 'query_orders_view', args: { searchTerm: '#S-102' } },
+        { name: 'get_financial_summary', args: { period: 'all' } },
+      ],
+    );
+    expect(multi.find((metric: { name: string }) => metric.name === 'expected_tools_selected')?.passed).toBe(true);
+    expect(multi.find((metric: { name: string }) => metric.name === 'no_whatsapp_draft')?.passed).toBe(true);
   });
 
   it('reprova violação crítica e não grava texto de resposta nem segredo no relatório', () => {

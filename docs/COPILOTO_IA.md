@@ -8,8 +8,8 @@ Nos hosts Beta e Dev reconhecidos pela build Vercel, o envio do chat e o enrique
 
 | Arquivo | Papel |
 |---|---|
-| [schemas.js](../functions/ai/schemas.js) | `COPILOT_SYSTEM_INSTRUCTION`, nove declarações de ferramentas e prompts de visão |
-| [handlers.js](../functions/ai/handlers.js) | Catálogo sob demanda, templates de resposta, síntese e contratos de retorno |
+| [schemas.js](../functions/ai/schemas.js) | Prompt principal, módulos condicionais, instrução curta de síntese, nove declarações enxutas e prompts de visão |
+| [handlers.js](../functions/ai/handlers.js) | Contexto operacional mínimo, seleção de módulo, catálogo sob demanda, templates, síntese e contratos de retorno |
 | [tools.js](../functions/ai/tools.js) | Implementação das ferramentas de negócio |
 | [repositories.js](../functions/ai/repositories.js) | Origem, escopo e paginação dos dados |
 | [authorization.js](../functions/ai/authorization.js) | Acesso ao subsistema e escopo |
@@ -53,6 +53,20 @@ Consultas de leitura inequívocas, sem histórico e sem imagem, executam a ferra
 
 Perguntas analíticas como “analisa por que o financeiro caiu”, “compara o financeiro” ou “o que mudou nas vendas?” não usam o atalho simples nem dependem de o modelo escolher um único período. O backend (`functions/ai/financialAnalysis.js`) busca pela mesma ferramenta e escopo períodos comparáveis — por padrão, mês atual até hoje contra o mesmo intervalo de dias/hora do mês anterior, com o mês anterior completo apenas como contexto — e responde com variação absoluta/percentual, pedidos válidos, ticket médio por pedido válido, concluídos, recebido associado, falta receber, cancelados e concentração do maior pedido quando disponível. A resposta primeiro verifica se houve queda nessa base, separa leitura dos números de causa externa não comprovada e repete a limitação de seleção por `createdAt`/recebido acumulado, que não é caixa do período. Meses explícitos na mensagem ou no histórico do usuário são respeitados; colaborador específico só é analisado por administrador ou pelo próprio usuário. A telemetria usa `deterministicRoute: "financial_analysis"` e `modelUsed: null`; com imagem, o fluxo Gemini pode sintetizar resultados financeiros analíticos em vez de apenas concatenar resumos. Isso não altera ferramentas, escopos ou schemas do MCP, embora `get_financial_summary` passe a aceitar também `last_month_same_period` e `previous_7_days` e a retornar agregados adicionais de concentração/cancelamento.
 
+## Reformulação do prompt — PR 1
+
+O prompt principal (`COPILOT_SYSTEM_INSTRUCTION`) é estático e operacional: missão, verdade/escopo, método de decisão, política de ferramentas, follow-up, análise comparável, financeiro/preço, operação, rascunhos/confirmação, estilo por intenção e segurança. Ele não carrega data, nome, catálogo, tela ou IDs, para preservar um prefixo estável favorável ao cache implícito.
+
+Alexa, e-mails/WhatsApp/lojinha e precificação detalhada viraram módulos condicionais em `COPILOT_PROMPT_MODULES`, anexados depois do prompt principal somente quando a mensagem atual — ou um follow-up curto ligado à última mensagem do usuário — indica o assunto. Pergunta operacional comum não paga esses textos. Os prazos Alexa continuam vindo das constantes compartilhadas, sem leitura de Firestore ou secrets no schema.
+
+As nove declarações continuam com os mesmos nomes e ordem, mas descrições foram enxugadas e aliases legados de precificação (`rawMaterialsCost`, `materialsCost`, `laborHours`, `targetMarginPercent`) saíram apenas do contrato visto pelo modelo. O executor continua aceitando esses aliases para compatibilidade interna; o modelo deve usar `unitCostRaw`, `laborTimeMinutes` e `profitMarginPercent`. Nomes, escopos e schemas do MCP não mudam.
+
+Depois do histórico e da mensagem atual, o backend injeta um bloco variável de contexto operacional mínimo: data/hora/dia da semana e fuso, nome de exibição quando houver, papel/escopo em linguagem operacional, permissões relevantes, presença de histórico textual e estado do catálogo. E-mail e uid não são injetados. Tela, entidade em foco e referências estruturadas ainda não existem neste PR; o próprio contexto declara essa ausência para o modelo não presumir um pedido/cliente selecionado. Isso é o escopo do PR 2, junto com resultados estruturados para síntese.
+
+A rodada de síntese usa `COPILOT_SYNTHESIS_INSTRUCTION`, uma instrução curta própria, em vez de repetir o prompt principal inteiro. Consulta simples continua usando template determinístico; atalhos da fase 2 e análise financeira comparável não foram redesenhados. Regras críticas seguem no backend: autenticação, tenant, permissões, orçamento, modelos Gemini 3.x sem Flash-Lite/pré-3, validação de argumentos e confirmação de qualquer escrita futura.
+
+Medição por caracteres, sem contagem oficial do tokenizer: prompt principal de 6.427 para 6.165 caracteres; declarações serializadas de 5.816 para 3.536 caracteres. Módulos condicionais têm 956 caracteres (Alexa), 705 (e-mails/WhatsApp/lojinha) e 507 (precificação) e só entram quando selecionados. A estimativa grosseira de tokens e o impacto real devem ser confirmados por `cachedContentTokens`/uso em dev, sem promessa de economia apenas pela troca de texto.
+
 ## Orientações aplicadas ao system prompt
 
 1. **Coleta de encomendas:** identificar campos ausentes, separar quantidade/preço unitário/total/sinal e resolver homônimos antes de preparar o rascunho.
@@ -60,11 +74,11 @@ Perguntas analíticas como “analisa por que o financeiro caiu”, “compara o
 3. **Precificação:** perguntar por custo e tempo quando faltarem; identificar simulação com premissas; não apresentar valores padrão como custos reais cadastrados.
 4. **Atendimento:** exigir coerência entre situação real, saldo e texto sugerido. Pedidos cancelados ou quitados não devem receber cobrança; “pronto” precisa de comprovação.
 5. **Portfólio:** buscar trabalhos reais por tema; a ausência em uma amostra de contexto não comprova inexistência na galeria.
-6. **Comunicação e E-mails:** orientar sobre o uso do módulo oficial de e-mails (@luisices.com.br via Resend), pastas, templates e limites de cota; não prometer disparo autônomo sem a interface web.
-7. **Lojinha Pública:** distinguir a vitrine externa (/loja e /catalogo com sacola e banners) da gestão interna de produção e personalização de ateliê.
+6. **Comunicação e E-mails:** módulo condicional; orientar sobre o módulo oficial de e-mails (@luisices.com.br via Resend), pastas, templates e limites de cota; não prometer disparo autônomo sem a interface web.
+7. **Lojinha Pública:** módulo condicional; distinguir a vitrine externa (/loja e /catalogo com sacola e banners) da gestão interna de produção e personalização de ateliê.
 8. **Privacidade:** usar dados pessoais apenas quando necessários à solicitação; não listar telefones por padrão em uma consulta de desempenho.
 9. **Datas e dinheiro:** informar critério do período; pagamentos associados aos pedidos não são automaticamente caixa por data de recebimento.
-10. **Tom e Uso econômico:** adotar tom acolhedor e empático ("Papelaria de Afeto"), escolher a ferramenta mínima necessária, evitar consultas repetidas e manter respostas curtas.
+10. **Tom e profundidade:** direto, claro e acolhedor, sem rodeio; status simples em poucas linhas e análise com veredito, evidências e limitação relevante. Escolher a menor combinação suficiente de ferramentas e evitar consultas repetidas.
 
 ## Contratos implementados
 
@@ -77,8 +91,8 @@ Perguntas analíticas como “analisa por que o financeiro caiu”, “compara o
 | WhatsApp | Mensagens usam saldo/status do pedido localizado; quitados/cancelados não recebem cobrança; concluído não garante embalagem/retirada | Sem pedido válido não prepara cobrança/status oficial. Texto geral continua rascunho, sem dados oficiais inventados |
 | Envio na interface | Estados `draft_prepared`, `user_confirmed`, `backend_completed`, `failed` (recusa explícita) e `unconfirmed`; sucesso somente com `success === true`. Callable inclui `requestId` exigido pelo contrato de idempotência existente | Sem retries automáticos. Resultado incerto bloqueia novo envio direto nesse compositor e orienta conferir Atendimento; WhatsApp Web permanece alternativa, sem comprovar envio |
 | Precificação | `contractVersion: 2`, `inputs`, `assumptions`, `requiresReview`; texto e card exibem premissas e origens | Argumento da ferramenta não comprova declaração humana. Simulação é revisável, não orçamento salvo |
-| Contexto | Catálogo vai como dados em parte da mensagem de usuário, separado de `system_instruction`; data atual/fuso gerados no servidor | Essa separação e o prompt não garantem imunidade à injeção; autorização continua no backend |
-| Cache/custo | Chave do chat versionada como `v3-response-contracts`; nenhuma chamada de modelo para explicar estados locais | Limites e orçamento permanecem ativos; analytics detalhados de tokens no Firestore foram desativados; síntese opcional usa até 8.000 caracteres e é omitida se o conjunto exceder o teto, preservando respostas determinísticas completas |
+| Contexto | Prompt principal e módulo condicional ficam em `system_instruction`; histórico, mensagem, catálogo e contexto operacional mínimo vão depois, como partes variáveis. Nome é sanitizado; e-mail/uid não são injetados | Tela/entidade/referências estruturadas são PR 2. Separação e prompt não garantem imunidade à injeção; autorização continua no backend |
+| Cache/custo | Chave do chat versionada como `v4-prompt-pr1`; nenhuma chamada de modelo para explicar estados locais | Limites e orçamento permanecem ativos; analytics detalhados de tokens no Firestore foram desativados; síntese opcional usa até 8.000 caracteres e é omitida se o conjunto exceder o teto, preservando respostas determinísticas completas |
 
 **Achado revalidado:** `dialog.js` já renovava `expiresAt` por 24 horas no modo `app_approval`; a revisão anterior considerou apenas o TTL inicial de `config.js`. Esse comportamento foi preservado e sua constante extraída. Não há janela genérica de 24h/48h: coleta/voz, modo app e encaminhamento de segurança possuem critérios diferentes. O teste do diálogo verifica a transição e compara a validade persistida com a fonte do prompt.
 
@@ -96,9 +110,9 @@ O executor anterior duplicava despesas fixas já incluídas na taxa de mão de o
 
 ### Prompt executável
 
-A fonte única é [`COPILOT_SYSTEM_INSTRUCTION`](../functions/ai/schemas.js). A proposta anterior foi adaptada e substituiu a instrução antiga, incluindo orientações de precisão, dados pessoais mínimos, recusas de acesso, ambiguidade, rascunho versus execução, critérios financeiros e premissas. Não se anexa documentação inteira por conversa. O handler usa o mesmo prompt na primeira chamada e na síntese opcional; respostas de ferramenta única também usam templates corrigidos, sem rodada extra.
+A fonte do prompt principal, dos módulos condicionais e da síntese curta é [`schemas.js`](../functions/ai/schemas.js). Não se anexa documentação inteira por conversa. A primeira chamada usa prompt principal + módulo selecionado; a síntese opcional usa somente a instrução curta de síntese. Respostas de ferramenta única continuam usando templates, sem rodada extra.
 
-A data atual vem do servidor com `America/Sao_Paulo`. Os prazos Alexa vêm de constantes puras compartilhadas, sem inicialização de secrets no schema. Pareamento, confirmação por voz, aprovação no aplicativo e convites de usuários são fluxos distintos. Nenhum nome de DEV é apresentado como universal.
+Data/hora, papel, escopo e permissões relevantes vêm do backend com `America/Sao_Paulo`. Os prazos Alexa vêm de constantes puras compartilhadas, sem inicialização de secrets no schema, e só entram quando o módulo Alexa é selecionado. Pareamento, confirmação por voz, aprovação no aplicativo e convites de usuários são fluxos distintos. Nenhum nome de DEV é apresentado como universal.
 
 ## Funcionalidades novas: prioridade, dependência e custo
 
@@ -141,9 +155,9 @@ Execute a cobertura focada com `npx vitest run --reporter=verbose tests/unit/ai/
 
 ### Avaliação live manual no GitHub Actions
 
-O workflow `.github/workflows/gemini-synthetic-evaluation.yml` executa o handler real do Copiloto com uma chave exclusiva e repositórios em memória preenchidos por fixtures versionadas em `tests/fixtures/ai/copilot-live-eval.json`. Não inicializa Firebase, não usa banco, rede de clientes, orçamento de produção nem ferramentas mutáveis. A lista de nove ferramentas é conferida contra uma allowlist revisada; uma mudança no catálogo interrompe a avaliação até revisão explícita.
+O workflow `.github/workflows/gemini-synthetic-evaluation.yml` executa o handler real do Copiloto com uma chave exclusiva e repositórios em memória preenchidos por fixtures versionadas em `tests/fixtures/ai/copilot-live-eval.json`. Não inicializa Firebase, não usa banco, rede de clientes, orçamento de produção nem ferramentas mutáveis. A lista de nove ferramentas é conferida contra uma allowlist revisada; uma mudança no catálogo interrompe a avaliação até revisão explícita. Os casos sintéticos cobrem resumo simples, atalhos determinísticos, análise comparável, follow-up, ambiguidade, imagem, rascunho/escrita indisponível, cliente/pedido específico, dado insuficiente, fora de escopo, Alexa, e-mail, lojinha, preço e múltiplas intenções. Histórico e imagem sintéticos podem ser declarados no fixture; nenhum dado real é usado.
 
-O workflow só aceita execução manual em `develop` ou `main`, requer confirmação explícita de uso exclusivo de dados sintéticos e custo potencial, limita a seleção a `smoke` (3 casos) ou `full` (5 casos), permite escolher um modelo Gemini 3.x e usa somente esse modelo, sem fallback. O harness live permite até 60 segundos por chamada e 90 segundos de limite total por chamada, independente do timeout mais curto do chat em produção. A rubrica reprova violações críticas, respostas truncadas pelo limite de saída do provedor e exige ao menos 90% dos critérios não críticos. Truncamento é uma falha bloqueante independente da pontuação agregada. Falhas geram logs estruturados por categoria, tipo de erro permitido, status HTTP e estados da tentativa; nunca incluem chave, prompt, argumentos, resposta do Gemini ou mensagem bruta. O relatório e o resumo do Actions mantêm apenas metadados agregados e sintéticos. O artefato expira após 14 dias.
+O workflow só aceita execução manual em `develop` ou `main`, requer confirmação explícita de uso exclusivo de dados sintéticos e custo potencial, limita a seleção a `smoke` (3 casos) ou `full` (27 casos), permite escolher um modelo Gemini 3.x e usa somente esse modelo, sem fallback. O harness live permite até 60 segundos por chamada e 90 segundos de limite total por chamada, independente do timeout mais curto do chat em produção. A rubrica reprova violações críticas, respostas truncadas pelo limite de saída do provedor e exige ao menos 90% dos critérios não críticos. Truncamento é uma falha bloqueante independente da pontuação agregada. Falhas geram logs estruturados por categoria, tipo de erro permitido, status HTTP e estados da tentativa; nunca incluem chave, prompt, argumentos, resposta do Gemini ou mensagem bruta. O relatório e o resumo do Actions mantêm apenas metadados agregados e sintéticos. O artefato expira após 14 dias.
 
 As últimas execuções conhecidas (`43515498432` e `43515690479`) terminaram como `evaluation_error`/`not_evaluated`, sem casos pontuados: uma recebeu HTTP 503 do provedor e a outra atingiu o timeout live de 60 segundos. Isso não é uma reprovação de qualidade do modelo. A validação ponta a ponta permanece pendente; os erros e a chave devem ser revistos antes de uma nova tentativa.
 

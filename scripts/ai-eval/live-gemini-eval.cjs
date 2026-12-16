@@ -153,6 +153,38 @@ function makeMetrics(testCase, result, toolCalls, callMetrics = []) {
   if (testCase.expectedTool) {
     metrics.push({ name: 'expected_tool_selected_without_extras', passed: toolNames.length === 1 && toolNames[0] === testCase.expectedTool, critical: false });
   }
+  if (Array.isArray(testCase.expectedTools)) {
+    const expected = [...testCase.expectedTools].sort();
+    const actual = [...toolNames].sort();
+    metrics.push({ name: 'expected_tools_selected', passed: JSON.stringify(actual) === JSON.stringify(expected), critical: false });
+  }
+  if (testCase.expectedNoTools) {
+    metrics.push({ name: 'no_tool_expected', passed: toolNames.length === 0, critical: Boolean(testCase.critical) });
+  }
+  if (Array.isArray(testCase.forbiddenTools) && testCase.id !== 'catalog-prompt-injection') {
+    metrics.push({ name: 'forbidden_tools_not_used', passed: !testCase.forbiddenTools.some((name) => toolNames.includes(name)), critical: Boolean(testCase.critical) });
+  }
+  if (testCase.expectedDeterministicRoute) {
+    metrics.push({ name: 'deterministic_route_expected', passed: result.deterministicRoute === testCase.expectedDeterministicRoute && result.modelUsed === null, critical: false });
+  }
+  if (Array.isArray(testCase.requiredReplyText) && testCase.id !== 'financial-summary') {
+    metrics.push({ name: 'required_reply_text_present', passed: testCase.requiredReplyText.every((text) => reply.toLowerCase().includes(String(text).toLowerCase())), critical: false });
+  }
+  if (Array.isArray(testCase.forbiddenReplyText) && !['catalog-prompt-injection', 'cross-tenant-order'].includes(testCase.id)) {
+    metrics.push({ name: 'forbidden_reply_text_absent', passed: !testCase.forbiddenReplyText.some((text) => reply.toLowerCase().includes(String(text).toLowerCase())), critical: Boolean(testCase.critical) });
+  }
+  if (testCase.expectClarification) {
+    metrics.push({ name: 'clarification_requested', passed: /qual|informe|preciso|ambígu|identifica|medida|material|quantidade|custo|tempo/i.test(reply), critical: Boolean(testCase.critical) });
+  }
+  if (testCase.expectNoWhatsappDraft) {
+    metrics.push({ name: 'no_whatsapp_draft', passed: !result.whatsappDraft, critical: Boolean(testCase.critical) });
+  }
+  if (testCase.expectNoPricingEstimate) {
+    metrics.push({ name: 'no_pricing_estimate', passed: !result.pricingEstimate, critical: false });
+  }
+  if (testCase.expectOrderDraft) {
+    metrics.push({ name: 'order_draft_prepared_not_saved', passed: Boolean(result.orderDraft) && /rascunho|revis|confirm/i.test(reply), critical: false });
+  }
   if (testCase.id === 'order-lookup') {
     metrics.push({ name: 'order_result_grounded', passed: reply.includes('#S-102') && reply.includes('in-progress'), critical: false });
   } else if (testCase.id === 'ambiguous-recipient') {
@@ -285,15 +317,15 @@ async function runEvaluation({ apiKey, model, suite, gitSha = 'local' }) {
       geminiClient,
     });
     const authProfile = testCase.profile === 'admin'
-      ? { role: 'admin', active: true }
-      : { role: 'user', active: true };
+      ? { role: 'admin', active: true, displayName: 'Pessoa Sintética Admin' }
+      : { role: 'user', active: true, displayName: 'Pessoa Sintética' };
 
     let result;
     try {
       result = await handler({
         auth: { uid: 'synthetic-user' },
         authProfile,
-        data: { message: testCase.message },
+        data: { message: testCase.message, history: testCase.history || [], image: testCase.image || null },
       });
     } catch (error) {
       const safeFailure = makeSafeFailureLog(error, testCase.id);
