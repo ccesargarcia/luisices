@@ -45,7 +45,7 @@ jobs:
           node-version: '22'
 
       - name: Install Firebase CLI
-        run: npm install --global firebase-tools@15.32.1
+        run: npm install --global firebase-tools@15.39.0
 
       - name: Deploy Indexes (Dev)
         if: inputs.environment == 'dev'
