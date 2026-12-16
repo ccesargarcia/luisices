@@ -154,12 +154,27 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   const periodNormalized = normalizeMessage(periodText);
   const explicitMonths = extractExplicitMonths(periodText, now);
   const { year, month } = businessYearMonth(now);
-  const explicitSelfScope = /\b(meu|minha|geral|todo o atelie|do atelie|da empresa)\b/.test(normalized);
-  const userIdentifier = extractUserIdentifier(message)
-    || (explicitSelfScope
-      ? null
-      : [...userHistory].reverse().map(extractUserIdentifier).find(Boolean))
-    || null;
+  const explicitPersonalScope = /\b(meu|minha)\b/.test(normalized);
+  const explicitGlobalScope = /\b(geral|todo o atelie|do atelie|da empresa)\b/.test(normalized);
+  let userIdentifier = extractUserIdentifier(message);
+  let selfScope = explicitPersonalScope && !userIdentifier;
+  if (!userIdentifier && !explicitPersonalScope && !explicitGlobalScope) {
+    for (const text of [...userHistory].reverse()) {
+      const historicalIdentifier = extractUserIdentifier(text);
+      const historicalNormalized = normalizeMessage(text);
+      if (historicalIdentifier) {
+        userIdentifier = historicalIdentifier;
+        break;
+      }
+      if (/\b(meu|minha)\b/.test(historicalNormalized)) {
+        selfScope = true;
+        break;
+      }
+      if (/\b(geral|todo o atelie|do atelie|da empresa)\b/.test(historicalNormalized)) {
+        break;
+      }
+    }
+  }
 
   let currentPeriod;
   let previousPeriod;
@@ -280,7 +295,7 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     contextArgs: contextPeriod ? withUser(contextPeriod) : null,
     basis,
     userIdentifier,
-    selfScope: explicitSelfScope && !userIdentifier,
+    selfScope,
   };
 }
 

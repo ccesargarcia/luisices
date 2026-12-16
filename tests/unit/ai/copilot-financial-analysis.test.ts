@@ -232,6 +232,19 @@ describe('Copiloto: análise financeira comparável', () => {
     expect(planFinancialAnalysis(
       'compara o financeiro e lista as entregas de hoje', [], now,
     )).toBeNull();
+
+    const globalScope = planFinancialAnalysis('compara o financeiro geral este mês', [
+      { role: 'user', text: 'analisa o financeiro da Maria' },
+    ], now);
+    expect(globalScope.userIdentifier).toBeNull();
+    expect(globalScope.selfScope).toBe(false);
+
+    const personalFollowUp = planFinancialAnalysis('analisa por que caiu', [
+      { role: 'user', text: 'analisa o financeiro da Maria em setembro' },
+      { role: 'user', text: 'compara o meu financeiro este mês' },
+    ], now);
+    expect(personalFollowUp.userIdentifier).toBeNull();
+    expect(personalFollowUp.selfScope).toBe(true);
   });
 
   it('escopo próprio de admin filtra pelo UID do chamador', async () => {
