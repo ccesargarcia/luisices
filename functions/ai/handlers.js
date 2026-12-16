@@ -6,6 +6,11 @@ const { getCallerScope, validateAiAccess, validateGalleryAccess } = require('./a
 const { TOOLS_DECLARATIONS, COPILOT_SYSTEM_INSTRUCTION, GALLERY_VISION_PROMPT, STORE_PRODUCT_VISION_PROMPT } = require('./schemas');
 const { INPUT_LIMITS, TIMEOUTS, MODEL_CONFIG, TOOL_LIMITS, BUSINESS_TIMEZONE } = require('./config');
 const { matchDeterministicRoute } = require('./deterministicRoutes');
+const {
+  isFinancialAnalysisIntent,
+  planFinancialAnalysis,
+  formatFinancialAnalysis,
+} = require('./financialAnalysis');
 
 function needsCatalogContext(message = '') {
   const normalized = String(message).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -340,6 +345,59 @@ function createAiAgentChatHandler(deps = {}) {
       }
     }
 
+    // 2c. Análise financeira comparável: perguntas como "por que o
+    // financeiro caiu?" não são atalho simples nem podem depender de o
+    // modelo escolher um único período. O backend busca períodos
+    // comparáveis pela mesma ferramenta/escopo e interpreta os agregados.
+    // Com imagem, o fluxo Gemini decide, mas a síntese financeira é liberada
+    // abaixo para não devolver apenas blocos formatados.
+    const financialAnalysisIntent = isFinancialAnalysisIntent(cleanMessage, history);
+    const financialAnalysisPlan = (!hasImageInput && toolsExecutor)
+      ? planFinancialAnalysis(cleanMessage, history)
+      : null;
+    if (financialAnalysisPlan) {
+      const identifier = financialAnalysisPlan.userIdentifier;
+      const identifierIsSelf = identifier && (
+        identifier.toLowerCase() === String(scope.displayName || '').toLowerCase()
+        || identifier.toLowerCase() === String(scope.email || '').toLowerCase()
+      );
+      if (identifier && !scope.isAdmin && !identifierIsSelf) {
+        const err = new Error('Apenas administradores podem analisar o financeiro de outro colaborador.');
+        err.code = 'permission-denied';
+        throw err;
+      }
+      const effectivePlan = financialAnalysisPlan.selfScope
+        ? {
+          ...financialAnalysisPlan,
+          userIdentifier: scope.uid,
+          currentArgs: { ...financialAnalysisPlan.currentArgs, userIdentifier: scope.uid },
+          previousArgs: { ...financialAnalysisPlan.previousArgs, userIdentifier: scope.uid },
+          contextArgs: financialAnalysisPlan.contextArgs
+            ? { ...financialAnalysisPlan.contextArgs, userIdentifier: scope.uid }
+            : null,
+        }
+        : financialAnalysisPlan;
+      const [current, previous, context] = await Promise.all([
+        toolsExecutor.executeFinancialSummary(effectivePlan.currentArgs, scope),
+        toolsExecutor.executeFinancialSummary(effectivePlan.previousArgs, scope),
+        effectivePlan.contextArgs
+          ? toolsExecutor.executeFinancialSummary(effectivePlan.contextArgs, scope)
+          : Promise.resolve(null),
+      ]);
+      return {
+        success: true,
+        reply: formatFinancialAnalysis(current, previous, context, effectivePlan),
+        orderDraft: null,
+        whatsappDraft: null,
+        pricingEstimate: null,
+        galleryItems: null,
+        modelUsed: null,
+        cachedContentTokens: 0,
+        catalogLoaded: false,
+        deterministicRoute: 'financial_analysis',
+      };
+    }
+
     // 3. Verificação Symmetrical de Cache (R06)
     const hasHistory = Array.isArray(history) && history.length > 0;
     const hasImage = Boolean(image && image.base64);
@@ -546,7 +604,7 @@ function createAiAgentChatHandler(deps = {}) {
         // reduzindo latência e custo. O resultado determinístico acima segue
         // como fallback caso a síntese falhe.
         const containsFinancialResults = functionCalls.some((call) => ['get_financial_summary', 'daily_briefing', 'get_user_summary', 'query_orders_view', 'calculate_pricing_estimate'].includes(call.name));
-        if (!containsFinancialResults && functionCalls.length > 1 && TOOL_LIMITS.MAX_MODEL_ROUNDS > 1 && answers.length > 1 && answers.join('\n\n').length <= 8000) {
+        if ((!containsFinancialResults || financialAnalysisIntent) && functionCalls.length > 1 && TOOL_LIMITS.MAX_MODEL_ROUNDS > 1 && answers.length > 1 && answers.join('\n\n').length <= 8000) {
           const remainingMs = TIMEOUTS.CHAT_TOTAL_MS - (Date.now() - startTime);
           if (remainingMs > 1000) {
             let synthesisContextChars = 8000;
@@ -563,7 +621,7 @@ function createAiAgentChatHandler(deps = {}) {
             const synthesisPayload = {
               system_instruction: {
                 parts: [{
-                  text: `${COPILOT_SYSTEM_INSTRUCTION}\n\nVocê está na rodada final de síntese. Use somente os resultados das ferramentas fornecidos nesta conversa. Preserve nomes, datas e valores exatamente; não recalcule nem invente dados. Responda diretamente ao pedido e destaque divergências ou limitações.`,
+                  text: `${COPILOT_SYSTEM_INSTRUCTION}\n\nVocê está na rodada final de síntese. Use somente os resultados das ferramentas fornecidos nesta conversa. Preserve nomes, datas e valores exatamente; não invente dados. Em análise financeira, primeiro verifique se houve queda/subida na base comparável, quantifique diferenças somente a partir dos valores fornecidos, separe fato de hipótese e não despeje um único resumo sem interpretação. Responda diretamente ao pedido e destaque divergências ou limitações.`,
                 }],
               },
               contents: [

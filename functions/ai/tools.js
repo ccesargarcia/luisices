@@ -162,6 +162,23 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
     };
   }
 
+  if (cleanPeriod === 'two_days_ago' || cleanPeriod === 'anteontem') {
+    const targetDate = new Date(d.getTime() - 2 * 24 * 60 * 60 * 1000);
+    const tParts = formatter.formatToParts(targetDate);
+    const tYear = Number(tParts.find((p) => p.type === 'year')?.value || currentYear);
+    const tMonth = Number(tParts.find((p) => p.type === 'month')?.value || currentMonth);
+    const tDay = Number(tParts.find((p) => p.type === 'day')?.value || currentDay);
+    const start = new Date(`${tYear}-${pad(tMonth)}-${pad(tDay)}T00:00:00.000${spOffset}`);
+    const end = new Date(`${tYear}-${pad(tMonth)}-${pad(tDay)}T23:59:59.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Anteontem (${formatBr(start)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
   if (cleanPeriod === 'yesterday' || cleanPeriod === 'ontem') {
     const yestDate = new Date(d.getTime() - 24 * 60 * 60 * 1000);
     const yParts = formatter.formatToParts(yestDate);
@@ -191,6 +208,52 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
     };
   }
 
+  if (cleanPeriod === 'previous_7_days' || cleanPeriod === 'semana_anterior') {
+    const end = new Date(d.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const start = new Date(d.getTime() - 14 * 24 * 60 * 60 * 1000);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `7 dias anteriores (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
+  if (cleanPeriod === 'seven_days_before_previous') {
+    const end = new Date(d.getTime() - 14 * 24 * 60 * 60 * 1000);
+    const start = new Date(d.getTime() - 21 * 24 * 60 * 60 * 1000);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `7 dias antes da semana passada (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
+  if (cleanPeriod === 'last_month_same_period' || cleanPeriod === 'mes_anterior_mesmo_periodo') {
+    const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+    const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+    const lastDayOfPrevMonth = new Date(prevYear, prevMonth, 0).getDate();
+    const comparableDay = Math.min(currentDay, lastDayOfPrevMonth);
+    const start = new Date(`${prevYear}-${pad(prevMonth)}-01T00:00:00.000${spOffset}`);
+    const timeParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: BUSINESS_TIMEZONE, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }).formatToParts(d);
+    const timePart = (type) => timeParts.find((p) => p.type === type)?.value || '00';
+    const end = comparableDay < currentDay
+      ? new Date(`${prevYear}-${pad(prevMonth)}-${pad(comparableDay)}T23:59:59.999${spOffset}`)
+      : new Date(`${prevYear}-${pad(prevMonth)}-${pad(comparableDay)}T${timePart('hour')}:${timePart('minute')}:${timePart('second')}.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Mês Anterior, mesmo período (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
   if (cleanPeriod === 'last_month' || cleanPeriod === 'previous_month' || cleanPeriod === 'mes_passado' || cleanPeriod === 'mes_anterior') {
     const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
     const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
@@ -214,6 +277,35 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
       periodLabel: `Mês Atual (${formatBr(start)} a ${formatBr(d)})`,
       startFormatted: formatBr(start),
       endFormatted: formatBr(d),
+    };
+  }
+
+  if (cleanPeriod === 'previous_year_same_period' || cleanPeriod === 'ano_anterior_mesmo_periodo') {
+    const start = new Date(`${currentYear - 1}-01-01T00:00:00.000${spOffset}`);
+    const end = new Date(d.getTime());
+    end.setUTCFullYear(end.getUTCFullYear() - 1);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Ano Anterior, mesmo período (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
+  const specificYearMatch = cleanPeriod.match(/^(20\d{2})$/);
+  if (specificYearMatch) {
+    const targetYear = Number(specificYearMatch[1]);
+    const start = new Date(`${targetYear}-01-01T00:00:00.000${spOffset}`);
+    const end = targetYear === currentYear
+      ? d
+      : new Date(`${targetYear}-12-31T23:59:59.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Ano ${targetYear} (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
     };
   }
 
@@ -557,6 +649,14 @@ class AiToolsExecutor {
       : validOrders.length > 0
         ? grossIssuedVolume / validOrders.length
         : 0;
+    const largestValidOrderValue = validOrders.reduce(
+      (largest, order) => Math.max(largest, order.isExchange ? 0 : (Number(order.totalPrice) || 0)),
+      0,
+    );
+    const cancelledVolume = cancelledOrders.reduce(
+      (sum, order) => sum + (order.isExchange ? 0 : (Number(order.totalPrice) || 0)),
+      0,
+    );
 
     const conversionRate = validOrders.length > 0 ? (completedOrders.length / validOrders.length) * 100 : 0;
 
@@ -584,6 +684,11 @@ class AiToolsExecutor {
       pedidosPendentes: pendingOrders.length,
       pedidosCancelados: cancelledOrders.length,
       totalPedidosValidos: validOrders.length,
+      maiorPedidoValido: Number(largestValidOrderValue.toFixed(2)),
+      concentracaoMaiorPedidoPercent: grossIssuedVolume > 0
+        ? Number(((largestValidOrderValue / grossIssuedVolume) * 100).toFixed(1))
+        : 0,
+      volumeCancelado: Number(cancelledVolume.toFixed(2)),
     };
   }
 
