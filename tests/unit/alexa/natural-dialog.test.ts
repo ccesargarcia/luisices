@@ -848,7 +848,8 @@ describe('Alexa: Diálogo Natural, Contextual e Catálogo Controlado (Fases 1 a 
 
   it('TTL de aprovação no modo app usa a mesma fonte do prompt, sem alterar prazo de voz', async () => {
     const { APP_APPROVAL_TTL_MINUTES, DRAFT_TTL_MINUTES } = require('../../../functions/alexa/constants');
-    const { COPILOT_SYSTEM_INSTRUCTION } = require('../../../functions/ai/schemas');
+    const { COPILOT_SYSTEM_INSTRUCTION, buildCopilotSystemInstruction } = require('../../../functions/ai/schemas');
+    const alexaInstruction = buildCopilotSystemInstruction('Quanto tempo tenho para aprovar o pedido falado na Alexa?');
     const draftId = 'synthetic-app-ttl';
     const sessionId = 'synthetic-session-ttl';
     const db = createMockDb({ alexaDrafts: { [draftId]: {
@@ -870,8 +871,9 @@ describe('Alexa: Diálogo Natural, Contextual e Catálogo Controlado (Fases 1 a 
     const expires = db.store.alexaDrafts[draftId].expiresAt.toDate().getTime();
     expect(expires).toBeGreaterThanOrEqual(before + APP_APPROVAL_TTL_MINUTES * 60 * 1000);
     expect(expires).toBeLessThanOrEqual(Date.now() + APP_APPROVAL_TTL_MINUTES * 60 * 1000);
-    expect(COPILOT_SYSTEM_INSTRUCTION).toContain(`renovada para ${APP_APPROVAL_TTL_MINUTES / 60} horas`);
-    expect(COPILOT_SYSTEM_INSTRUCTION).toContain(`rascunho inicial Alexa vale ${DRAFT_TTL_MINUTES} minutos`);
+    expect(COPILOT_SYSTEM_INSTRUCTION).not.toContain('MÓDULO CONDICIONAL — ALEXA');
+    expect(alexaInstruction).toContain(`renovada para ${APP_APPROVAL_TTL_MINUTES / 60} horas`);
+    expect(alexaInstruction).toContain(`rascunho inicial Alexa vale ${DRAFT_TTL_MINUTES} minutos`);
   });
 
   describe('7. Imutabilidade de awaiting_app_approval', () => {
