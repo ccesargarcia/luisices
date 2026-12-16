@@ -21,6 +21,9 @@ import {
 
 const now = new Date('2026-12-16T03:00:00.000Z');
 const fresh = now.toISOString();
+// Casos que atravessam o handler usam o relógio real (sem injeção de `now`),
+// então o capturedAt precisa ser fresco no momento da execução do teste.
+const runtimeFresh = () => new Date().toISOString();
 const adminScope = {
   uid: 'synthetic-admin', role: 'admin', active: true, isAdmin: true,
   isEmployee: false, isUser: false, canViewPricing: true,
@@ -170,8 +173,8 @@ describe('Copiloto contexto PR 2 — follow-up e desambiguação', () => {
       history: [{ role: 'user', text: 'Mostra os pedidos recentes' }],
       context: {
         references: [
-          { kind: 'order', id: 'order-ana', capturedAt: fresh },
-          { kind: 'order', id: 'order-bia', capturedAt: fresh },
+          { kind: 'order', id: 'order-ana', capturedAt: runtimeFresh() },
+          { kind: 'order', id: 'order-bia', capturedAt: runtimeFresh() },
         ],
       },
     }));
@@ -194,7 +197,7 @@ describe('Copiloto contexto PR 2 — follow-up e desambiguação', () => {
     const chat = handlerMock();
     await chat.handler(request('Manda para ela', {
       history: [{ role: 'user', text: 'pedidos' }],
-      context: { references: [{ kind: 'customer', id: 'customer-ana', capturedAt: fresh }] },
+      context: { references: [{ kind: 'customer', id: 'customer-ana', capturedAt: runtimeFresh() }] },
     }));
     expect(chat.generateContent).toHaveBeenCalledTimes(1);
   });
