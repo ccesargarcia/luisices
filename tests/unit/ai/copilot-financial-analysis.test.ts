@@ -220,6 +220,31 @@ describe('Copiloto: análise financeira comparável', () => {
       { role: 'user', text: 'analisa o financeiro da Maria' },
     ], now);
     expect(selfScope.userIdentifier).toBeNull();
+    expect(selfScope.selfScope).toBe(true);
+
+    const yesterdayFollowUp = planFinancialAnalysis('analisa por que caiu', [
+      { role: 'user', text: 'resumo financeiro de setembro' },
+      { role: 'user', text: 'resumo financeiro de ontem' },
+    ], now);
+    expect(yesterdayFollowUp.currentArgs).toEqual({ period: 'yesterday' });
+    expect(yesterdayFollowUp.previousArgs).toEqual({ period: 'two_days_ago' });
+
+    expect(planFinancialAnalysis(
+      'compara o financeiro e lista as entregas de hoje', [], now,
+    )).toBeNull();
+  });
+
+  it('escopo próprio de admin filtra pelo UID do chamador', async () => {
+    const { deps, toolsExecutor } = makeDeps({
+      month: { volumeTotalEmitido: 100, totalPedidosValidos: 1 },
+      last_month_same_period: { volumeTotalEmitido: 200, totalPedidosValidos: 1 },
+      last_month: { volumeTotalEmitido: 200, totalPedidosValidos: 1 },
+    });
+    await createAiAgentChatHandler(deps)(request('compara o meu financeiro este mês'));
+    expect(toolsExecutor.executeFinancialSummary).toHaveBeenCalledWith(
+      { period: 'month', userIdentifier: 'admin-1' },
+      expect.objectContaining({ uid: 'admin-1', isAdmin: true }),
+    );
   });
 
   it('período mesmo intervalo termina no mesmo dia/hora do mês anterior', () => {

@@ -366,16 +366,27 @@ function createAiAgentChatHandler(deps = {}) {
         err.code = 'permission-denied';
         throw err;
       }
+      const effectivePlan = financialAnalysisPlan.selfScope
+        ? {
+          ...financialAnalysisPlan,
+          userIdentifier: scope.uid,
+          currentArgs: { ...financialAnalysisPlan.currentArgs, userIdentifier: scope.uid },
+          previousArgs: { ...financialAnalysisPlan.previousArgs, userIdentifier: scope.uid },
+          contextArgs: financialAnalysisPlan.contextArgs
+            ? { ...financialAnalysisPlan.contextArgs, userIdentifier: scope.uid }
+            : null,
+        }
+        : financialAnalysisPlan;
       const [current, previous, context] = await Promise.all([
-        toolsExecutor.executeFinancialSummary(financialAnalysisPlan.currentArgs, scope),
-        toolsExecutor.executeFinancialSummary(financialAnalysisPlan.previousArgs, scope),
-        financialAnalysisPlan.contextArgs
-          ? toolsExecutor.executeFinancialSummary(financialAnalysisPlan.contextArgs, scope)
+        toolsExecutor.executeFinancialSummary(effectivePlan.currentArgs, scope),
+        toolsExecutor.executeFinancialSummary(effectivePlan.previousArgs, scope),
+        effectivePlan.contextArgs
+          ? toolsExecutor.executeFinancialSummary(effectivePlan.contextArgs, scope)
           : Promise.resolve(null),
       ]);
       return {
         success: true,
-        reply: formatFinancialAnalysis(current, previous, context, financialAnalysisPlan),
+        reply: formatFinancialAnalysis(current, previous, context, effectivePlan),
         orderDraft: null,
         whatsappDraft: null,
         pricingEstimate: null,

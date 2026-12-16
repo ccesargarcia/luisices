@@ -133,6 +133,8 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   if (!isFinancialAnalysisIntent(message, history)) return null;
   if (hasUnsupportedFilter(message)) return null;
   if (/\b(trimestre|semestre|quinzena|ultimos \d+ dias|desde)\b/.test(normalizeMessage(message))) return null;
+  if (/\b(entregas|agenda|clientes|galeria|whatsapp|orcamento|resumo do dia)\b/.test(normalizeMessage(message))
+    || /\be (lista|listar|mostra|mostrar|traz|trazer|quais)\b/.test(normalizeMessage(message))) return null;
 
   const normalized = normalizeMessage(message);
   const userHistory = historyUserTexts(history);
@@ -141,7 +143,8 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     && !/\b(financeiro|faturamento|vendas|desempenho)\b/.test(normalized)) return null;
   const contextText = [...userHistory].reverse().find((text) => (
     extractExplicitMonths(text, now).length > 0
-    || /\b(mes passado|mes anterior|semana passada|esta semana|este mes|mes atual)\b/.test(normalizeMessage(text))
+    || /\b(mes passado|mes anterior|semana passada|esta semana|semana|este mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|ano atual)\b/.test(normalizeMessage(text))
+    || /\b20\d{2}\b/.test(normalizeMessage(text))
   )) || '';
   const periodText = extractExplicitMonths(message, now).length > 0
     || /\b(mes passado|mes anterior|semana|este mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|ano atual)\b/.test(normalized)
@@ -277,6 +280,7 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     contextArgs: contextPeriod ? withUser(contextPeriod) : null,
     basis,
     userIdentifier,
+    selfScope: explicitSelfScope && !userIdentifier,
   };
 }
 
