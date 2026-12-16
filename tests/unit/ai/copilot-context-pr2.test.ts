@@ -274,6 +274,18 @@ describe('Copiloto síntese PR 2', () => {
     ]);
   });
 
+  it('síntese preserva pedidos retornados além de cinco e sinaliza truncamento', () => {
+    const six = Array.from({ length: 6 }, (_, i) => orderSummary(`order-${i}`, `Cliente ${i}`));
+    const structured = structuredToolResult('query_orders_view', { orders: six, totalFound: 6, hasMore: false });
+    expect(structured.orders).toHaveLength(6);
+    expect(structured.truncatedForSynthesis).toBe(false);
+    const many = Array.from({ length: 25 }, (_, i) => orderSummary(`order-${i}`, `Cliente ${i}`));
+    const truncated = structuredToolResult('query_orders_view', { orders: many, totalFound: 25, hasMore: false });
+    expect(truncated.orders).toHaveLength(20);
+    expect(truncated.returnedOrders).toBe(25);
+    expect(truncated.truncatedForSynthesis).toBe(true);
+  });
+
   it('atalho determinístico preservado e devolve referência de período', async () => {
     const chat = handlerMock({
       toolsExecutor: { executeFinancialSummary: vi.fn(async () => financialResult) },

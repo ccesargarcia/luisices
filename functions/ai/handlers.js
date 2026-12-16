@@ -166,21 +166,27 @@ function structuredToolResult(name, result, args = {}) {
         todayDeliveriesCount: result.todayDeliveriesCount,
         inProgressCount: result.inProgressCount,
         pendingPaymentTotal: result.pendingPaymentTotal,
-        delayedOrders: (result.delayedOrders || []).slice(0, 5).map(leanOrder),
-        todayDeliveries: (result.todayDeliveries || []).slice(0, 5).map(leanOrder),
+        delayedOrders: (result.delayedOrders || []).slice(0, 10).map(leanOrder),
+        todayDeliveries: (result.todayDeliveries || []).slice(0, 10).map(leanOrder),
+        truncatedForSynthesis: (result.delayedOrders || []).length > 10
+          || (result.todayDeliveries || []).length > 10,
       };
     case 'query_orders_view':
       return {
         tool: name,
         totalFound: result.totalFound,
         hasMore: Boolean(result.hasMore),
-        orders: (result.orders || []).slice(0, 5).map(leanOrder),
+        returnedOrders: (result.orders || []).length,
+        truncatedForSynthesis: (result.orders || []).length > 20,
+        orders: (result.orders || []).slice(0, 20).map(leanOrder),
       };
     case 'query_customers':
       return {
         tool: name,
         totalFiltered: result.totalFiltered,
-        customers: (result.customers || []).slice(0, 5).map((customer) => ({
+        returnedCustomers: (result.customers || []).length,
+        truncatedForSynthesis: (result.customers || []).length > 20,
+        customers: (result.customers || []).slice(0, 20).map((customer) => ({
           id: customer.id || null,
           name: customer.name || null,
           city: customer.city || null,
@@ -218,7 +224,8 @@ function structuredToolResult(name, result, args = {}) {
         tool: name,
         totalFound: result.totalFound ?? items.length,
         hasMore: Boolean(result.hasMore),
-        titles: items.slice(0, 5).map((item) => item.title || null),
+        truncatedForSynthesis: items.length > 10,
+        titles: items.slice(0, 10).map((item) => item.title || null),
       };
     }
     case 'get_user_summary':
