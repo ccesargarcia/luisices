@@ -278,6 +278,11 @@ describe('Copiloto síntese PR 2', () => {
     const six = Array.from({ length: 6 }, (_, i) => orderSummary(`order-${i}`, `Cliente ${i}`));
     const structured = structuredToolResult('query_orders_view', { orders: six, totalFound: 6, hasMore: false });
     expect(structured.orders).toHaveLength(6);
+    const withProduct = structuredToolResult('query_orders_view', {
+      orders: [{ ...orderSummary('order-ana', 'Ana Sintética'), productName: 'Caixa explosão sintética' }],
+      totalFound: 1, hasMore: false,
+    });
+    expect(withProduct.orders[0].productName).toBe('Caixa explosão sintética');
     expect(structured.truncatedForSynthesis).toBe(false);
     const many = Array.from({ length: 25 }, (_, i) => orderSummary(`order-${i}`, `Cliente ${i}`));
     const truncated = structuredToolResult('query_orders_view', { orders: many, totalFound: 25, hasMore: false });

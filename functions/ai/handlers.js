@@ -131,6 +131,7 @@ function leanOrder(order = {}) {
     orderId: order.orderId || order.id || null,
     orderNumber: order.orderNumber || null,
     customerName: order.customerName || null,
+    productName: sanitizeContextLabel(order.productName || order.productSummary, 120) || null,
     status: order.status || null,
     totalPrice: Number(order.totalPrice) || 0,
     remainingAmount: Number(order.remainingAmount) || 0,
