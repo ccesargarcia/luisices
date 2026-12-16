@@ -155,7 +155,7 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     || /\b20\d{2}\b/.test(normalizeMessage(text))
   )) || '';
   const periodText = extractExplicitMonths(message, now).length > 0
-    || /\b(mes passado|mes anterior|semana|este mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|ano atual)\b/.test(normalized)
+    || /\b(mes passado|mes anterior|semana|este mes|deste mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|deste ano|ano atual)\b/.test(normalized)
     || /\b20\d{2}\b/.test(normalized)
     ? message
     : contextText;
@@ -304,6 +304,15 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   }
 
   const withUser = (period) => (userIdentifier ? { period, userIdentifier } : { period });
+  const metric = /\b(faturamento|receita|concluidos?)\b/.test(normalized)
+    ? { field: 'faturamentoRealizado', label: 'valor de pedidos concluídos' }
+    : /\b(recebido|recebimento|caixa)\b/.test(normalized)
+      ? { field: 'totalRecebido', label: 'valor já recebido nesses pedidos' }
+      : /\ba receber\b/.test(normalized)
+        ? { field: 'totalPendenteReceber', label: 'valor a receber' }
+        : /\bticket\b/.test(normalized)
+          ? { field: 'ticketMedioValido', label: 'ticket médio por pedido válido' }
+          : { field: 'volumeTotalEmitido', label: 'volume de pedidos não cancelados' };
   return {
     currentArgs: withUser(currentPeriod),
     previousArgs: withUser(previousPeriod),
@@ -311,6 +320,7 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     basis,
     userIdentifier,
     selfScope,
+    metric,
   };
 }
 
@@ -369,13 +379,21 @@ function formatFinancialAnalysis(current, previous, context, plan) {
   const currentTicket = validTicket(current);
   const previousTicket = validTicket(previous);
 
+  const metricField = plan.metric?.field || 'volumeTotalEmitido';
+  const metricLabel = plan.metric?.label || 'volume de pedidos não cancelados';
+  const currentMetric = metricField === 'ticketMedioValido' ? currentTicket : metric(current, metricField);
+  const previousMetric = metricField === 'ticketMedioValido' ? previousTicket : metric(previous, metricField);
+  const metricDiff = currentMetric - previousMetric;
   let headline;
-  if (volumeDiff < 0) {
-    headline = `Caiu nessa base comparável: o volume de pedidos não cancelados ficou ${formatBrl(Math.abs(volumeDiff))} abaixo (${formatPercent(percentChange(currentVolume, previousVolume))}).`;
-  } else if (volumeDiff > 0) {
-    headline = `Não caiu nessa base comparável: o volume de pedidos não cancelados ficou ${formatBrl(volumeDiff)} acima (${formatPercent(percentChange(currentVolume, previousVolume))}).`;
+  if (metricDiff < 0) {
+    headline = `Caiu nessa base comparável: o ${metricLabel} ficou ${formatBrl(Math.abs(metricDiff))} abaixo (${formatPercent(percentChange(currentMetric, previousMetric))}).`;
+  } else if (metricDiff > 0) {
+    headline = `Não caiu nessa base comparável: o ${metricLabel} ficou ${formatBrl(metricDiff)} acima (${formatPercent(percentChange(currentMetric, previousMetric))}).`;
   } else {
-    headline = 'Não caiu nessa base comparável: o volume de pedidos não cancelados ficou igual.';
+    headline = `Não caiu nessa base comparável: o ${metricLabel} ficou igual.`;
+  }
+  if (metricField !== 'volumeTotalEmitido') {
+    headline += ` Como contexto, o volume de pedidos não cancelados variou ${formatSignedBrl(volumeDiff)} (${formatPercent(percentChange(currentVolume, previousVolume))}).`;
   }
 
   const lines = [

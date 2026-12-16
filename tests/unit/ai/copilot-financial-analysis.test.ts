@@ -249,12 +249,31 @@ describe('Copiloto: análise financeira comparável', () => {
     expect(sharedYear.currentArgs).toEqual({ period: '2025-10' });
     expect(sharedYear.previousArgs).toEqual({ period: '2025-09' });
 
+    const currentMonthOverride = planFinancialAnalysis('compara o financeiro deste mês', [
+      { role: 'user', text: 'resumo financeiro de setembro' },
+    ], now);
+    expect(currentMonthOverride.currentArgs).toEqual({ period: 'month' });
+    expect(currentMonthOverride.previousArgs).toEqual({ period: 'last_month_same_period' });
+
     const personalFollowUp = planFinancialAnalysis('analisa por que caiu', [
       { role: 'user', text: 'analisa o financeiro da Maria em setembro' },
       { role: 'user', text: 'compara o meu financeiro este mês' },
     ], now);
     expect(personalFollowUp.userIdentifier).toBeNull();
     expect(personalFollowUp.selfScope).toBe(true);
+  });
+
+  it('faturamento usa pedidos concluídos como métrica principal', async () => {
+    const { deps } = makeDeps({
+      month: { volumeTotalEmitido: 1000, totalPedidosValidos: 4, faturamentoRealizado: 100, pedidosConcluidos: 1 },
+      last_month_same_period: { volumeTotalEmitido: 800, totalPedidosValidos: 4, faturamentoRealizado: 700, pedidosConcluidos: 3 },
+      last_month: { volumeTotalEmitido: 900, totalPedidosValidos: 4, faturamentoRealizado: 750, pedidosConcluidos: 3 },
+    });
+    const result = await createAiAgentChatHandler(deps)(
+      request('analisa por que o faturamento caiu'),
+    );
+    expect(result.reply).toContain('Caiu nessa base comparável: o valor de pedidos concluídos');
+    expect(result.reply).toContain('volume de pedidos não cancelados variou +R$');
   });
 
   it('escopo próprio de admin filtra pelo UID do chamador', async () => {
