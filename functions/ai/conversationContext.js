@@ -115,6 +115,19 @@ function sanitizeClientContext(raw, now = new Date()) {
   return { screen, focusedEntity, references };
 }
 
+/** Espelha requireMcpModuleReadPermission de tools.js para orçamentos. */
+function canReadQuotes(scope) {
+  if (!scope?.uid) return false;
+  if (scope.isAdmin) return true;
+  const hasExplicitModulePerm = Boolean(
+    scope.permissions && Object.prototype.hasOwnProperty.call(scope.permissions, 'quotes'),
+  );
+  if (!scope.isEmployee && !hasExplicitModulePerm) return true;
+  const permission = scope.permissions?.quotes;
+  return permission === true
+    || (permission && typeof permission === 'object' && permission.view === true);
+}
+
 async function resolveEntity(entity, scope, repositories) {
   if (!entity || !repositories) return null;
   try {
@@ -145,6 +158,9 @@ async function resolveEntity(entity, scope, repositories) {
       };
     }
     if (entity.kind === 'quote') {
+      // getQuoteDocument aceita dono/participante; a leitura de orçamentos
+      // também exige a permissão do módulo, como executeQueryQuotes.
+      if (!canReadQuotes(scope)) return null;
       if (typeof repositories.getQuoteDocument !== 'function') return null;
       const quote = await repositories.getQuoteDocument(scope, entity.id, 'view');
       if (!quote) return null;
@@ -296,5 +312,6 @@ module.exports = {
   resolveClientContext,
   buildContextLines,
   findAmbiguousReference,
+  canReadQuotes,
   formatDisambiguation,
 };

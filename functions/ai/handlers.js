@@ -148,6 +148,7 @@ function structuredToolResult(name, result, args = {}) {
         tool: name,
         period: result.period || args.period || null,
         periodLabel: result.periodLabel || null,
+        collaboratorNotFound: Boolean(result.collaboratorNotFound),
         completedVolume: result.faturamentoRealizado,
         issuedVolume: result.volumeTotalEmitido,
         receivedAssociated: result.totalRecebido,

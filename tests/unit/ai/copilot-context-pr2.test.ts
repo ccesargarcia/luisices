@@ -291,6 +291,35 @@ describe('Copiloto síntese PR 2', () => {
     expect(truncated.truncatedForSynthesis).toBe(true);
   });
 
+  it('orçamento em contexto exige permissão de leitura do módulo', async () => {
+    const repositories = {
+      ...repositoriesMock(),
+      getQuoteDocument: vi.fn(async () => ({
+        id: 'quote-1',
+        data: { quoteNumber: '#ORC-1', customerName: 'Ana Sintética', status: 'pending', totalPrice: 200 },
+      })),
+    };
+    const deniedScope = {
+      ...adminScope, isAdmin: false, isEmployee: true, role: 'funcionario',
+      permissions: { quotes: { view: false } },
+    };
+    const denied = await resolveClientContext(
+      { focusedEntity: { kind: 'quote', id: 'quote-1' } }, deniedScope, repositories, now,
+    );
+    expect(denied.focusedEntity).toBeNull();
+    const allowed = await resolveClientContext(
+      { focusedEntity: { kind: 'quote', id: 'quote-1' } }, adminScope, repositories, now,
+    );
+    expect(allowed.focusedEntity.quoteNumber).toBe('#ORC-1');
+  });
+
+  it('síntese preserva colaborador não localizado', () => {
+    const structured = structuredToolResult('get_financial_summary', {
+      period: 'month', collaboratorNotFound: true, volumeTotalEmitido: 0,
+    });
+    expect(structured.collaboratorNotFound).toBe(true);
+  });
+
   it('atalho determinístico preservado e devolve referência de período', async () => {
     const chat = handlerMock({
       toolsExecutor: { executeFinancialSummary: vi.fn(async () => financialResult) },
