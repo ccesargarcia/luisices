@@ -268,6 +268,15 @@ describe('Copiloto: análise financeira comparável', () => {
     expect(currentMonthFollowUp.currentArgs).toEqual({ period: 'month' });
     expect(currentMonthFollowUp.previousArgs).toEqual({ period: 'last_month_same_period' });
 
+    const currentYear = planFinancialAnalysis('compara o financeiro deste ano', [], now);
+    expect(currentYear.currentArgs).toEqual({ period: 'year' });
+    expect(currentYear.previousArgs).toEqual({ period: 'previous_year_same_period' });
+
+    const volumeOverride = planFinancialAnalysis('compara o volume total emitido este mês', [
+      { role: 'user', text: 'analisa por que o faturamento caiu em setembro' },
+    ], now);
+    expect(volumeOverride.metric.field).toBe('volumeTotalEmitido');
+
     const personalFollowUp = planFinancialAnalysis('analisa por que caiu', [
       { role: 'user', text: 'analisa o financeiro da Maria em setembro' },
       { role: 'user', text: 'compara o meu financeiro este mês' },

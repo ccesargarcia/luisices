@@ -285,9 +285,9 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     currentPeriod = 'yesterday';
     previousPeriod = 'two_days_ago';
     basis = 'ontem contra anteontem, ambos completos';
-  } else if (/\b(ano passado|ano anterior|este ano|ano atual)\b/.test(periodNormalized)) {
+  } else if (/\b(ano passado|ano anterior|este ano|deste ano|ano atual)\b/.test(periodNormalized)) {
     if (/\b(ano passado|ano anterior)\b/.test(periodNormalized)
-      && !/\b(este ano|ano atual|com o ano anterior|com o ano passado)\b/.test(periodNormalized)) {
+      && !/\b(este ano|deste ano|ano atual|com o ano anterior|com o ano passado)\b/.test(periodNormalized)) {
       currentPeriod = String(year - 1);
       previousPeriod = String(year - 2);
       basis = 'ano anterior completo contra o ano anterior a ele';
@@ -304,20 +304,34 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   }
 
   const withUser = (period) => (userIdentifier ? { period, userIdentifier } : { period });
-  const specificMetricPattern = /\b(faturamento|receita|concluidos?|recebido|recebimento|caixa|a receber|ticket)\b/;
-  const metricText = specificMetricPattern.test(normalized)
-    ? normalized
-    : [...userHistory].reverse().map(normalizeMessage)
-      .find((text) => specificMetricPattern.test(text)) || normalized;
-  const metric = /\b(faturamento|receita|concluidos?)\b/.test(metricText)
-    ? { field: 'faturamentoRealizado', label: 'valor de pedidos concluídos' }
-    : /\b(recebido|recebimento|caixa)\b/.test(metricText)
-      ? { field: 'totalRecebido', label: 'valor já recebido nesses pedidos' }
-      : /\ba receber\b/.test(metricText)
-        ? { field: 'totalPendenteReceber', label: 'valor a receber' }
-        : /\bticket\b/.test(metricText)
-          ? { field: 'ticketMedioValido', label: 'ticket médio por pedido válido' }
-          : { field: 'volumeTotalEmitido', label: 'volume de pedidos não cancelados' };
+  const metricPatterns = [
+    [/\b(volume(?: total)? emitido|volume de pedidos|pedidos nao cancelados)\b/g,
+      { field: 'volumeTotalEmitido', label: 'volume de pedidos não cancelados' }],
+    [/\b(faturamento|receita|concluidos?)\b/g,
+      { field: 'faturamentoRealizado', label: 'valor de pedidos concluídos' }],
+    [/\b(recebido|recebimento|caixa)\b/g,
+      { field: 'totalRecebido', label: 'valor já recebido nesses pedidos' }],
+    [/\ba receber\b/g,
+      { field: 'totalPendenteReceber', label: 'valor a receber' }],
+    [/\bticket\b/g,
+      { field: 'ticketMedioValido', label: 'ticket médio por pedido válido' }],
+  ];
+  const chooseMetric = (text) => {
+    let chosen = null;
+    let chosenIndex = -1;
+    for (const [pattern, candidate] of metricPatterns) {
+      for (const match of text.matchAll(pattern)) {
+        if (match.index > chosenIndex) {
+          chosen = candidate;
+          chosenIndex = match.index;
+        }
+      }
+    }
+    return chosen;
+  };
+  const metric = chooseMetric(normalized)
+    || [...userHistory].reverse().map(normalizeMessage).map(chooseMetric).find(Boolean)
+    || { field: 'volumeTotalEmitido', label: 'volume de pedidos não cancelados' };
   return {
     currentArgs: withUser(currentPeriod),
     previousArgs: withUser(previousPeriod),
