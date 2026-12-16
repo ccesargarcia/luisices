@@ -255,6 +255,19 @@ describe('Copiloto: análise financeira comparável', () => {
     expect(currentMonthOverride.currentArgs).toEqual({ period: 'month' });
     expect(currentMonthOverride.previousArgs).toEqual({ period: 'last_month_same_period' });
 
+    const metricFollowUp = planFinancialAnalysis('e por que caiu?', [
+      { role: 'user', text: 'analisa por que o faturamento caiu em setembro' },
+    ], now);
+    expect(metricFollowUp.metric.field).toBe('faturamentoRealizado');
+    expect(metricFollowUp.currentArgs).toEqual({ period: '2026-09' });
+
+    const currentMonthFollowUp = planFinancialAnalysis('analisa por que caiu', [
+      { role: 'user', text: 'resumo financeiro de setembro' },
+      { role: 'user', text: 'compara o financeiro deste mês' },
+    ], now);
+    expect(currentMonthFollowUp.currentArgs).toEqual({ period: 'month' });
+    expect(currentMonthFollowUp.previousArgs).toEqual({ period: 'last_month_same_period' });
+
     const personalFollowUp = planFinancialAnalysis('analisa por que caiu', [
       { role: 'user', text: 'analisa o financeiro da Maria em setembro' },
       { role: 'user', text: 'compara o meu financeiro este mês' },

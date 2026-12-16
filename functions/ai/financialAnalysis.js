@@ -151,7 +151,7 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     && !/\b(financeiro|faturamento|vendas|desempenho)\b/.test(normalized)) return null;
   const contextText = [...userHistory].reverse().find((text) => (
     extractExplicitMonths(text, now).length > 0
-    || /\b(mes passado|mes anterior|semana passada|esta semana|semana|este mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|ano atual)\b/.test(normalizeMessage(text))
+    || /\b(mes passado|mes anterior|semana passada|esta semana|semana|este mes|deste mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|deste ano|ano atual)\b/.test(normalizeMessage(text))
     || /\b20\d{2}\b/.test(normalizeMessage(text))
   )) || '';
   const periodText = extractExplicitMonths(message, now).length > 0
@@ -304,13 +304,18 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   }
 
   const withUser = (period) => (userIdentifier ? { period, userIdentifier } : { period });
-  const metric = /\b(faturamento|receita|concluidos?)\b/.test(normalized)
+  const specificMetricPattern = /\b(faturamento|receita|concluidos?|recebido|recebimento|caixa|a receber|ticket)\b/;
+  const metricText = specificMetricPattern.test(normalized)
+    ? normalized
+    : [...userHistory].reverse().map(normalizeMessage)
+      .find((text) => specificMetricPattern.test(text)) || normalized;
+  const metric = /\b(faturamento|receita|concluidos?)\b/.test(metricText)
     ? { field: 'faturamentoRealizado', label: 'valor de pedidos concluídos' }
-    : /\b(recebido|recebimento|caixa)\b/.test(normalized)
+    : /\b(recebido|recebimento|caixa)\b/.test(metricText)
       ? { field: 'totalRecebido', label: 'valor já recebido nesses pedidos' }
-      : /\ba receber\b/.test(normalized)
+      : /\ba receber\b/.test(metricText)
         ? { field: 'totalPendenteReceber', label: 'valor a receber' }
-        : /\bticket\b/.test(normalized)
+        : /\bticket\b/.test(metricText)
           ? { field: 'ticketMedioValido', label: 'ticket médio por pedido válido' }
           : { field: 'volumeTotalEmitido', label: 'volume de pedidos não cancelados' };
   return {
