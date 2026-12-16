@@ -47,6 +47,8 @@ describe('Harness da avaliação Gemini live', () => {
       'email-module',
       'store-module',
       'multi-intent-financial-orders',
+      'focused-order-follow-up',
+      'ambiguous-reference-disambiguation',
     ]);
   });
 

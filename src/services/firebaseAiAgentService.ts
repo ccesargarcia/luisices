@@ -1,6 +1,7 @@
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
-import { AiOrderDraft, AiWhatsAppDraft, AiPricingEstimate } from '../app/types';
+import { AiOrderDraft, AiWhatsAppDraft, AiPricingEstimate, AiCopilotReference } from '../app/types';
+import type { AiCopilotClientContext } from '../app/utils/copilotContext';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 import { getVercelApiUrl } from '../app/utils/betaHost';
 
@@ -21,6 +22,12 @@ export interface AiAgentChatResponse {
     tags?: string[];
     aiTags?: string[];
   }> | null;
+  references?: AiCopilotReference[] | null;
+  synthesisUsed?: boolean;
+  contextApplied?: boolean;
+  deterministicRoute?: string | null;
+  modelUsed?: string | null;
+  catalogLoaded?: boolean;
 }
 
 export class FirebaseAiAgentService {
@@ -73,13 +80,14 @@ export class FirebaseAiAgentService {
   async sendMessage(
     message: string,
     history?: Array<{ role: 'user' | 'assistant'; text: string }>,
-    image?: { base64: string; mimeType: string } | null
+    image?: { base64: string; mimeType: string } | null,
+    context?: AiCopilotClientContext | null
   ): Promise<AiAgentChatResponse> {
     return executeWithGcpFallback(
       'aiChat',
       () => this.postVercelJson<AiAgentChatResponse>(
         '/api/ai-chat',
-        { message, history, image },
+        { message, history, image, context },
         'Copiloto',
         { signal: AbortSignal.timeout(65000), fallbackOnPayloadTooLarge: true },
       ),
@@ -89,11 +97,12 @@ export class FirebaseAiAgentService {
             message: string;
             history?: Array<{ role: 'user' | 'assistant'; text: string }>;
             image?: { base64: string; mimeType: string } | null;
+            context?: AiCopilotClientContext | null;
           },
           AiAgentChatResponse
         >(functions, 'aiAgentChat', { timeout: 120000 });
 
-        const result = await callable({ message, history, image });
+        const result = await callable({ message, history, image, context });
         return result.data;
       },
     );
