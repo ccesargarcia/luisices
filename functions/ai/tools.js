@@ -191,6 +191,40 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
     };
   }
 
+  if (cleanPeriod === 'previous_7_days' || cleanPeriod === 'semana_anterior') {
+    const end = new Date(d.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const start = new Date(d.getTime() - 14 * 24 * 60 * 60 * 1000);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `7 dias anteriores (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
+  if (cleanPeriod === 'last_month_same_period' || cleanPeriod === 'mes_anterior_mesmo_periodo') {
+    const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+    const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+    const lastDayOfPrevMonth = new Date(prevYear, prevMonth, 0).getDate();
+    const comparableDay = Math.min(currentDay, lastDayOfPrevMonth);
+    const start = new Date(`${prevYear}-${pad(prevMonth)}-01T00:00:00.000${spOffset}`);
+    const timeParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: BUSINESS_TIMEZONE, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }).formatToParts(d);
+    const timePart = (type) => timeParts.find((p) => p.type === type)?.value || '00';
+    const end = comparableDay < currentDay
+      ? new Date(`${prevYear}-${pad(prevMonth)}-${pad(comparableDay)}T23:59:59.999${spOffset}`)
+      : new Date(`${prevYear}-${pad(prevMonth)}-${pad(comparableDay)}T${timePart('hour')}:${timePart('minute')}:${timePart('second')}.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Mês Anterior, mesmo período (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
   if (cleanPeriod === 'last_month' || cleanPeriod === 'previous_month' || cleanPeriod === 'mes_passado' || cleanPeriod === 'mes_anterior') {
     const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
     const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
@@ -557,6 +591,14 @@ class AiToolsExecutor {
       : validOrders.length > 0
         ? grossIssuedVolume / validOrders.length
         : 0;
+    const largestValidOrderValue = validOrders.reduce(
+      (largest, order) => Math.max(largest, order.isExchange ? 0 : (Number(order.totalPrice) || 0)),
+      0,
+    );
+    const cancelledVolume = cancelledOrders.reduce(
+      (sum, order) => sum + (order.isExchange ? 0 : (Number(order.totalPrice) || 0)),
+      0,
+    );
 
     const conversionRate = validOrders.length > 0 ? (completedOrders.length / validOrders.length) * 100 : 0;
 
@@ -584,6 +626,11 @@ class AiToolsExecutor {
       pedidosPendentes: pendingOrders.length,
       pedidosCancelados: cancelledOrders.length,
       totalPedidosValidos: validOrders.length,
+      maiorPedidoValido: Number(largestValidOrderValue.toFixed(2)),
+      concentracaoMaiorPedidoPercent: grossIssuedVolume > 0
+        ? Number(((largestValidOrderValue / grossIssuedVolume) * 100).toFixed(1))
+        : 0,
+      volumeCancelado: Number(cancelledVolume.toFixed(2)),
     };
   }
 

@@ -104,7 +104,7 @@ const TOOLS_DECLARATIONS = [
       properties: {
         period: {
           type: 'STRING',
-          description: 'Período desejado: "today", "yesterday", "week", "month" (mês atual), "last_month" (mês anterior), "year", "all" ou o nome/chave de um mês específico (ex: "setembro", "2026-09", "agosto").',
+          description: 'Período desejado: "today", "yesterday", "week" (últimos 7 dias), "previous_7_days", "month" (mês atual até hoje), "last_month_same_period" (mesmo intervalo de dias do mês anterior), "last_month" (mês anterior completo), "year", "all" ou o nome/chave de um mês específico (ex: "setembro", "2026-09", "agosto"). Em análise de queda/subida, consulte períodos comparáveis, nunca um único mês isolado.',
         },
         userIdentifier: { type: 'STRING', description: 'Filtrar por colaborador específico (admin)' },
       },
@@ -177,6 +177,7 @@ FINANCEIRO E PREÇO
 - Separe volume emitido (pedidos não cancelados), valor dos pedidos concluídos, pagamentos registrados nos pedidos selecionados e saldo pendente.
 - totalRecebido soma pagamentos acumulados dos pedidos selecionados por criação (createdAt); NÃO comprova entrada de caixa por data do pagamento. Para perguntas de caixa, explique que esta consulta não apura datas de recebimento.
 - Concluído não significa quitado; faturamento não é lucro. Cancelados são excluídos dos valores financeiros.
+- Em perguntas analíticas ("por que caiu/subiu", "compara", "o que mudou"), não presuma a variação nem responda com um único resumo. Compare períodos equivalentes (ex.: mês atual até hoje vs. mesmo intervalo do mês anterior), quantifique diferença, pedidos e ticket, separe fato de hipótese e explicite a limitação de caixa por data de criação.
 - Solicite custos e tempos ausentes antes de precificar. Se o usuário pedir simulação, permita padrões identificados. Não apresente padrões como custos reais.
 - Preserve os valores calculados; não acrescente descontos ou margens aprovados fictícios. Estimativa não é orçamento salvo.
 

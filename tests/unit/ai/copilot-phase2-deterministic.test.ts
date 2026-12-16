@@ -123,7 +123,7 @@ describe('Copiloto fase 2: execução sem Gemini nem orçamento', () => {
     const handler = createAiAgentChatHandler(deps);
     await handler(request('resumo do dia', { history: [{ role: 'user', text: 'oi' }] }));
     await handler(request('resumo do dia', { image: { base64: 'abc', mimeType: 'image/jpeg' } }));
-    const ambiguous = await handler(request('analisa por que o financeiro caiu'));
+    const ambiguous = await handler(request('me ajuda a pensar no ateliê'));
     expect(ambiguous.deterministicRoute).toBeNull();
     expect(generateContent).toHaveBeenCalledTimes(3);
     expect(toolsExecutor.executeDailyBriefing).not.toHaveBeenCalled();

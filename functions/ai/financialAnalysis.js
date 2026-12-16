@@ -1,0 +1,315 @@
+/**
+ * Análise financeira comparável do Copiloto.
+ *
+ * Perguntas analíticas não podem ser respondidas com um único resumo
+ * formatado. Este módulo detecta a intenção, escolhe períodos comparáveis
+ * e monta uma interpretação determinística a partir dos agregados que a
+ * ferramenta financeira existente já retorna (sem duplicar a regra de
+ * seleção/escopo e sem enviar dados de pedidos ao modelo).
+ */
+
+const { BUSINESS_TIMEZONE } = require('./config');
+const { normalizeMessage } = require('./deterministicRoutes');
+
+const MONTHS = [
+  ['janeiro', 1], ['fevereiro', 2], ['marco', 3], ['abril', 4],
+  ['maio', 5], ['junho', 6], ['julho', 7], ['agosto', 8],
+  ['setembro', 9], ['outubro', 10], ['novembro', 11], ['dezembro', 12],
+];
+
+const FINANCIAL_TERMS = /\b(financeiro|faturamento|receita|vendas?|ticket medio|recebido|a receber|caixa|pedidos?)\b/;
+const ANALYTICAL_TERMS = /\b(analis\w*|compar\w*|por ?que|porque|o que mudou|mudou|queda|caiu|cairam|subiu|subiram|aumentou|diminuiu|melhorou|piorou|desempenho|performance|explica\w*)\b/;
+const WRITE_TERMS = /\b(cria|criar|cadastra|cadastrar|muda|mudar|altera|alterar|cancela|cancelar|registra|registrar|envia|enviar|exclui|excluir|apaga|apagar)\b/;
+
+function businessYearMonth(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: BUSINESS_TIMEZONE, year: 'numeric', month: 'numeric', day: 'numeric',
+  }).formatToParts(now);
+  const part = (type) => Number(parts.find((entry) => entry.type === type)?.value || 0);
+  return { year: part('year'), month: part('month'), day: part('day') };
+}
+
+function monthKey(year, month) {
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+function shiftMonth(year, month, delta) {
+  const index = year * 12 + (month - 1) + delta;
+  return { year: Math.floor(index / 12), month: (index % 12) + 1 };
+}
+
+function extractExplicitMonths(text, now = new Date()) {
+  const normalized = normalizeMessage(text);
+  const { year: currentYear, month: currentMonth } = businessYearMonth(now);
+  const found = [];
+  const seen = new Set();
+  const push = (year, month) => {
+    if (month < 1 || month > 12) return;
+    const key = monthKey(year, month);
+    if (!seen.has(key)) {
+      seen.add(key);
+      found.push({ year, month, key });
+    }
+  };
+
+  for (const match of normalized.matchAll(/\b(20\d{2})[-/](0?[1-9]|1[0-2])\b/g)) {
+    push(Number(match[1]), Number(match[2]));
+  }
+  for (const [name, month] of MONTHS) {
+    const pattern = new RegExp(`\\b${name}\\b(?:\\s+de)?(?:\\s+(20\\d{2}))?`, 'g');
+    for (const match of normalized.matchAll(pattern)) {
+      // Sem ano, mês futuro em relação ao atual provavelmente é do ano passado
+      // numa pergunta retrospectiva; mês atual/passado é deste ano.
+      const year = match[1] ? Number(match[1]) : (month > currentMonth ? currentYear - 1 : currentYear);
+      push(year, month);
+    }
+  }
+  return found.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+function extractUserIdentifier(text = '') {
+  const original = String(text);
+  const match = original.match(/\b(?:financeiro|faturamento|vendas|desempenho)\s+(?:do|da|de)\s+([A-ZÀ-ÖØ-Þ][\p{L}'-]+(?:\s+[A-ZÀ-ÖØ-Þ][\p{L}'-]+){0,2})/u);
+  if (!match) return null;
+  const candidate = match[1].trim();
+  if (/^(mês|mes|ano|semana|hoje|ontem)$/i.test(candidate)) return null;
+  return candidate;
+}
+
+function historyUserTexts(history = []) {
+  if (!Array.isArray(history)) return [];
+  return history
+    .filter((item) => item && item.role === 'user' && typeof item.text === 'string')
+    .map((item) => item.text);
+}
+
+function historyHasFinancialContext(history = []) {
+  if (!Array.isArray(history)) return false;
+  return history.some((item) => item && typeof item.text === 'string'
+    && FINANCIAL_TERMS.test(normalizeMessage(item.text)));
+}
+
+function isFinancialAnalysisIntent(message = '', history = []) {
+  const normalized = normalizeMessage(message);
+  if (!normalized || WRITE_TERMS.test(normalized)) return false;
+  if (!ANALYTICAL_TERMS.test(normalized)) return false;
+  return FINANCIAL_TERMS.test(normalized) || historyHasFinancialContext(history);
+}
+
+/**
+ * Retorna o plano de comparação ou null. Períodos explícitos do usuário no
+ * histórico são considerados; rótulos de respostas anteriores, não — assim,
+ * depois de ver o mês anterior, "por que caiu?" continua comparando o mês
+ * atual até hoje com o mesmo intervalo do mês anterior.
+ */
+function planFinancialAnalysis(message = '', history = [], now = new Date()) {
+  if (!isFinancialAnalysisIntent(message, history)) return null;
+
+  const normalized = normalizeMessage(message);
+  const userHistory = historyUserTexts(history);
+  const contextText = [...userHistory].reverse().find((text) => (
+    extractExplicitMonths(text, now).length > 0
+    || /\b(mes passado|mes anterior|semana passada|esta semana|este mes|mes atual)\b/.test(normalizeMessage(text))
+  )) || '';
+  const periodText = extractExplicitMonths(message, now).length > 0
+    || /\b(mes passado|mes anterior|semana|este mes|mes atual|hoje|ontem)\b/.test(normalized)
+    ? message
+    : contextText;
+  const periodNormalized = normalizeMessage(periodText);
+  const explicitMonths = extractExplicitMonths(periodText, now);
+  const { year, month } = businessYearMonth(now);
+  const userIdentifier = extractUserIdentifier(message)
+    || [...userHistory].reverse().map(extractUserIdentifier).find(Boolean)
+    || null;
+
+  let currentPeriod;
+  let previousPeriod;
+  let contextPeriod = null;
+  let basis;
+
+  if (explicitMonths.length >= 2) {
+    const previous = explicitMonths[explicitMonths.length - 2];
+    const current = explicitMonths[explicitMonths.length - 1];
+    previousPeriod = previous.key;
+    if (current.year === year && current.month === month) {
+      currentPeriod = 'month';
+      const immediatePrevious = shiftMonth(year, month, -1);
+      if (previous.year === immediatePrevious.year && previous.month === immediatePrevious.month) {
+        previousPeriod = 'last_month_same_period';
+        contextPeriod = 'last_month';
+      }
+    } else {
+      currentPeriod = current.key;
+    }
+    basis = 'meses explicitamente mencionados';
+  } else if (explicitMonths.length === 1) {
+    const current = explicitMonths[0];
+    if (current.year === year && current.month === month) {
+      currentPeriod = 'month';
+      previousPeriod = 'last_month_same_period';
+      contextPeriod = 'last_month';
+      basis = 'mês atual até hoje contra o mesmo intervalo de dias do mês anterior';
+    } else {
+      const previous = shiftMonth(current.year, current.month, -1);
+      currentPeriod = current.key;
+      previousPeriod = monthKey(previous.year, previous.month);
+      basis = 'mês mencionado contra o mês imediatamente anterior, ambos completos';
+    }
+  } else if (/\b(mes passado|mes anterior)\b/.test(periodNormalized)) {
+    const previousMonth = shiftMonth(year, month, -1);
+    const beforeThat = shiftMonth(year, month, -2);
+    currentPeriod = 'last_month';
+    previousPeriod = monthKey(beforeThat.year, beforeThat.month);
+    basis = `mês anterior completo (${monthKey(previousMonth.year, previousMonth.month)}) contra o mês anterior a ele, ambos completos`;
+  } else if (/\bsemana\b/.test(periodNormalized)) {
+    currentPeriod = 'week';
+    previousPeriod = 'previous_7_days';
+    basis = 'últimos 7 dias contra os 7 dias anteriores';
+  } else if (/\bhoje\b/.test(periodNormalized) && !/\bmes\b/.test(periodNormalized)) {
+    currentPeriod = 'today';
+    previousPeriod = 'yesterday';
+    basis = 'hoje, ainda parcial, contra ontem completo';
+  } else {
+    currentPeriod = 'month';
+    previousPeriod = 'last_month_same_period';
+    contextPeriod = 'last_month';
+    basis = 'mês atual até hoje contra o mesmo intervalo de dias do mês anterior';
+  }
+
+  const withUser = (period) => (userIdentifier ? { period, userIdentifier } : { period });
+  return {
+    currentArgs: withUser(currentPeriod),
+    previousArgs: withUser(previousPeriod),
+    contextArgs: contextPeriod ? withUser(contextPeriod) : null,
+    basis,
+    userIdentifier,
+  };
+}
+
+function formatBrl(value) {
+  return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function formatSignedBrl(value) {
+  const number = Number(value || 0);
+  if (number === 0) return formatBrl(0);
+  return `${number > 0 ? '+' : '−'}${formatBrl(Math.abs(number))}`;
+}
+
+function percentChange(current, previous) {
+  if (!previous) return null;
+  return ((current - previous) / Math.abs(previous)) * 100;
+}
+
+function formatPercent(value) {
+  if (value === null || !Number.isFinite(value)) return 'percentual indisponível com base zero';
+  const sign = value > 0 ? '+' : value < 0 ? '−' : '';
+  return `${sign}${Math.abs(value).toFixed(1).replace('.', ',')}%`;
+}
+
+function metric(fin, field) {
+  const value = Number(fin?.[field]);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function validTicket(fin) {
+  const orders = metric(fin, 'totalPedidosValidos');
+  return orders > 0 ? metric(fin, 'volumeTotalEmitido') / orders : 0;
+}
+
+function comparisonLine(label, current, previous, formatter = formatBrl) {
+  const diff = current - previous;
+  return `• ${label}: ${formatter(current)} vs. ${formatter(previous)} (${formatSignedBrl(diff)}; ${formatPercent(percentChange(current, previous))})`;
+}
+
+function countLine(label, current, previous) {
+  const diff = current - previous;
+  const signed = diff > 0 ? `+${diff}` : diff < 0 ? `−${Math.abs(diff)}` : '0';
+  return `• ${label}: ${current} vs. ${previous} (${signed}; ${formatPercent(percentChange(current, previous))})`;
+}
+
+function formatFinancialAnalysis(current, previous, context, plan) {
+  if (current.collaboratorNotFound || previous.collaboratorNotFound) {
+    return `Não encontrei registros para "${plan.userIdentifier}" no seu escopo, então não consigo comparar o financeiro desse colaborador.`;
+  }
+
+  const currentVolume = metric(current, 'volumeTotalEmitido');
+  const previousVolume = metric(previous, 'volumeTotalEmitido');
+  const volumeDiff = currentVolume - previousVolume;
+  const currentOrders = metric(current, 'totalPedidosValidos');
+  const previousOrders = metric(previous, 'totalPedidosValidos');
+  const currentTicket = validTicket(current);
+  const previousTicket = validTicket(previous);
+
+  let headline;
+  if (volumeDiff < 0) {
+    headline = `Caiu nessa base comparável: o volume de pedidos não cancelados ficou ${formatBrl(Math.abs(volumeDiff))} abaixo (${formatPercent(percentChange(currentVolume, previousVolume))}).`;
+  } else if (volumeDiff > 0) {
+    headline = `Não caiu nessa base comparável: o volume de pedidos não cancelados ficou ${formatBrl(volumeDiff)} acima (${formatPercent(percentChange(currentVolume, previousVolume))}).`;
+  } else {
+    headline = 'Não caiu nessa base comparável: o volume de pedidos não cancelados ficou igual.';
+  }
+
+  const lines = [
+    `**Análise financeira — ${plan.basis}.**`,
+    headline,
+    '',
+    `**Atual (${current.periodLabel || current.period}) vs. base (${previous.periodLabel || previous.period}):**`,
+    comparisonLine('Volume de pedidos não cancelados', currentVolume, previousVolume),
+    countLine('Pedidos válidos', currentOrders, previousOrders),
+    comparisonLine('Ticket médio por pedido válido', currentTicket, previousTicket),
+    comparisonLine('Valor de pedidos concluídos', metric(current, 'faturamentoRealizado'), metric(previous, 'faturamentoRealizado')),
+    countLine('Pedidos concluídos', metric(current, 'pedidosConcluidos'), metric(previous, 'pedidosConcluidos')),
+    comparisonLine('Já recebido nesses pedidos', metric(current, 'totalRecebido'), metric(previous, 'totalRecebido')),
+    comparisonLine('Falta receber', metric(current, 'totalPendenteReceber'), metric(previous, 'totalPendenteReceber')),
+    countLine('Pedidos cancelados', metric(current, 'pedidosCancelados'), metric(previous, 'pedidosCancelados')),
+  ];
+
+  if (metric(current, 'volumeCancelado') || metric(previous, 'volumeCancelado')) {
+    lines.push(comparisonLine('Volume cancelado', metric(current, 'volumeCancelado'), metric(previous, 'volumeCancelado')));
+  }
+
+  lines.push('', '**Leitura dos números:**');
+  const ordersDiff = currentOrders - previousOrders;
+  const ticketDiff = currentTicket - previousTicket;
+  if (ordersDiff < 0 && ticketDiff < 0) {
+    lines.push('• A queda combina menos pedidos válidos e ticket médio menor; os dois efeitos puxaram o volume para baixo.');
+  } else if (ordersDiff < 0 && ticketDiff > 0) {
+    lines.push('• Houve menos pedidos válidos, mas o ticket médio maior compensou parte do efeito no volume.');
+  } else if (ordersDiff > 0 && ticketDiff < 0) {
+    lines.push('• Houve mais pedidos válidos, mas o ticket médio menor limitou o volume.');
+  } else if (ordersDiff > 0 && ticketDiff > 0) {
+    lines.push('• Mais pedidos válidos e ticket médio maior puxaram o volume para cima.');
+  } else if (ordersDiff !== 0) {
+    lines.push('• A variação veio principalmente da quantidade de pedidos válidos; o ticket médio ficou estável.');
+  } else if (ticketDiff !== 0) {
+    lines.push('• A quantidade de pedidos válidos ficou estável; a variação veio do ticket médio.');
+  } else {
+    lines.push('• Quantidade de pedidos válidos e ticket médio ficaram estáveis nessa comparação.');
+  }
+
+  const currentConcentration = metric(current, 'concentracaoMaiorPedidoPercent');
+  const previousConcentration = metric(previous, 'concentracaoMaiorPedidoPercent');
+  if (currentConcentration >= 50 || previousConcentration >= 50) {
+    lines.push(`• Há concentração em poucos pedidos: o maior pedido representa ${currentConcentration.toFixed(1).replace('.', ',')}% do volume atual e ${previousConcentration.toFixed(1).replace('.', ',')}% da base, então um pedido grande a mais ou a menos muda bastante o resultado.`);
+  }
+  if (currentOrders <= 3 || previousOrders <= 3) {
+    lines.push('• A amostra é pequena em pelo menos um dos períodos; trate percentuais grandes com cautela.');
+  }
+  if (context && !context.collaboratorNotFound) {
+    lines.push(`• Contexto: o mês anterior completo fechou com ${formatBrl(metric(context, 'volumeTotalEmitido'))} em ${metric(context, 'totalPedidosValidos')} pedido(s) válido(s); ele não é diretamente comparável ao mês atual ainda em andamento.`);
+  }
+
+  lines.push(
+    '',
+    '**Limitação:** estes agregados mostram onde a variação aconteceu, mas não provam uma causa externa como demanda, divulgação ou sazonalidade. Os pedidos são selecionados pela data de criação e o “já recebido” é o acumulado atual desses pedidos, não entradas de caixa ocorridas somente no período.',
+  );
+  return lines.join('\n');
+}
+
+module.exports = {
+  isFinancialAnalysisIntent,
+  planFinancialAnalysis,
+  formatFinancialAnalysis,
+  extractExplicitMonths,
+};
