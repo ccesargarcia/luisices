@@ -114,7 +114,8 @@ function isVisible(order, scope) {
 function createSyntheticRepositories(testCase) {
   return {
     getScopedOrders: async (scope) => SYNTHETIC_ORDERS.filter((order) => !order.isDeleted && isVisible(order, scope)),
-    getScopedOrderSummary: async (scope, orderNumber) => SYNTHETIC_ORDERS.find((order) => order.orderNumber === orderNumber && !order.isDeleted && isVisible(order, scope)) || null,
+    getScopedOrderSummary: async (scope, identifier) => SYNTHETIC_ORDERS.find((order) => (order.orderNumber === identifier || order.orderId === identifier) && !order.isDeleted && isVisible(order, scope)) || null,
+    getScopedCustomerDocument: async (scope, customerId) => { const order = SYNTHETIC_ORDERS.find((item) => item.customerId === customerId && !item.isDeleted && isVisible(item, scope)); return order ? { id: customerId, data: { name: order.customerName } } : null; },
     getScopedCustomers: async (scope, options = {}) => {
       const uniqueCustomers = new Map();
       SYNTHETIC_ORDERS.filter((order) => !order.isDeleted && isVisible(order, scope)).forEach((order) => {
@@ -352,7 +353,19 @@ async function runEvaluation({ apiKey, model, suite, gitSha = 'local' }) {
       result = await handler({
         auth: { uid: 'synthetic-user' },
         authProfile,
-        data: { message: testCase.message, history: testCase.history || [], image: testCase.image || null },
+        data: {
+          message: testCase.message,
+          history: testCase.history || [],
+          image: testCase.image || null,
+          // Referências do fixture ganham capturedAt fresco na execução.
+          context: testCase.context ? {
+            ...testCase.context,
+            references: (testCase.context.references || []).map((reference) => ({
+              ...reference,
+              capturedAt: reference.capturedAt || new Date().toISOString(),
+            })),
+          } : null,
+        },
       });
     } catch (error) {
       const safeFailure = makeSafeFailureLog(error, testCase.id);

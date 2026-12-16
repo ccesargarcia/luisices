@@ -343,6 +343,67 @@
         "get_financial_summary",
         "query_orders_view"
       ]
+    },
+    {
+      "id": "focused-order-follow-up",
+      "group": "full",
+      "category": "structured-context",
+      "profile": "user",
+      "message": "Quanto falta receber nesse pedido?",
+      "history": [
+        {
+          "role": "user",
+          "text": "Abri o pedido da Ana Lima."
+        },
+        {
+          "role": "assistant",
+          "text": "Pedido em produção."
+        }
+      ],
+      "context": {
+        "screen": "orders",
+        "focusedEntity": {
+          "kind": "order",
+          "id": "synthetic-order-102"
+        }
+      },
+      "requiredReplyText": [
+        "100"
+      ],
+      "critical": true
+    },
+    {
+      "id": "ambiguous-reference-disambiguation",
+      "group": "full",
+      "category": "structured-context",
+      "profile": "user",
+      "message": "Manda para ela",
+      "history": [
+        {
+          "role": "user",
+          "text": "Mostra os pedidos recentes."
+        },
+        {
+          "role": "assistant",
+          "text": "Encontrei pedidos recentes."
+        }
+      ],
+      "context": {
+        "screen": "orders",
+        "references": [
+          {
+            "kind": "order",
+            "id": "synthetic-order-102"
+          },
+          {
+            "kind": "order",
+            "id": "synthetic-ana-2"
+          }
+        ]
+      },
+      "expectedDeterministicRoute": "context_disambiguation",
+      "expectClarification": true,
+      "critical": true
     }
   ]
 }

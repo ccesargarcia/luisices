@@ -271,7 +271,7 @@ function buildCopilotSystemInstruction(message = '', history = []) {
 }
 
 const COPILOT_SYNTHESIS_INSTRUCTION = `Você está respondendo depois de consultar ferramentas do Luisices.
-Use somente o contexto operacional, o pedido do usuário e os resultados fornecidos nesta conversa.
+Use somente o contexto operacional, o pedido do usuário e os resultados estruturados das ferramentas fornecidos nesta conversa.
 Comece pelo veredito ou pela resposta direta. Preserve nomes, datas e valores exatamente.
 Não despeje resultados brutos: selecione o que responde à pergunta, compare quando o pedido for analítico, destaque divergência, truncamento e limitação relevante.
 Em análise financeira, primeiro verifique se houve queda/subida na base comparável, quantifique somente a partir dos valores fornecidos e separe fato de hipótese.

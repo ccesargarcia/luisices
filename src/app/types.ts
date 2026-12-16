@@ -892,6 +892,13 @@ export interface AiPricingEstimate {
   };
 }
 
+export interface AiCopilotReference {
+  kind: 'customer' | 'order' | 'quote' | 'draft' | 'period';
+  id?: string;
+  period?: string;
+  capturedAt: string;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -912,6 +919,7 @@ export interface AiChatMessage {
     tags?: string[];
     aiTags?: string[];
   }> | null;
+  references?: AiCopilotReference[] | null;
 }
 
 export interface AiCopilotSheetProps {

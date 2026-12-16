@@ -51,6 +51,7 @@ import { confirmAiWhatsAppSend, isAiSendFailureConfirmed } from '../utils/aiOper
 import { AiPricingDetails } from './AiPricingDetails';
 import { optimizeImageForAi } from '../utils/imageOptimizer';
 import { GalleryImage } from './gallery/GalleryImage';
+import { buildCopilotClientContext } from '../utils/copilotContext';
 
 export type { AiCopilotSheetProps };
 
@@ -509,7 +510,16 @@ export function AiCopilotSheet({
         ? { base64: currentImage.base64, mimeType: currentImage.mimeType }
         : null;
 
-      const response = await firebaseAiAgentService.sendMessage(finalMessageText, history, imagePayload);
+      // Contexto estruturado (PR 2): tela por allowlist, pedido em foco
+      // quando o detalhe está aberto e referências recentes enxutas. O
+      // backend revalida tudo contra o escopo antes de usar.
+      const clientContext = buildCopilotClientContext({
+        pathname: typeof window !== 'undefined' ? window.location.pathname : '',
+        focusedOrderId: orderDetailsOpen ? selectedOrderForDetails?.id : null,
+        messages,
+      });
+
+      const response = await firebaseAiAgentService.sendMessage(finalMessageText, history, imagePayload, clientContext);
 
       const assistantMsg: AiChatMessage = {
         id: `assistant-${Date.now()}`,
@@ -520,6 +530,7 @@ export function AiCopilotSheet({
         whatsappDraft: response.whatsappDraft || null,
         pricingEstimate: response.pricingEstimate || null,
         galleryItems: response.galleryItems || null,
+        references: response.references || null,
       };
 
       setMessages(prev => [...prev, assistantMsg]);
