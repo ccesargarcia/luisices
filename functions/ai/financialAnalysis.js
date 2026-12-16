@@ -132,6 +132,7 @@ function isFinancialAnalysisIntent(message = '', history = []) {
 function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   if (!isFinancialAnalysisIntent(message, history)) return null;
   if (hasUnsupportedFilter(message)) return null;
+  if (/\b(trimestre|semestre|quinzena|ultimos \d+ dias|desde)\b/.test(normalizeMessage(message))) return null;
 
   const normalized = normalizeMessage(message);
   const userHistory = historyUserTexts(history);
@@ -143,14 +144,18 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     || /\b(mes passado|mes anterior|semana passada|esta semana|este mes|mes atual)\b/.test(normalizeMessage(text))
   )) || '';
   const periodText = extractExplicitMonths(message, now).length > 0
-    || /\b(mes passado|mes anterior|semana|este mes|mes atual|hoje|ontem)\b/.test(normalized)
+    || /\b(mes passado|mes anterior|semana|este mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|ano atual)\b/.test(normalized)
+    || /\b20\d{2}\b/.test(normalized)
     ? message
     : contextText;
   const periodNormalized = normalizeMessage(periodText);
   const explicitMonths = extractExplicitMonths(periodText, now);
   const { year, month } = businessYearMonth(now);
+  const explicitSelfScope = /\b(meu|minha|geral|todo o atelie|do atelie|da empresa)\b/.test(normalized);
   const userIdentifier = extractUserIdentifier(message)
-    || [...userHistory].reverse().map(extractUserIdentifier).find(Boolean)
+    || (explicitSelfScope
+      ? null
+      : [...userHistory].reverse().map(extractUserIdentifier).find(Boolean))
     || null;
 
   let currentPeriod;
@@ -158,7 +163,44 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   let contextPeriod = null;
   let basis;
 
-  if (explicitMonths.length >= 2) {
+  const explicitYears = explicitMonths.length === 0
+    ? [...new Set([...periodNormalized.matchAll(/\b(20\d{2})\b/g)].map((match) => Number(match[1])))].sort()
+    : [];
+  const mentionsCurrentMonth = /\b(este mes|deste mes|mes atual)\b/.test(periodNormalized);
+  const mentionsLastMonth = /\b(mes passado|mes anterior)\b/.test(periodNormalized);
+
+  if (explicitYears.length >= 1) {
+    const currentYear = explicitYears[explicitYears.length - 1];
+    const previousYear = explicitYears.length >= 2
+      ? explicitYears[explicitYears.length - 2]
+      : currentYear - 1;
+    if (currentYear === year) {
+      currentPeriod = 'year';
+      previousPeriod = previousYear === year - 1
+        ? 'previous_year_same_period'
+        : String(previousYear);
+      basis = 'ano atual até hoje contra o ano de comparação explicitado';
+    } else {
+      currentPeriod = String(currentYear);
+      previousPeriod = String(previousYear);
+      basis = 'anos explicitamente mencionados';
+    }
+  } else if (explicitMonths.length === 1 && (mentionsCurrentMonth || mentionsLastMonth)) {
+    const named = explicitMonths[0];
+    const immediatePrevious = shiftMonth(year, month, -1);
+    const namedIsImmediatePrevious = named.year === immediatePrevious.year
+      && named.month === immediatePrevious.month;
+    if (mentionsCurrentMonth) {
+      currentPeriod = 'month';
+      previousPeriod = namedIsImmediatePrevious ? 'last_month_same_period' : named.key;
+      contextPeriod = namedIsImmediatePrevious ? 'last_month' : null;
+      basis = 'mês atual até hoje contra o mês explicitamente mencionado';
+    } else {
+      currentPeriod = 'last_month';
+      previousPeriod = named.key;
+      basis = 'mês anterior completo contra o mês explicitamente mencionado';
+    }
+  } else if (explicitMonths.length >= 2) {
     const previous = explicitMonths[explicitMonths.length - 2];
     const current = explicitMonths[explicitMonths.length - 1];
     previousPeriod = previous.key;
@@ -206,6 +248,21 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     currentPeriod = 'today';
     previousPeriod = 'yesterday';
     basis = 'hoje, ainda parcial, contra ontem completo';
+  } else if (/\bontem\b/.test(periodNormalized)) {
+    currentPeriod = 'yesterday';
+    previousPeriod = 'two_days_ago';
+    basis = 'ontem contra anteontem, ambos completos';
+  } else if (/\b(ano passado|ano anterior|este ano|ano atual)\b/.test(periodNormalized)) {
+    if (/\b(ano passado|ano anterior)\b/.test(periodNormalized)
+      && !/\b(este ano|ano atual|com o ano anterior|com o ano passado)\b/.test(periodNormalized)) {
+      currentPeriod = String(year - 1);
+      previousPeriod = String(year - 2);
+      basis = 'ano anterior completo contra o ano anterior a ele';
+    } else {
+      currentPeriod = 'year';
+      previousPeriod = 'previous_year_same_period';
+      basis = 'ano atual até hoje contra o mesmo período do ano anterior';
+    }
   } else {
     currentPeriod = 'month';
     previousPeriod = 'last_month_same_period';

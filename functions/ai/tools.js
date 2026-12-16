@@ -162,6 +162,23 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
     };
   }
 
+  if (cleanPeriod === 'two_days_ago' || cleanPeriod === 'anteontem') {
+    const targetDate = new Date(d.getTime() - 2 * 24 * 60 * 60 * 1000);
+    const tParts = formatter.formatToParts(targetDate);
+    const tYear = Number(tParts.find((p) => p.type === 'year')?.value || currentYear);
+    const tMonth = Number(tParts.find((p) => p.type === 'month')?.value || currentMonth);
+    const tDay = Number(tParts.find((p) => p.type === 'day')?.value || currentDay);
+    const start = new Date(`${tYear}-${pad(tMonth)}-${pad(tDay)}T00:00:00.000${spOffset}`);
+    const end = new Date(`${tYear}-${pad(tMonth)}-${pad(tDay)}T23:59:59.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Anteontem (${formatBr(start)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
   if (cleanPeriod === 'yesterday' || cleanPeriod === 'ontem') {
     const yestDate = new Date(d.getTime() - 24 * 60 * 60 * 1000);
     const yParts = formatter.formatToParts(yestDate);
@@ -248,6 +265,35 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
       periodLabel: `Mês Atual (${formatBr(start)} a ${formatBr(d)})`,
       startFormatted: formatBr(start),
       endFormatted: formatBr(d),
+    };
+  }
+
+  if (cleanPeriod === 'previous_year_same_period' || cleanPeriod === 'ano_anterior_mesmo_periodo') {
+    const start = new Date(`${currentYear - 1}-01-01T00:00:00.000${spOffset}`);
+    const end = new Date(d.getTime());
+    end.setUTCFullYear(end.getUTCFullYear() - 1);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Ano Anterior, mesmo período (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
+  const specificYearMatch = cleanPeriod.match(/^(20\d{2})$/);
+  if (specificYearMatch) {
+    const targetYear = Number(specificYearMatch[1]);
+    const start = new Date(`${targetYear}-01-01T00:00:00.000${spOffset}`);
+    const end = targetYear === currentYear
+      ? d
+      : new Date(`${targetYear}-12-31T23:59:59.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Ano ${targetYear} (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
     };
   }
 

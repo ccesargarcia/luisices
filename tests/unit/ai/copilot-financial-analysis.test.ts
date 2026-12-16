@@ -201,6 +201,25 @@ describe('Copiloto: análise financeira comparável', () => {
     expect(planFinancialAnalysis(
       'analisa por que as vendas de caixas caíram', [], now,
     )).toBeNull();
+
+    expect(planFinancialAnalysis('analisa o financeiro de ontem', [], now).currentArgs)
+      .toEqual({ period: 'yesterday' });
+    expect(planFinancialAnalysis('analisa o financeiro de ontem', [], now).previousArgs)
+      .toEqual({ period: 'two_days_ago' });
+    const annual = planFinancialAnalysis('compara o financeiro de 2026 com 2025', [], now);
+    expect(annual.currentArgs).toEqual({ period: 'year' });
+    expect(annual.previousArgs).toEqual({ period: 'previous_year_same_period' });
+
+    const relativeAndNamed = planFinancialAnalysis(
+      'compara o financeiro deste mês com setembro', [], now,
+    );
+    expect(relativeAndNamed.currentArgs).toEqual({ period: 'month' });
+    expect(relativeAndNamed.previousArgs).toEqual({ period: '2026-09' });
+
+    const selfScope = planFinancialAnalysis('compara o meu financeiro este mês', [
+      { role: 'user', text: 'analisa o financeiro da Maria' },
+    ], now);
+    expect(selfScope.userIdentifier).toBeNull();
   });
 
   it('período mesmo intervalo termina no mesmo dia/hora do mês anterior', () => {
