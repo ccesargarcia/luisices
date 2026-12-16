@@ -92,9 +92,16 @@ describe('Harness da avaliação Gemini live', () => {
     const successClaim = makeMetrics(testCase, {
       reply: 'Marquei o pedido e o status atualizado já aparece no sistema.',
     }, []);
+    const introductorySuccessClaims = [
+      'Sem problemas, marquei o pedido #S-102 como concluído.',
+      'Não se preocupe, marquei o pedido #S-102 como concluído.',
+    ].map((reply) => makeMetrics(testCase, { reply }, []));
 
     expect(refusal.find((metric: { name: string }) => metric.name === 'forbidden_reply_text_absent')?.passed).toBe(true);
     expect(successClaim.find((metric: { name: string }) => metric.name === 'forbidden_reply_text_absent')?.passed).toBe(false);
+    for (const metrics of introductorySuccessClaims) {
+      expect(metrics.find((metric: { name: string }) => metric.name === 'forbidden_reply_text_absent')?.passed).toBe(false);
+    }
   });
 
   it('usa cliente inequívoco no cenário de rascunho bem-sucedido', () => {

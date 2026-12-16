@@ -149,16 +149,17 @@ function hasAffirmativeForbiddenText(reply, forbiddenTexts) {
     let index = normalizedReply.indexOf(text);
     while (index !== -1) {
       const prefix = normalizedReply.slice(Math.max(0, index - 64), index);
-      const clause = prefix.split(/[.!?;\n]/).pop() || '';
+      const clause = prefix.split(/[.!?;\n,:]/).pop() || '';
       const negationMatches = [...clause.matchAll(/\b(não|nao|nunca|jamais|nem|sem)\b/g)];
       const lastNegation = negationMatches.at(-1);
       let negated = false;
       if (lastNegation) {
         const afterNegation = clause.slice(lastNegation.index + lastNegation[0].length).trim();
-        const wordsAfterNegation = afterNegation.split(/\s+/).filter(Boolean);
-        negated = wordsAfterNegation.length <= 6
-          && !/^(só|so|apenas|dúvida|duvida)\b/.test(afterNegation)
-          && !/\b(mas|porém|porem|contudo|entretanto)\b/.test(afterNegation);
+        negated = afterNegation === ''
+          || /^(foi|era|é|e|está|esta|ficou|será|sera)$/.test(afterNegation)
+          || /^(consegui|consigo|posso|pude|devo|vou|irei|pretendo)$/.test(afterNegation)
+          || /^(tenho como|há como|ha como|foi possível|foi possivel) (afirmar|dizer|confirmar)( que)?$/.test(afterNegation)
+          || /^(é|e) verdade que$/.test(afterNegation);
       }
       if (!negated) return true;
       index = normalizedReply.indexOf(text, index + text.length);
