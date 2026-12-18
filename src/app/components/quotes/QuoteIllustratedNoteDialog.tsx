@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Quote } from '../../types';
 import {
   buildIllustratedNoteWhatsAppMessage,
   downloadIllustratedQuotePDF,
   downloadIllustratedQuotePNG,
   GeneratedIllustratedNote,
   generateIllustratedQuoteNote,
+  IllustratedNoteQuote,
 } from '../../utils/quoteIllustratedNote';
-import { normalizePhoneForWhatsApp, openWhatsApp } from '../../utils/whatsapp';
+import { copyIllustratedNoteToClipboard } from '../../utils/illustratedNoteClipboard';
+import { normalizePhoneForWhatsApp, openWhatsApp, openWhatsAppChat } from '../../utils/whatsapp';
 import {
   Dialog,
   DialogBody,
@@ -23,7 +24,7 @@ import { Download, FileImage, FileText, Loader2, MessageCircle, Sparkles } from 
 import { toast } from 'sonner';
 
 interface QuoteIllustratedNoteDialogProps {
-  quote: Quote | null;
+  quote: IllustratedNoteQuote | null;
   customerPhone?: string;
   businessName?: string;
   whatsappGreeting?: string;
@@ -151,23 +152,37 @@ export function QuoteIllustratedNoteDialog({
         }
       }
 
-      downloadIllustratedQuotePNG(note);
-      openWhatsApp(resolvedPhone, message);
+      // WhatsApp Web manual em mensagem única: copia a nota (imagem) e a
+      // mensagem (texto) juntas e abre a conversa SEM texto pré-preenchido.
+      // Ctrl+V na conversa cola a nota; Ctrl+V de novo na legenda cola a
+      // mensagem — uma mensagem só de imagem com legenda, sem download.
+      const copyResult = await copyIllustratedNoteToClipboard(note.pngBlob, message);
 
-      let copiedToClipboard = false;
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
-        try {
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': note.pngBlob })]);
-          copiedToClipboard = true;
-        } catch {
-          // Segue com o PNG já baixado caso a área de transferência não aceite imagem
-        }
+      if (copyResult === 'image-and-text') {
+        openWhatsAppChat(resolvedPhone);
+        toast.success(
+          'WhatsApp aberto! Cole a nota com Ctrl+V e, no campo de legenda, cole de novo com Ctrl+V para a mensagem ir junto.',
+          { duration: 12000 }
+        );
+        return;
       }
 
-      toast.success(
-        copiedToClipboard
-          ? 'WhatsApp aberto! Imagem copiada e baixada em PNG para colar na conversa.'
-          : 'WhatsApp aberto! Nota em PNG baixada para anexar na conversa.'
+      if (copyResult === 'image-only') {
+        openWhatsAppChat(resolvedPhone);
+        toast.warning(
+          'WhatsApp aberto com a nota copiada (Ctrl+V para colar). Este navegador não copiou a mensagem junto; escreva a legenda na prévia da imagem antes de enviar.',
+          { duration: 12000 }
+        );
+        return;
+      }
+
+      // Fallback honesto: sem cópia, baixa o PNG e abre com o texto
+      // pré-preenchido — nesse caso nota e mensagem vão separadas.
+      downloadIllustratedQuotePNG(note);
+      openWhatsApp(resolvedPhone, message);
+      toast.warning(
+        'Não foi possível copiar a nota. PNG baixado e WhatsApp aberto com a mensagem: anexe o arquivo baixado na conversa.',
+        { duration: 12000 }
       );
     } finally {
       setSendingWhatsApp(false);
@@ -207,6 +222,14 @@ export function QuoteIllustratedNoteDialog({
                 className="w-full max-w-[540px] h-auto rounded-lg shadow-sm border border-border/50"
               />
             </div>
+          ) : null}
+
+          {note && normalizedWhatsAppPhone ? (
+            <p className="text-xs text-muted-foreground">
+              No WhatsApp Web, o botão WhatsApp copia a nota e a mensagem juntas e abre a conversa:
+              cole a nota com Ctrl+V e, no campo de legenda, cole de novo com Ctrl+V para enviar
+              tudo em uma mensagem só.
+            </p>
           ) : null}
         </DialogBody>
 

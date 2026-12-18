@@ -18,3 +18,5 @@
   - Evidência: `specs/features/README.md`, `docs/FUNCIONALIDADES.md` e `specs/features/nota-orcamento-ilustrada/` atualizados; sem impacto em Copiloto/MCP.
 - [x] **T9 — Fechamento:** Atualizar status da spec para `Concluída` e registrar evidências finais observadas.
   - Evidência: `specs/features/nota-orcamento-ilustrada/spec.md` e `specs/features/README.md`.
+- [ ] **T10 — [RF-11, RF-12]:** Corrigir nota/PDF/mensagem para considerar valor em aberto em pagamento parcial (e quitado/pendente/permuta) e enviar nota + mensagem juntas no fluxo manual do WhatsApp Web (clipboard imagem + texto, conversa sem texto pré-preenchido, fallback honesto).
+  - Evidência: PR para `develop` aguardando aval de merge; testes de regressão em `quoteIllustratedNote.test.ts`, `illustratedNoteClipboard.test.ts`, `whatsapp-utils.test.ts` e `order-details-draft-note.test.ts`. Validação logada no dev pendente após merge aprovado.

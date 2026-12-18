@@ -164,4 +164,73 @@ describe('buildDraftEditOrderForNote & computeEditPricingState', () => {
     });
     expect(blankNumberDraft.orderNumber).toBe('PEDIDO');
   });
+  it('leva o pagamento parcial selecionado na edição para a nota', () => {
+    const order = makeOrder();
+    const editProducts = [
+      { name: 'Caderno Azul', quantity: '2', unitPrice: '35,00', isGift: false },
+      { name: 'Adesivo', quantity: '1', unitPrice: '10,00', isGift: false },
+    ];
+
+    const draft = buildDraftEditOrderForNote({
+      order,
+      editProducts,
+      editPricingChanged: false,
+      totalPrice: 80,
+      editData: {
+        ...baseEditData,
+        paymentStatus: 'partial' as const,
+        paymentMethod: 'pix' as const,
+        paidAmount: '30,00',
+      },
+    });
+
+    expect(draft.payment).toMatchObject({
+      status: 'partial',
+      method: 'pix',
+      totalAmount: 80,
+      paidAmount: 30,
+      remainingAmount: 50,
+    });
+
+    const message = buildIllustratedNoteWhatsAppMessage(orderToIllustratedNoteQuote(draft), {
+      pixKey: 'pix@luisices.com.br',
+    });
+    expect(message).toContain('já pago');
+    expect(message).toContain('30,00');
+    expect(message).toContain('em aberto');
+    expect(message).toContain('50,00');
+  });
+  it('reabre saldo quando pedido pago é editado com preço maior', () => {
+    const order = makeOrder({
+      price: 100,
+      items: [{ name: 'Caderno Azul', quantity: 1, unitPrice: 100, isGift: false }],
+      payment: {
+        status: 'paid', method: 'pix', totalAmount: 100, paidAmount: 100,
+        remainingAmount: 0, paymentDate: null, notes: null, history: null,
+      },
+    });
+    const draft = buildDraftEditOrderForNote({
+      order,
+      editProducts: [{ name: 'Caderno Azul', quantity: '1', unitPrice: '150,00', isGift: false }],
+      editPricingChanged: true,
+      totalPrice: 150,
+      editData: {
+        ...baseEditData,
+        paymentStatus: 'paid' as const,
+        paymentMethod: 'pix' as const,
+        paidAmount: '100,00',
+      },
+    });
+
+    expect(draft.payment).toMatchObject({
+      status: 'partial', totalAmount: 150, paidAmount: 100, remainingAmount: 50,
+    });
+    const message = buildIllustratedNoteWhatsAppMessage(orderToIllustratedNoteQuote(draft), {
+      pixKey: 'pix@luisices.com.br',
+    });
+    expect(message).toContain('em aberto');
+    expect(message).toContain('50,00');
+    expect(message).toContain('Chave Pix');
+    expect(message).not.toContain('quitado');
+  });
 });

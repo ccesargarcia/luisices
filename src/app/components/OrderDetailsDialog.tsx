@@ -8,6 +8,7 @@ import { canCreateOrderGalleryItem, canDeleteOrderRecord, canEditOrderRecord } f
 import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle, Sparkles } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { derivePaymentStatus } from '../utils/financialMath';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { canArchiveOrder, getArchiveIneligibleReason } from '../utils/orderArchiveGate';
 import { useUserSettings } from '../../hooks/useUserSettings';
@@ -73,7 +74,8 @@ export interface BuildDraftEditOrderForNoteParams {
   editProducts: ProductItem[];
   editPricingChanged: boolean;
   totalPrice: number;
-  editData: Pick<OrderEditState, 'customerName' | 'customerPhone' | 'status' | 'deliveryDate' | 'isExchange' | 'notes'>;
+  editData: Pick<OrderEditState, 'customerName' | 'customerPhone' | 'status' | 'deliveryDate' | 'isExchange' | 'notes'> &
+    Partial<Pick<OrderEditState, 'paymentStatus' | 'paymentMethod' | 'paidAmount'>>;
   matchedCustomerId?: string;
 }
 
@@ -122,6 +124,13 @@ export function buildDraftEditOrderForNote({
         : order!.items)
     : validItems;
 
+  const finalPrice = useOriginalPricing ? order!.price : resolvedPrice;
+  // Pagamento selecionado na edição (ou o salvo, quando o chamador não o
+  // informa): a nota precisa refletir parcial/quitado e o valor em aberto.
+  const draftPaidAmount = editData.paidAmount !== undefined
+    ? (parseDecimalMoneyInput(String(editData.paidAmount || '0')) ?? 0)
+    : (order?.payment?.paidAmount ?? 0);
+
   return {
     id: order?.id,
     orderNumber: order?.orderNumber?.trim() || 'PEDIDO',
@@ -131,11 +140,23 @@ export function buildDraftEditOrderForNote({
     customerPhone: editData.customerPhone.trim() || order?.customerPhone || '',
     productName: validItems.map((i) => i.name).join(', ') || order?.productName || 'Itens do pedido',
     quantity: useOriginalPricing ? order!.quantity : totalQty,
-    price: useOriginalPricing ? order!.price : resolvedPrice,
+    price: finalPrice,
     items: resolvedItems,
     status: editData.status,
     deliveryDate: editData.deliveryDate,
     isExchange: editData.isExchange,
+    payment: {
+      // Status derivado do valor pago x total atual (como no salvamento):
+      // editar um pedido pago aumentando o preço reabre o saldo em aberto.
+      status: derivePaymentStatus(finalPrice, draftPaidAmount),
+      method: editData.paymentMethod ?? order?.payment?.method ?? null,
+      totalAmount: finalPrice,
+      paidAmount: draftPaidAmount,
+      remainingAmount: Math.max(0, Math.round((finalPrice - draftPaidAmount) * 100) / 100),
+      paymentDate: order?.payment?.paymentDate ?? null,
+      notes: order?.payment?.notes ?? null,
+      history: order?.payment?.history ?? null,
+    },
     notes: editData.notes.trim() || undefined,
     createdAt: order?.createdAt,
   };

@@ -6,6 +6,7 @@ import {
   computeIllustratedNoteLayout,
   NOTE_LOGICAL_WIDTH,
   orderToIllustratedNoteQuote,
+  resolveIllustratedNotePaymentSummary,
   wrapTextLines,
 } from './quoteIllustratedNote';
 
@@ -188,5 +189,147 @@ describe('quoteIllustratedNote', () => {
     );
     expect(withoutPix).toContain('Olá, Carlos! Segue a notinha para pagamento do seu pedido no valor total de');
     expect(withoutPix).not.toContain('Chave Pix');
+  });
+
+  it('pedido parcial: nota destaca o em aberto e mensagem cobra o restante', () => {
+    const note = orderToIllustratedNoteQuote({
+      orderNumber: '#2026-0100',
+      customerName: 'Mariana Silva',
+      price: 180,
+      items: [{ name: 'Kit festa', quantity: 1, unitPrice: 180, isGift: false }],
+      payment: {
+        status: 'partial',
+        method: 'pix',
+        totalAmount: 180,
+        paidAmount: 80,
+        remainingAmount: 100,
+        paymentDate: null,
+        notes: null,
+        history: null,
+      },
+    });
+
+    const layout = computeIllustratedNoteLayout(note, fixedWidthMeasure);
+    expect(layout.paymentSummary).toEqual({
+      status: 'partial',
+      totalAmount: 180,
+      paidAmount: 80,
+      remainingAmount: 100,
+    });
+    expect(layout.amountDue).toBe(100);
+    expect(layout.paymentSummaryLine).toContain('Total:');
+    expect(layout.paymentSummaryLine).toContain('180,00');
+    expect(layout.paymentSummaryLine).toContain('Já pago:');
+    expect(layout.paymentSummaryLine).toContain('80,00');
+    expect(layout.paymentSummaryLine).toContain('Em aberto:');
+    expect(layout.paymentSummaryLine).toContain('100,00');
+    expect(layout.paymentSummaryY).not.toBeNull();
+    expect(layout.footerY).toBeGreaterThan(layout.paymentSummaryY!);
+
+    const message = buildIllustratedNoteWhatsAppMessage(note, { pixKey: 'pix@luisices.com.br' });
+    expect(message).toContain('total de');
+    expect(message).toContain('180,00');
+    expect(message).toContain('já pago');
+    expect(message).toContain('80,00');
+    expect(message).toContain('em aberto');
+    expect(message).toContain('100,00');
+    expect(message).toContain('Chave Pix');
+  });
+
+  it('pedido pago: nota indica quitado, rodapé zerado e mensagem sem cobrança Pix', () => {
+    const note = orderToIllustratedNoteQuote({
+      orderNumber: '#2026-0101',
+      customerName: 'Carlos',
+      price: 50,
+      items: [{ name: 'Topo de bolo', quantity: 1, unitPrice: 50, isGift: false }],
+      payment: {
+        status: 'paid',
+        method: 'pix',
+        totalAmount: 50,
+        paidAmount: 50,
+        remainingAmount: 0,
+        paymentDate: null,
+        notes: null,
+        history: null,
+      },
+    });
+
+    const layout = computeIllustratedNoteLayout(note, fixedWidthMeasure);
+    expect(layout.paymentSummary?.status).toBe('paid');
+    expect(layout.amountDue).toBe(0);
+    expect(layout.paymentSummaryLine).toContain('Pagamento quitado');
+
+    const message = buildIllustratedNoteWhatsAppMessage(note, { pixKey: 'pix@luisices.com.br' });
+    expect(message).toContain('pagamento quitado');
+    expect(message).not.toContain('Chave Pix');
+  });
+
+  it('pedido pendente e orçamento sem resumo seguem cobrando o integral', () => {
+    const pending = orderToIllustratedNoteQuote({
+      customerName: 'Ana',
+      price: 90,
+      items: [{ name: 'Caneca', quantity: 1, unitPrice: 90, isGift: false }],
+      payment: {
+        status: 'pending',
+        method: null,
+        totalAmount: 90,
+        paidAmount: 0,
+        remainingAmount: 90,
+        paymentDate: null,
+        notes: null,
+        history: null,
+      },
+    });
+    const pendingLayout = computeIllustratedNoteLayout(pending, fixedWidthMeasure);
+    expect(pendingLayout.amountDue).toBe(90);
+    expect(pendingLayout.paymentSummaryLine).toBeNull();
+    expect(buildIllustratedNoteWhatsAppMessage(pending, { pixKey: 'pix@x' })).toContain('90,00');
+
+    const quoteLayout = computeIllustratedNoteLayout(makeQuote(), fixedWidthMeasure);
+    expect(quoteLayout.paymentSummary).toBeNull();
+    expect(quoteLayout.amountDue).toBe(180);
+  });
+
+  it('normaliza pagamento legado inconsistente sem saldo negativo', () => {
+    expect(resolveIllustratedNotePaymentSummary({
+      totalPrice: 100,
+      paymentSummary: { status: 'partial', totalAmount: 100, paidAmount: 150, remainingAmount: -50 },
+    })).toEqual({ status: 'paid', totalAmount: 100, paidAmount: 100, remainingAmount: 0 });
+
+    expect(resolveIllustratedNotePaymentSummary({
+      totalPrice: 100,
+      paymentSummary: { status: 'paid', totalAmount: 100, paidAmount: 30, remainingAmount: 70 },
+    })).toEqual({ status: 'paid', totalAmount: 100, paidAmount: 100, remainingAmount: 0 });
+
+    expect(resolveIllustratedNotePaymentSummary({
+      totalPrice: 100,
+      paymentSummary: { status: 'pending', totalAmount: 100, paidAmount: 33.333, remainingAmount: 0 },
+    })).toEqual({ status: 'partial', totalAmount: 100, paidAmount: 33.33, remainingAmount: 66.67 });
+
+    expect(resolveIllustratedNotePaymentSummary({ totalPrice: 100 })).toBeNull();
+  });
+
+  it('permuta não gera resumo de pagamento nem cobrança na mensagem', () => {
+    const barter = orderToIllustratedNoteQuote({
+      customerName: 'Parceiro',
+      productName: 'Caderno',
+      quantity: 1,
+      price: 150,
+      isExchange: true,
+      payment: {
+        status: 'pending',
+        method: null,
+        totalAmount: 150,
+        paidAmount: 0,
+        remainingAmount: 150,
+        paymentDate: null,
+        notes: null,
+        history: null,
+      },
+    });
+    expect(barter.paymentSummary).toBeUndefined();
+    const message = buildIllustratedNoteWhatsAppMessage(barter, { pixKey: 'pix@x' });
+    expect(message).toContain('sem cobrança');
+    expect(message).not.toContain('Chave Pix');
   });
 });
