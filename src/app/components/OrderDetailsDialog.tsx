@@ -8,6 +8,7 @@ import { canCreateOrderGalleryItem, canDeleteOrderRecord, canEditOrderRecord } f
 import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle, Sparkles } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { derivePaymentStatus } from '../utils/financialMath';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { canArchiveOrder, getArchiveIneligibleReason } from '../utils/orderArchiveGate';
 import { useUserSettings } from '../../hooks/useUserSettings';
@@ -145,7 +146,9 @@ export function buildDraftEditOrderForNote({
     deliveryDate: editData.deliveryDate,
     isExchange: editData.isExchange,
     payment: {
-      status: editData.paymentStatus ?? order?.payment?.status ?? 'pending',
+      // Status derivado do valor pago x total atual (como no salvamento):
+      // editar um pedido pago aumentando o preço reabre o saldo em aberto.
+      status: derivePaymentStatus(finalPrice, draftPaidAmount),
       method: editData.paymentMethod ?? order?.payment?.method ?? null,
       totalAmount: finalPrice,
       paidAmount: draftPaidAmount,

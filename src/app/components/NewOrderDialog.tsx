@@ -34,6 +34,7 @@ import { parseDecimalMoneyInput } from '../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
 import { MAX_ORDER_TAGS } from '../utils/orderLimits';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
+import { derivePaymentStatus } from '../utils/financialMath';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection } from '../../services/pendingOrderOperations';
 
@@ -137,6 +138,7 @@ export function NewOrderDialog({
     const selectedCust = selectedCustomer && selectedCustomer !== 'new'
       ? customers.find((c) => c.id === selectedCustomer)
       : undefined;
+    const draftPaidAmount = parseDecimalMoneyInput(formData.paidAmount) ?? 0;
 
     return {
       orderNumber: 'NOVO PEDIDO',
@@ -153,13 +155,15 @@ export function NewOrderDialog({
       // Pagamento selecionado no formulário: a nota precisa refletir
       // parcial/quitado e o valor em aberto, não só o total integral.
       payment: {
-        status: formData.paymentStatus,
+        // Status derivado do valor pago x total atual: selecionar "Pago" e
+        // depois aumentar o preço não pode quitar o saldo que voltou a existir.
+        status: derivePaymentStatus(resolvedPrice, draftPaidAmount),
         method: formData.paymentMethod || null,
         totalAmount: resolvedPrice,
-        paidAmount: parseDecimalMoneyInput(formData.paidAmount) ?? 0,
+        paidAmount: draftPaidAmount,
         remainingAmount: Math.max(
           0,
-          Math.round((resolvedPrice - (parseDecimalMoneyInput(formData.paidAmount) ?? 0)) * 100) / 100
+          Math.round((resolvedPrice - draftPaidAmount) * 100) / 100
         ),
         paymentDate: null,
         notes: null,

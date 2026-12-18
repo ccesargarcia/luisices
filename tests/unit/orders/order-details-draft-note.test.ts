@@ -200,4 +200,37 @@ describe('buildDraftEditOrderForNote & computeEditPricingState', () => {
     expect(message).toContain('em aberto');
     expect(message).toContain('50,00');
   });
+  it('reabre saldo quando pedido pago é editado com preço maior', () => {
+    const order = makeOrder({
+      price: 100,
+      items: [{ name: 'Caderno Azul', quantity: 1, unitPrice: 100, isGift: false }],
+      payment: {
+        status: 'paid', method: 'pix', totalAmount: 100, paidAmount: 100,
+        remainingAmount: 0, paymentDate: null, notes: null, history: null,
+      },
+    });
+    const draft = buildDraftEditOrderForNote({
+      order,
+      editProducts: [{ name: 'Caderno Azul', quantity: '1', unitPrice: '150,00', isGift: false }],
+      editPricingChanged: true,
+      totalPrice: 150,
+      editData: {
+        ...baseEditData,
+        paymentStatus: 'paid' as const,
+        paymentMethod: 'pix' as const,
+        paidAmount: '100,00',
+      },
+    });
+
+    expect(draft.payment).toMatchObject({
+      status: 'partial', totalAmount: 150, paidAmount: 100, remainingAmount: 50,
+    });
+    const message = buildIllustratedNoteWhatsAppMessage(orderToIllustratedNoteQuote(draft), {
+      pixKey: 'pix@luisices.com.br',
+    });
+    expect(message).toContain('em aberto');
+    expect(message).toContain('50,00');
+    expect(message).toContain('Chave Pix');
+    expect(message).not.toContain('quitado');
+  });
 });
