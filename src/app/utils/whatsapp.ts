@@ -185,6 +185,25 @@ export function openWhatsApp(phone: string, message: string): void {
 }
 
 /**
+ * URL da conversa no WhatsApp Web/app SEM texto pré-preenchido.
+ * Usada quando a nota + mensagem já estão na área de transferência para
+ * colar como imagem com legenda (mensagem única), em vez de enviar o texto
+ * separado da imagem.
+ */
+export function buildWhatsAppChatUrl(phone: string): string {
+  const formattedPhone = formatPhoneForWhatsApp(phone);
+  const isMobile = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  return isMobile
+    ? `whatsapp://send?phone=${formattedPhone}`
+    : `https://web.whatsapp.com/send?phone=${formattedPhone}`;
+}
+
+/** Abrir a conversa do WhatsApp sem texto pré-preenchido. */
+export function openWhatsAppChat(phone: string): void {
+  window.open(buildWhatsAppChatUrl(phone), '_blank');
+}
+
+/**
  * Abrir WhatsApp diretamente para o cliente do pedido
  */
 export function openWhatsAppForOrder(order: Order, template?: string, businessName?: string): void {

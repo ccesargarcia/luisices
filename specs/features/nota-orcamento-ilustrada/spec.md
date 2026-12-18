@@ -3,7 +3,7 @@
 - **ID:** `nota-orcamento-ilustrada`
 - **Status:** Concluída
 - **Responsável:** Equipe Luisices
-- **Atualizado em:** 2026-12-06
+- **Atualizado em:** 2026-12-18
 - **Referências:**
   - `src/app/utils/quoteIllustratedNote.ts`
   - `src/app/utils/quoteIllustratedNote.test.ts`
@@ -62,6 +62,8 @@ A usuária deseja gerar dinamicamente a **Nota de Orçamento Ilustrada** no esti
 - **RF-8:** Disponibilizar a **Nota Ilustrada** (com prévia, PNG, PDF e botão **WhatsApp** quando houver telefone cadastrado) também nos modais de **Novo Pedido** (`NewOrderDialog.tsx`) e **Detalhes do Pedido** (`OrderDetailsDialog.tsx`), reaproveitando o mesmo renderizador via `orderToIllustratedNoteQuote`.
 - **RF-9:** Disponibilizar a **Nota Ilustrada** também no modo de edição de pedidos existentes (`OrderEditForm.tsx` dentro de `OrderDetailsDialog.tsx`), refletindo em tempo real os dados e itens editados (exceto em pedidos de permuta `isExchange`).
 - **RF-10:** Adicionar em `UserSettings` (configurável em **Configurações > WhatsApp**) a preferência `whatsappOrderAction?: 'message' | 'illustrated_note'` (padrão `'message'`) e o campo `pixKey?: string` para a chave Pix exibida no compartilhamento da Nota Ilustrada.
+- **RF-11:** Quando a nota vem de um pedido, refletir o pagamento do pedido (salvo ou selecionado nos formulários de novo pedido/edição) somente em memória (`IllustratedNoteQuote.paymentSummary`, sem novo campo persistido em `Quote`/Firestore): parcial exibe Total/Já pago/Em aberto na arte (PNG e PDF, mesma composição) com destaque final no valor em aberto e mensagem cobrando o restante via Pix; pago indica quitado sem nova cobrança Pix; pendente cobra o integral; permuta segue sem cobrança. Valores legados/inconsistentes são normalizados por `calculatePaymentBalance`.
+- **RF-12:** No WhatsApp Web manual (desktop, sem compartilhamento nativo), copiar imagem PNG e texto da mensagem juntos no mesmo `ClipboardItem` (`image/png` + `text/plain`) e abrir a conversa sem texto pré-preenchido, instruindo Ctrl+V para colar a nota e Ctrl+V de novo na legenda para a mensagem ir junto em uma única mensagem, sem download automático nesse caminho. Se a cópia multi-tipo falhar, tentar só a imagem com aviso; se nenhuma cópia funcionar, baixar o PNG e abrir com o texto pré-preenchido avisando que vão separados. Sem envio automático via Evolution/backend.
 
 ## Critérios de aceitação
 
@@ -71,6 +73,8 @@ A usuária deseja gerar dinamicamente a **Nota de Orçamento Ilustrada** no esti
 - **CA-4 (RF-5, RF-6):** Ao aprovar um orçamento em `QuoteDetailsDialog`, a Nota Ilustrada em PNG é anexada automaticamente ao pedido criado sem bloquear a conversão caso o upload falhe; na listagem `/orcamentos`, é possível filtrar orçamentos por cliente cadastrado.
 - **CA-5 (RF-7):** Quando o cliente possuir telefone válido, `QuoteIllustratedNoteDialog` exibe o botão **WhatsApp**, enviando mensagem breve com o valor total e a `pixKey` configurada (quando preenchida).
 - **CA-6 (RF-8, RF-9):** Nos modais **Novo Pedido** (`NewOrderDialog`) e **Detalhes do Pedido** (`OrderDetailsDialog`, inclusive no modo de edição via `OrderEditForm`), pedidos normais exibem a **Nota Ilustrada** com prévia fiel aos itens atuais (preservando preços autoritativos na edição quando não há alteração financeira e mantendo totais legados indivisíveis sem erro de arredondamento), enquanto pedidos de permuta (`isExchange`) ficam bloqueados de gerar Nota Ilustrada.
+- **CA-8 (RF-11):** Dado pedido parcial (ex.: total R$ 180,00, já pago R$ 80,00), a prévia/PNG/PDF mostram Total/Já pago/Em aberto (R$ 100,00) com destaque no em aberto e a mensagem cita total, já pago e cobra R$ 100,00; pedido pago mostra quitado sem chave Pix de cobrança; pendente e orçamento sem resumo cobram o integral como antes.
+- **CA-9 (RF-12):** No desktop, clicar em WhatsApp copia nota + mensagem, abre a conversa sem texto pré-preenchido e orienta os dois Ctrl+V (nota e legenda) sem baixar PNG; falha de cópia cai para download + texto pré-preenchido com aviso explícito.
 - **CA-7 (RF-10):** Em **Configurações > Template de Mensagens do WhatsApp** (`WhatsAppTemplateSection`), o usuário pode escolher `whatsappOrderAction` (`'message'` ou `'illustrated_note'`) e definir `pixKey`; cards, tabela e agenda respeitam a ação padrão configurada, mantendo pedidos de permuta na mensagem de texto.
 
 ## Requisitos não funcionais e integridade
@@ -92,7 +96,7 @@ A usuária deseja gerar dinamicamente a **Nota de Orçamento Ilustrada** no esti
 ## Dados e contratos afetados
 
 - Adição dos campos opcionais `whatsappOrderAction?: 'message' | 'illustrated_note'` e `pixKey?: string` em `UserSettings` (`users/{uid}/settings/profile`, via `firebaseSettingsService.ts`).
-- Nenhuma Cloud Function, Firestore Rules de pedidos/orçamentos ou contrato MCP/Copiloto alterado.
+- Nenhuma Cloud Function, Firestore Rules de pedidos/orçamentos ou contrato MCP/Copiloto alterado. O resumo de pagamento da nota (`paymentSummary`) existe só em memória no cliente e não é gravado em `Quote`/Firestore.
 
 ## Impacto na documentação
 

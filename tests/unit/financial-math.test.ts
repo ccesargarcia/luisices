@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculatePaymentBalance } from '../../src/app/utils/financialMath';
+import { calculatePaymentBalance, derivePaymentStatus } from '../../src/app/utils/financialMath';
 
 describe('cálculo financeiro de pagamentos', () => {
   it('não considera pedido concluído como pagamento', () => {
@@ -32,5 +32,14 @@ describe('cálculo financeiro de pagamentos', () => {
       paidAmount: 0,
       remainingAmount: 0,
     });
+  });
+  it('deriva status do rascunho pelo valor pago contra o total atual', () => {
+    // "Pago" selecionado e depois o total aumentou: saldo reabre como parcial.
+    expect(derivePaymentStatus(150, 100)).toBe('partial');
+    expect(derivePaymentStatus(100, 100)).toBe('paid');
+    expect(derivePaymentStatus(100, 120)).toBe('paid');
+    expect(derivePaymentStatus(100, 0)).toBe('pending');
+    expect(derivePaymentStatus(100, Number.NaN)).toBe('pending');
+    expect(derivePaymentStatus(0, 0)).toBe('pending');
   });
 });
