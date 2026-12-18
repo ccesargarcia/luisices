@@ -99,11 +99,11 @@ export interface EmailComposerModalProps {
   onRemoveReplyQuote: () => void;
   dynamicTags: Array<{ tag: string; label: string }>;
   handleInsertTag: (tag: string) => void;
-  textareaRef: React.RefObject<HTMLTextAreaElement>;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   body: string;
   setBody: (val: string) => void;
   attachments: ComposeAttachmentItem[];
-  fileInputRef: React.RefObject<HTMLInputElement>;
+  fileInputRef: React.RefObject<HTMLInputElement | null>;
   handleUploadAttachment: (e: React.ChangeEvent<HTMLInputElement>) => void;
   isUploadingAttachment: boolean;
   handleRemoveAttachment: (url: string) => void;
