@@ -7,7 +7,7 @@ Este arquivo define as diretrizes essenciais para agentes de IA (Antigravity, Co
 
 ## 🛠️ Stack Tecnológica
 
-* **Frontend:** React 18, Vite, TypeScript, TailwindCSS
+* **Frontend:** React 19, Vite, TypeScript, TailwindCSS
 * **Backend:** Firebase Cloud Functions (Node.js/ESM, Hono), Firestore, Realtime Database, Cloud Storage
 * **Infraestrutura:** Cloudflare Workers (API & CDN), GCP
 * **Testes:** Vitest (Unitário e Backend), Playwright (E2E), Firebase Rules Unit Testing
