@@ -17,6 +17,18 @@ function isTransientStatus(status) {
   return status === 408 || status === 429 || status >= 500;
 }
 
+// Localizações Vertex documentadas para os modelos atuais. southamerica-east1
+// não consta para 3.8/3.6 Flash; tentar ali só consome a janela da tentativa
+// antes do fallback para a Gemini Developer API.
+const VERTEX_SUPPORTED_LOCATIONS = {
+  'gemini-3.8-flash': new Set(['global', 'us', 'eu', 'northamerica-northeast1', 'asia-northeast1']),
+  'gemini-3.6-flash': new Set(['global', 'us', 'eu']),
+};
+
+function isVertexLocationSupported(model, location) {
+  return VERTEX_SUPPORTED_LOCATIONS[model]?.has(location) === true;
+}
+
 
 function getFallbackDelayMs(baseMs, attempts, totalTimeoutMs, startTime) {
   const remainingBudget = Math.max(0, totalTimeoutMs - (Date.now() - startTime) - 1000);
@@ -139,10 +151,21 @@ class GeminiClient {
         'Content-Type': 'application/json',
       };
       let usingVertex = false;
-      if (vertexCfg && vertexCfg.projectId && typeof vertexCfg.getAccessToken === 'function') {
+      const vertexLocation = vertexCfg?.location || 'southamerica-east1';
+      const vertexSupported = Boolean(vertexCfg && vertexCfg.projectId && typeof vertexCfg.getAccessToken === 'function' && isVertexLocationSupported(model, vertexLocation));
+      if (vertexCfg && !vertexSupported && !key) {
+        const err = new Error(`Vertex AI não suporta ${model} em ${vertexLocation} e GEMINI_API_KEY não está configurada.`);
+        err.code = 'failed-precondition';
+        err.isNonRetryable = true;
+        err.attempts = attemptLog;
+        err.providerAttempted = attemptLog.length > 0;
+        clearTimeout(timeoutId);
+        throw err;
+      }
+      if (vertexSupported) {
         try {
           const accessToken = await vertexCfg.getAccessToken();
-          const loc = vertexCfg.location || 'southamerica-east1';
+          const loc = vertexLocation;
           const hostPrefix = loc === 'global' ? 'aiplatform.googleapis.com' : `${loc}-aiplatform.googleapis.com`;
           url = `https://${hostPrefix}/v1/projects/${encodeURIComponent(vertexCfg.projectId)}/locations/${encodeURIComponent(loc)}/publishers/google/models/${model}:generateContent`;
           reqHeaders.Authorization = `Bearer ${accessToken}`;
@@ -293,6 +316,7 @@ class GeminiClient {
         const isTimeout = err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
         if (isTimeout) {
           const timeoutErr = new Error(`Modelo ${model} excedeu timeout de ${perAttemptTimeout}ms`);
+          timeoutErr.code = 'deadline-exceeded';
           this.recordModelFailure(model, timeoutErr);
           lastError = timeoutErr;
         } else {
@@ -320,4 +344,5 @@ class GeminiClient {
 module.exports = {
   GeminiClient,
   isSupportedGeminiModel,
+  isVertexLocationSupported,
 };

@@ -35,7 +35,7 @@ O Sentry já mostrou uma ocorrência com aproximadamente 40,7 s no handler, dos 
 5. Validar em runtime que o modelo primário configurado por ambiente e todos os fallbacks são Flash 3.x sem Lite. Uma configuração incompatível deve falhar com erro explícito, sem chamar versões antigas.
 6. Não enviar chamadas de escrita ao Firestore através do modelo: o modelo apenas propõe chamadas; o executor backend continua responsável por autorização, validação e execução.
 
-**Implementação iniciada:** `config.js`, `index.js`, `handlers.js`, `geminiClient.js` e `usage.js` receberam os ajustes acima no working tree. Os valores iniciais são 30 s de orçamento de chat, 12 s para o modelo primário, 9 s para cada fallback e espera inicial de 250 ms com jitter. Devem ser tratados como valores de partida sujeitos a validação.
+**Implementação iniciada:** `config.js`, `index.js`, `handlers.js`, `geminiClient.js` e `usage.js` receberam os ajustes acima no working tree. Os valores iniciais foram 30 s de orçamento de chat, 12 s para o modelo primário, 9 s para cada fallback e espera inicial de 250 ms com jitter. Em 18/12/2026, após timeout do fallback no dev, a divisão foi ajustada para 15 s + 250 ms + 14 s dentro do mesmo orçamento de 30 s; timeout final de modelo passou a ser `deadline-exceeded` sem repetição integral no GCP.
 
 **Critérios para aceitar a fase:**
 

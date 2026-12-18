@@ -76,6 +76,10 @@ const BUSINESS_ERROR_CODES = new Set([
   'aborted',
   'failed-precondition',
   'resource-exhausted',
+  // Timeout de modelo já consumiu o orçamento do provedor; repetir a mesma
+  // conversa no GCP só dobra a espera. Gateway 504 sem este código continua
+  // elegível como falha de infraestrutura.
+  'deadline-exceeded',
 ]);
 
 export class VercelInfraError extends Error {
@@ -240,12 +244,12 @@ export function isAutoFallbackToGcpEnabled(): boolean {
 
 export function isFallbackEligibleError(err: unknown): boolean {
   if (!err) return false;
-  if (err instanceof VercelInfraError) return true;
   const anyErr = err as { code?: string; status?: number; name?: string } | null;
-  if (anyErr?.code === 'vercel-payload-too-large' && anyErr.status === 413) return true;
   if (typeof anyErr?.code === 'string' && BUSINESS_ERROR_CODES.has(anyErr.code)) {
     return false;
   }
+  if (err instanceof VercelInfraError) return true;
+  if (anyErr?.code === 'vercel-payload-too-large' && anyErr.status === 413) return true;
   if (typeof anyErr?.status === 'number' && anyErr.status >= 400 && anyErr.status < 500) {
     return false;
   }
