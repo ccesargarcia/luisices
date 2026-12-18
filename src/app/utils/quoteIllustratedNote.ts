@@ -38,6 +38,9 @@ const COLORS = {
   inkDark: '#1F1F1F',
   mutedPurple: '#7E22CE',
   heartStroke: '#B832F5',
+  // Fundo das faixas de resumo (desconto/pagamento) da arte imprimível,
+  // alinhado à paleta aprovada da nota — sem hex solto no renderizador.
+  summaryBandBg: '#FFF2F8',
 } as const;
 
 export interface IllustratedNoteRowLayout {
@@ -671,7 +674,7 @@ export async function renderIllustratedNoteToCanvas(
   // 4. Resumo de desconto opcional
   if (layout.hasDiscount && layout.discountSummaryY !== null) {
     roundRectPath(ctx, layout.tableX, layout.discountSummaryY, layout.tableW, 26, 12);
-    ctx.fillStyle = '#FFF2F8';
+    ctx.fillStyle = COLORS.summaryBandBg;
     ctx.fill();
     ctx.strokeStyle = COLORS.borderPink;
     ctx.lineWidth = 1.3;
@@ -691,7 +694,7 @@ export async function renderIllustratedNoteToCanvas(
   // O PDF usa a mesma arte, então PNG e PDF mostram os mesmos valores.
   if (layout.paymentSummaryLine && layout.paymentSummaryY !== null) {
     roundRectPath(ctx, layout.tableX, layout.paymentSummaryY, layout.tableW, 30, 12);
-    ctx.fillStyle = '#FFF2F8';
+    ctx.fillStyle = COLORS.summaryBandBg;
     ctx.fill();
     ctx.strokeStyle = COLORS.borderPink;
     ctx.lineWidth = 1.3;
