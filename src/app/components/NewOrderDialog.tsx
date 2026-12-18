@@ -150,6 +150,21 @@ export function NewOrderDialog({
       status: formData.status,
       deliveryDate: formData.deliveryDate,
       isExchange: formData.isExchange,
+      // Pagamento selecionado no formulário: a nota precisa refletir
+      // parcial/quitado e o valor em aberto, não só o total integral.
+      payment: {
+        status: formData.paymentStatus,
+        method: formData.paymentMethod || null,
+        totalAmount: resolvedPrice,
+        paidAmount: parseDecimalMoneyInput(formData.paidAmount) ?? 0,
+        remainingAmount: Math.max(
+          0,
+          Math.round((resolvedPrice - (parseDecimalMoneyInput(formData.paidAmount) ?? 0)) * 100) / 100
+        ),
+        paymentDate: null,
+        notes: null,
+        history: null,
+      },
       notes: formData.notes.trim() || undefined,
     };
   }, [products, totalPrice, selectedCustomer, customers, formData]);

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizePhoneForWhatsApp,
+  buildWhatsAppChatUrl,
   formatPhoneForDisplay,
   generateCatalogOrderWhatsAppMessage,
   generateOrderMessage,
@@ -183,6 +184,13 @@ describe('Utilitários de WhatsApp (whatsapp-utils)', () => {
       expect(url).toContain('https://wa.me/5511912345678?text=');
       expect(decodeURIComponent(url)).toContain('🎂 Parabéns, Juliana! Feliz Aniversário! 🎉🎈');
       expect(decodeURIComponent(url)).toContain('carinho especial');
+    });
+  });
+  describe('buildWhatsAppChatUrl', () => {
+    it('abre a conversa sem texto pré-preenchido para colar nota + legenda', () => {
+      const url = buildWhatsAppChatUrl('(11) 99999-8888');
+      expect(url).toBe('https://web.whatsapp.com/send?phone=5511999998888');
+      expect(url).not.toContain('text=');
     });
   });
 });

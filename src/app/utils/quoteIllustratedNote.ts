@@ -1,5 +1,6 @@
-import { Order, Quote, QuoteItem } from '../types';
+import { Order, PaymentStatus, Quote, QuoteItem } from '../types';
 import { formatCurrency } from './currency';
+import { calculatePaymentBalance } from './financialMath';
 import {
   calculateQuoteTotals,
   formatDate,
@@ -50,6 +51,50 @@ export interface IllustratedNoteRowLayout {
   lineTotalFormatted: string;
 }
 
+/**
+ * Resumo de pagamento usado apenas em memória para renderizar/enviar a nota
+ * de um pedido. Não faz parte do documento persistido de `Quote` no Firestore.
+ */
+export interface IllustratedNotePaymentSummary {
+  status: PaymentStatus;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+}
+
+export type IllustratedNoteQuote = Quote & {
+  paymentSummary?: IllustratedNotePaymentSummary;
+};
+
+/**
+ * Normaliza o resumo de pagamento contra o total autoritativo da nota.
+ * Status/valor legados inconsistentes são resolvidos pela matemática comum:
+ * `paid` quita o total, pago acima do total é limitado e o saldo nunca é
+ * negativo. O status efetivo deriva dos valores normalizados.
+ */
+export function resolveIllustratedNotePaymentSummary(
+  quote: Pick<IllustratedNoteQuote, 'totalPrice' | 'paymentSummary'>
+): IllustratedNotePaymentSummary | null {
+  const summary = quote.paymentSummary;
+  if (!summary) return null;
+
+  const totalAmount = Number.isFinite(quote.totalPrice)
+    ? Math.max(0, quote.totalPrice)
+    : Math.max(0, Number(summary.totalAmount) || 0);
+  const { paidAmount, remainingAmount } = calculatePaymentBalance(
+    totalAmount,
+    summary.paidAmount,
+    summary.status
+  );
+  const status: PaymentStatus = remainingAmount <= 0 && totalAmount > 0
+    ? 'paid'
+    : paidAmount > 0
+      ? 'partial'
+      : 'pending';
+
+  return { status, totalAmount, paidAmount, remainingAmount };
+}
+
 export interface IllustratedNoteLayout {
   width: number;
   height: number;
@@ -66,6 +111,12 @@ export interface IllustratedNoteLayout {
   hasDiscount: boolean;
   totalPrice: number;
   totalFormatted: string;
+  /** Valor em destaque no rodapé: saldo em aberto quando há resumo de pagamento. */
+  amountDue: number;
+  amountDueFormatted: string;
+  paymentSummary: IllustratedNotePaymentSummary | null;
+  paymentSummaryLine: string | null;
+  paymentSummaryY: number | null;
   discountSummaryY: number | null;
   extraMetaLines: string[];
   extraMetaY: number | null;
@@ -138,7 +189,7 @@ export function buildIllustratedNoteFilenameBase(quote: Pick<Quote, 'quoteNumber
 }
 
 export function buildIllustratedNoteWhatsAppMessage(
-  quote: Pick<Quote, 'customerName' | 'quoteNumber' | 'totalPrice'>,
+  quote: Pick<IllustratedNoteQuote, 'customerName' | 'quoteNumber' | 'totalPrice' | 'paymentSummary' | 'paymentCondition'>,
   options?: { pixKey?: string; businessName?: string }
 ): string {
   const firstName = (quote.customerName || 'Cliente').trim().split(/\s+/)[0] || 'Cliente';
@@ -151,13 +202,24 @@ export function buildIllustratedNoteWhatsAppMessage(
     ? `do orçamento *${ref}*`
     : `*${ref}*`;
   const totalFormatted = formatCurrency(Number.isFinite(quote.totalPrice) ? quote.totalPrice : 0);
+  const payment = resolveIllustratedNotePaymentSummary(quote);
+  const isExchange = !payment && /permuta/i.test(quote.paymentCondition || '');
 
-  const lines: string[] = [
-    `Olá, ${firstName}! Segue a notinha para pagamento ${label} no valor total de *${totalFormatted}*.`,
-  ];
+  let opening: string;
+  if (isExchange) {
+    opening = `Olá, ${firstName}! Segue a notinha ${label} (permuta, sem cobrança).`;
+  } else if (payment?.status === 'paid') {
+    opening = `Olá, ${firstName}! Segue a notinha ${label} no valor total de *${formatCurrency(payment.totalAmount)}* — pagamento quitado. ✅`;
+  } else if (payment?.status === 'partial') {
+    opening = `Olá, ${firstName}! Segue a notinha para pagamento ${label}: total de *${formatCurrency(payment.totalAmount)}*, já pago *${formatCurrency(payment.paidAmount)}* e em aberto *${formatCurrency(payment.remainingAmount)}*.`;
+  } else {
+    opening = `Olá, ${firstName}! Segue a notinha para pagamento ${label} no valor total de *${totalFormatted}*.`;
+  }
+
+  const lines: string[] = [opening];
 
   const cleanPixKey = options?.pixKey?.trim();
-  if (cleanPixKey) {
+  if (cleanPixKey && !isExchange && payment?.status !== 'paid') {
     lines.push(
       '',
       `💳 *Nossa Chave Pix é:* ${cleanPixKey}`,
@@ -173,7 +235,7 @@ export function buildIllustratedNoteWhatsAppMessage(
   return lines.join('\n');
 }
 
-export function orderToIllustratedNoteQuote(order: Partial<Order>): Quote {
+export function orderToIllustratedNoteQuote(order: Partial<Order>): IllustratedNoteQuote {
   const isExchange = Boolean(order.isExchange);
   const safePrice = isExchange ? 0 : (Number.isFinite(order.price) ? Number(order.price) : 0);
   const legacyQty = Number.isFinite(order.quantity) && (order.quantity ?? 0) > 0 ? Math.round(Number(order.quantity)) : 1;
@@ -222,13 +284,21 @@ export function orderToIllustratedNoteQuote(order: Partial<Order>): Quote {
     status: 'approved',
     deliveryDate: order.deliveryDate || '',
     paymentCondition: isExchange ? 'Permuta (sem cobrança)' : undefined,
+    paymentSummary: !isExchange && order.payment
+      ? {
+          status: order.payment.status,
+          totalAmount: safePrice,
+          paidAmount: order.payment.paidAmount,
+          remainingAmount: order.payment.remainingAmount,
+        }
+      : undefined,
     notes: order.notes || undefined,
     createdAt: order.createdAt || new Date().toISOString(),
   };
 }
 
 export function computeIllustratedNoteLayout(
-  quote: Quote,
+  quote: IllustratedNoteQuote,
   measureText: TextWidthMeasurer,
   businessName?: string
 ): IllustratedNoteLayout {
@@ -276,6 +346,21 @@ export function computeIllustratedNoteLayout(
     cursorY += 32;
   }
 
+  const paymentSummary = resolveIllustratedNotePaymentSummary({
+    totalPrice: finalTotal,
+    paymentSummary: quote.paymentSummary,
+  });
+  const amountDue = paymentSummary ? paymentSummary.remainingAmount : finalTotal;
+  let paymentSummaryLine: string | null = null;
+  let paymentSummaryY: number | null = null;
+  if (paymentSummary && paymentSummary.status !== 'pending') {
+    paymentSummaryLine = paymentSummary.status === 'paid'
+      ? `Pagamento quitado  •  Total: ${formatCurrency(paymentSummary.totalAmount)}  •  Já pago: ${formatCurrency(paymentSummary.paidAmount)}`
+      : `Total: ${formatCurrency(paymentSummary.totalAmount)}  •  Já pago: ${formatCurrency(paymentSummary.paidAmount)}  •  Em aberto: ${formatCurrency(paymentSummary.remainingAmount)}`;
+    paymentSummaryY = cursorY;
+    cursorY += 40;
+  }
+
   const metaParts: string[] = [];
   if (quote.validUntil) metaParts.push(`Válido até ${formatDate(quote.validUntil)}`);
   if (quote.deliveryDate) metaParts.push(`Previsão: ${formatDate(quote.deliveryDate)}`);
@@ -316,6 +401,11 @@ export function computeIllustratedNoteLayout(
     hasDiscount,
     totalPrice: finalTotal,
     totalFormatted: formatCurrency(finalTotal),
+    amountDue,
+    amountDueFormatted: formatCurrency(amountDue),
+    paymentSummary,
+    paymentSummaryLine,
+    paymentSummaryY,
     discountSummaryY,
     extraMetaLines,
     extraMetaY,
@@ -402,7 +492,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 export async function renderIllustratedNoteToCanvas(
-  quote: Quote,
+  quote: IllustratedNoteQuote,
   businessName?: string
 ): Promise<{ canvas: HTMLCanvasElement; layout: IllustratedNoteLayout }> {
   const measureCanvas = document.createElement('canvas');
@@ -597,6 +687,22 @@ export async function renderIllustratedNoteToCanvas(
     );
   }
 
+  // 4b. Resumo de pagamento do pedido (parcial/quitado) acima do rodapé.
+  // O PDF usa a mesma arte, então PNG e PDF mostram os mesmos valores.
+  if (layout.paymentSummaryLine && layout.paymentSummaryY !== null) {
+    roundRectPath(ctx, layout.tableX, layout.paymentSummaryY, layout.tableW, 30, 12);
+    ctx.fillStyle = '#FFF2F8';
+    ctx.fill();
+    ctx.strokeStyle = COLORS.borderPink;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    ctx.fillStyle = COLORS.coralRed;
+    ctx.font = `400 19px ${DISPLAY_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(layout.paymentSummaryLine, layout.width / 2, layout.paymentSummaryY + 16, layout.tableW - 28);
+  }
+
   // 5. Metadados opcionais (validade / previsão / pagamento / obs) antes do rodapé
   if (layout.extraMetaY !== null && layout.extraMetaLines.length > 0) {
     roundRectPath(ctx, layout.tableX, layout.extraMetaY, layout.tableW, layout.extraMetaH, 12);
@@ -617,11 +723,11 @@ export async function renderIllustratedNoteToCanvas(
   // 6. Rodapé fiel da arte original (TOTAL A PAGAR + Obrigada pela confiança + laço + onda rosa)
   ctx.drawImage(artwork, 0, artwork.height * (1143 / 1448), artwork.width, artwork.height * (305 / 1448), 0, layout.footerY, layout.width, FOOTER_HEIGHT);
 
-  // Valor total posicionado exatamente acima da linha ondulada vermelha (x=398..649, y=+68)
+  // Valor em aberto (ou total, sem resumo de pagamento) posicionado exatamente acima da linha ondulada vermelha (x=398..649, y=+68)
   ctx.fillStyle = COLORS.coralRed;
   ctx.font = `400 54px ${DISPLAY_FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillText(layout.totalFormatted, 523, layout.footerY + 41, 245);
+  ctx.fillText(layout.amountDueFormatted, 523, layout.footerY + 41, 245);
 
   return { canvas, layout };
 }
@@ -635,7 +741,7 @@ export interface GeneratedIllustratedNote {
 }
 
 export async function generateIllustratedQuoteNote(
-  quote: Quote,
+  quote: IllustratedNoteQuote,
   businessName?: string
 ): Promise<GeneratedIllustratedNote> {
   if (typeof FontFace !== 'undefined' && typeof document !== 'undefined' && document.fonts) {
