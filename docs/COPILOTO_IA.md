@@ -1,10 +1,10 @@
 # Copiloto de IA: capacidades, prompt e evolução
 
-Revisão: **15/12/2026**. A implementação descrita abaixo é baseada no código presente no repositório. O estado de publicação em cada ambiente deve ser confirmado no pipeline e no próprio ambiente.
+Revisão: **18/12/2026**. A implementação descrita abaixo é baseada no código presente no repositório. O estado de publicação em cada ambiente deve ser confirmado no pipeline e no próprio ambiente.
 
 ## Onde o comportamento é definido
 
-Nos hosts Beta e Dev reconhecidos pela build Vercel, o envio do chat e o enriquecimento visual (`enrichGalleryItem`, `enrichStoreProduct` e `getUsage`) podem ser roteados pelos gateways `api.beta.luisices.com.br` e `api.dev.luisices.com.br` em `POST /api/ai-chat` (com Vertex AI `southamerica-east1` e fallback automático para `GEMINI_API_KEY`). O Worker encaminha até 4 MiB para Vercel; corpos acima disso usam o fallback GCP somente quando o fallback automático está ativo e permanecem sujeitos aos limites da callable. A origem Dev pode ser validada pelo domínio estável `luisices-dev.vercel.app` antes do corte DNS. Esse caminho não altera ferramentas, prompt, autorização ou orçamento e pode voltar ao GCP pelo roteamento global.
+Nos hosts Beta e Dev reconhecidos pela build Vercel, o envio do chat e o enriquecimento visual (`enrichGalleryItem`, `enrichStoreProduct` e `getUsage`) podem ser roteados pelos gateways `api.beta.luisices.com.br` e `api.dev.luisices.com.br` em `POST /api/ai-chat` (com `GEMINI_API_KEY`; Vertex AI só é tentado em localização documentada para o modelo, e `southamerica-east1` não é usada para `gemini-3.8-flash`/`gemini-3.6-flash`). O Worker encaminha até 4 MiB para Vercel; corpos acima disso usam o fallback GCP somente quando o fallback automático está ativo e permanecem sujeitos aos limites da callable. A origem Dev pode ser validada pelo domínio estável `luisices-dev.vercel.app` antes do corte DNS. Esse caminho não altera ferramentas, prompt, autorização ou orçamento e pode voltar ao GCP pelo roteamento global.
 
 | Arquivo | Papel |
 |---|---|
@@ -42,7 +42,7 @@ O modelo principal é `gemini-3.8-flash` e o único fallback configurado é `gem
 
 A amostra de produtos/insumos só é carregada para preço, produto, insumo, material, catálogo, estoque ou criação de pedido, em paralelo com a reserva de orçamento. Financeiro, pedidos, clientes, resumo do dia e galeria não pagam essa leitura. Instrução estável fica separada; data e catálogo variável vão no fim da mensagem para favorecer o cache implícito, sem implementar cache explícito sem prova de custo/benefício.
 
-Caches em memória do processo, separados por Firestore/ambiente e sem Redis: resposta estática por 3 minutos; pedidos já existentes por 20 segundos para chamadores que não pedem `skipCache`; resumo de catálogo/insumos e `pricingSettings` por 60 segundos, com chave por uid, papel e permissões e invalidação por TTL ou `clearCopilotCaches`. Financeiro, status e pagamento das ferramentas continuam lendo a fonte com `skipCache`; nenhum cache novo serve esses dados velhos. O frontend não impõe cooldown após a resposta e mostra apenas espera honesta, sem inventar a etapa do backend.
+Caches em memória do processo, separados por Firestore/ambiente e sem Redis: resposta estática por 3 minutos; pedidos já existentes por 20 segundos para chamadores que não pedem `skipCache`; resumo de catálogo/insumos e `pricingSettings` por 60 segundos, com chave por uid, papel e permissões e invalidação por TTL ou `clearCopilotCaches`. Financeiro, status e pagamento das ferramentas continuam lendo a fonte com `skipCache`; nenhum cache novo serve esses dados velhos. O frontend não impõe cooldown após a resposta e mostra apenas espera honesta, sem inventar a etapa do backend. A chamada principal usa orçamento de 30s dividido em 15s para o primário, 250ms de espera e 14s para o fallback (29,25s no pior caso); timeout final de modelo retorna `deadline-exceeded`/HTTP 504 e não repete a conversa no GCP, enquanto rede, 413 e 5xx de infraestrutura sem esse código continuam elegíveis ao fallback GCP.
 
 Fora desta fase, para decisão posterior: subconjunto de ferramentas por intenção, ferramentas em paralelo, streaming/status real, busca normalizada, agregados financeiros, cache compartilhado e redesenho de retry Vercel/GCP. O estado estruturado da conversa entrou no PR 2 abaixo.
 

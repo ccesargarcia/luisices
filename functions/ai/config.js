@@ -7,11 +7,11 @@ const PROVIDER_TIMEZONE = 'America/Los_Angeles'; // Fuso de reset das cotas da A
 
 // Orçamento de tempo por operação (ms)
 const TIMEOUTS = {
-  // Conversa interativa: limita o tempo gasto numa tentativa lenta antes de
-  // avançar para um modelo alternativo, mantendo margem para fallback.
+  // Conversa interativa: usa o orçamento total de 30s em duas janelas
+  // equilibradas (15s + 250ms + 14s = 29,25s no pior caso).
   CHAT_TOTAL_MS: 30000,
-  CHAT_ATTEMPT_MS: 12000,
-  CHAT_FALLBACK_ATTEMPT_MS: 9000,
+  CHAT_ATTEMPT_MS: 15000,
+  CHAT_FALLBACK_ATTEMPT_MS: 14000,
   CHAT_FALLBACK_DELAY_MS: 250,
   VISION_TOTAL_MS: 60000,
   STORE_COPY_TOTAL_MS: 40000,

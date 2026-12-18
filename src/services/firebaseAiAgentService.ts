@@ -62,6 +62,11 @@ export class FirebaseAiAgentService {
       ) {
         throw new VercelInfraError('A solicitação excede 4 MiB no gateway. Reduza a imagem ou habilite o fallback GCP.', 413);
       }
+      if (response.status === 504 && payload?.error?.code === 'deadline-exceeded') {
+        const err = new Error(payload?.error?.message || `Tempo limite excedido no ${errorLabel}.`);
+        Object.assign(err, { code: 'deadline-exceeded', status: response.status });
+        throw err;
+      }
       if (response.status >= 500) {
         throw new VercelInfraError(`Erro no ${errorLabel} (${response.status}).`, response.status);
       }

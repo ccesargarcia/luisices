@@ -39,6 +39,11 @@ describe('backendRoutingService', () => {
     expect(isFallbackEligibleError(authErr)).toBe(false);
 
     expect(isFallbackEligibleError(new VercelInfraError('Internal Error', 500))).toBe(true);
+    expect(isFallbackEligibleError(new VercelInfraError('Gateway timeout', 504))).toBe(true);
+    expect(isFallbackEligibleError(Object.assign(new Error('Modelo excedeu timeout'), {
+      code: 'deadline-exceeded',
+      status: 504,
+    }))).toBe(false);
     expect(isFallbackEligibleError(new VercelInfraError('Payload exceeded gateway limit', 413))).toBe(true);
     expect(isFallbackEligibleError({ code: 'vercel-payload-too-large', status: 413 })).toBe(true);
     expect(isFallbackEligibleError({ code: 'resource-exhausted', status: 429 })).toBe(false);
