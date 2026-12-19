@@ -55,6 +55,7 @@ import { optimizeImageForAi } from '../utils/imageOptimizer';
 import { GalleryImage } from './gallery/GalleryImage';
 import { buildCopilotClientContext } from '../utils/copilotContext';
 import { COPILOT_SUGGESTIONS, COPILOT_DETERMINISTIC_SUGGESTIONS } from '../utils/copilotSuggestions';
+import { buildErrorFeedbackContext } from '../utils/copilotFeedback';
 
 export type { AiCopilotSheetProps };
 
@@ -562,6 +563,17 @@ export function AiCopilotSheet({
         role: 'assistant',
         text: errorText,
         timestamp: new Date().toISOString(),
+        // A bolha de erro também recebe feedback (Fase B): é o caso em
+        // que o voto "lento/indisponível" mais importa, e o opt-in
+        // permite gravar a pergunta mascarada mesmo sem resposta do
+        // modelo. O contexto carrega a pergunta da troca e a
+        // classificação de erro (rota 'erro' + motivo da allowlist).
+        feedback: null,
+        feedbackContext: buildErrorFeedbackContext({
+          question: finalMessageText,
+          chipId: chipId || retry?.chipId || null,
+          errorCode: typeof err?.code === 'string' ? err.code : null,
+        }),
       };
       setLastFailure({
         errorId,
@@ -586,6 +598,8 @@ export function AiCopilotSheet({
         rating: 'up',
         deterministicRoute: msg.feedbackContext?.deterministicRoute || null,
         chipId: msg.feedbackContext?.chipId || null,
+        routeTaken: msg.feedbackContext?.routeTaken || null,
+        fallbackReason: msg.feedbackContext?.fallbackReason || null,
       });
       setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, feedback: 'up' as const } : m)));
     } catch {
@@ -608,6 +622,8 @@ export function AiCopilotSheet({
         question: draft.includeQuestion ? (msg.feedbackContext?.question || null) : null,
         deterministicRoute: msg.feedbackContext?.deterministicRoute || null,
         chipId: msg.feedbackContext?.chipId || null,
+        routeTaken: msg.feedbackContext?.routeTaken || null,
+        fallbackReason: msg.feedbackContext?.fallbackReason || null,
       });
       setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, feedback: 'down' as const } : m)));
       setFeedbackDrafts(prev => {
@@ -850,8 +866,12 @@ export function AiCopilotSheet({
                     </div>
                   )}
 
-                  {/* Feedback da resposta (Fase B do aprendizado) */}
-                  {msg.role === 'assistant' && msg.id !== 'init-1' && !msg.id.startsWith('assistant-err-') && msg.feedbackContext && (
+                  {/* Feedback da resposta (Fase B do aprendizado). A bolha
+                      de erro (assistant-err-) também entra: sem isso, a
+                      pergunta que caiu na indisponibilidade do modelo —
+                      justamente o feedback "lento" — ficava sem voto e sem
+                      opt-in de pergunta mascarada. */}
+                  {msg.role === 'assistant' && msg.id !== 'init-1' && msg.feedbackContext && (
                     msg.feedback ? (
                       <div className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
                         <Check className="size-3.5" />

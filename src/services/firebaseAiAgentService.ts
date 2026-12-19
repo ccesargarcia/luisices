@@ -47,6 +47,10 @@ export interface CopilotFeedbackPayload {
   question?: string | null;
   deterministicRoute?: string | null;
   chipId?: string | null;
+  // Contexto de erro (bolha de indisponibilidade): o backend valida
+  // contra as allowlists de telemetria; fora delas, vira null.
+  routeTaken?: string | null;
+  fallbackReason?: string | null;
 }
 
 export class FirebaseAiAgentService {
@@ -153,6 +157,8 @@ export class FirebaseAiAgentService {
       includeQuestion: payload.includeQuestion === true,
       deterministicRoute: payload.deterministicRoute || null,
       chipId: payload.chipId || null,
+      routeTaken: payload.routeTaken || null,
+      fallbackReason: payload.fallbackReason || null,
     };
     if (body.includeQuestion && payload.question) {
       body.question = payload.question;
