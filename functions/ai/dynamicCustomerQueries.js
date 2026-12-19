@@ -464,6 +464,11 @@ function formatDebtorsList(debtors, plan, meta = {}) {
   }
   const filterLine = filterParts.length ? `\nFiltro aplicado: ${filterParts.join(' e ')}.` : '';
   if (total === 0) {
+    // Leitura truncada não prova inexistência: fora da amostra pode
+    // haver devedora que passaria no filtro.
+    if (meta.isPartial) {
+      return `${header}${filterLine}\n\nNão encontrei nenhuma cliente com saldo em aberto **na parte lida** — a leitura de pedidos atingiu o limite e foi truncada, então pode haver devedores fora desta amostra.`;
+    }
     return `${header}${filterLine}\n\nNenhuma cliente com saldo em aberto no seu escopo. 🎉`;
   }
   const lines = debtors.map((debtor) => {

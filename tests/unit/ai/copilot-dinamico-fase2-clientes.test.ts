@@ -385,6 +385,29 @@ describe('Copiloto dinâmico fase 2: regressões do review', () => {
     expect(result.reply).toContain('150,00');
   });
 
+  it('resultado vazio com leitura truncada não afirma inexistência de devedores', async () => {
+    const { formatDebtorsList: formatList } = require('../../../functions/ai/dynamicCustomerQueries');
+    const empty = formatList([], { kind: 'debtors', limit: 10, offset: 0, minRemaining: 500, minExclusive: true }, {
+      totalDebtors: 0, totalRemaining: 0, isPartial: true, hasMore: true,
+    });
+    expect(empty).toContain('truncada');
+    expect(empty).not.toContain('Nenhuma cliente com saldo em aberto no seu escopo');
+
+    const { deps } = makeDeps({
+      executeQueryOrdersView: vi.fn(async () => ({
+        orders: [{
+          customerId: 'c-100', customerName: 'Deve Cem', status: 'pending',
+          remainingAmount: 100, deliveryDate: '2026-12-20', orderNumber: '#1',
+        }],
+        totalFound: 600, hasMore: true, isPartial: false,
+      })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('clientes devedores acima de 500 reais'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'customer_query' });
+    expect(result.reply).toContain('truncada');
+    expect(result.reply).not.toContain('Deve Cem');
+  });
+
   it('valor monetário com separadores pt-BR é lido da mensagem original (1.000,50 não vira 1)', () => {
     expect(parseCustomerQuery('clientes devedores acima de 1.000,50 reais')).toMatchObject({
       kind: 'debtors', minRemaining: 1000.5,
