@@ -164,6 +164,7 @@ function sanitizeOrderForAi(id, data = {}) {
   return {
     orderId: id,
     orderNumber: data.orderNumber || (id ? `#${id.slice(-5)}` : 'S/N'),
+    customerId: String(data.customerId || ''),
     customerName: data.customerName || data.clientName || 'Cliente não informado',
     customerPhone: data.customerPhone || data.phone || '',
     productName: pName,

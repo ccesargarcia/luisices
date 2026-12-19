@@ -13,7 +13,7 @@ const {
 const { classifyIntent } = require('../../../functions/ai/telemetryIntent');
 const { formatCustomerDetail } = require('../../../functions/ai/dynamicCustomerQueries');
 const { AiToolsExecutor } = require('../../../functions/ai/tools');
-const { AiDataRepositories } = require('../../../functions/ai/repositories');
+const { AiDataRepositories, sanitizeOrderForAi } = require('../../../functions/ai/repositories');
 const { getCallerScope } = require('../../../functions/ai/authorization');
 
 const adminRequest = (message: string, extra: any = {}) => ({
@@ -275,6 +275,90 @@ describe('Copiloto dinâmico fase 2: regressões do review', () => {
       { ...base, mcpScopes: ['customers:read'] },
     );
     expect(noOrdersScope).toMatchObject({ orders: [], ordersPermissionRequired: 'orders:read' });
+  });
+
+  it('sanitizeOrderForAi preserva customerId e a agregação separa homônimas de cadastros distintos', () => {
+    const rawA = sanitizeOrderForAi('ord-a', {
+      customerId: 'mariaA', customerName: 'Maria', status: 'pending',
+      price: 100, payment: { paidAmount: 0, remainingAmount: 100 }, deliveryDate: '2026-12-20',
+    });
+    const rawB = sanitizeOrderForAi('ord-b', {
+      customerId: 'mariaB', customerName: 'Maria', status: 'pending',
+      price: 200, payment: { paidAmount: 0, remainingAmount: 200 }, deliveryDate: '2026-12-21',
+    });
+    expect(rawA.customerId).toBe('mariaA');
+    expect(rawB.customerId).toBe('mariaB');
+    const debtors = aggregateDebtors([rawA, rawB]);
+    expect(debtors).toHaveLength(2);
+    expect(debtors.map((d: any) => d.totalRemaining).sort()).toEqual([100, 200]);
+  });
+
+  it('busca truncada (hasMore) pede refinamento em vez de resolver sobre a amostra', async () => {
+    const { deps, toolsExecutor } = makeDeps({
+      executeQueryCustomers: vi.fn(async () => ({ customers: [anaTeste], totalFiltered: 60, hasMore: true })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('qual o saldo da Ana?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'customer_query_clarification' });
+    expect(result.reply).toContain('nome completo');
+    expect(toolsExecutor.executeGetCustomerHistory).not.toHaveBeenCalled();
+  });
+
+  it('follow-up segue a referência MAIS RECENTE: devedores novos vencem pedidos antigos', async () => {
+    const now = new Date();
+    const older = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
+    const newer = now.toISOString();
+    const debtorOrders = Array.from({ length: 15 }, (_, i) => ({
+      customerId: `c-${i}`, customerName: `Cliente ${i}`, status: 'pending',
+      remainingAmount: 10, deliveryDate: '2026-12-20', orderNumber: `#${i}`,
+    }));
+    const { deps } = makeDeps({
+      executeQueryOrdersView: vi.fn(async () => ({ orders: debtorOrders, totalFound: 15, hasMore: false, isPartial: false })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('mostra mais', {
+      history: [
+        { role: 'user', text: 'quais pedidos estão atrasados?' },
+        { role: 'user', text: 'quem está devendo?' },
+      ],
+      context: {
+        screen: 'customers',
+        references: [
+          { kind: 'order_query', query: { kind: 'orders', status: 'atrasado', limit: 10, offset: 0 }, capturedAt: older },
+          { kind: 'customer_query', query: { mode: 'debtors', limit: 10, offset: 0, sortBy: 'remaining' }, capturedAt: newer },
+        ],
+      },
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'customer_query' });
+    expect(result.reply).toContain('Clientes com saldo em aberto');
+    expect(result.reply).toContain('Mostrando 11–15 de 15');
+  });
+
+  it('follow-up segue a referência MAIS RECENTE: pedidos novos vencem clientes antigos', async () => {
+    const now = new Date();
+    const older = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
+    const newer = now.toISOString();
+    const { deps } = makeDeps({
+      executeQueryOrdersView: vi.fn(async () => ({
+        orders: [{
+          orderNumber: '#1', customerName: 'Cliente 0', productName: 'Kit', status: 'pending',
+          deliveryDate: '2026-12-20', totalPrice: 100, paidAmount: 50, remainingAmount: 50,
+        }],
+        totalFound: 25, hasMore: true, isPartial: false,
+      })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('mostra mais', {
+      history: [
+        { role: 'user', text: 'qual o saldo da Ana Teste?' },
+        { role: 'user', text: 'quais pedidos estão atrasados?' },
+      ],
+      context: {
+        screen: 'orders',
+        references: [
+          { kind: 'customer_query', query: { mode: 'customer', customerId: 'anaTeste03', intent: 'detail' }, capturedAt: older },
+          { kind: 'order_query', query: { kind: 'orders', status: 'atrasado', limit: 10, offset: 0 }, capturedAt: newer },
+        ],
+      },
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'order_query' });
   });
 
   it('busca de clientes normaliza acentos dos dois lados (José/Márcia)', async () => {

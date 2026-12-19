@@ -794,10 +794,29 @@ function createAiAgentChatHandler(deps = {}) {
     // leitura do MCP; negação é clara e não vaza dado. Ambiguidade vira
     // pergunta; intenção mista/escrita/análise retorna null no parser e
     // segue no Gemini. Imagem sempre segue no fluxo normal.
+    // Domínio do follow-up = planner da referência estruturada MAIS
+    // RECENTE: com uma consulta de pedidos antiga e uma de clientes nova
+    // na mesma conversa, "mostra mais" pagina a consulta nova — sem esta
+    // precedência, o bloco de pedidos (que roda primeiro) roubava o
+    // follow-up dos devedores. Consulta fresca do outro domínio continua
+    // casando pelo parser direto.
+    const plannerKinds = ['order_query', 'customer_query'];
+    let latestPlannerKind = null;
+    let latestPlannerAt = '';
+    for (const reference of resolvedContext?.references || []) {
+      if (!reference || !plannerKinds.includes(reference.kind)) continue;
+      const at = String(reference.capturedAt || '');
+      if (!latestPlannerKind || at >= latestPlannerAt) {
+        latestPlannerKind = reference.kind;
+        latestPlannerAt = at;
+      }
+    }
     const seedReference = resolvedContext?.references?.find((reference) => reference.kind === 'order_query');
     const seedPlan = seedReference ? planFromSerialized(seedReference.query) : null;
     const orderPlan = !hasImageInput
-      ? (parseOrderFollowUp(cleanMessage, history, seedPlan) || parseOrderQuery(cleanMessage))
+      ? (latestPlannerKind === 'customer_query'
+        ? parseOrderQuery(cleanMessage)
+        : (parseOrderFollowUp(cleanMessage, history, seedPlan) || parseOrderQuery(cleanMessage)))
       : null;
     if (orderPlan && toolsExecutor) {
       if (orderPlan.kind === 'clarify') {
@@ -887,7 +906,9 @@ function createAiAgentChatHandler(deps = {}) {
     const seedCustomerReference = resolvedContext?.references?.find((reference) => reference.kind === 'customer_query');
     const seedCustomerPlan = seedCustomerReference ? customerPlanFromSerialized(seedCustomerReference.query) : null;
     const customerPlan = !hasImageInput
-      ? (parseCustomerFollowUp(cleanMessage, history, seedCustomerPlan) || parseCustomerQuery(cleanMessage))
+      ? (latestPlannerKind === 'order_query'
+        ? parseCustomerQuery(cleanMessage)
+        : (parseCustomerFollowUp(cleanMessage, history, seedCustomerPlan) || parseCustomerQuery(cleanMessage)))
       : null;
     const canRunCustomerPlan = customerPlan && toolsExecutor
       && (customerPlan.kind === 'debtors'
@@ -971,6 +992,28 @@ function createAiAgentChatHandler(deps = {}) {
             { searchTerm: customerPlan.nameQuery, limit: 50 },
             scope,
           );
+          if (search.hasMore || search.isPartial) {
+            // Busca truncada não é conjunto completo: concluir unicidade
+            // sobre a primeira página pode apontar a pessoa errada (a
+            // busca também casa cidade/e-mail). Pede refinamento em vez
+            // de resolver sobre a amostra.
+            logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'customer_query_clarification', startedAt: handlerStartedAt, telemetry: telemetryBase });
+            return {
+              success: true,
+              reply: `A busca por “${customerPlan.nameQuery}” retornou clientes demais para eu identificar com segurança quem é — a lista passou do limite de leitura. Me diga o nome completo ou uma grafia mais específica que eu busco de novo.`,
+              orderDraft: null,
+              whatsappDraft: null,
+              pricingEstimate: null,
+              galleryItems: null,
+              modelUsed: null,
+              cachedContentTokens: 0,
+              catalogLoaded: false,
+              deterministicRoute: 'customer_query_clarification',
+              synthesisUsed: false,
+              contextApplied: hasClientContext,
+              references: [],
+            };
+          }
           const resolution = resolveCustomerByName(customerPlan.nameQuery, search.customers || []);
           if (resolution.status === 'ambiguous') {
             logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'customer_query_clarification', startedAt: handlerStartedAt, telemetry: telemetryBase });
