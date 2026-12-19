@@ -57,6 +57,20 @@ describe('maskQuestion', () => {
     expect(maskQuestion('sinal de R$ 12345,67 pendente')).toBe('sinal de [valor] pendente');
   });
 
+  it('remove nome começando com letra acentuada (regressão Codex)', () => {
+    const masked = maskQuestion('qual o histórico da Ângela Souza?');
+    expect(masked).toContain('[nome]');
+    expect(masked).not.toContain('Ângela');
+    expect(masked).not.toContain('Souza');
+    expect(maskQuestion('resumo da Érica Prado, por favor')).toContain('[nome]');
+  });
+
+  it('remove telefone local sem DDD (regressão Codex)', () => {
+    expect(maskQuestion('liga no 98765-4321 hoje')).toContain('[telefone]');
+    expect(maskQuestion('liga no 98765-4321 hoje')).not.toContain('98765');
+    expect(maskQuestion('fixo 3456-7890 da loja')).toContain('[telefone]');
+  });
+
   it('não mascara pergunta comum sem PII', () => {
     expect(maskQuestion('quais pedidos estão atrasados?'))
       .toBe('quais pedidos estão atrasados?');
@@ -244,6 +258,21 @@ describe('createCopilotFeedbackHandler', () => {
     expect(added[0].questionMasked).toContain('[nome]');
     expect(added[0].questionMasked).not.toContain('ANA');
     expect(added[0].questionMasked).not.toContain('SILVA');
+  });
+
+  it('👎 com opt-in grava mascarado nome acentuado e telefone sem DDD (regressão Codex)', async () => {
+    const { db, added } = makeFakeDb();
+    const handler = createCopilotFeedbackHandler({ db, firestore: firestoreFake });
+    await handler(adminRequest({
+      rating: 'down',
+      reason: 'nao_entendeu',
+      includeQuestion: true,
+      question: 'qual o histórico da Ângela Souza? liga no 98765-4321',
+    }));
+    expect(added[0].questionMasked).toContain('[nome]');
+    expect(added[0].questionMasked).toContain('[telefone]');
+    expect(added[0].questionMasked).not.toContain('Ângela');
+    expect(added[0].questionMasked).not.toContain('98765');
   });
 
   it('questionHash aparece com salt configurado e some sem salt', async () => {

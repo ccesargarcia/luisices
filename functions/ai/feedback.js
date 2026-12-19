@@ -102,19 +102,27 @@ function maskQuestion(input = '') {
   text = text.replace(/\b\d{11,14}\b/g, '[documento]');
   // Telefone formatado: +55 (11) 98765-4321, (11) 98765-4321, 11 98765-4321
   text = text.replace(/(\+?55[\s-]?)?\(?\d{2}\)?[\s-]?9?\d{4}[\s-]?\d{4}\b/g, '[telefone]');
+  // Telefone local sem DDD: 98765-4321, 8765-4321, 98765 4321 e celular
+  // cru de 9 dígitos começando em 9.
+  text = text.replace(/(?<!\d)9?\d{4}[\s-]\d{4}(?!\d)/g, '[telefone]');
+  text = text.replace(/\b9\d{8}\b/g, '[telefone]');
   // Valores monetários: uma única passagem casa o valor completo,
   // agrupado (R$ 1.234,56) ou não (R$ 1250,00 / R$ 12345,67 / R$ 250).
   text = text.replace(/R\$\s?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{2})?/g, '[valor]');
-  // Nome próprio em caixa alta: ANA SILVA, MARIA DA SILVA.
+  // Nomes próprios: os padrões usam classes Unicode (\p{Lu}/\p{Ll}) e
+  // lookarounds de letra em vez de \b — o \b do JavaScript não reconhece
+  // letras acentuadas como caractere de palavra e deixava passar nomes
+  // como "Ângela Souza".
+  // Caixa alta: ANA SILVA, MARIA DA SILVA.
   text = text.replace(
-    /\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}(?:\s+(?:DA|DE|DO|DAS|DOS)\s+|\s+)[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}(?:\s+(?:DA|DE|DO|DAS|DOS)\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}|\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,})*\b/g,
+    /(?<!\p{L})\p{Lu}{2,}(?:\s+(?:DA|DE|DO|DAS|DOS)\s+|\s+)\p{Lu}{2,}(?:\s+(?:DA|DE|DO|DAS|DOS)\s+\p{Lu}{2,}|\s+\p{Lu}{2,})*(?!\p{L})/gu,
     '[nome]',
   );
-  // Nome próprio detectável: 2+ palavras capitalizadas em sequência,
-  // com ou sem conector (da/de/do/das/dos). Heurística conservadora: uma
-  // palavra capitalizada sozinha (início de frase) não é mascarada.
+  // Capitalizado: 2+ palavras em sequência, com ou sem conector
+  // (da/de/do/das/dos). Heurística conservadora: uma palavra capitalizada
+  // sozinha (início de frase) não é mascarada.
   text = text.replace(
-    /\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]{1,}(?:\s+(?:da|de|do|das|dos)\s+|\s+)[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]{1,}(?:\s+(?:da|de|do|das|dos)\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]{1,}|\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]{1,})*\b/g,
+    /(?<!\p{L})\p{Lu}\p{Ll}{1,}(?:\s+(?:da|de|do|das|dos)\s+|\s+)\p{Lu}\p{Ll}{1,}(?:\s+(?:da|de|do|das|dos)\s+\p{Lu}\p{Ll}{1,}|\s+\p{Lu}\p{Ll}{1,})*(?!\p{L})/gu,
     '[nome]',
   );
 
