@@ -91,6 +91,11 @@ function parseOrderQuery(message = '') {
   const normalized = normalizeMessage(message);
   if (!normalized || normalized.length > 140) return null;
   if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized)) return null;
+  // Filtro negado ("não atrasados", "sem atraso") inverteria o sentido da
+  // lista; nesta fase ele segue no Gemini em vez de executar o oposto.
+  if (/\b(nao|sem|exceto|menos)\s+(?:os\s+|as\s+)?(atrasad\w*|pendentes?|concluid\w*|cancelad\w*|em producao|atraso)\b/.test(normalized)) {
+    return null;
+  }
   if (!isOrderListIntent(normalized)) return null;
   if (UNSUPPORTED_FILTER.test(normalized)) return null;
 
@@ -258,8 +263,13 @@ function parseOrderFollowUp(message = '', history = [], seedPlan = null) {
   // "mostra mais" voltava à consulta original e paginar repetia a página.
   // A UI envia só as últimas 6 mensagens: o plano efetivo também viaja
   // como referência estruturada validada (sem dado pessoal), para a
-  // paginação sobreviver além da janela de histórico.
-  let plan = seedPlan && seedPlan.kind !== 'clarify' ? seedPlan : null;
+  // paginação sobreviver além da janela de histórico. Com seed, ele já
+  // inclui os modificadores do histórico — replayá-los contaria duas
+  // vezes, então só o modificador atual é aplicado sobre o seed.
+  if (seedPlan && seedPlan.kind !== 'clarify') {
+    return applyFollowUpModifier(seedPlan, normalized);
+  }
+  let plan = null;
   for (const entry of history) {
     if (!entry || entry.role !== 'user' || typeof entry.text !== 'string') continue;
     const entryNormalized = normalizeMessage(entry.text);

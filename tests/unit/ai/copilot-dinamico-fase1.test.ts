@@ -131,6 +131,8 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
     // Mutação nunca vira lista silenciosa.
     expect(parseOrderQuery('Cancele os pedidos em produção')).toBeNull();
     expect(parseOrderQuery('Exclua os pedidos cancelados')).toBeNull();
+    expect(parseOrderQuery('pedidos não atrasados')).toBeNull();
+    expect(parseOrderQuery('pedidos sem atraso')).toBeNull();
   });
 
   it('lista de pedidos responde do executor sem Gemini, com filtros e saldo visíveis', async () => {
@@ -233,6 +235,11 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
     }));
     expect(parseOrderFollowUp('mostra mais', [], seed)).toMatchObject({ offset: 40 });
     expect(planFromSerialized({ kind: 'orders', status: 'hack' })).toBeNull();
+    // Seed já inclui os modificadores do histórico: não replayar.
+    expect(parseOrderFollowUp('mostra mais', [
+      { role: 'user', text: 'pedidos atrasados' },
+      { role: 'user', text: 'mostra mais' },
+    ], seed)).toMatchObject({ offset: 40 });
 
     const { deps, toolsExecutor } = makeDeps();
     const result = await createAiAgentChatHandler(deps)(adminRequest('mostra mais', {
