@@ -20,7 +20,9 @@ const {
   planFinancialAnalysis,
   formatFinancialAnalysis,
 } = require('./financialAnalysis');
+const { classifyIntent, questionHash, sanitizeChipId } = require('./telemetryIntent');
 const {
+  SCREEN_LABELS,
   resolveClientContext,
   buildContextLines,
   findAmbiguousReference,
@@ -42,12 +44,39 @@ function sanitizeTelemetryAttempts(attempts = []) {
   }));
 }
 
-function logCopilotTelemetry({ route, deterministicRoute = null, modelUsed = null, catalogLoaded = false, startedAt, attempts = [], status = 'success', errorCode = null }) {
+function logCopilotTelemetry({ route, deterministicRoute = null, modelUsed = null, catalogLoaded = false, startedAt, attempts = [], status = 'success', errorCode = null, telemetry = null }) {
   try {
+    // Fase A do aprendizado: intenção classificada sem PII. Nunca entra
+    // texto da pergunta/resposta, uid, nome, telefone, e-mail ou id de
+    // cliente/pedido — só enums, flags, chip/tela de allowlist e hash
+    // agrupável com salt secreto (null sem salt configurado).
+    const intent = telemetry
+      ? classifyIntent(telemetry.message, {
+        deterministicRoute,
+        route,
+        hasImage: telemetry.hasImage,
+        status,
+        errorCode,
+      })
+      : { intentDomain: 'outro', intentKind: 'consulta', routeTaken: route, fallbackReason: null };
     console.info(JSON.stringify({
       event: 'copilot_chat',
       route,
+      routeTaken: intent.routeTaken,
       deterministicRoute,
+      intentDomain: intent.intentDomain,
+      intentKind: intent.intentKind,
+      fallbackReason: intent.fallbackReason,
+      chipId: telemetry?.chipId || null,
+      screen: telemetry?.screen || null,
+      hasHistory: Boolean(telemetry?.hasHistory),
+      hasImage: Boolean(telemetry?.hasImage),
+      questionHash: telemetry
+        ? questionHash(telemetry.message, {
+          salt: process.env.COPILOT_TELEMETRY_SALT || null,
+          tenantScope: telemetry.tenantScope,
+        })
+        : null,
       modelUsed,
       catalogLoaded,
       durationMs: Math.max(0, Date.now() - startedAt),
@@ -573,6 +602,20 @@ function createAiAgentChatHandler(deps = {}) {
     }
 
 
+    // Base da telemetria de intenção (Fase A): só enums/flags de allowlist.
+    // chipId e screen vêm do cliente, então só valem se estiverem na
+    // allowlist do backend; o texto da mensagem nunca é logado.
+    const telemetryBase = {
+      message: cleanMessage,
+      chipId: sanitizeChipId(request.data?.chipId),
+      screen: clientContext && Object.prototype.hasOwnProperty.call(SCREEN_LABELS, clientContext.screen)
+        ? clientContext.screen
+        : null,
+      hasHistory: Array.isArray(history) && history.length > 0,
+      hasImage: Boolean(image && image.base64),
+      tenantScope: scope.tenantId || scope.ownerId || scope.uid,
+    };
+
     // 2a. FAQ Alexa: pergunta informativa inequívoca responde das
     // constantes reais, antes de contexto, budget, catálogo ou Gemini.
     // Tela e histórico irrelevantes não bloqueiam; imagem segue no Gemini.
@@ -583,6 +626,7 @@ function createAiAgentChatHandler(deps = {}) {
         route: 'deterministic',
         deterministicRoute: 'store_help',
         startedAt: handlerStartedAt,
+        telemetry: telemetryBase,
       });
       return {
         success: true,
@@ -605,6 +649,7 @@ function createAiAgentChatHandler(deps = {}) {
         route: 'deterministic',
         deterministicRoute: 'alexa_help',
         startedAt: handlerStartedAt,
+        telemetry: telemetryBase,
       });
       return {
         success: true,
@@ -635,7 +680,7 @@ function createAiAgentChatHandler(deps = {}) {
     ));
     const ambiguousReference = findAmbiguousReference(cleanMessage, resolvedContext);
     if (ambiguousReference) {
-      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'context_disambiguation', startedAt: handlerStartedAt });
+      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'context_disambiguation', startedAt: handlerStartedAt, telemetry: telemetryBase });
       return {
         success: true,
         reply: formatDisambiguation(ambiguousReference),
@@ -686,7 +731,7 @@ function createAiAgentChatHandler(deps = {}) {
         reply = formatOrdersView(deterministicResult, `📦 Nenhuma entrega prevista para ${dayLabel} (${deliveryDate}).`);
       }
       if (reply) {
-        logCopilotTelemetry({ route: 'deterministic', deterministicRoute: deterministicRoute.name, startedAt: handlerStartedAt });
+        logCopilotTelemetry({ route: 'deterministic', deterministicRoute: deterministicRoute.name, startedAt: handlerStartedAt, telemetry: telemetryBase });
         return {
           success: true,
           reply,
@@ -744,7 +789,7 @@ function createAiAgentChatHandler(deps = {}) {
       : null;
     if (orderPlan && toolsExecutor) {
       if (orderPlan.kind === 'clarify') {
-        logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'order_query_clarification', startedAt: handlerStartedAt });
+        logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'order_query_clarification', startedAt: handlerStartedAt, telemetry: telemetryBase });
         return {
           success: true,
           reply: orderPlan.reply,
@@ -761,7 +806,19 @@ function createAiAgentChatHandler(deps = {}) {
           references: [],
         };
       }
-      requireModuleReadPermission(scope, 'orders', 'consultar pedidos');
+      try {
+        requireModuleReadPermission(scope, 'orders', 'consultar pedidos');
+      } catch (permissionError) {
+        logCopilotTelemetry({
+          route: 'deterministic',
+          deterministicRoute: 'order_query',
+          startedAt: handlerStartedAt,
+          status: 'error',
+          errorCode: typeof permissionError?.code === 'string' ? permissionError.code : 'permission-denied',
+          telemetry: telemetryBase,
+        });
+        throw permissionError;
+      }
       let orderResult;
       if (orderPlan.kind === 'schedule') {
         const scheduleOffset = orderPlan.windowOffsetDays || 0;
@@ -780,7 +837,7 @@ function createAiAgentChatHandler(deps = {}) {
         }
         orderResult = await toolsExecutor.executeQueryOrdersView(queryArgs, scope);
       }
-      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'order_query', startedAt: handlerStartedAt });
+      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'order_query', startedAt: handlerStartedAt, telemetry: telemetryBase });
       return {
         success: true,
         reply: formatOrderList(orderResult, orderPlan),
@@ -828,6 +885,14 @@ function createAiAgentChatHandler(deps = {}) {
       if (identifier && !scope.isAdmin && !identifierIsSelf) {
         const err = new Error('Apenas administradores podem analisar o financeiro de outro colaborador.');
         err.code = 'permission-denied';
+        logCopilotTelemetry({
+          route: 'deterministic',
+          deterministicRoute: 'financial_analysis',
+          startedAt: handlerStartedAt,
+          status: 'error',
+          errorCode: err.code,
+          telemetry: telemetryBase,
+        });
         throw err;
       }
       const effectivePlan = financialAnalysisPlan.selfScope
@@ -848,7 +913,7 @@ function createAiAgentChatHandler(deps = {}) {
           ? toolsExecutor.executeFinancialSummary(effectivePlan.contextArgs, scope)
           : Promise.resolve(null),
       ]);
-      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'financial_analysis', startedAt: handlerStartedAt });
+      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'financial_analysis', startedAt: handlerStartedAt, telemetry: telemetryBase });
       return {
         success: true,
         reply: formatFinancialAnalysis(current, previous, context, effectivePlan),
@@ -890,6 +955,7 @@ function createAiAgentChatHandler(deps = {}) {
           modelUsed: cached.modelUsed || null,
           catalogLoaded: Boolean(cached.catalogLoaded),
           startedAt: handlerStartedAt,
+          telemetry: telemetryBase,
         });
         return cached;
       }
@@ -1198,6 +1264,7 @@ function createAiAgentChatHandler(deps = {}) {
         catalogLoaded: catalogNeeded,
         startedAt: handlerStartedAt,
         attempts: geminiAttempts,
+        telemetry: telemetryBase,
       });
       return responsePayload;
     } catch (error) {
@@ -1209,6 +1276,7 @@ function createAiAgentChatHandler(deps = {}) {
         attempts: geminiAttempts,
         status: 'error',
         errorCode: typeof error?.code === 'string' ? error.code : null,
+        telemetry: telemetryBase,
       });
       await settleFailedReservation(budgetManager, reservation, error, totalTokensConsumed, geminiAttempts);
       throw error;
@@ -1490,6 +1558,7 @@ module.exports = {
   cleanAiOutput,
   needsCatalogContext,
   sanitizeTelemetryAttempts,
+  logCopilotTelemetry,
   needsSynthesis,
   structuredToolResult,
   deriveReferences,

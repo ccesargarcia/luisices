@@ -91,13 +91,14 @@ export class FirebaseAiAgentService {
     message: string,
     history?: Array<{ role: 'user' | 'assistant'; text: string }>,
     image?: { base64: string; mimeType: string } | null,
-    context?: AiCopilotClientContext | null
+    context?: AiCopilotClientContext | null,
+    chipId?: string | null
   ): Promise<AiAgentChatResponse> {
     return executeWithGcpFallback(
       'aiChat',
       () => this.postVercelJson<AiAgentChatResponse>(
         '/api/ai-chat',
-        { message, history, image, context },
+        { message, history, image, context, chipId: chipId || null },
         'Copiloto',
         { signal: AbortSignal.timeout(65000), fallbackOnPayloadTooLarge: true },
       ),
@@ -108,11 +109,12 @@ export class FirebaseAiAgentService {
             history?: Array<{ role: 'user' | 'assistant'; text: string }>;
             image?: { base64: string; mimeType: string } | null;
             context?: AiCopilotClientContext | null;
+            chipId?: string | null;
           },
           AiAgentChatResponse
         >(functions, 'aiAgentChat', { timeout: 120000 });
 
-        const result = await callable({ message, history, image, context });
+        const result = await callable({ message, history, image, context, chipId: chipId || null });
         return result.data;
       },
     );
