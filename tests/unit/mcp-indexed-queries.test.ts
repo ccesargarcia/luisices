@@ -26,18 +26,18 @@ function createOrdersFirestoreMock(
   docs: FakeDoc[],
   options: { failOnDeliveryIndex?: boolean; failOnCreatedAtRangeIndex?: boolean } = {},
 ) {
-  const recordedQueries: Array<{ filters: Array<[string, string, any]>; orderBy?: [string, string]; limit?: number }> = [];
+  const recordedQueries: Array<{ filters: Array<[string, string, any]>; orderBy?: Array<[string, string]>; limit?: number }> = [];
 
   const makeQuery = (
     filters: Array<[string, string, any]> = [],
-    orderBySpec?: [string, string],
+    orderBySpec: Array<[string, string]> = [],
     limitVal?: number,
     cursorDoc?: FakeDoc,
   ) => ({
     where: (field: string, op: string, value: any) =>
       makeQuery([...filters, [field, op, value]], orderBySpec, limitVal, cursorDoc),
     orderBy: (field: string, dir = 'asc') =>
-      makeQuery(filters, [field, dir], limitVal, cursorDoc),
+      makeQuery(filters, [...orderBySpec, [field, dir]], limitVal, cursorDoc),
     limit: (n: number) =>
       makeQuery(filters, orderBySpec, n, cursorDoc),
     startAfter: (cursor: FakeDoc) =>
@@ -84,14 +84,17 @@ function createOrdersFirestoreMock(
         });
       });
 
-      if (orderBySpec) {
-        const [field, dir] = orderBySpec;
+      if (orderBySpec.length) {
         matched = [...matched].sort((a, b) => {
-          const va = a.data()[field];
-          const vb = b.data()[field];
-          const na = isTimestampLike(va) ? va.toDate().toISOString() : String(va ?? '');
-          const nb = isTimestampLike(vb) ? vb.toDate().toISOString() : String(vb ?? '');
-          return dir === 'desc' ? nb.localeCompare(na) : na.localeCompare(nb);
+          for (const [field, dir] of orderBySpec) {
+            const va = a.data()[field];
+            const vb = b.data()[field];
+            const na = isTimestampLike(va) ? va.toDate().toISOString() : String(va ?? '');
+            const nb = isTimestampLike(vb) ? vb.toDate().toISOString() : String(vb ?? '');
+            const cmp = dir === 'desc' ? nb.localeCompare(na) : na.localeCompare(nb);
+            if (cmp !== 0) return cmp;
+          }
+          return 0;
         });
       }
 
@@ -290,7 +293,7 @@ describe('Consultas indexadas MCP (createdAt duplo + deliveryDate com fallback)'
       expect(q.filters).toContainEqual(['deletedAt', '==', null]);
       expect(q.filters).toContainEqual(['deliveryDate', '>=', '2026-08-10']);
       expect(q.filters).toContainEqual(['deliveryDate', '<=', '2026-08-15']);
-      expect(q.orderBy).toEqual(['deliveryDate', 'asc']);
+      expect(q.orderBy).toEqual([['deliveryDate', 'asc'], ['orderNumber', 'asc']]);
     }
     expect(results.map((o: any) => o.orderId)).toEqual(['del-2', 'del-1']);
   });
