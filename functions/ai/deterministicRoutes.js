@@ -14,8 +14,11 @@ function normalizeMessage(message = '') {
     .toLowerCase()
     // Emoji e símbolos (chips de sugestão, texto colado) não fazem parte da
     // intenção: sem removê-los, "🎙️ Como criar..." nunca casa os padrões
-    // ancorados no início da frase.
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    // ancorados no início da frase. Separadores numéricos de mês
+    // ("2026-09", "09/2026") são preservados: a análise financeira depende
+    // deles para reconhecer meses explícitos.
+    .replace(/[^\p{L}\p{N}\s\-/]+/gu, ' ')
+    .replace(/(?<!\d)[\-/]+|[\-/]+(?!\d)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

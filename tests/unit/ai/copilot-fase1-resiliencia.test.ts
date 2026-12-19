@@ -4,6 +4,7 @@ const { createAiAgentChatHandler } = require('../../../functions/ai/handlers');
 const { matchDeterministicRoute, normalizeMessage } = require('../../../functions/ai/deterministicRoutes');
 const { matchAlexaHelp } = require('../../../functions/ai/alexaHelp');
 const { GeminiClient, resetModelFailures } = require('../../../functions/ai/geminiClient');
+const { extractExplicitMonths } = require('../../../functions/ai/financialAnalysis');
 import { COPILOT_SUGGESTIONS } from '../../../src/app/utils/copilotSuggestions';
 
 const request = (message: string, extra: any = {}) => ({
@@ -47,6 +48,10 @@ describe('Copiloto fase 1: chips, atalhos com histórico e fail-fast', () => {
     expect(normalizeMessage('🎙️ Como criar pedidos?')).toBe('como criar pedidos');
     expect(normalizeMessage('📋 Resumo do Dia (Prazos e produção)')).toBe('resumo do dia prazos e producao');
     expect(normalizeMessage('⚠️ Quais pedidos correm risco de atraso?')).toBe('quais pedidos correm risco de atraso');
+    // Separadores numéricos de mês sobrevivem para a análise financeira.
+    expect(normalizeMessage('Compara o financeiro de 2026-09 com 2026-08')).toBe('compara o financeiro de 2026-09 com 2026-08');
+    expect(normalizeMessage('financeiro de 09/2026')).toBe('financeiro de 09/2026');
+    expect(extractExplicitMonths('Compara o financeiro de 2026-09 com 2026-08', new Date('2026-12-19T12:00:00Z'))).toHaveLength(2);
   });
 
   it('payload realista do screenshot: chip com emoji + histórico com erro + tela whatsapp cai na FAQ', async () => {
