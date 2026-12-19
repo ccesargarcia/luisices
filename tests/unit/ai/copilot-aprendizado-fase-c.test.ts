@@ -97,6 +97,33 @@ describe('Fase C: fila de revisão do Copiloto', () => {
     expect(report).toContain('gemini + nao_respondeu + pedidos');
   });
 
+  it('feedback real do Gemini (intenção null) correlaciona pelo questionHash/chip, não cai no grupo genérico', () => {
+    // Regressão do review do PR #370: functions/ai/feedback.js grava
+    // intentDomain/intentKind/fallbackReason null no caminho Gemini.
+    const geminiFeedback = {
+      id: 'fb-real', rating: 'down', reason: 'lento', routeTaken: 'gemini',
+      intentDomain: null, intentKind: null, fallbackReason: null, chipId: null,
+      questionMasked: 'quais pedidos correm risco?', questionHash: 'abc123abc123abcd',
+      status: 'new', resolutionPr: null,
+    };
+    const queue = buildReviewQueue(events, [sanitizeFeedback(geminiFeedback)]);
+    const pedidos = queue.find((g: any) => g.intentDomain === 'pedidos');
+    expect(pedidos.negativeFeedbacks).toBe(1);
+    expect(pedidos.examples[0]).toMatchObject({ id: 'fb-real' });
+    expect(queue.find((g: any) => g.intentDomain === 'outro')).toBeUndefined();
+
+    const chipFeedback = { ...geminiFeedback, id: 'fb-chip', questionHash: null, chipId: 'pedidos_risco_atraso' };
+    const queue2 = buildReviewQueue(events, [sanitizeFeedback(chipFeedback)]);
+    expect(queue2.find((g: any) => g.intentDomain === 'pedidos').negativeFeedbacks).toBe(1);
+  });
+
+  it('relatório imprime os ids de feedback do grupo mesmo sem opt-in (fluxo --decide)', () => {
+    const report = formatReviewReport({ events, feedbacks: feedbacks.map(sanitizeFeedback) });
+    // fb-2 é 👎 sem opt-in (sem exemplo mascarado) e mesmo assim o id sai.
+    expect(report).toContain('Feedbacks do grupo (ids para `--decide`): `fb-1`, `fb-2`');
+    expect(report).toContain('`fb-3`');
+  });
+
   it('resumo de feedback conta por status e por rota+motivo+domínio', () => {
     const summary = summarizeFeedbacks(feedbacks.map(sanitizeFeedback));
     expect(summary.total).toBe(4);

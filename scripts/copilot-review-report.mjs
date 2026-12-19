@@ -142,6 +142,13 @@ export function buildReviewQueue(events, feedbacks) {
     return groups.get(key);
   };
 
+  // Índices de correlação: feedback real do caminho Gemini chega com
+  // intentDomain/intentKind/fallbackReason null (o backend grava null em
+  // vez de chutar), mas pode trazer questionHash e chipId — que são as
+  // chaves que a telemetria usou para classificar a mesma pergunta.
+  const keyByHash = new Map();
+  const keyByChip = new Map();
+
   for (const event of events) {
     const route = event.routeTaken || event.route;
     if (route !== 'gemini' && route !== 'erro') continue; // gap = Gemini ou erro
@@ -154,14 +161,28 @@ export function buildReviewQueue(events, feedbacks) {
     if (route === 'erro') group.errorCount += 1;
     else group.geminiCount += 1;
     if (!group.chipId && event.chipId) group.chipId = event.chipId;
+    if (event.questionHash && !keyByHash.has(event.questionHash)) keyByHash.set(event.questionHash, group.key);
+    if (event.chipId && !keyByChip.has(event.chipId)) keyByChip.set(event.chipId, group.key);
   }
 
   for (const feedback of feedbacks) {
-    const group = ensure({
+    let parts = {
       intentDomain: valueOr(feedback.intentDomain, 'outro'),
       intentKind: valueOr(feedback.intentKind, 'consulta'),
       fallbackReason: valueOr(feedback.fallbackReason, 'sem_rota'),
-    });
+    };
+    // Sem intenção populada, correlaciona pelo hash da pergunta ou pelo
+    // chip antes de cair no grupo genérico — senão o feedback negativo
+    // real nunca afeta a prioridade do gap correspondente.
+    if (!feedback.intentDomain) {
+      const correlated = (feedback.questionHash && keyByHash.get(feedback.questionHash))
+        || (feedback.chipId && keyByChip.get(feedback.chipId));
+      if (correlated) {
+        const [intentDomain, intentKind, fallbackReason] = correlated.split('|');
+        parts = { intentDomain, intentKind, fallbackReason };
+      }
+    }
+    const group = ensure(parts);
     group.feedbackIds.push(feedback.id);
     if (!group.chipId && feedback.chipId) group.chipId = feedback.chipId;
     if (feedback.rating === 'down') {
@@ -267,6 +288,9 @@ export function formatReviewReport({ events, feedbacks }) {
       }
     }
     lines.push(`- Proposta: ${group.proposal}`);
+    if (group.feedbackIds.length > 0) {
+      lines.push(`- Feedbacks do grupo (ids para \`--decide\`): ${group.feedbackIds.map((id) => `\`${id}\``).join(', ')}`);
+    }
     lines.push('- Decisão: [ ] promover [ ] adiar [ ] descartar');
     lines.push('');
   });
