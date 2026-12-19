@@ -204,6 +204,12 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
       args: { status: 'atrasado' },
     });
     expect(parseOrderFollowUp('mostra mais', [])).toBeNull();
+    // Ordenação + status no mesmo follow-up são aplicados juntos;
+    // resto não representado não é descartado em silêncio.
+    expect(parseOrderFollowUp('ordena por saldo só os atrasados', history)).toMatchObject({
+      args: { status: 'atrasado', sortBy: 'remainingAmount', sortDirection: 'desc' },
+    });
+    expect(parseOrderFollowUp('ordena por saldo e manda para a Maria', history)).toBeNull();
     // Regressões do review: modificadores encadeados são replayados em
     // ordem e paginar de novo avança a página em vez de repetir.
     expect(parseOrderFollowUp('mostra mais', [

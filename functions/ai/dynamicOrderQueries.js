@@ -242,11 +242,20 @@ function applyFollowUpModifier(plan, normalized) {
   const isMore = /^(mostra|mostrar|ver|lista|listar)? ?(mais|outros|proximos|continuar|continua)( \d{1,3})?$/.test(normalized)
     || /^ver mais$/.test(normalized);
   const sort = extractSort(normalized);
-  const isSortOnly = Boolean(sort) && /^(e )?(ordena|ordenar|ordenado|classifica|classificar)\b/.test(normalized);
   const statusOnly = STATUS_FILTERS.filter((filter) => filter.pattern.test(normalized));
+  const statusPhrase = '(?:so |somente |apenas )?(?:os |as )?(?:atrasad\\w*|em producao|pendentes?|concluid\\w*|cancelad\\w*|em atraso)';
+  const sortPhrase = '(?:ordena|ordenar|ordenado|classifica|classificar)(?: por)? (?:saldo|valor|prazo|entrega|data|maior saldo|menor saldo|maior valor)';
+  // A frase inteira precisa ser representável: ordenação e status podem
+  // vir juntos ("ordena por saldo só os atrasados") e são aplicados
+  // juntos; qualquer resto não representado segue no Gemini.
+  const isSortOnly = Boolean(sort)
+    && new RegExp(`^(?:e )?${sortPhrase}$`).test(normalized);
   const isStatusOnly = statusOnly.length === 1
-    && /^(e )?(so|somente|apenas|filtra|filtrar)? ?(os |as )?(atrasad\w*|em producao|pendentes?|concluid\w*|cancelad\w*|em atraso)$/.test(normalized);
-  if (!isMore && !isSortOnly && !isStatusOnly) return null;
+    && new RegExp(`^(?:e )?(?:filtra |filtrar )?${statusPhrase}$`).test(normalized);
+  const isSortAndStatus = Boolean(sort) && statusOnly.length === 1
+    && (new RegExp(`^(?:e )?${sortPhrase} ${statusPhrase}$`).test(normalized)
+      || new RegExp(`^(?:e )?${statusPhrase} ${sortPhrase}$`).test(normalized));
+  if (!isMore && !isSortOnly && !isStatusOnly && !isSortAndStatus) return null;
 
   const next = {
     ...plan,
@@ -259,7 +268,7 @@ function applyFollowUpModifier(plan, normalized) {
     next.labels = next.labels.filter((label) => !label.startsWith('continuando a partir'));
     next.labels.push(`continuando a partir do item ${next.offset + 1}`);
   }
-  if (isSortOnly) {
+  if (isSortOnly || isSortAndStatus) {
     next.offset = 0;
     next.args.offset = 0;
     next.args.sortBy = sort.sortBy;
@@ -268,7 +277,7 @@ function applyFollowUpModifier(plan, normalized) {
     next.labels = next.labels.filter((label) => !/primeiro$/.test(label));
     next.labels.push(sort.label);
   }
-  if (isStatusOnly) {
+  if (isStatusOnly || isSortAndStatus) {
     next.offset = 0;
     next.args.offset = 0;
     next.kind = 'orders';
