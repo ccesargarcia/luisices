@@ -139,6 +139,52 @@ describe('Fase C: fila de revisão do Copiloto', () => {
     expect(geminiGroup.negativeFeedbacks).toBe(0);
   });
 
+  it('correlação respeita a rota conhecida: voto em resposta do Gemini não cai no grupo de erro', () => {
+    // Regressão do 3º review do PR #370: erro primeiro nos logs não pode
+    // capturar o feedback da resposta bem-sucedida da mesma pergunta.
+    const errorFirst = [
+      { event: 'copilot_chat', routeTaken: 'erro', intentDomain: 'clientes', intentKind: 'consulta', fallbackReason: 'erro_modelo', chipId: null, questionHash: 'hash-misto', status: 'error', errorCode: 'deadline-exceeded' },
+      { event: 'copilot_chat', routeTaken: 'gemini', intentDomain: 'clientes', intentKind: 'consulta', fallbackReason: 'sem_rota', chipId: null, questionHash: 'hash-misto', status: 'success' },
+    ];
+    const answerFeedback = {
+      id: 'fb-resposta', rating: 'down', reason: 'resposta_errada', routeTaken: 'gemini',
+      intentDomain: null, intentKind: null, fallbackReason: null, chipId: null,
+      questionMasked: null, questionHash: 'hash-misto', status: 'new', resolutionPr: null,
+    };
+    const queue = buildReviewQueue(errorFirst, [sanitizeFeedback(answerFeedback)]);
+    expect(queue.find((g: any) => g.fallbackReason === 'sem_rota').negativeFeedbacks).toBe(1);
+    expect(queue.find((g: any) => g.fallbackReason === 'erro_modelo').negativeFeedbacks).toBe(0);
+  });
+
+  it('decodifica documento no formato REST do Firestore antes da allowlist', () => {
+    // Regressão do 3º review do PR #370: fields tipados não podem virar null.
+    const restDoc = {
+      name: 'projects/luisices-dev/databases/(default)/documents/copilotFeedback/rest-id-1',
+      fields: {
+        rating: { stringValue: 'down' },
+        reason: { stringValue: 'lento' },
+        routeTaken: { stringValue: 'erro' },
+        intentDomain: { stringValue: 'clientes' },
+        intentKind: { stringValue: 'consulta' },
+        fallbackReason: { stringValue: 'erro_modelo' },
+        questionMasked: { stringValue: 'histórico da cliente [nome]' },
+        questionHash: { nullValue: null },
+        status: { stringValue: 'triaged' },
+        resolutionPr: { integerValue: '370' },
+        uid: { stringValue: 'segredo-uid' },
+      },
+    };
+    const clean = sanitizeFeedback(restDoc);
+    expect(clean).toMatchObject({
+      id: 'rest-id-1', rating: 'down', reason: 'lento', routeTaken: 'erro',
+      intentDomain: 'clientes', status: 'triaged', resolutionPr: 370,
+    });
+    expect(clean).not.toHaveProperty('uid');
+    const parsed = parseFeedbacks(JSON.stringify({ documents: [restDoc] }));
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({ id: 'rest-id-1', rating: 'down', status: 'triaged' });
+  });
+
   it('relatório imprime os ids de feedback do grupo mesmo sem opt-in (fluxo --decide)', () => {
     const report = formatReviewReport({ events, feedbacks: feedbacks.map(sanitizeFeedback) });
     // fb-2 é 👎 sem opt-in (sem exemplo mascarado) e mesmo assim o id sai.

@@ -51,13 +51,29 @@ function feedbackIdOf(raw) {
   return null;
 }
 
+function unwrapRestValue(value) {
+  if (!value || typeof value !== 'object') return null;
+  if ('stringValue' in value) return value.stringValue;
+  if ('integerValue' in value) return Number(value.integerValue);
+  if ('doubleValue' in value) return value.doubleValue;
+  if ('booleanValue' in value) return value.booleanValue;
+  if ('timestampValue' in value) return value.timestampValue;
+  return null; // nullValue e tipos fora do contrato do feedback
+}
+
 export function sanitizeFeedback(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = feedbackIdOf(raw);
   if (!id) return null;
+  // Export do Firestore REST: os valores vêm tipados em raw.fields
+  // ({ rating: { stringValue: 'down' } }). Decodifica antes da allowlist,
+  // senão o documento entra com todos os campos apagados.
+  const source = raw.fields && typeof raw.fields === 'object'
+    ? Object.fromEntries(Object.entries(raw.fields).map(([key, value]) => [key, unwrapRestValue(value)]))
+    : raw;
   const clean = { id };
   for (const field of FEEDBACK_FIELDS) {
-    const value = raw[field];
+    const value = source[field];
     clean[field] = typeof value === 'string' || typeof value === 'number' ? value : null;
   }
   clean.status = FEEDBACK_STATUSES.includes(clean.status) ? clean.status : 'new';
@@ -72,11 +88,16 @@ export function parseFeedbacks(text) {
     const clean = sanitizeFeedback(item);
     if (clean) out.push(clean);
   };
-  if (trimmed.startsWith('[')) {
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed);
       if (Array.isArray(parsed)) {
         parsed.forEach(push);
+        return out;
+      }
+      // Resposta crua da API REST do Firestore: { documents: [...] }.
+      if (parsed && Array.isArray(parsed.documents)) {
+        parsed.documents.forEach(push);
         return out;
       }
     } catch { /* cai para NDJSON */ }
@@ -162,6 +183,17 @@ export function buildReviewQueue(events, feedbacks) {
     if (feedback.fallbackReason) {
       const compatible = keys.find((key) => key.split('|')[2] === feedback.fallbackReason);
       if (compatible) return compatible;
+    }
+    // Sem motivo conhecido, a rota conhecida do feedback decide: voto em
+    // resposta do Gemini não vai para o grupo de erro do provedor, e voto
+    // da bolha de erro não vai para o grupo da resposta.
+    if (feedback.routeTaken === 'erro') {
+      const errorGroup = keys.find((key) => key.split('|')[2] === 'erro_modelo');
+      if (errorGroup) return errorGroup;
+    }
+    if (feedback.routeTaken === 'gemini') {
+      const answerGroup = keys.find((key) => key.split('|')[2] !== 'erro_modelo');
+      if (answerGroup) return answerGroup;
     }
     return keys[0];
   };
