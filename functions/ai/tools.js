@@ -916,8 +916,14 @@ class AiToolsExecutor {
     const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
     const requestedOffset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
     // A leitura avança com a paginação: buscar sempre os primeiros 100
-    // tornava itens além do 100 inalcançáveis via "mostra mais".
-    const queryLimit = Math.min(5000, Math.max(100, requestedOffset + limit + 1));
+    // tornava itens além do 100 inalcançáveis via "mostra mais". Com
+    // ordenação por valor/saldo, a janela completa (teto explícito de
+    // 5000, declarado em isPartial) é buscada antes de ordenar, para a
+    // sequência ser estável entre páginas.
+    const sortsByValue = args.sortBy === 'remainingAmount' || args.sortBy === 'totalPrice';
+    const queryLimit = sortsByValue
+      ? 5000
+      : Math.min(5000, Math.max(100, requestedOffset + limit + 1));
     const fetched = await this.repos.getScopedOrdersByDeliveryDate(scope, {
       startDate,
       endDate,
