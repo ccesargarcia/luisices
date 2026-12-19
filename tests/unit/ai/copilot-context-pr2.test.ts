@@ -259,6 +259,7 @@ describe('Copiloto síntese PR 2', () => {
     expect(result.deterministicRoute).toBe('order_query');
     expect(result.reply).toContain('Encontrei 1 pedido(s)');
     expect(result.references).toEqual([
+      expect.objectContaining({ kind: 'order_query' }),
       expect.objectContaining({ kind: 'order', id: 'order-ana' }),
     ]);
   });
