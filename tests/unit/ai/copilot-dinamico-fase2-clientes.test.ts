@@ -385,6 +385,40 @@ describe('Copiloto dinâmico fase 2: regressões do review', () => {
     expect(result.reply).toContain('150,00');
   });
 
+  it('status legado (cancelado/concluido) é normalizado antes de somar saldos', () => {
+    const cancelledLegacy = historyFor(anaTeste, [
+      {
+        orderNumber: '#2026-0010', productName: 'Kit festa', quantity: 1,
+        deliveryDate: '2026-12-10', status: 'cancelado', createdAt: '2026-12-01',
+        totalPrice: 300, paidAmount: 200, remainingAmount: 100,
+      },
+    ]);
+    const detail = formatCustomerDetail(cancelledLegacy, { intent: 'detail' });
+    expect(detail).toContain('Pedidos em aberto: **0**');
+    expect(detail).not.toContain('falta: receber');
+    expect(detail).toContain('pedido cancelado');
+    const paid = formatCustomerDetail(cancelledLegacy, { intent: 'paid' });
+    expect(paid).toContain('Nenhum saldo em aberto');
+
+    const completedLegacy = historyFor(anaTeste, [
+      {
+        orderNumber: '#2026-0011', productName: 'Kit festa', quantity: 1,
+        deliveryDate: '2026-12-10', status: 'concluido', createdAt: '2026-12-01',
+        totalPrice: 300, paidAmount: 200, remainingAmount: 100,
+      },
+    ]);
+    const detailCompleted = formatCustomerDetail(completedLegacy, { intent: 'detail' });
+    expect(detailCompleted).toContain('Pedidos em aberto: **0**');
+    expect(detailCompleted).toContain('Saldo a receber');
+    expect(detailCompleted).toContain('100,00');
+
+    const debtors = aggregateDebtors([
+      { customerId: 'c1', customerName: 'Legada', status: 'cancelada', remainingAmount: 999 },
+      { customerId: 'c2', customerName: 'Atual', status: 'pending', remainingAmount: 10 },
+    ]);
+    expect(debtors.map((d: any) => d.name)).toEqual(['Atual']);
+  });
+
   it('resultado vazio com leitura truncada não afirma inexistência de devedores', async () => {
     const { formatDebtorsList: formatList } = require('../../../functions/ai/dynamicCustomerQueries');
     const empty = formatList([], { kind: 'debtors', limit: 10, offset: 0, minRemaining: 500, minExclusive: true }, {

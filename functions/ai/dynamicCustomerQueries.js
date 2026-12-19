@@ -297,6 +297,19 @@ const STATUS_LABELS = {
   unknown: 'status desconhecido',
 };
 
+// O histórico (executeGetCustomerHistory) devolve o status persistido
+// SEM normalizar: legado usa "cancelado"/"cancelada"/"concluido"/
+// "entregue". Sem este espelho dos aliases de sanitizeOrderForAi, um
+// pedido cancelado legado entrava como aberto e o saldo virava cobrança
+// indevida.
+function normalizeOrderStatus(status) {
+  const raw = String(status || 'pending').toLowerCase().trim();
+  if (['completed', 'concluido', 'concluído', 'delivered', 'entregue', 'finalizado', 'pronto'].includes(raw)) return 'completed';
+  if (['cancelled', 'canceled', 'cancelado', 'cancelada'].includes(raw)) return 'cancelled';
+  if (['in-progress', 'in_progress', 'em-andamento', 'em_andamento', 'producao', 'produção', 'em producao', 'em produção', 'recebido', 'received', 'in_contact'].includes(raw)) return 'in-progress';
+  return 'pending';
+}
+
 function formatBrl(value) {
   return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
@@ -313,6 +326,8 @@ function isOpenOrder(order) {
 
 /** Próximo passo estritamente factual a partir de status e saldo. */
 function nextStepsForOrder(order) {
+  // Cancelado nunca gera passo de cobrança, mesmo com saldo persistido.
+  if (order.status === 'cancelled') return ['pedido cancelado'];
   const steps = [];
   const remaining = Number(order.remainingAmount);
   const hasAmounts = Number.isFinite(Number(order.remainingAmount)) && order.remainingAmount !== undefined;
@@ -320,7 +335,6 @@ function nextStepsForOrder(order) {
   if (order.status === 'pending') steps.push('aguardando produção');
   else if (order.status === 'in-progress') steps.push(`em produção, entrega prevista ${formatDateBr(order.deliveryDate)}`);
   else if (order.status === 'completed') steps.push('pedido concluído');
-  else if (order.status === 'cancelled') steps.push('pedido cancelado');
   return steps;
 }
 
@@ -332,7 +346,8 @@ function nextStepsForOrder(order) {
  */
 function formatCustomerDetail(history, { intent = 'detail' } = {}) {
   const customer = history?.customer || {};
-  const orders = Array.isArray(history?.orders) ? history.orders : [];
+  const orders = (Array.isArray(history?.orders) ? history.orders : [])
+    .map((order) => ({ ...order, status: normalizeOrderStatus(order?.status) }));
   const name = customer.name || 'Cliente';
   const headerParts = [`👤 **${name}**`];
   if (customer.phone) headerParts.push(`📱 ${customer.phone}`);
@@ -423,7 +438,7 @@ function formatCustomerDetail(history, { intent = 'detail' } = {}) {
 function aggregateDebtors(orders = []) {
   const map = new Map();
   for (const order of orders || []) {
-    if (!order || order.status === 'cancelled') continue;
+    if (!order || normalizeOrderStatus(order.status) === 'cancelled') continue;
     const remaining = Number(order.remainingAmount ?? order?.payment?.remainingAmount ?? 0) || 0;
     if (!(remaining > 0)) continue;
     const key = order.customerId
