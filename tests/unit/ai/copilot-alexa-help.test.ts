@@ -64,6 +64,8 @@ describe('Copiloto: FAQ determinística da Alexa', () => {
       'Como vincular minha voz se deu erro na Alexa?',
       'Aprova esse pedido falado para mim',
       'Cria um pedido para a Maria pela Alexa',
+      'Como criar pedidos pela Alexa? Mostre as entregas de amanhã.',
+      'Como parear a Alexa e qual o resumo financeiro?',
     ]) {
       expect(matchAlexaHelp(message), message).toBeNull();
     }

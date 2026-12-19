@@ -17,6 +17,7 @@ const ALEXA_HELP_VERSION = 'v1';
 
 const ALEXA_CONTEXT = /\b(alexa|echo dot|echo show|pedidos? falados?|comandos? de voz|por voz|minha voz|pareamento|parear|vincular)\b/;
 const INFORMATIONAL = /^(como|onde|qual|quais|quanto tempo|o que|me explica|explica|explique)\b|\b(como faco|como funciona|onde configuro|onde aprovo|como aprovo|quanto tempo vale|qual (?:e )?(?:o )?(?:nome|prazo|validade))\b/;
+const MIXED_OPERATIONAL = /\b(mostre|mostra|liste|lista|listar|entregas|financeiro|resumo|agenda|atrasados|em producao|quanto falta|quais pedidos|pedidos de hoje|pedidos de amanha|entregar hoje|entregar amanha|clientes|estoque|precos)\b/;
 const EXCLUDED = /\b(status|esta paread[ao]|esta vinculad[ao]|meu pareamento|minha conta|erro|falha|falhou|nao funciona|nao funcionou|nao consigo|problema|expirou|vencido|aprove esse|aprova esse|aprove o pedido|aprova o pedido|crie|cria|criar pedido para|novo pedido para|pedido #|pedido numero|cliente|maria|joao)\b/;
 
 function isAlexaInformationalQuestion(message = '') {
@@ -24,7 +25,8 @@ function isAlexaInformationalQuestion(message = '') {
   return Boolean(normalized && normalized.length <= 160
     && ALEXA_CONTEXT.test(normalized)
     && INFORMATIONAL.test(normalized)
-    && !EXCLUDED.test(normalized));
+    && !EXCLUDED.test(normalized)
+    && !MIXED_OPERATIONAL.test(normalized));
 }
 
 function pairingAnswer() {
