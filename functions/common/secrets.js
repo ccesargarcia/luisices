@@ -28,6 +28,15 @@ const SUPERFRETE_SANDBOX_TOKEN = isDevOrEmulator
   ? defineSecret('SUPERFRETE_SANDBOX_TOKEN')
   : { value: () => process.env.SUPERFRETE_SANDBOX_TOKEN || '' };
 
+// COPILOT_TELEMETRY_SALT (Fases A/B do aprendizado do Copiloto) foi
+// provisionado só no dev (luisices-dev). Mesmo cuidado do SUPERFRETE:
+// em produção (papelaria-dashboard) o secret não existe no Secret Manager,
+// então nada de defineSecret lá — o hash de telemetria fica null por
+// desenho até provisionarem o salt em produção.
+const COPILOT_TELEMETRY_SALT = isDevOrEmulator
+  ? defineSecret('COPILOT_TELEMETRY_SALT')
+  : { value: () => process.env.COPILOT_TELEMETRY_SALT || '' };
+
 const { ORIGIN_SECRET } = require('../originProtection');
 
 module.exports = {
@@ -37,5 +46,6 @@ module.exports = {
   GEMINI_API_KEY,
   ORDER_TRACKING_ENCRYPTION_KEY,
   SUPERFRETE_SANDBOX_TOKEN,
+  COPILOT_TELEMETRY_SALT,
   ORIGIN_SECRET,
 };

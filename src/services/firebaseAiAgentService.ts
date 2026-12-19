@@ -30,6 +30,25 @@ export interface AiAgentChatResponse {
   catalogLoaded?: boolean;
 }
 
+export type CopilotFeedbackReason =
+  | 'resposta_errada'
+  | 'dado_desatualizado'
+  | 'nao_entendeu'
+  | 'lento'
+  | 'outro';
+
+export interface CopilotFeedbackPayload {
+  rating: 'up' | 'down';
+  reason?: CopilotFeedbackReason | null;
+  // Opt-in desligado por padrão: a pergunta só é enviada quando o usuário
+  // marca explicitamente o envio para revisão (backend mascara antes de
+  // gravar; sem opt-in, nenhum texto de pergunta sai neste payload).
+  includeQuestion?: boolean;
+  question?: string | null;
+  deterministicRoute?: string | null;
+  chipId?: string | null;
+}
+
 export class FirebaseAiAgentService {
   /**
    * Executa chamada POST autenticada para uma Vercel Function com mapeamento padronizado de erro/fallback.
@@ -117,6 +136,43 @@ export class FirebaseAiAgentService {
         const result = await callable({ message, history, image, context, chipId: chipId || null });
         return result.data;
       },
+    );
+  }
+
+  /**
+   * Envia o feedback (👍/👎) de uma resposta do Copiloto — Fase B do
+   * aprendizado. O backend valida o schema fechado, aplica rate limit e
+   * mascara a pergunta quando o envio para revisão foi autorizado.
+   */
+  async submitCopilotFeedback(
+    payload: CopilotFeedbackPayload,
+  ): Promise<{ success: boolean; feedbackId?: string | null }> {
+    const body: Record<string, unknown> = {
+      rating: payload.rating,
+      reason: payload.reason || null,
+      includeQuestion: payload.includeQuestion === true,
+      deterministicRoute: payload.deterministicRoute || null,
+      chipId: payload.chipId || null,
+    };
+    if (body.includeQuestion && payload.question) {
+      body.question = payload.question;
+    }
+    return executeWithGcpFallback(
+      'aiChat',
+      () => this.postVercelJson<{ success: boolean; feedbackId?: string | null }>(
+        '/api/ai-chat',
+        { action: 'feedback', ...body },
+        'feedback do Copiloto',
+      ),
+      async () => {
+        const callable = httpsCallable<
+          Record<string, unknown>,
+          { success: boolean; feedbackId?: string | null }
+        >(functions, 'aiCopilotFeedback', { timeout: 30000 });
+        const result = await callable(body);
+        return result.data;
+      },
+      'submitCopilotFeedback',
     );
   }
 

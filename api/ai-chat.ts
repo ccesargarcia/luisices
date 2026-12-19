@@ -104,6 +104,11 @@ export default async function handler(
         apiKey,
         { vertexAi },
       ).handlers.enrichStoreProductWithAi(request),
+      feedback: (request) => createAiServices(
+        { firestore: () => firestore, auth: () => auth },
+        apiKey,
+        { vertexAi },
+      ).handlers.submitCopilotFeedback(request),
       getUsage: (request) => createGetAiUsageHandler({ db: firestore })(request),
     });
     return res.status(200).json(result);

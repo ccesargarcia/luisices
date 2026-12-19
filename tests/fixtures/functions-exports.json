@@ -83,7 +83,8 @@
     "createSuperfreteLabel"
   ],
   "./ai/callables": [
-    "aiAgentChat"
+    "aiAgentChat",
+    "aiCopilotFeedback"
   ],
   "./ai/enrichmentCallables": [
     "enrichGalleryItemWithAi",
