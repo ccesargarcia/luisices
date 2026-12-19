@@ -95,6 +95,23 @@ describe('validateCopilotFeedback', () => {
     expect(validateCopilotFeedback({ rating: 'down', reason: 'lento' }).reason).toBe('lento');
   });
 
+  it('aceita pergunta até o limite do chat (4000) e persiste mascarada em até 500 (regressão Codex)', async () => {
+    const longQuestion = `quais pedidos estão atrasados? ${'detalhe '.repeat(400)}`;
+    expect(longQuestion.length).toBeGreaterThan(2000);
+    expect(longQuestion.length).toBeLessThanOrEqual(4000);
+    const v = validateCopilotFeedback({
+      rating: 'down', reason: 'outro', includeQuestion: true, question: longQuestion,
+    });
+    expect(v.includeQuestion).toBe(true);
+
+    const { db, added } = makeFakeDb();
+    const handler = createCopilotFeedbackHandler({ db, firestore: firestoreFake });
+    await handler(adminRequest({
+      rating: 'down', reason: 'outro', includeQuestion: true, question: longQuestion,
+    }));
+    expect(added[0].questionMasked.length).toBeLessThanOrEqual(500);
+  });
+
   it('opt-in sem pergunta é rejeitado', () => {
     expect(() => validateCopilotFeedback({ rating: 'down', reason: 'outro', includeQuestion: true }))
       .toThrowError(/Pergunta/);

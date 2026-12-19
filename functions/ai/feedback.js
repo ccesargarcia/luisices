@@ -18,6 +18,7 @@
  */
 
 const { getCallerScope, validateAiAccess } = require('./authorization');
+const { INPUT_LIMITS } = require('./config');
 const {
   INTENT_DOMAINS,
   INTENT_KINDS,
@@ -159,7 +160,9 @@ function validateCopilotFeedback(data = {}) {
   if (includeQuestion && !question) {
     throw invalidArgument('Pergunta é obrigatória quando o envio para revisão é autorizado.');
   }
-  if (question.length > MAX_QUESTION_CHARS * 4) {
+  // Entrada aceita até o mesmo limite do chat; o teto de 500 caracteres
+  // vale só para o texto mascarado que será persistido (maskQuestion).
+  if (question.length > INPUT_LIMITS.MAX_MESSAGE_CHARS) {
     throw invalidArgument('Pergunta excede o tamanho máximo permitido.');
   }
 
