@@ -341,7 +341,7 @@ export function AiCopilotSheet({
   const [input, setInput] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [lastFailure, setLastFailure] = useState<{ errorId: string; userMsgId: string; text: string; image: { base64: string; mimeType: string } | null } | null>(null);
+  const [lastFailure, setLastFailure] = useState<{ errorId: string; userMsgId: string; text: string; image: { base64: string; mimeType: string } | null; chipId?: string | null } | null>(null);
   const [waitingSeconds, setWaitingSeconds] = useState(0);
   const [selectedOrderForDetails, setSelectedOrderForDetails] = useState<Order | null>(null);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
@@ -468,7 +468,7 @@ export function AiCopilotSheet({
     }
   };
 
-  const handleSend = async (textToSend?: string, retry?: { errorId: string; userMsgId: string; image?: { base64: string; mimeType: string } | null }) => {
+  const handleSend = async (textToSend?: string, retry?: { errorId: string; userMsgId: string; image?: { base64: string; mimeType: string } | null; chipId?: string | null }, chipId?: string | null) => {
     if (loading) return;
 
     const messageText = (textToSend || input).trim();
@@ -519,7 +519,7 @@ export function AiCopilotSheet({
         messages,
       });
 
-      const response = await firebaseAiAgentService.sendMessage(finalMessageText, history, imagePayload, clientContext);
+      const response = await firebaseAiAgentService.sendMessage(finalMessageText, history, imagePayload, clientContext, chipId || retry?.chipId || null);
 
       const assistantMsg: AiChatMessage = {
         id: `assistant-${Date.now()}`,
@@ -554,6 +554,7 @@ export function AiCopilotSheet({
         userMsgId: userMsg.id,
         text: finalMessageText,
         image: currentImage ? { base64: currentImage.base64, mimeType: currentImage.mimeType } : null,
+        chipId: chipId || retry?.chipId || null,
       });
       setMessages(prev => [...prev, errorMsg]);
     } finally {
@@ -770,7 +771,7 @@ export function AiCopilotSheet({
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       <button
                         type="button"
-                        onClick={() => handleSend(lastFailure.text, { errorId: lastFailure.errorId, userMsgId: lastFailure.userMsgId, image: lastFailure.image })}
+                        onClick={() => handleSend(lastFailure.text, { errorId: lastFailure.errorId, userMsgId: lastFailure.userMsgId, image: lastFailure.image, chipId: lastFailure.chipId })}
                         className="text-xs px-3 py-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-foreground font-medium transition-colors cursor-pointer"
                       >
                         Tentar de novo
@@ -779,7 +780,7 @@ export function AiCopilotSheet({
                         <button
                           key={sug.prompt}
                           type="button"
-                          onClick={() => handleSend(sug.prompt)}
+                          onClick={() => handleSend(sug.prompt, undefined, sug.id)}
                           className="text-xs px-3 py-1.5 rounded-full border border-border/70 bg-card hover:bg-primary/5 hover:border-primary/30 text-foreground/90 transition-colors cursor-pointer"
                         >
                           {sug.label}
@@ -1014,7 +1015,7 @@ export function AiCopilotSheet({
                   type="button"
                   onClick={() => {
                     setShowSuggestions(false);
-                    handleSend(sug.prompt);
+                    handleSend(sug.prompt, undefined, sug.id);
                   }}
                   disabled={loading}
                   className="text-left text-xs whitespace-nowrap px-3 py-1.5 rounded-full border border-border/70 bg-card hover:bg-primary/5 hover:border-primary/30 text-foreground/90 transition-colors shrink-0 shadow-2xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
