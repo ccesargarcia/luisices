@@ -34,8 +34,10 @@ describe('Contratos de resposta: Alexa, financeiro e contexto', () => {
     const config = await getAlexaConfig();
     const repos = { getCatalogKnowledge: vi.fn(async () => '') };
     const chat = chatFor({}, [], repos);
-    await chat.handler(request('Como parear a Alexa?'));
-    const prompt = chat.payloads[0].system_instruction.parts[0].text;
+    const faq = await chat.handler(request('Como parear a Alexa?'));
+    expect(faq.deterministicRoute).toBe('alexa_help');
+    expect(chat.generateContent).not.toHaveBeenCalled();
+    const prompt = COPILOT_PROMPT_MODULES.alexa;
     expect(prompt).toContain(`código de pareamento vale ${config.pairingCodeTtlMinutes} minutos`);
     expect(prompt).toContain(`rascunho inicial Alexa vale ${config.draftTtlMinutes} minutos`);
     expect(prompt).not.toMatch(/24h\/48h|48h|ateliê de testes/);
