@@ -14,7 +14,7 @@ const { INPUT_LIMITS, TIMEOUTS, MODEL_CONFIG, TOOL_LIMITS, BUSINESS_TIMEZONE } =
 const { matchDeterministicRoute } = require('./deterministicRoutes');
 const { matchAlexaHelp, isAlexaInformationalQuestion } = require('./alexaHelp');
 const { matchStoreHelp, isStoreInformationalQuestion } = require('./storeHelp');
-const { parseOrderQuery, parseOrderFollowUp, formatOrderList } = require('./dynamicOrderQueries');
+const { parseOrderQuery, parseOrderFollowUp, formatOrderList, serializeOrderPlan, planFromSerialized } = require('./dynamicOrderQueries');
 const {
   isFinancialAnalysisIntent,
   planFinancialAnalysis,
@@ -715,8 +715,10 @@ function createAiAgentChatHandler(deps = {}) {
     // leitura do MCP; negação é clara e não vaza dado. Ambiguidade vira
     // pergunta; intenção mista/escrita/análise retorna null no parser e
     // segue no Gemini. Imagem sempre segue no fluxo normal.
+    const seedReference = resolvedContext?.references?.find((reference) => reference.kind === 'order_query');
+    const seedPlan = seedReference ? planFromSerialized(seedReference.query) : null;
     const orderPlan = !hasImageInput
-      ? (parseOrderFollowUp(cleanMessage, history) || parseOrderQuery(cleanMessage))
+      ? (parseOrderFollowUp(cleanMessage, history, seedPlan) || parseOrderQuery(cleanMessage))
       : null;
     if (orderPlan && toolsExecutor) {
       if (orderPlan.kind === 'clarify') {
@@ -769,11 +771,18 @@ function createAiAgentChatHandler(deps = {}) {
         deterministicRoute: 'order_query',
         synthesisUsed: false,
         contextApplied: hasClientContext,
-        references: deriveReferences([{
-          name: 'query_orders_view',
-          result: orderResult,
-          args: orderPlan.args,
-        }]),
+        references: [
+          {
+            kind: 'order_query',
+            query: serializeOrderPlan(orderPlan),
+            capturedAt: new Date().toISOString(),
+          },
+          ...deriveReferences([{
+            name: 'query_orders_view',
+            result: orderResult,
+            args: orderPlan.args,
+          }]),
+        ].slice(0, 8),
       };
     }
 

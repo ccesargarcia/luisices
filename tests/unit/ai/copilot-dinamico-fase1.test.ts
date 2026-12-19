@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const { createAiAgentChatHandler } = require('../../../functions/ai/handlers');
-const { parseOrderQuery, parseOrderFollowUp, formatOrderList } = require('../../../functions/ai/dynamicOrderQueries');
+const { parseOrderQuery, parseOrderFollowUp, formatOrderList, serializeOrderPlan, planFromSerialized } = require('../../../functions/ai/dynamicOrderQueries');
 const { matchStoreHelp } = require('../../../functions/ai/storeHelp');
 import { COPILOT_SUGGESTIONS } from '../../../src/app/utils/copilotSuggestions';
 
@@ -128,6 +128,9 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
     expect(parseOrderQuery('Quais pedidos estão atribuídos à minha equipe?')).toBeNull();
     expect(parseOrderQuery('Cria um pedido novo para a Maria')).toBeNull();
     expect(parseOrderQuery('Gerar mensagem de cobrança para cliente')).toBeNull();
+    // Mutação nunca vira lista silenciosa.
+    expect(parseOrderQuery('Cancele os pedidos em produção')).toBeNull();
+    expect(parseOrderQuery('Exclua os pedidos cancelados')).toBeNull();
   });
 
   it('lista de pedidos responde do executor sem Gemini, com filtros e saldo visíveis', async () => {
@@ -222,6 +225,15 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
       kind: 'schedule', args: { sortBy: 'totalPrice', sortDirection: 'desc' },
     });
 
+    // Plano efetivo sobrevive além da janela de 6 mensagens da UI via
+    // referência estruturada validada, sem dado pessoal.
+    const seed = planFromSerialized(serializeOrderPlan({
+      ...parseOrderQuery('pedidos atrasados'),
+      offset: 30,
+    }));
+    expect(parseOrderFollowUp('mostra mais', [], seed)).toMatchObject({ offset: 40 });
+    expect(planFromSerialized({ kind: 'orders', status: 'hack' })).toBeNull();
+
     const { deps, toolsExecutor } = makeDeps();
     const result = await createAiAgentChatHandler(deps)(adminRequest('mostra mais', {
       history: [
@@ -234,5 +246,9 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
       expect.objectContaining({ status: 'atrasado', offset: 10 }),
       expect.anything(),
     );
+    expect(result.references[0]).toMatchObject({
+      kind: 'order_query',
+      query: expect.objectContaining({ status: 'atrasado', offset: 10 }),
+    });
   });
 });

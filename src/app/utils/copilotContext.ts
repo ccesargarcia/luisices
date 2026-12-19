@@ -18,9 +18,10 @@ export interface AiCopilotEntityRef {
 }
 
 export interface AiCopilotReference {
-  kind: 'customer' | 'order' | 'quote' | 'draft' | 'period';
+  kind: 'customer' | 'order' | 'quote' | 'draft' | 'period' | 'order_query';
   id?: string;
   period?: string;
+  query?: Record<string, unknown> | null;
   capturedAt: string;
 }
 

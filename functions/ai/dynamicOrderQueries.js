@@ -27,6 +27,9 @@ const PAYMENT_FILTERS = [
 // Análise, criação de texto, escrita e risco/prioridade são do Gemini:
 // o banco calcula, mas a interpretação não é uma lista simples.
 const GEMINI_ONLY = /\b(risco|prioriz\w*|recomend\w*|analis\w*|compar\w*|por ?que|tendencia|diagnostico|cria|criar|crie|cadastrar|registra|registrar|envia|enviar|manda|mandar|cobranca|cobrar|mensagem|whatsapp|orcamento|preco|quanto cobrar)\b/;
+// Verbos de mutação nunca viram lista: "cancele os pedidos em produção"
+// precisa da confirmação do fluxo normal, não de uma lista silenciosa.
+const MUTATION = /\b(cancele|cancelar|exclua|excluir|apague|apagar|remova|remover|arquive|arquivar|conclua|finalize|marque|mude|mudar|altere|alterar|atualize|atualizar|edite|editar|delete|deletar)\b/;
 // Filtros que esta fase não executa: deixar o Gemini tentar com as
 // ferramentas dele em vez de fingir uma lista filtrada.
 const UNSUPPORTED_FILTER = /\b(equipe|atribuid\w*|responsavel|sem responsavel|tema|cor|cliente|clientes)\b/;
@@ -87,7 +90,7 @@ function isOrderListIntent(normalized) {
 function parseOrderQuery(message = '') {
   const normalized = normalizeMessage(message);
   if (!normalized || normalized.length > 140) return null;
-  if (GEMINI_ONLY.test(normalized)) return null;
+  if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized)) return null;
   if (!isOrderListIntent(normalized)) return null;
   if (UNSUPPORTED_FILTER.test(normalized)) return null;
 
@@ -245,15 +248,18 @@ function applyFollowUpModifier(plan, normalized) {
   return next;
 }
 
-function parseOrderFollowUp(message = '', history = []) {
+function parseOrderFollowUp(message = '', history = [], seedPlan = null) {
   const normalized = normalizeMessage(message);
   if (!normalized || normalized.length > 60) return null;
-  if (!Array.isArray(history) || history.length === 0) return null;
+  if (!Array.isArray(history)) history = [];
 
   // Reconstrói o plano efetivo replayando, em ordem, a consulta inicial e
   // cada modificador seguinte do usuário. Sem isso, "só os atrasados" ->
   // "mostra mais" voltava à consulta original e paginar repetia a página.
-  let plan = null;
+  // A UI envia só as últimas 6 mensagens: o plano efetivo também viaja
+  // como referência estruturada validada (sem dado pessoal), para a
+  // paginação sobreviver além da janela de histórico.
+  let plan = seedPlan && seedPlan.kind !== 'clarify' ? seedPlan : null;
   for (const entry of history) {
     if (!entry || entry.role !== 'user' || typeof entry.text !== 'string') continue;
     const entryNormalized = normalizeMessage(entry.text);
@@ -269,6 +275,74 @@ function parseOrderFollowUp(message = '', history = []) {
   }
   if (!plan) return null;
   return applyFollowUpModifier(plan, normalized);
+}
+
+const PLAN_STATUSES = new Set(['atrasado', 'pending', 'in-progress', 'completed', 'cancelled']);
+const PLAN_PAYMENTS = new Set(['pending', 'partial', 'paid', 'unpaid']);
+const PLAN_SORTS = new Set(['remainingAmount', 'totalPrice', 'deliveryDate']);
+
+/** Serializa o plano efetivo para referência estruturada (sem PII). */
+function serializeOrderPlan(plan) {
+  if (!plan || plan.kind === 'clarify') return null;
+  return {
+    kind: plan.kind,
+    status: plan.args?.status || null,
+    paymentStatus: plan.args?.paymentStatus || null,
+    sortBy: plan.args?.sortBy || null,
+    sortDirection: plan.args?.sortDirection || null,
+    limit: plan.limit || 10,
+    offset: plan.offset || 0,
+    days: plan.days || null,
+    windowDays: plan.windowDays || null,
+    windowOffsetDays: plan.windowOffsetDays || 0,
+  };
+}
+
+/** Valida um plano vindo do cliente; qualquer campo fora do enum descarta. */
+function planFromSerialized(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = raw.kind === 'schedule' ? 'schedule' : raw.kind === 'orders' ? 'orders' : null;
+  if (!kind) return null;
+  const status = raw.status == null ? null : String(raw.status);
+  const paymentStatus = raw.paymentStatus == null ? null : String(raw.paymentStatus);
+  const sortBy = raw.sortBy == null ? null : String(raw.sortBy);
+  if (status && !PLAN_STATUSES.has(status)) return null;
+  if (paymentStatus && !PLAN_PAYMENTS.has(paymentStatus)) return null;
+  if (sortBy && !PLAN_SORTS.has(sortBy)) return null;
+  const limit = Math.min(Math.max(Number(raw.limit) || 10, 1), 50);
+  const offset = Math.min(Math.max(Number(raw.offset) || 0, 0), 5000);
+  const days = raw.days == null ? null : Math.min(Math.max(Number(raw.days) || 0, 1), 31);
+  const windowDays = raw.windowDays == null ? null : Math.min(Math.max(Number(raw.windowDays) || 0, 1), 31);
+  const windowOffsetDays = Math.min(Math.max(Number(raw.windowOffsetDays) || 0, 0), 31);
+  if (kind === 'schedule' && !days) return null;
+  if (kind === 'orders' && !status && !paymentStatus && !windowDays) return null;
+
+  const args = { limit };
+  const labels = [];
+  if (status) {
+    args.status = status;
+    const found = STATUS_FILTERS.find((f) => (f.key === 'overdue' ? 'atrasado' : f.key) === status);
+    labels.push(`status: ${found ? found.label : status}`);
+  }
+  if (paymentStatus) {
+    args.paymentStatus = paymentStatus;
+    labels.push(`pagamento: ${paymentStatus === 'unpaid' ? 'com saldo em aberto' : paymentStatus}`);
+  }
+  let sort = null;
+  if (sortBy) {
+    const sortDirection = raw.sortDirection === 'asc' ? 'asc' : 'desc';
+    args.sortBy = sortBy;
+    args.sortDirection = sortDirection;
+    sort = { sortBy, sortDirection, label: 'ordenação anterior' };
+  }
+  if (offset) args.offset = offset;
+  if (kind === 'schedule') labels.unshift(`entregas dos próximos ${days} dias`);
+  return {
+    kind, args, labels, limit, offset, sort,
+    days: days || undefined,
+    windowDays,
+    windowOffsetDays,
+  };
 }
 
 const STATUS_LABELS = {
@@ -331,4 +405,6 @@ module.exports = {
   parseOrderQuery,
   parseOrderFollowUp,
   formatOrderList,
+  serializeOrderPlan,
+  planFromSerialized,
 };
