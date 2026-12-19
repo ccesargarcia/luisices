@@ -474,11 +474,10 @@ function customerPlanFromSerialized(raw) {
   };
 }
 
-const ORDINALS = [
-  { pattern: /\b(primeir[oa]|1)\b/, index: 0 },
-  { pattern: /\b(segund[oa]|2)\b/, index: 1 },
-  { pattern: /\b(terceir[oa]|3)\b/, index: 2 },
-];
+// Seleção pós-esclarecimento precisa ser a mensagem INTEIRA: procurar
+// ordinal/número em qualquer posição desviava consulta nova ("top 2
+// clientes devedores" virava "escolhe a segunda candidata").
+const SELECTION_ONLY = /^(?:a |o |numero |n )?(primeir[oa]|segund[oa]|terceir[oa]|outr[oa]|1|2|3)$/;
 
 /**
  * Follow-ups sobre a última consulta de clientes da conversa.
@@ -492,12 +491,16 @@ function parseCustomerFollowUp(message = '', history = [], seedPlan = null) {
   if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized)) return null;
 
   if (seedPlan?.kind === 'ambiguous') {
-    const ordinal = ORDINALS.find((entry) => entry.pattern.test(normalized))
-      || (/\ba outra\b/.test(normalized) && seedPlan.candidateIds.length === 2
-        ? { index: 1 }
-        : null);
-    if (!ordinal) return null;
-    const customerId = seedPlan.candidateIds[ordinal.index];
+    const selection = normalized.match(SELECTION_ONLY);
+    if (!selection) return null;
+    const token = selection[1];
+    let index = null;
+    if (/^(?:primeir|1)/.test(token)) index = 0;
+    else if (/^(?:segund|2)/.test(token)) index = 1;
+    else if (/^(?:terceir|3)/.test(token)) index = 2;
+    else if (/^outr/.test(token) && seedPlan.candidateIds.length === 2) index = 1;
+    if (index == null) return null;
+    const customerId = seedPlan.candidateIds[index];
     if (!customerId) return null;
     return { kind: 'customer', customerId, intent: 'detail' };
   }

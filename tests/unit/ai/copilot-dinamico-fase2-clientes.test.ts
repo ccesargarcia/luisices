@@ -332,6 +332,31 @@ describe('Copiloto dinâmico fase 2: regressões do review', () => {
     expect(result.reply).toContain('Mostrando 11–15 de 15');
   });
 
+  it('ordinal pós-esclarecimento não desvia consulta nova ("top 2 clientes devedores")', async () => {
+    const now = new Date().toISOString();
+    const { deps, toolsExecutor } = makeDeps({
+      executeQueryOrdersView: vi.fn(async () => ({
+        orders: [{
+          customerId: 'mariaSilva01', customerName: 'Maria Silva', status: 'pending',
+          remainingAmount: 80, deliveryDate: '2026-12-20', orderNumber: '#9',
+        }],
+        totalFound: 1, hasMore: false, isPartial: false,
+      })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('top 2 clientes devedores', {
+      history: [{ role: 'user', text: 'qual o saldo da Maria?' }],
+      context: {
+        screen: 'customers',
+        references: [
+          { kind: 'customer_query', query: { mode: 'ambiguous', candidateIds: ['mariaSilva01', 'mariaSouza02'] }, capturedAt: now },
+        ],
+      },
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'customer_query' });
+    expect(result.reply).toContain('Clientes com saldo em aberto');
+    expect(toolsExecutor.executeGetCustomerHistory).not.toHaveBeenCalled();
+  });
+
   it('follow-up segue a referência MAIS RECENTE: pedidos novos vencem clientes antigos', async () => {
     const now = new Date();
     const older = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
