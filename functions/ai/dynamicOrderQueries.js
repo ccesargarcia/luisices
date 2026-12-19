@@ -29,6 +29,9 @@ const PAYMENT_FILTERS = [
 const GEMINI_ONLY = /\b(risco|prioriz\w*|recomend\w*|analis\w*|compar\w*|por ?que|tendencia|diagnostico|cria|criar|crie|cadastrar|registra|registrar|envia|enviar|manda|mandar|cobranca|cobrar|mensagem|whatsapp|orcamento|preco|quanto cobrar)\b/;
 // Verbos de mutação nunca viram lista: "cancele os pedidos em produção"
 // precisa da confirmação do fluxo normal, não de uma lista silenciosa.
+// Intenção operacional mista não é representável por uma lista só:
+// "pedidos em produção e resumo do financeiro" segue no Gemini.
+const MIXED_OPERATIONAL = /\b(financeiro|resumo do dia|agenda|clientes|estoque|galeria|whatsapp|e-?mails?|orcamentos?|e tambem|alem disso)\b/;
 const MUTATION = /\b(cancele|cancelar|exclua|excluir|apague|apagar|remova|remover|arquive|arquivar|conclua|finalize|marque|mude|mudar|altere|alterar|atualize|atualizar|edite|editar|delete|deletar)\b/;
 // Filtros que esta fase não executa: deixar o Gemini tentar com as
 // ferramentas dele em vez de fingir uma lista filtrada.
@@ -90,7 +93,7 @@ function isOrderListIntent(normalized) {
 function parseOrderQuery(message = '') {
   const normalized = normalizeMessage(message);
   if (!normalized || normalized.length > 140) return null;
-  if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized)) return null;
+  if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized) || MIXED_OPERATIONAL.test(normalized)) return null;
   // Filtro negado ("não atrasados", "sem atraso") inverteria o sentido da
   // lista; nesta fase ele segue no Gemini em vez de executar o oposto.
   if (/\b(nao|sem|exceto|menos)\s+(?:os\s+|as\s+)?(atrasad\w*|pendentes?|concluid\w*|cancelad\w*|em producao|atraso)\b/.test(normalized)) {

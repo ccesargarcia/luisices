@@ -133,6 +133,7 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
     expect(parseOrderQuery('Exclua os pedidos cancelados')).toBeNull();
     expect(parseOrderQuery('pedidos não atrasados')).toBeNull();
     expect(parseOrderQuery('pedidos sem atraso')).toBeNull();
+    expect(parseOrderQuery('pedidos em produção e resumo do financeiro')).toBeNull();
   });
 
   it('lista de pedidos responde do executor sem Gemini, com filtros e saldo visíveis', async () => {

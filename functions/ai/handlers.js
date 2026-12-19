@@ -700,11 +700,31 @@ function createAiAgentChatHandler(deps = {}) {
           deterministicRoute: deterministicRoute.name,
           synthesisUsed: false,
           contextApplied: hasClientContext,
-          references: deriveReferences([{
-            name: deterministicRoute.name,
-            result: deterministicResult,
-            args: deterministicRoute.args,
-          }]),
+          references: [
+            // Entregas de hoje/amanhã também atualizam o plano efetivo,
+            // para um "mostra mais" seguinte paginar esta lista e não a
+            // consulta anterior guardada na referência.
+            ...(deterministicRoute.name === 'query_orders_view'
+              ? [{
+                kind: 'order_query',
+                query: serializeOrderPlan({
+                  kind: 'schedule',
+                  days: 1,
+                  args: { limit: 30 },
+                  labels: [],
+                  limit: 30,
+                  offset: 0,
+                  windowOffsetDays: deterministicRoute.args.deliveryDayOffset || 0,
+                }),
+                capturedAt: new Date().toISOString(),
+              }]
+              : []),
+            ...deriveReferences([{
+              name: deterministicRoute.name,
+              result: deterministicResult,
+              args: deterministicRoute.args,
+            }]),
+          ].slice(0, 8),
         };
       }
     }
@@ -742,8 +762,9 @@ function createAiAgentChatHandler(deps = {}) {
       requireModuleReadPermission(scope, 'orders', 'consultar pedidos');
       let orderResult;
       if (orderPlan.kind === 'schedule') {
-        const startDate = businessDateWithOffset(0);
-        const endDate = businessDateWithOffset(orderPlan.days - 1);
+        const scheduleOffset = orderPlan.windowOffsetDays || 0;
+        const startDate = businessDateWithOffset(scheduleOffset);
+        const endDate = businessDateWithOffset(scheduleOffset + orderPlan.days - 1);
         orderResult = await toolsExecutor.executeQueryDeliverySchedule(
           { startDate, endDate, ...orderPlan.args },
           scope,
