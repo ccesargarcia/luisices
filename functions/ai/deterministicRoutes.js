@@ -21,7 +21,7 @@ function normalizeMessage(message = '') {
 }
 
 const BRIEFING_PATTERNS = [
-  /^(me )?(mostra|mostrar|quero|ver)? ?(o )?(resumo|briefing) do dia$/,
+  /^(me )?(mostra|mostrar|quero|ver)? ?(o )?(resumo|briefing) do dia( prazos e producao)?$/,
   /^(me )?(mostra|mostrar|quero|ver)? ?(o )?resumo de hoje$/,
   /^(me )?(mostra|mostrar|quero|ver)? ?(a )?agenda (de hoje|do dia)$/,
   /^como esta (o|meu) dia( hoje)?$/,

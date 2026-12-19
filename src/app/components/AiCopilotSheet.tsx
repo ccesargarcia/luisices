@@ -341,7 +341,7 @@ export function AiCopilotSheet({
   const [input, setInput] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [lastFailure, setLastFailure] = useState<{ errorId: string; userMsgId: string; text: string } | null>(null);
+  const [lastFailure, setLastFailure] = useState<{ errorId: string; userMsgId: string; text: string; image: { base64: string; mimeType: string } | null } | null>(null);
   const [waitingSeconds, setWaitingSeconds] = useState(0);
   const [selectedOrderForDetails, setSelectedOrderForDetails] = useState<Order | null>(null);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
@@ -468,13 +468,13 @@ export function AiCopilotSheet({
     }
   };
 
-  const handleSend = async (textToSend?: string, retry?: { errorId: string; userMsgId: string }) => {
+  const handleSend = async (textToSend?: string, retry?: { errorId: string; userMsgId: string; image?: { base64: string; mimeType: string } | null }) => {
     if (loading) return;
 
     const messageText = (textToSend || input).trim();
     if ((!messageText && !attachedImage) || loading) return;
 
-    const currentImage = retry ? null : attachedImage;
+    const currentImage = retry ? (retry.image ? { preview: retry.image.base64, base64: retry.image.base64, mimeType: retry.image.mimeType, name: 'imagem' } : null) : attachedImage;
     const finalMessageText = messageText || 'Analise detalhadamente esta imagem enviada: identifique o tipo de produto, cores, detalhes visuais, materiais e possíveis técnicas de personalização.';
 
     const userMsg: AiChatMessage = {
@@ -537,13 +537,24 @@ export function AiCopilotSheet({
     } catch (err: any) {
       console.error('[AiCopilot] Erro ao enviar mensagem:', err);
       const errorId = `assistant-err-${Date.now()}`;
+      // Erros acionáveis (cota diária, permissão, validação) mantêm a
+      // explicação do backend; só indisponibilidade vira mensagem genérica.
+      const actionableCodes = ['resource-exhausted', 'permission-denied', 'invalid-argument', 'failed-precondition', 'unauthenticated'];
+      const errorText = actionableCodes.includes(err?.code) && err?.message
+        ? err.message
+        : 'O Copiloto não conseguiu responder agora — o serviço de IA está lento ou indisponível neste momento. Você pode tentar de novo ou usar um dos atalhos abaixo, que respondem na hora.';
       const errorMsg: AiChatMessage = {
         id: errorId,
         role: 'assistant',
-        text: 'O Copiloto não conseguiu responder agora — o serviço de IA está lento ou indisponível neste momento. Você pode tentar de novo ou usar um dos atalhos abaixo, que respondem na hora.',
+        text: errorText,
         timestamp: new Date().toISOString(),
       };
-      setLastFailure({ errorId, userMsgId: userMsg.id, text: finalMessageText });
+      setLastFailure({
+        errorId,
+        userMsgId: userMsg.id,
+        text: finalMessageText,
+        image: currentImage ? { base64: currentImage.base64, mimeType: currentImage.mimeType } : null,
+      });
       setMessages(prev => [...prev, errorMsg]);
     } finally {
       setLoading(false);
@@ -759,7 +770,7 @@ export function AiCopilotSheet({
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       <button
                         type="button"
-                        onClick={() => handleSend(lastFailure.text, { errorId: lastFailure.errorId, userMsgId: lastFailure.userMsgId })}
+                        onClick={() => handleSend(lastFailure.text, { errorId: lastFailure.errorId, userMsgId: lastFailure.userMsgId, image: lastFailure.image })}
                         className="text-xs px-3 py-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-foreground font-medium transition-colors cursor-pointer"
                       >
                         Tentar de novo
