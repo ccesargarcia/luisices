@@ -347,6 +347,9 @@ export function AiCopilotSheet({
   // Feedback (Fase B): rascunho do painel de motivo por mensagem. O opt-in
   // de enviar a pergunta para revisão nasce desmarcado, sempre.
   const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, { reason: CopilotFeedbackReason | null; includeQuestion: boolean; sending: boolean }>>({});
+  // Bloqueio compartilhado de envio: enquanto um veredito está a caminho,
+  // nenhum dos dois botões aceita novo clique (evita voto duplicado).
+  const [feedbackSending, setFeedbackSending] = useState<Record<string, boolean>>({});
   const [waitingSeconds, setWaitingSeconds] = useState(0);
   const [selectedOrderForDetails, setSelectedOrderForDetails] = useState<Order | null>(null);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
@@ -576,7 +579,8 @@ export function AiCopilotSheet({
   // Feedback da Fase B: um envio por mensagem; 👍 registra direto, 👎 pede
   // motivo e oferece (desmarcado) enviar a pergunta mascarada para revisão.
   const handleFeedbackUp = async (msg: AiChatMessage) => {
-    if (msg.feedback) return;
+    if (msg.feedback || feedbackSending[msg.id]) return;
+    setFeedbackSending(prev => ({ ...prev, [msg.id]: true }));
     try {
       await firebaseAiAgentService.submitCopilotFeedback({
         rating: 'up',
@@ -586,12 +590,15 @@ export function AiCopilotSheet({
       setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, feedback: 'up' as const } : m)));
     } catch {
       toast.error('Não foi possível registrar o feedback agora.');
+    } finally {
+      setFeedbackSending(prev => ({ ...prev, [msg.id]: false }));
     }
   };
 
   const handleFeedbackDownSubmit = async (msg: AiChatMessage) => {
     const draft = feedbackDrafts[msg.id];
-    if (msg.feedback || !draft?.reason || draft.sending) return;
+    if (msg.feedback || !draft?.reason || draft.sending || feedbackSending[msg.id]) return;
+    setFeedbackSending(prev => ({ ...prev, [msg.id]: true }));
     setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...draft, sending: true } }));
     try {
       await firebaseAiAgentService.submitCopilotFeedback({
@@ -611,6 +618,8 @@ export function AiCopilotSheet({
     } catch {
       setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...draft, sending: false } }));
       toast.error('Não foi possível registrar o feedback agora.');
+    } finally {
+      setFeedbackSending(prev => ({ ...prev, [msg.id]: false }));
     }
   };
 
@@ -855,16 +864,18 @@ export function AiCopilotSheet({
                           <button
                             type="button"
                             aria-label="Resposta útil"
+                            disabled={Boolean(feedbackSending[msg.id])}
                             onClick={() => handleFeedbackUp(msg)}
-                            className="p-1.5 rounded-full border border-border/60 hover:bg-primary/5 hover:border-primary/30 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                            className="p-1.5 rounded-full border border-border/60 hover:bg-primary/5 hover:border-primary/30 text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             <ThumbsUp className="size-3.5" />
                           </button>
                           <button
                             type="button"
                             aria-label="Resposta errada"
+                            disabled={Boolean(feedbackSending[msg.id])}
                             onClick={() => setFeedbackDrafts(prev => (prev[msg.id] ? prev : { ...prev, [msg.id]: { reason: null, includeQuestion: false, sending: false } }))}
-                            className="p-1.5 rounded-full border border-border/60 hover:bg-destructive/5 hover:border-destructive/30 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                            className="p-1.5 rounded-full border border-border/60 hover:bg-destructive/5 hover:border-destructive/30 text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             <ThumbsDown className="size-3.5" />
                           </button>

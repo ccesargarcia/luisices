@@ -44,6 +44,19 @@ describe('maskQuestion', () => {
     expect(masked).not.toContain('Silva');
   });
 
+  it('remove nome próprio em caixa alta (regressão Codex)', () => {
+    const masked = maskQuestion('qual o histórico da ANA SILVA?');
+    expect(masked).toContain('[nome]');
+    expect(masked).not.toContain('ANA');
+    expect(masked).not.toContain('SILVA');
+    expect(maskQuestion('pedido da MARIA DA SILVA atrasou')).toContain('[nome]');
+  });
+
+  it('remove valor monetário sem separador de milhar por completo (regressão Codex)', () => {
+    expect(maskQuestion('pedido de R$ 1250,00 atrasado')).toBe('pedido de [valor] atrasado');
+    expect(maskQuestion('sinal de R$ 12345,67 pendente')).toBe('sinal de [valor] pendente');
+  });
+
   it('não mascara pergunta comum sem PII', () => {
     expect(maskQuestion('quais pedidos estão atrasados?'))
       .toBe('quais pedidos estão atrasados?');
@@ -200,6 +213,20 @@ describe('createCopilotFeedbackHandler', () => {
     expect(masked).not.toContain('Maria');
     expect(masked).not.toContain('98765');
     expect(masked).not.toContain('250');
+  });
+
+  it('👎 com opt-in e nome em caixa alta grava mascarado (regressão Codex)', async () => {
+    const { db, added } = makeFakeDb();
+    const handler = createCopilotFeedbackHandler({ db, firestore: firestoreFake });
+    await handler(adminRequest({
+      rating: 'down',
+      reason: 'resposta_errada',
+      includeQuestion: true,
+      question: 'qual o histórico da ANA SILVA?',
+    }));
+    expect(added[0].questionMasked).toContain('[nome]');
+    expect(added[0].questionMasked).not.toContain('ANA');
+    expect(added[0].questionMasked).not.toContain('SILVA');
   });
 
   it('questionHash aparece com salt configurado e some sem salt', async () => {

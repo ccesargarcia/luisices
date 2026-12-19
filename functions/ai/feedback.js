@@ -101,9 +101,14 @@ function maskQuestion(input = '') {
   text = text.replace(/\b\d{11,14}\b/g, '[documento]');
   // Telefone formatado: +55 (11) 98765-4321, (11) 98765-4321, 11 98765-4321
   text = text.replace(/(\+?55[\s-]?)?\(?\d{2}\)?[\s-]?9?\d{4}[\s-]?\d{4}\b/g, '[telefone]');
-  // Valores monetários: R$ 1.234,56 / R$ 250
-  text = text.replace(/R\$\s?\d{1,3}(?:\.\d{3})*(?:,\d{2})?/g, '[valor]');
-  text = text.replace(/R\$\s?\d+(?:,\d{2})?/g, '[valor]');
+  // Valores monetários: uma única passagem casa o valor completo,
+  // agrupado (R$ 1.234,56) ou não (R$ 1250,00 / R$ 12345,67 / R$ 250).
+  text = text.replace(/R\$\s?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{2})?/g, '[valor]');
+  // Nome próprio em caixa alta: ANA SILVA, MARIA DA SILVA.
+  text = text.replace(
+    /\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}(?:\s+(?:DA|DE|DO|DAS|DOS)\s+|\s+)[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}(?:\s+(?:DA|DE|DO|DAS|DOS)\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}|\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,})*\b/g,
+    '[nome]',
+  );
   // Nome próprio detectável: 2+ palavras capitalizadas em sequência,
   // com ou sem conector (da/de/do/das/dos). Heurística conservadora: uma
   // palavra capitalizada sozinha (início de frase) não é mascarada.

@@ -18,8 +18,15 @@ let moduleInitializationMs = null;
 /**
  * Endpoint Callable Seguro do Copiloto de IA Interno (Luisices)
  */
+// Em produção o salt não é um defineSecret (secret inexistente lá): o
+// objeto fallback não tem `name` e incluí-lo no array quebraria o deploy.
+// Só vincula quando é um secret de verdade (dev/emulador).
+const copilotSaltSecrets = typeof COPILOT_TELEMETRY_SALT?.name === 'string'
+  ? [COPILOT_TELEMETRY_SALT]
+  : [];
+
 const aiAgentChat = onCall(
-  { cors: true, timeoutSeconds: 120, memory: '1GiB', maxInstances: 10, secrets: [GEMINI_API_KEY, COPILOT_TELEMETRY_SALT] },
+  { cors: true, timeoutSeconds: 120, memory: '1GiB', maxInstances: 10, secrets: [GEMINI_API_KEY, ...copilotSaltSecrets] },
   withFirstInvocationSpan('aiAgentChat', async (request) => {
     const rawKey =
       (typeof GEMINI_API_KEY?.value === 'function' ? GEMINI_API_KEY.value() : process.env.GEMINI_API_KEY) || '';
@@ -42,7 +49,7 @@ moduleInitializationMs = Number((Number(process.hrtime.bigint() - moduleInitiali
  * O salt entra nos secrets para o questionHash agrupável.
  */
 const aiCopilotFeedback = onCall(
-  { cors: true, timeoutSeconds: 30, memory: '256MiB', maxInstances: 5, secrets: [COPILOT_TELEMETRY_SALT] },
+  { cors: true, timeoutSeconds: 30, memory: '256MiB', maxInstances: 5, secrets: [...copilotSaltSecrets] },
   withFirstInvocationSpan('aiCopilotFeedback', async (request) => {
     const aiServices = createAiServices({ firestore: getFirestore, auth: getAuth }, '');
     try {
