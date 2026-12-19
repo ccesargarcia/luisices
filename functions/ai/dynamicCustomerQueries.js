@@ -591,6 +591,18 @@ function parseCustomerFollowUp(message = '', history = [], seedPlan = null) {
   if (!normalized || normalized.length > 60) return null;
   if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized)) return null;
 
+  // Follow-up "quanto ela já pagou" com restrição (período, pedido)
+  // também não é representável: mesma regra do parser direto — qualquer
+  // sobra além da frase referencial e de preenchimento recusa o atalho.
+  if (/\bquanto (ela|ele)( ja)? pagou\b/.test(normalized)) {
+    const remainder = normalized
+      .replace(/\b(e )?quanto (ela|ele)( ja)? pagou\b/, ' ')
+      .replace(/\b(por favor|no total|ao todo|no geral)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (remainder) return null;
+  }
+
   if (seedPlan?.kind === 'ambiguous') {
     const selection = normalized.match(SELECTION_ONLY);
     if (!selection) return null;

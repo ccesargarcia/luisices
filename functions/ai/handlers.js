@@ -939,32 +939,26 @@ function createAiAgentChatHandler(deps = {}) {
       const customerReferences = [];
       let customerReply = null;
       if (customerPlan.kind === 'debtors') {
-        // Pagina o executor de pedidos com saldo em aberto até reunir o
-        // conjunto (teto declarado) e agrega por cliente ANTES de cortar:
-        // somar só a primeira página subestimaria quem deve em vários
-        // pedidos pequenos.
-        const pageSize = 50;
-        const maxPages = 10;
-        let allOrders = [];
-        let totalFound = 0;
-        let partial = false;
-        for (let page = 0; page < maxPages; page += 1) {
-          const pageResult = await toolsExecutor.executeQueryOrdersView(
-            {
-              paymentStatus: 'unpaid',
-              sortBy: 'remainingAmount',
-              sortDirection: 'desc',
-              limit: pageSize,
-              offset: page * pageSize,
-            },
-            scope,
-          );
-          const pageOrders = pageResult.orders || [];
-          allOrders = allOrders.concat(pageOrders);
-          totalFound = Number.isFinite(pageResult.totalFound) ? pageResult.totalFound : allOrders.length;
-          partial = partial || Boolean(pageResult.isPartial);
-          if (!pageResult.hasMore || pageOrders.length === 0) break;
-        }
+        // UMA leitura em lote por requisição (teto interno de 500
+        // pedidos, já ordenados por saldo desc pelo executor) e agregação
+        // por cliente ANTES de cortar: paginar o executor repetiria a
+        // varredura completa do Firestore a cada página, porque ele
+        // filtra em memória sobre a leitura inteira. Truncamento é
+        // declarado em parcialidade.
+        const bulkResult = await toolsExecutor.executeQueryOrdersView(
+          {
+            paymentStatus: 'unpaid',
+            sortBy: 'remainingAmount',
+            sortDirection: 'desc',
+            limit: 50,
+            offset: 0,
+            maxResults: 500,
+          },
+          scope,
+        );
+        const allOrders = bulkResult.orders || [];
+        const totalFound = Number.isFinite(bulkResult.totalFound) ? bulkResult.totalFound : allOrders.length;
+        let partial = Boolean(bulkResult.isPartial) || Boolean(bulkResult.hasMore);
         if (allOrders.length < totalFound) partial = true;
         let debtors = aggregateDebtors(allOrders);
         // Filtro de valor do plano ("acima de R$ 100"): aplicado sobre o

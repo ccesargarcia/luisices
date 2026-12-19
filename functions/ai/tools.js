@@ -883,10 +883,18 @@ class AiToolsExecutor {
       });
     }
     const offset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
+    // Uso interno do Copiloto (fora do schema MCP): teto ampliado para
+    // UMA leitura em lote (agregações), em vez de repetir a varredura
+    // completa a cada página. O conjunto já passou pelos mesmos filtros
+    // de escopo/pagamento; o corte continua declarado em hasMore.
+    const bulkLimit = args.maxResults == null
+      ? null
+      : Math.min(Math.max(Number(args.maxResults) || 0, 0), 500);
+    const sliceLimit = bulkLimit != null && bulkLimit > 0 ? bulkLimit : limit;
     return {
-      orders: filtered.slice(offset, offset + limit),
+      orders: filtered.slice(offset, offset + sliceLimit),
       totalFound: filtered.length,
-      hasMore: filtered.length > offset + limit,
+      hasMore: filtered.length > offset + sliceLimit,
       // Com filtro, a leitura vai até 5000 e estoura em vez de truncar;
       // sem filtro a janela pode ser parcial e isso precisa ser declarado.
       isPartial: !hasHistoryFilter && orders.length >= maxLimit,

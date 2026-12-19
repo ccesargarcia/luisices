@@ -548,22 +548,58 @@ describe('Copiloto dinâmico fase 2: handler', () => {
     expect(generateContent).not.toHaveBeenCalled();
   });
 
-  it('quem está devendo: agrega páginas do executor e responde sem Gemini', async () => {
-    const page1 = Array.from({ length: 50 }, (_, i) => ({
+  it('quem está devendo: UMA leitura em lote do executor, agregação antes do corte, sem Gemini', async () => {
+    const bulk = Array.from({ length: 51 }, (_, i) => ({
       customerId: `c-${i}`, customerName: `Cliente ${i}`, status: 'pending',
       remainingAmount: 10, deliveryDate: '2026-12-20', orderNumber: `#${i}`,
     }));
+    bulk.push({ customerId: 'c-0', customerName: 'Cliente 0', status: 'pending', remainingAmount: 500, deliveryDate: '2026-12-19', orderNumber: '#extra' });
     const { deps, generateContent, toolsExecutor } = makeDeps({
-      executeQueryOrdersView: vi.fn(async (_args: any) => _args.offset === 0
-        ? { orders: [...page1, { customerId: 'c-0', customerName: 'Cliente 0', status: 'pending', remainingAmount: 500, deliveryDate: '2026-12-19', orderNumber: '#extra' }].slice(0, 50), totalFound: 51, hasMore: true, isPartial: false }
-        : { orders: [{ customerId: 'c-49', customerName: 'Cliente 49', status: 'pending', remainingAmount: 5, deliveryDate: '2026-12-21', orderNumber: '#last' }], totalFound: 51, hasMore: false, isPartial: false }),
+      executeQueryOrdersView: vi.fn(async () => ({ orders: bulk, totalFound: 52, hasMore: false, isPartial: false })),
     });
     const result = await createAiAgentChatHandler(deps)(adminRequest('quem está devendo?'));
     expect(result).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'customer_query' });
     expect(result.reply).toContain('Clientes com saldo em aberto');
     expect(result.reply).toContain('Cliente 0');
+    expect(result.reply).toContain('510,00');
     expect(generateContent).not.toHaveBeenCalled();
-    expect(toolsExecutor.executeQueryOrdersView).toHaveBeenCalledTimes(2);
+    expect(toolsExecutor.executeQueryOrdersView).toHaveBeenCalledTimes(1);
+    expect(toolsExecutor.executeQueryOrdersView).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentStatus: 'unpaid', maxResults: 500, offset: 0 }),
+      expect.anything(),
+    );
+  });
+
+  it('executor real: maxResults amplia o corte em uma única leitura, sem mudar o padrão MCP', async () => {
+    const manyOrders = Array.from({ length: 120 }, (_, i) => ({
+      orderId: `ord-${i}`, orderNumber: `#${i}`, customerId: `c-${i}`, customerName: `Cliente ${i}`,
+      productName: 'Kit', quantity: 1, totalPrice: 100, paidAmount: 0, remainingAmount: 100 - (i % 50),
+      status: 'pending', paymentStatus: 'pending', deliveryDate: '2026-12-20',
+      userId: 'admin-1', isDeleted: false,
+    }));
+    const bulkExecutor = new AiToolsExecutor({ getScopedOrders: async () => manyOrders });
+    const admin = getCallerScope('admin-1', { role: 'admin', active: true });
+    const bulk = await bulkExecutor.executeQueryOrdersView(
+      { paymentStatus: 'unpaid', sortBy: 'remainingAmount', sortDirection: 'desc', limit: 50, offset: 0, maxResults: 500 },
+      admin,
+    );
+    expect(bulk.orders).toHaveLength(120);
+    expect(bulk.totalFound).toBe(120);
+    expect(bulk.hasMore).toBe(false);
+    const paged = await bulkExecutor.executeQueryOrdersView(
+      { paymentStatus: 'unpaid', sortBy: 'remainingAmount', sortDirection: 'desc', limit: 50, offset: 0 },
+      admin,
+    );
+    expect(paged.orders).toHaveLength(50);
+    expect(paged.hasMore).toBe(true);
+  });
+
+  it('follow-up "quanto ela já pagou" com período não casa nem com seed nem sem seed', () => {
+    const seed = customerPlanFromSerialized({ mode: 'customer', customerId: 'anaTeste03', intent: 'detail' });
+    expect(parseCustomerFollowUp('quanto ela já pagou este mês?', [], seed)).toBeNull();
+    const history = [{ role: 'user', text: 'qual o saldo da Ana Teste?' }];
+    expect(parseCustomerFollowUp('quanto ela já pagou este mês?', history, null)).toBeNull();
+    expect(parseCustomerFollowUp('e quanto ela já pagou?', [], seed)).toMatchObject({ intent: 'paid' });
   });
 
   it('contato: telefone vem do cadastro, como a tela de clientes já mostra', async () => {
