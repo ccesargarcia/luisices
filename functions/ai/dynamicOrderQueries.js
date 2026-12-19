@@ -104,6 +104,13 @@ function parseOrderQuery(message = '') {
   const sort = extractSort(normalized);
   const limit = extractLimit(normalized) || 10;
   const window = extractDeliveryWindow(normalized);
+  // Restrição temporal explícita nunca é descartada em silêncio: hoje e
+  // amanhã viram janela de 1 dia; ontem, semana/mês passado e dia da
+  // semana não são representáveis nesta fase e seguem no Gemini.
+  if (/\b(ontem|anteontem|semana passada|mes passado|mes anterior|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b/.test(normalized)) {
+    return null;
+  }
+  const dayOffset = /\bamanha\b/.test(normalized) ? 1 : /\bhoje\b/.test(normalized) ? 0 : null;
   const wantsBalanceRanking = Boolean(sort && sort.sortBy === 'remainingAmount');
 
   if (statuses.length > 1) {
@@ -133,7 +140,9 @@ function parseOrderQuery(message = '') {
     return {
       kind: 'schedule',
       days: window.days,
-      args: { limit },
+      args: sort
+        ? { limit, sortBy: sort.sortBy, sortDirection: sort.sortDirection }
+        : { limit },
       labels,
       limit,
       offset: 0,
@@ -141,7 +150,7 @@ function parseOrderQuery(message = '') {
     };
   }
 
-  if (!statuses.length && !payments.length && !wantsBalanceRanking && !window) {
+  if (!statuses.length && !payments.length && !wantsBalanceRanking && !window && dayOffset === null) {
     return {
       kind: 'clarify',
       reply: [
@@ -175,6 +184,7 @@ function parseOrderQuery(message = '') {
     labels.push(sort.label);
   }
   if (window) labels.push(window.label);
+  else if (dayOffset !== null) labels.push(dayOffset === 1 ? 'entrega amanhã' : 'entrega hoje');
 
   return {
     kind: 'orders',
@@ -183,7 +193,8 @@ function parseOrderQuery(message = '') {
     limit,
     offset: 0,
     sort,
-    windowDays: window ? window.days : null,
+    windowDays: window ? window.days : (dayOffset !== null ? 1 : null),
+    windowOffsetDays: dayOffset || 0,
   };
 }
 
@@ -192,10 +203,7 @@ function parseOrderQuery(message = '') {
  * O plano anterior é re-derivado das mensagens do usuário no histórico
  * (nunca de texto livre do assistente) e o modificador é aplicado.
  */
-function parseOrderFollowUp(message = '', history = []) {
-  const normalized = normalizeMessage(message);
-  if (!normalized || normalized.length > 60) return null;
-
+function applyFollowUpModifier(plan, normalized) {
   const isMore = /^(mostra|mostrar|ver|lista|listar)? ?(mais|outros|proximos|continuar|continua)( \d{1,3})?$/.test(normalized)
     || /^ver mais$/.test(normalized);
   const sort = extractSort(normalized);
@@ -203,51 +211,64 @@ function parseOrderFollowUp(message = '', history = []) {
   const statusOnly = STATUS_FILTERS.filter((filter) => filter.pattern.test(normalized));
   const isStatusOnly = statusOnly.length === 1
     && /^(e )?(so|somente|apenas|filtra|filtrar)? ?(os |as )?(atrasad\w*|em producao|pendentes?|concluid\w*|cancelad\w*|em atraso)$/.test(normalized);
-
   if (!isMore && !isSortOnly && !isStatusOnly) return null;
-  if (!Array.isArray(history) || history.length === 0) return null;
 
-  let previous = null;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const entry = history[i];
-    if (!entry || entry.role !== 'user' || typeof entry.text !== 'string') continue;
-    const plan = parseOrderQuery(entry.text);
-    if (plan && plan.kind !== 'clarify') {
-      previous = plan;
-      break;
-    }
-  }
-  if (!previous) return null;
-
-  const plan = {
-    ...previous,
-    args: { ...previous.args },
-    labels: [...previous.labels],
+  const next = {
+    ...plan,
+    args: { ...plan.args },
+    labels: [...plan.labels],
   };
   if (isMore) {
-    plan.offset = (previous.offset || 0) + previous.limit;
-    plan.args.offset = plan.offset;
-    plan.labels.push(`continuando a partir do item ${plan.offset + 1}`);
+    next.offset = (plan.offset || 0) + plan.limit;
+    next.args.offset = next.offset;
+    next.labels = next.labels.filter((label) => !label.startsWith('continuando a partir'));
+    next.labels.push(`continuando a partir do item ${next.offset + 1}`);
   }
   if (isSortOnly) {
-    plan.offset = 0;
-    plan.args.offset = 0;
-    plan.args.sortBy = sort.sortBy;
-    plan.args.sortDirection = sort.sortDirection;
-    plan.sort = sort;
-    plan.labels = plan.labels.filter((label) => !/primeiro$/.test(label));
-    plan.labels.push(sort.label);
+    next.offset = 0;
+    next.args.offset = 0;
+    next.args.sortBy = sort.sortBy;
+    next.args.sortDirection = sort.sortDirection;
+    next.sort = sort;
+    next.labels = next.labels.filter((label) => !/primeiro$/.test(label));
+    next.labels.push(sort.label);
   }
   if (isStatusOnly) {
-    plan.offset = 0;
-    plan.args.offset = 0;
-    plan.kind = 'orders';
-    if (previous.kind === 'schedule') plan.windowDays = previous.days;
-    plan.args.status = statusOnly[0].key === 'overdue' ? 'atrasado' : statusOnly[0].key;
-    plan.labels = plan.labels.filter((label) => !label.startsWith('status:'));
-    plan.labels.push(`status: ${statusOnly[0].label}`);
+    next.offset = 0;
+    next.args.offset = 0;
+    next.kind = 'orders';
+    if (plan.kind === 'schedule') next.windowDays = plan.days;
+    next.args.status = statusOnly[0].key === 'overdue' ? 'atrasado' : statusOnly[0].key;
+    next.labels = next.labels.filter((label) => !label.startsWith('status:'));
+    next.labels.push(`status: ${statusOnly[0].label}`);
   }
-  return plan;
+  return next;
+}
+
+function parseOrderFollowUp(message = '', history = []) {
+  const normalized = normalizeMessage(message);
+  if (!normalized || normalized.length > 60) return null;
+  if (!Array.isArray(history) || history.length === 0) return null;
+
+  // Reconstrói o plano efetivo replayando, em ordem, a consulta inicial e
+  // cada modificador seguinte do usuário. Sem isso, "só os atrasados" ->
+  // "mostra mais" voltava à consulta original e paginar repetia a página.
+  let plan = null;
+  for (const entry of history) {
+    if (!entry || entry.role !== 'user' || typeof entry.text !== 'string') continue;
+    const entryNormalized = normalizeMessage(entry.text);
+    if (plan) {
+      const modified = applyFollowUpModifier(plan, entryNormalized);
+      if (modified) {
+        plan = modified;
+        continue;
+      }
+    }
+    const parsed = parseOrderQuery(entry.text);
+    if (parsed && parsed.kind !== 'clarify') plan = parsed;
+  }
+  if (!plan) return null;
+  return applyFollowUpModifier(plan, normalized);
 }
 
 const STATUS_LABELS = {

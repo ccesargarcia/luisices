@@ -749,8 +749,9 @@ function createAiAgentChatHandler(deps = {}) {
       } else {
         const queryArgs = { ...orderPlan.args };
         if (orderPlan.windowDays) {
-          queryArgs.startDate = businessDateWithOffset(0);
-          queryArgs.endDate = businessDateWithOffset(orderPlan.windowDays - 1);
+          const windowOffset = orderPlan.windowOffsetDays || 0;
+          queryArgs.startDate = businessDateWithOffset(windowOffset);
+          queryArgs.endDate = businessDateWithOffset(windowOffset + orderPlan.windowDays - 1);
         }
         orderResult = await toolsExecutor.executeQueryOrdersView(queryArgs, scope);
       }

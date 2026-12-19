@@ -198,6 +198,29 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
       args: { status: 'atrasado' },
     });
     expect(parseOrderFollowUp('mostra mais', [])).toBeNull();
+    // Regressões do review: modificadores encadeados são replayados em
+    // ordem e paginar de novo avança a página em vez de repetir.
+    expect(parseOrderFollowUp('mostra mais', [
+      { role: 'user', text: 'pedidos em produção' },
+      { role: 'user', text: 'só os atrasados' },
+    ])).toMatchObject({ args: { status: 'atrasado', offset: 10 } });
+    expect(parseOrderFollowUp('mostra mais', [
+      { role: 'user', text: 'pedidos atrasados' },
+      { role: 'user', text: 'mostra mais' },
+    ])).toMatchObject({ offset: 20 });
+    // Data explícita nunca é descartada: hoje/amanhã viram janela de 1 dia
+    // e período não representável segue no Gemini.
+    expect(parseOrderQuery('pedidos pagos para amanhã')).toMatchObject({
+      kind: 'orders', windowDays: 1, windowOffsetDays: 1,
+    });
+    expect(parseOrderQuery('pedidos em produção para hoje')).toMatchObject({
+      kind: 'orders', windowDays: 1, windowOffsetDays: 0,
+    });
+    expect(parseOrderQuery('pedidos atrasados da semana passada')).toBeNull();
+    // Ordenação da agenda vai nos args do executor, não só no rótulo.
+    expect(parseOrderQuery('entregas da semana ordena por maior valor')).toMatchObject({
+      kind: 'schedule', args: { sortBy: 'totalPrice', sortDirection: 'desc' },
+    });
 
     const { deps, toolsExecutor } = makeDeps();
     const result = await createAiAgentChatHandler(deps)(adminRequest('mostra mais', {
