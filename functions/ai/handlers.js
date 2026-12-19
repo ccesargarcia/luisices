@@ -16,6 +16,18 @@ const { matchAlexaHelp, isAlexaInformationalQuestion } = require('./alexaHelp');
 const { matchStoreHelp, isStoreInformationalQuestion } = require('./storeHelp');
 const { parseOrderQuery, parseOrderFollowUp, formatOrderList, serializeOrderPlan, planFromSerialized } = require('./dynamicOrderQueries');
 const {
+  parseCustomerQuery,
+  parseCustomerFollowUp,
+  resolveCustomerByName,
+  formatNameClarification,
+  formatCustomerNotFound,
+  formatCustomerDetail,
+  aggregateDebtors,
+  formatDebtorsList,
+  serializeCustomerPlan,
+  customerPlanFromSerialized,
+} = require('./dynamicCustomerQueries');
+const {
   isFinancialAnalysisIntent,
   planFinancialAnalysis,
   formatFinancialAnalysis,
@@ -864,6 +876,166 @@ function createAiAgentChatHandler(deps = {}) {
           }]),
         ].slice(0, 8),
       };
+    }
+
+    // 2b3. Consultas dinâmicas de clientes (fase 2 dinâmica; promoção do
+    // grupo 2 da triagem da Fase C): cliente nomeada e devedores sobre os
+    // executores existentes, sem Gemini. Permissão do módulo de clientes
+    // pré-checada espelhando o MCP; resolução de nome em camadas com
+    // esclarecimento em ambiguidade — nunca escolhe uma pessoa por
+    // substring. Imagem sempre segue no fluxo normal.
+    const seedCustomerReference = resolvedContext?.references?.find((reference) => reference.kind === 'customer_query');
+    const seedCustomerPlan = seedCustomerReference ? customerPlanFromSerialized(seedCustomerReference.query) : null;
+    const customerPlan = !hasImageInput
+      ? (parseCustomerFollowUp(cleanMessage, history, seedCustomerPlan) || parseCustomerQuery(cleanMessage))
+      : null;
+    const canRunCustomerPlan = customerPlan && toolsExecutor
+      && (customerPlan.kind === 'debtors'
+        ? typeof toolsExecutor.executeQueryOrdersView === 'function'
+        : typeof toolsExecutor.executeGetCustomerHistory === 'function'
+          && (customerPlan.customerId || typeof toolsExecutor.executeQueryCustomers === 'function'));
+    if (canRunCustomerPlan) {
+      try {
+        requireModuleReadPermission(scope, 'customers', 'consultar clientes');
+      } catch (permissionError) {
+        logCopilotTelemetry({
+          route: 'deterministic',
+          deterministicRoute: 'customer_query',
+          startedAt: handlerStartedAt,
+          status: 'error',
+          errorCode: typeof permissionError?.code === 'string' ? permissionError.code : 'permission-denied',
+          telemetry: telemetryBase,
+        });
+        throw permissionError;
+      }
+      const customerCapturedAt = new Date().toISOString();
+      const customerReferences = [];
+      let customerReply = null;
+      if (customerPlan.kind === 'debtors') {
+        // Pagina o executor de pedidos com saldo em aberto até reunir o
+        // conjunto (teto declarado) e agrega por cliente ANTES de cortar:
+        // somar só a primeira página subestimaria quem deve em vários
+        // pedidos pequenos.
+        const pageSize = 50;
+        const maxPages = 10;
+        let allOrders = [];
+        let totalFound = 0;
+        let partial = false;
+        for (let page = 0; page < maxPages; page += 1) {
+          const pageResult = await toolsExecutor.executeQueryOrdersView(
+            {
+              paymentStatus: 'unpaid',
+              sortBy: 'remainingAmount',
+              sortDirection: 'desc',
+              limit: pageSize,
+              offset: page * pageSize,
+            },
+            scope,
+          );
+          const pageOrders = pageResult.orders || [];
+          allOrders = allOrders.concat(pageOrders);
+          totalFound = Number.isFinite(pageResult.totalFound) ? pageResult.totalFound : allOrders.length;
+          partial = partial || Boolean(pageResult.isPartial);
+          if (!pageResult.hasMore || pageOrders.length === 0) break;
+        }
+        if (allOrders.length < totalFound) partial = true;
+        let debtors = aggregateDebtors(allOrders);
+        if (customerPlan.sortBy === 'name') {
+          debtors = [...debtors].sort((a, b) => a.name.localeCompare(b.name));
+        }
+        const totalRemaining = debtors.reduce((sum, debtor) => sum + debtor.totalRemaining, 0);
+        const offset = customerPlan.offset || 0;
+        const slice = debtors.slice(offset, offset + customerPlan.limit);
+        customerReply = formatDebtorsList(slice, customerPlan, {
+          totalDebtors: debtors.length,
+          totalRemaining,
+          isPartial: partial,
+          hasMore: debtors.length > offset + customerPlan.limit,
+        });
+        customerReferences.push({
+          kind: 'customer_query',
+          query: serializeCustomerPlan(customerPlan),
+          capturedAt: customerCapturedAt,
+        });
+      } else {
+        let customerId = customerPlan.customerId || null;
+        const intent = customerPlan.intent || 'detail';
+        if (!customerId && customerPlan.nameQuery) {
+          const search = await toolsExecutor.executeQueryCustomers(
+            { searchTerm: customerPlan.nameQuery, limit: 50 },
+            scope,
+          );
+          const resolution = resolveCustomerByName(customerPlan.nameQuery, search.customers || []);
+          if (resolution.status === 'ambiguous') {
+            logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'customer_query_clarification', startedAt: handlerStartedAt, telemetry: telemetryBase });
+            return {
+              success: true,
+              reply: formatNameClarification(customerPlan.nameQuery, resolution.candidates),
+              orderDraft: null,
+              whatsappDraft: null,
+              pricingEstimate: null,
+              galleryItems: null,
+              modelUsed: null,
+              cachedContentTokens: 0,
+              catalogLoaded: false,
+              deterministicRoute: 'customer_query_clarification',
+              synthesisUsed: false,
+              contextApplied: hasClientContext,
+              references: [{
+                kind: 'customer_query',
+                query: serializeCustomerPlan({
+                  kind: 'ambiguous',
+                  candidateIds: resolution.candidates.map((candidate) => candidate.id),
+                }),
+                capturedAt: customerCapturedAt,
+              }],
+            };
+          }
+          if (resolution.status === 'not_found') {
+            customerReply = formatCustomerNotFound(customerPlan.nameQuery);
+          } else {
+            customerId = resolution.customer.id;
+          }
+        }
+        if (customerId && !customerReply) {
+          try {
+            const historyResult = await toolsExecutor.executeGetCustomerHistory(
+              { customerId, limit: 20 },
+              scope,
+            );
+            customerReply = formatCustomerDetail(historyResult, { intent });
+            customerReferences.push(
+              {
+                kind: 'customer_query',
+                query: serializeCustomerPlan({ kind: 'customer', customerId, intent }),
+                capturedAt: customerCapturedAt,
+              },
+              { kind: 'customer', id: customerId, capturedAt: customerCapturedAt },
+            );
+          } catch (historyError) {
+            if (historyError?.code !== 'not-found') throw historyError;
+            customerReply = formatCustomerNotFound(customerPlan.nameQuery || 'essa cliente');
+          }
+        }
+      }
+      if (customerReply) {
+        logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'customer_query', startedAt: handlerStartedAt, telemetry: telemetryBase });
+        return {
+          success: true,
+          reply: customerReply,
+          orderDraft: null,
+          whatsappDraft: null,
+          pricingEstimate: null,
+          galleryItems: null,
+          modelUsed: null,
+          cachedContentTokens: 0,
+          catalogLoaded: false,
+          deterministicRoute: 'customer_query',
+          synthesisUsed: false,
+          contextApplied: hasClientContext,
+          references: customerReferences.slice(0, 8),
+        };
+      }
     }
 
     // 2c. Análise financeira comparável: perguntas como "por que o

@@ -36,8 +36,9 @@ const FINANCIAL_PERIODS = new Set([
 ]);
 
 const ENTITY_KINDS = new Set(['customer', 'order', 'quote']);
-const REFERENCE_KINDS = new Set(['customer', 'order', 'quote', 'draft', 'period', 'order_query']);
+const REFERENCE_KINDS = new Set(['customer', 'order', 'quote', 'draft', 'period', 'order_query', 'customer_query']);
 const { planFromSerialized, serializeOrderPlan } = require('./dynamicOrderQueries');
+const { customerPlanFromSerialized, serializeCustomerPlan } = require('./dynamicCustomerQueries');
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_REFERENCES = 8;
 const REFERENCE_TTL_MS = 2 * 60 * 60 * 1000;
@@ -89,6 +90,12 @@ function sanitizeReference(raw, nowMs) {
     const plan = planFromSerialized(raw.query);
     return plan ? { kind, query: serializeOrderPlan(plan), capturedAt } : null;
   }
+  if (kind === 'customer_query') {
+    // Plano de consulta de clientes (modo/id/paginação, sem nome nem
+    // telefone): validado por enum/pattern; inválido é descartado.
+    const plan = customerPlanFromSerialized(raw.query);
+    return plan ? { kind, query: serializeCustomerPlan(plan), capturedAt } : null;
+  }
   if (kind === 'draft') {
     // Rascunho não tem documento persistido: só a presença é referência,
     // sem nome/telefone/texto do cliente.
@@ -113,7 +120,7 @@ function sanitizeClientContext(raw, now = new Date()) {
   for (const item of rawReferences) {
     const reference = sanitizeReference(item, nowMs);
     if (!reference) continue;
-    const key = `${reference.kind}:${reference.id || reference.period || ''}`;
+    const key = `${reference.kind}:${reference.id || reference.period || (reference.query ? JSON.stringify(reference.query) : '')}`;
     if (seen.has(key)) continue;
     seen.add(key);
     references.push(reference);
@@ -198,7 +205,7 @@ async function resolveClientContext(raw, scope, repositories, now = new Date()) 
   const [focusedEntity, ...resolvedReferences] = await Promise.all([
     resolveEntity(sanitized.focusedEntity, scope, repositories),
     ...sanitized.references.map(async (reference) => {
-      if (reference.kind === 'period' || reference.kind === 'draft' || reference.kind === 'order_query') return reference;
+      if (reference.kind === 'period' || reference.kind === 'draft' || reference.kind === 'order_query' || reference.kind === 'customer_query') return reference;
       const resolved = await resolveEntity(reference, scope, repositories);
       return resolved ? { ...resolved, capturedAt: reference.capturedAt } : null;
     }),
@@ -243,6 +250,7 @@ function describeReference(reference) {
   if (reference.kind === 'period') return `período financeiro recente: ${reference.period}`;
   if (reference.kind === 'draft') return 'rascunho de pedido preparado nesta conversa (não salvo)';
   if (reference.kind === 'order_query') return 'última lista de pedidos consultada nesta conversa';
+  if (reference.kind === 'customer_query') return 'última consulta de clientes consultada nesta conversa';
   return describeEntity(reference);
 }
 

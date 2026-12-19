@@ -1,0 +1,317 @@
+import { describe, expect, it, vi } from 'vitest';
+
+const { createAiAgentChatHandler } = require('../../../functions/ai/handlers');
+const {
+  parseCustomerQuery,
+  parseCustomerFollowUp,
+  resolveCustomerByName,
+  aggregateDebtors,
+  formatDebtorsList,
+  serializeCustomerPlan,
+  customerPlanFromSerialized,
+} = require('../../../functions/ai/dynamicCustomerQueries');
+const { classifyIntent } = require('../../../functions/ai/telemetryIntent');
+
+const adminRequest = (message: string, extra: any = {}) => ({
+  auth: { uid: 'admin-1' },
+  authProfile: { role: 'admin', active: true },
+  data: { message, ...extra },
+});
+
+const mariaSilva = { id: 'mariaSilva01', name: 'Maria Silva', phone: '11999990001', city: 'São Paulo' };
+const mariaSouza = { id: 'mariaSouza02', name: 'Maria Souza', phone: '11999990002', city: 'Campinas' };
+const anaTeste = { id: 'anaTeste03', name: 'Ana Teste', phone: '11988887777', city: 'São Paulo' };
+
+const historyFor = (customer: any, orders: any[]) => ({
+  customer: { id: customer.id, name: customer.name, phone: customer.phone, city: customer.city },
+  orders,
+  totalFound: orders.length,
+  hasMore: false,
+});
+
+function makeDeps(overrides: any = {}) {
+  const generateContent = vi.fn(async () => ({
+    modelUsed: 'gemini-3.8-flash',
+    attempts: [{ model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'success', durationMs: 12 }],
+    tokens: { totalTokens: 10, cachedContentTokens: 0 },
+    data: { candidates: [{ content: { parts: [{ text: 'resposta do modelo' }] } }] },
+  }));
+  const budgetManager = {
+    reserveBudget: vi.fn(async () => ({ reservedTokens: 2000 })),
+    releaseBudget: vi.fn(async () => {}),
+    reconcileBudget: vi.fn(async () => {}),
+  };
+  const repositories = { getCatalogKnowledge: vi.fn(async () => 'catálogo') };
+  const toolsExecutor = {
+    executeDailyBriefing: vi.fn(async () => ({})),
+    executeFinancialSummary: vi.fn(async () => ({})),
+    executeQueryOrdersView: vi.fn(async () => ({ orders: [], totalFound: 0, hasMore: false, isPartial: false })),
+    executeQueryDeliverySchedule: vi.fn(async () => ({ orders: [], totalFound: 0, hasMore: false, isPartial: false })),
+    executeQueryCustomers: vi.fn(async () => ({ customers: [], totalScoped: 0, totalFiltered: 0, hasMore: false })),
+    executeGetCustomerHistory: vi.fn(async () => historyFor(anaTeste, [])),
+    ...overrides,
+  };
+  return {
+    deps: { repositories, geminiClient: { generateContent }, budgetManager, toolsExecutor },
+    generateContent,
+    toolsExecutor,
+  };
+}
+
+describe('Copiloto dinâmico fase 2: parser de clientes', () => {
+  it('casa variações de cliente nomeada e devedores', () => {
+    expect(parseCustomerQuery('O que falta para concluir o pedido da cliente Ana Teste?')).toMatchObject({
+      kind: 'customer_lookup', nameQuery: 'ana teste', intent: 'detail',
+    });
+    expect(parseCustomerQuery('qual o saldo da Maria Silva?')).toMatchObject({
+      kind: 'customer_lookup', nameQuery: 'maria silva',
+    });
+    expect(parseCustomerQuery('histórico da cliente Maria Silva')).toMatchObject({
+      kind: 'customer_lookup', nameQuery: 'maria silva',
+    });
+    expect(parseCustomerQuery('últimos pedidos da Maria Silva')).toMatchObject({
+      kind: 'customer_lookup', nameQuery: 'maria silva',
+    });
+    expect(parseCustomerQuery('qual o telefone da cliente Ana Teste?')).toMatchObject({
+      kind: 'customer_lookup', nameQuery: 'ana teste', intent: 'contact',
+    });
+    expect(parseCustomerQuery('quanto a Maria Silva já pagou?')).toMatchObject({
+      kind: 'customer_lookup', nameQuery: 'maria silva', intent: 'paid',
+    });
+    expect(parseCustomerQuery('quem está devendo?')).toMatchObject({ kind: 'debtors' });
+    expect(parseCustomerQuery('quais clientes têm saldo em aberto?')).toMatchObject({ kind: 'debtors' });
+    expect(parseCustomerQuery('clientes com pagamento pendente')).toMatchObject({ kind: 'debtors' });
+    expect(parseCustomerQuery('top 5 clientes devedores')).toMatchObject({ kind: 'debtors', limit: 5 });
+  });
+
+  it('não casa manual, escrita, análise nem intenção mista', () => {
+    expect(parseCustomerQuery('Como criar pedidos e vincular minha voz pela Alexa?')).toBeNull();
+    expect(parseCustomerQuery('Como publicar produtos em lote por fotos na lojinha?')).toBeNull();
+    expect(parseCustomerQuery('crie uma mensagem de cobrança para a Maria Silva')).toBeNull();
+    expect(parseCustomerQuery('cancele o pedido da Maria Silva')).toBeNull();
+    expect(parseCustomerQuery('quem é a cliente mais importante?')).toBeNull();
+    expect(parseCustomerQuery('qual o saldo da Maria Silva e o resumo do financeiro?')).toBeNull();
+    expect(parseCustomerQuery('pedidos atrasados')).toBeNull();
+    expect(parseCustomerQuery('resumo do dia')).toBeNull();
+  });
+});
+
+describe('Copiloto dinâmico fase 2: resolução de nome em camadas', () => {
+  const customers = [mariaSilva, mariaSouza, anaTeste];
+
+  it('exata vence; prefixo único resolve; substring é último recurso', () => {
+    expect(resolveCustomerByName('maria silva', customers)).toMatchObject({ status: 'found', customer: { id: 'mariaSilva01' } });
+    expect(resolveCustomerByName('ana', customers)).toMatchObject({ status: 'found', customer: { id: 'anaTeste03' } });
+    expect(resolveCustomerByName('silva', customers)).toMatchObject({ status: 'found', customer: { id: 'mariaSilva01' } });
+    expect(resolveCustomerByName('souza', customers)).toMatchObject({ status: 'found', customer: { id: 'mariaSouza02' } });
+  });
+
+  it('2+ candidatas plausíveis viram ambiguidade, nunca escolha silenciosa', () => {
+    const result = resolveCustomerByName('maria', customers);
+    expect(result.status).toBe('ambiguous');
+    expect(result.candidates.map((c: any) => c.id)).toEqual(['mariaSilva01', 'mariaSouza02']);
+  });
+
+  it('inexistente declara não encontrada; match só por cidade não resolve', () => {
+    expect(resolveCustomerByName('joana', customers).status).toBe('not_found');
+    const byCity = [{ id: 'cust-x', name: 'Beatriz Lima', phone: '', city: 'Maria' }];
+    expect(resolveCustomerByName('maria', byCity).status).toBe('not_found');
+  });
+});
+
+describe('Copiloto dinâmico fase 2: devedores', () => {
+  const orders = [
+    { customerId: 'c1', customerName: 'Maria Silva', status: 'in-progress', remainingAmount: 40, deliveryDate: '2026-12-20' },
+    { customerId: 'c1', customerName: 'Maria Silva', status: 'pending', remainingAmount: 60, deliveryDate: '2026-12-18' },
+    { customerId: 'c2', customerName: 'Ana Teste', status: 'pending', remainingAmount: 150, deliveryDate: '2026-12-22' },
+    { customerId: 'c3', customerName: 'Sem Saldo', status: 'pending', remainingAmount: 0, deliveryDate: '2026-12-22' },
+    { customerId: 'c4', customerName: 'Cancelada', status: 'cancelled', remainingAmount: 999, deliveryDate: '2026-12-22' },
+    { customerId: 'c5', customerName: 'Concluída Devendo', status: 'completed', remainingAmount: 30, deliveryDate: '2026-12-10' },
+  ];
+
+  it('agrega por cliente, soma, ordena por saldo e ignora cancelado/zerado', () => {
+    const debtors = aggregateDebtors(orders);
+    expect(debtors.map((d: any) => d.name)).toEqual(['Ana Teste', 'Maria Silva', 'Concluída Devendo']);
+    expect(debtors[1]).toMatchObject({ totalRemaining: 100, ordersCount: 2, nextDeliveryDate: '2026-12-18' });
+  });
+
+  it('formatação declara total e parcialidade', () => {
+    const debtors = aggregateDebtors(orders);
+    const text = formatDebtorsList(debtors.slice(0, 2), { kind: 'debtors', limit: 2, offset: 0 }, {
+      totalDebtors: 3, totalRemaining: 280, isPartial: true, hasMore: true,
+    });
+    expect(text).toContain('Encontrei 3 cliente(s)');
+    expect(text).toContain('280,00');
+    expect(text).toContain('pode haver mais saldo');
+    expect(text).toContain('mostra mais');
+  });
+});
+
+describe('Copiloto dinâmico fase 2: referência estruturada e follow-ups', () => {
+  it('serializa sem nome/telefone e valida enums/ids', () => {
+    const serialized = serializeCustomerPlan({ kind: 'customer', customerId: 'anaTeste03', intent: 'detail' });
+    expect(serialized).toEqual({ mode: 'customer', customerId: 'anaTeste03', intent: 'detail' });
+    expect(JSON.stringify(serialized)).not.toContain('Ana');
+    expect(customerPlanFromSerialized(serialized)).toMatchObject({ kind: 'customer', customerId: 'anaTeste03' });
+    expect(customerPlanFromSerialized({ mode: 'customer', customerId: 'id com espaço' })).toBeNull();
+    expect(customerPlanFromSerialized({ mode: 'debtors', limit: 999 })).toMatchObject({ kind: 'debtors', limit: 50 });
+    expect(customerPlanFromSerialized({ mode: 'outro' })).toBeNull();
+  });
+
+  it('follow-up com seed: quanto ela já pagou, pedidos dela, contato dela', () => {
+    const seed = customerPlanFromSerialized({ mode: 'customer', customerId: 'anaTeste03', intent: 'detail' });
+    expect(parseCustomerFollowUp('e quanto ela já pagou?', [], seed)).toMatchObject({ kind: 'customer', intent: 'paid' });
+    expect(parseCustomerFollowUp('mostra os pedidos dela', [], seed)).toMatchObject({ kind: 'customer', intent: 'detail' });
+    expect(parseCustomerFollowUp('qual o telefone dela?', [], seed)).toMatchObject({ kind: 'customer', intent: 'contact' });
+  });
+
+  it('follow-up com seed: devedores pagina e reordena; ambígua resolve ordinal e "a outra"', () => {
+    const debtors = customerPlanFromSerialized({ mode: 'debtors', limit: 10, offset: 0 });
+    expect(parseCustomerFollowUp('mostra mais', [], debtors)).toMatchObject({ kind: 'debtors', offset: 10 });
+    expect(parseCustomerFollowUp('ordena por nome', [], debtors)).toMatchObject({ kind: 'debtors', sortBy: 'name', offset: 0 });
+    const ambiguous = customerPlanFromSerialized({ mode: 'ambiguous', candidateIds: ['mariaSilva01', 'mariaSouza02'] });
+    expect(parseCustomerFollowUp('a primeira', [], ambiguous)).toMatchObject({ kind: 'customer', customerId: 'mariaSilva01' });
+    expect(parseCustomerFollowUp('a outra', [], ambiguous)).toMatchObject({ kind: 'customer', customerId: 'mariaSouza02' });
+  });
+
+  it('follow-up sem seed reconstrói a cliente do histórico do usuário', () => {
+    const history = [{ role: 'user', text: 'qual o saldo da Ana Teste?' }];
+    expect(parseCustomerFollowUp('quanto ela já pagou?', history, null)).toMatchObject({
+      kind: 'customer_lookup', nameQuery: 'ana teste', intent: 'paid',
+    });
+  });
+
+  it('telemetria classifica a rota nova como clientes/planner', () => {
+    expect(classifyIntent('qualquer', { deterministicRoute: 'customer_query' })).toMatchObject({
+      intentDomain: 'clientes', routeTaken: 'planner',
+    });
+    expect(classifyIntent('qualquer', { deterministicRoute: 'customer_query_clarification' })).toMatchObject({
+      intentDomain: 'clientes', routeTaken: 'esclarecimento', fallbackReason: 'ambiguo',
+    });
+  });
+});
+
+describe('Copiloto dinâmico fase 2: handler', () => {
+  it('caso real da triagem: o que falta para concluir o pedido da cliente nomeada', async () => {
+    const { deps, generateContent, toolsExecutor } = makeDeps({
+      executeQueryCustomers: vi.fn(async () => ({ customers: [anaTeste], totalFiltered: 1, hasMore: false })),
+      executeGetCustomerHistory: vi.fn(async () => historyFor(anaTeste, [
+        {
+          orderNumber: '#2026-0007', productName: 'Kit festa', quantity: 1,
+          deliveryDate: '2026-12-22', status: 'in-progress', createdAt: '2026-12-10',
+          totalPrice: 350, paidAmount: 100, remainingAmount: 250,
+        },
+      ])),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest(
+      'A cliente Ana Teste, do telefone 11 98888-7777, pediu um orçamento de R$ 350,00. O que falta para concluir o pedido dela?',
+    ));
+    expect(result).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'customer_query' });
+    expect(result.reply).toContain('Ana Teste');
+    expect(result.reply).toContain('250,00');
+    expect(result.reply).toContain('receber R$ 250,00');
+    expect(result.references?.[0]).toMatchObject({ kind: 'customer_query' });
+    expect(generateContent).not.toHaveBeenCalled();
+    expect(toolsExecutor.executeGetCustomerHistory).toHaveBeenCalledWith(
+      { customerId: 'anaTeste03', limit: 20 }, expect.anything(),
+    );
+
+    const direct = await createAiAgentChatHandler(deps)(adminRequest('O que falta para concluir o pedido da cliente Ana Teste?'));
+    expect(direct).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'customer_query' });
+    expect(direct.reply).toContain('receber R$ 250,00');
+  });
+
+  it('ambiguidade com 2 nomes parecidos vira esclarecimento e o follow-up resolve', async () => {
+    const { deps, generateContent } = makeDeps({
+      executeQueryCustomers: vi.fn(async () => ({ customers: [mariaSilva, mariaSouza], totalFiltered: 2, hasMore: false })),
+      executeGetCustomerHistory: vi.fn(async () => historyFor(mariaSouza, [])),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const clarify = await handler(adminRequest('qual o saldo da Maria?'));
+    expect(clarify).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'customer_query_clarification' });
+    expect(clarify.reply).toContain('Maria Silva');
+    expect(clarify.reply).toContain('Maria Souza');
+    expect(generateContent).not.toHaveBeenCalled();
+
+    const followUp = await handler(adminRequest('a outra', {
+      context: { screen: 'customers', references: clarify.references },
+    }));
+    expect(followUp).toMatchObject({ success: true, deterministicRoute: 'customer_query' });
+    expect(followUp.reply).toContain('Maria Souza');
+  });
+
+  it('cliente inexistente declara que não encontrou, sem cair em outra pessoa', async () => {
+    const { deps, generateContent } = makeDeps({
+      executeQueryCustomers: vi.fn(async () => ({ customers: [], totalFiltered: 0, hasMore: false })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('qual o saldo da Joana Prado?'));
+    expect(result).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'customer_query' });
+    expect(result.reply).toContain('Não encontrei nenhuma cliente');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('quem está devendo: agrega páginas do executor e responde sem Gemini', async () => {
+    const page1 = Array.from({ length: 50 }, (_, i) => ({
+      customerId: `c-${i}`, customerName: `Cliente ${i}`, status: 'pending',
+      remainingAmount: 10, deliveryDate: '2026-12-20', orderNumber: `#${i}`,
+    }));
+    const { deps, generateContent, toolsExecutor } = makeDeps({
+      executeQueryOrdersView: vi.fn(async (_args: any) => _args.offset === 0
+        ? { orders: [...page1, { customerId: 'c-0', customerName: 'Cliente 0', status: 'pending', remainingAmount: 500, deliveryDate: '2026-12-19', orderNumber: '#extra' }].slice(0, 50), totalFound: 51, hasMore: true, isPartial: false }
+        : { orders: [{ customerId: 'c-49', customerName: 'Cliente 49', status: 'pending', remainingAmount: 5, deliveryDate: '2026-12-21', orderNumber: '#last' }], totalFound: 51, hasMore: false, isPartial: false }),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quem está devendo?'));
+    expect(result).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'customer_query' });
+    expect(result.reply).toContain('Clientes com saldo em aberto');
+    expect(result.reply).toContain('Cliente 0');
+    expect(generateContent).not.toHaveBeenCalled();
+    expect(toolsExecutor.executeQueryOrdersView).toHaveBeenCalledTimes(2);
+  });
+
+  it('contato: telefone vem do cadastro, como a tela de clientes já mostra', async () => {
+    const { deps } = makeDeps({
+      executeQueryCustomers: vi.fn(async () => ({ customers: [anaTeste], totalFiltered: 1, hasMore: false })),
+      executeGetCustomerHistory: vi.fn(async () => historyFor(anaTeste, [])),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('qual o telefone da cliente Ana Teste?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'customer_query' });
+    expect(result.reply).toContain('11988887777');
+  });
+
+  it('follow-up imediato com referência: quanto ela já pagou', async () => {
+    const { deps } = makeDeps({
+      executeQueryCustomers: vi.fn(async () => ({ customers: [anaTeste], totalFiltered: 1, hasMore: false })),
+      executeGetCustomerHistory: vi.fn(async () => historyFor(anaTeste, [
+        {
+          orderNumber: '#2026-0007', productName: 'Kit festa', quantity: 1,
+          deliveryDate: '2026-12-22', status: 'completed', createdAt: '2026-12-10',
+          totalPrice: 350, paidAmount: 350, remainingAmount: 0,
+        },
+      ])),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('qual o saldo da Ana Teste?'));
+    const followUp = await handler(adminRequest('e quanto ela já pagou?', {
+      history: [{ role: 'user', text: 'qual o saldo da Ana Teste?' }],
+      context: { screen: 'customers', references: first.references },
+    }));
+    expect(followUp).toMatchObject({ success: true, deterministicRoute: 'customer_query' });
+    expect(followUp.reply).toContain('já pagou');
+    expect(followUp.reply).toContain('350,00');
+  });
+
+  it('funcionário sem permissão de clientes recebe negação clara sem vazar dado', async () => {
+    const { deps, toolsExecutor } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    await expect(handler({
+      auth: { uid: 'func-1' },
+      authProfile: {
+        role: 'funcionario',
+        active: true,
+        permissions: { aiCopilot: true, customers: { view: false } },
+      },
+      data: { message: 'quem está devendo?' },
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    expect(toolsExecutor.executeQueryOrdersView).not.toHaveBeenCalled();
+  });
+});
