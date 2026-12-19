@@ -223,6 +223,19 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
       kind: 'orders', windowDays: 1, windowOffsetDays: 0,
     });
     expect(parseOrderQuery('pedidos atrasados da semana passada')).toBeNull();
+    // Pendência de pagamento não é status de produção.
+    expect(parseOrderQuery('pedidos pendentes de pagamento')).toMatchObject({
+      kind: 'orders', args: { paymentStatus: 'pending' },
+    });
+    expect(parseOrderQuery('pedidos pendentes de pagamento')?.args?.status).toBeUndefined();
+    expect(parseOrderQuery('pedidos com pagamento pendente')).toMatchObject({
+      kind: 'orders', args: { paymentStatus: 'pending' },
+    });
+    // Próxima semana começa na segunda-feira seguinte, não hoje.
+    const nextWeek = parseOrderQuery('entregas da próxima semana');
+    expect(nextWeek).toMatchObject({ kind: 'schedule', days: 7 });
+    expect(nextWeek?.windowOffsetDays).toBeGreaterThanOrEqual(1);
+    expect(nextWeek?.windowOffsetDays).toBeLessThanOrEqual(7);
     // Ordenação da agenda vai nos args do executor, não só no rótulo.
     expect(parseOrderQuery('entregas da semana ordena por maior valor')).toMatchObject({
       kind: 'schedule', args: { sortBy: 'totalPrice', sortDirection: 'desc' },

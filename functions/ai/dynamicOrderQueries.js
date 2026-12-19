@@ -20,7 +20,7 @@ const STATUS_FILTERS = [
 
 const PAYMENT_FILTERS = [
   { key: 'partial', label: 'pagamento parcial', pattern: /\bpagamento parcial\b|\bparcialmente pagos?\b|\bpagos? parcialmente\b|\bparciais\b/ },
-  { key: 'pending', label: 'sem sinal/sem pagamento', pattern: /\bsem sinal\b|\bsem pagamento\b|\bnao pagos?\b|\baguardando (?:sinal|pagamento)\b|\bsem entrada\b/ },
+  { key: 'pending', label: 'sem sinal/sem pagamento', pattern: /\bsem sinal\b|\bsem pagamento\b|\bnao pagos?\b|\baguardando (?:sinal|pagamento)\b|\bsem entrada\b|\bpendentes? de pagamento\b|\bpagamento pendente\b/ },
   { key: 'paid', label: 'pagos/quitados', pattern: /\bquitad[oa]s?\b|\btotalmente pagos?\b|\bpagos?\b/ },
 ];
 
@@ -65,15 +65,33 @@ function extractSort(normalized) {
   return null;
 }
 
+function daysUntilNextMonday() {
+  // Dia da semana no fuso do negócio, sem depender do relógio do servidor.
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo', weekday: 'short',
+  }).format(new Date());
+  const index = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[weekday] ?? 1;
+  const offset = (8 - index) % 7;
+  return offset === 0 ? 7 : offset;
+}
+
 function extractDeliveryWindow(normalized) {
   if (/\b(entregas|pedidos|encomendas)\b/.test(normalized)
-    && /\b(da semana|esta semana|nessa semana|na semana|proximos 7 dias|proxima semana)\b/.test(normalized)) {
-    return { days: 7, label: 'entregas dos próximos 7 dias' };
+    && /\bproxima semana\b/.test(normalized)) {
+    return {
+      days: 7,
+      offsetDays: daysUntilNextMonday(),
+      label: 'entregas da próxima semana (segunda a domingo)',
+    };
+  }
+  if (/\b(entregas|pedidos|encomendas)\b/.test(normalized)
+    && /\b(da semana|esta semana|nessa semana|na semana|proximos 7 dias)\b/.test(normalized)) {
+    return { days: 7, offsetDays: 0, label: 'entregas dos próximos 7 dias' };
   }
   const match = normalized.match(/\bproximos (\d{1,2}) dias\b/);
   if (match && /\b(entregas|pedidos|encomendas)\b/.test(normalized)) {
     const days = Math.min(Math.max(Number(match[1]), 1), 31);
-    return { days, label: `entregas dos próximos ${days} dias` };
+    return { days, offsetDays: 0, label: `entregas dos próximos ${days} dias` };
   }
   return null;
 }
@@ -102,7 +120,12 @@ function parseOrderQuery(message = '') {
   if (!isOrderListIntent(normalized)) return null;
   if (UNSUPPORTED_FILTER.test(normalized)) return null;
 
-  const statuses = STATUS_FILTERS.filter((filter) => filter.pattern.test(normalized));
+  // "pendentes de pagamento" / "pagamento pendente" não é status
+  // operacional: remove a expressão antes de extrair o status.
+  const normalizedForStatus = normalized
+    .replace(/\bpendentes? de pagamento\b/g, 'pagamento')
+    .replace(/\bpagamento pendente\b/g, 'pagamento');
+  const statuses = STATUS_FILTERS.filter((filter) => filter.pattern.test(normalizedForStatus));
   // "aguardando pagamento" é filtro de pagamento, não status pendente.
   let payments = PAYMENT_FILTERS.filter((filter) => filter.pattern.test(normalized));
   // "não pagos" contém "pagos": a negação vence, não é ambiguidade.
@@ -158,6 +181,7 @@ function parseOrderQuery(message = '') {
       limit,
       offset: 0,
       sort,
+      windowOffsetDays: window.offsetDays || 0,
     };
   }
 
@@ -205,7 +229,7 @@ function parseOrderQuery(message = '') {
     offset: 0,
     sort,
     windowDays: window ? window.days : (dayOffset !== null ? 1 : null),
-    windowOffsetDays: dayOffset || 0,
+    windowOffsetDays: window ? (window.offsetDays || 0) : (dayOffset || 0),
   };
 }
 
@@ -349,7 +373,11 @@ function planFromSerialized(raw) {
     sort = { sortBy, sortDirection, label: 'ordenação anterior' };
   }
   if (offset) args.offset = offset;
-  if (kind === 'schedule') labels.unshift(`entregas dos próximos ${days} dias`);
+  if (kind === 'schedule') {
+    labels.unshift(windowOffsetDays > 0 && days === 7
+      ? 'entregas da próxima semana (segunda a domingo)'
+      : `entregas dos próximos ${days} dias`);
+  }
   return {
     kind, args, labels, limit, offset, sort,
     days: days || undefined,
