@@ -148,6 +148,23 @@ export function buildReviewQueue(events, feedbacks) {
   // chaves que a telemetria usou para classificar a mesma pergunta.
   const keyByHash = new Map();
   const keyByChip = new Map();
+  const addCandidate = (map, id, key) => {
+    if (!id) return;
+    const list = map.get(id) || [];
+    if (!list.includes(key)) list.push(key);
+    map.set(id, list);
+  };
+  // Entre os grupos candidatos da mesma pergunta/chip, prefere o cujo
+  // motivo de fallback é compatível com o que o feedback já conhece —
+  // correlação nunca sobrescreve metadado populado do feedback.
+  const pickCandidate = (keys, feedback) => {
+    if (!keys || keys.length === 0) return null;
+    if (feedback.fallbackReason) {
+      const compatible = keys.find((key) => key.split('|')[2] === feedback.fallbackReason);
+      if (compatible) return compatible;
+    }
+    return keys[0];
+  };
 
   for (const event of events) {
     const route = event.routeTaken || event.route;
@@ -161,8 +178,8 @@ export function buildReviewQueue(events, feedbacks) {
     if (route === 'erro') group.errorCount += 1;
     else group.geminiCount += 1;
     if (!group.chipId && event.chipId) group.chipId = event.chipId;
-    if (event.questionHash && !keyByHash.has(event.questionHash)) keyByHash.set(event.questionHash, group.key);
-    if (event.chipId && !keyByChip.has(event.chipId)) keyByChip.set(event.chipId, group.key);
+    addCandidate(keyByHash, event.questionHash, group.key);
+    addCandidate(keyByChip, event.chipId, group.key);
   }
 
   for (const feedback of feedbacks) {
@@ -173,13 +190,20 @@ export function buildReviewQueue(events, feedbacks) {
     };
     // Sem intenção populada, correlaciona pelo hash da pergunta ou pelo
     // chip antes de cair no grupo genérico — senão o feedback negativo
-    // real nunca afeta a prioridade do gap correspondente.
+    // real nunca afeta a prioridade do gap correspondente. A correlação
+    // só PREENCHE campos vazios do feedback: domínio/tipo/motivo que o
+    // feedback já traz (ex.: erro_modelo da bolha de erro) são mantidos,
+    // e o candidato preferido é o de motivo compatível.
     if (!feedback.intentDomain) {
-      const correlated = (feedback.questionHash && keyByHash.get(feedback.questionHash))
-        || (feedback.chipId && keyByChip.get(feedback.chipId));
+      const correlated = pickCandidate(keyByHash.get(feedback.questionHash), feedback)
+        || pickCandidate(keyByChip.get(feedback.chipId), feedback);
       if (correlated) {
         const [intentDomain, intentKind, fallbackReason] = correlated.split('|');
-        parts = { intentDomain, intentKind, fallbackReason };
+        parts = {
+          intentDomain: feedback.intentDomain || intentDomain,
+          intentKind: feedback.intentKind || intentKind,
+          fallbackReason: feedback.fallbackReason || fallbackReason,
+        };
       }
     }
     const group = ensure(parts);

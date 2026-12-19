@@ -117,6 +117,28 @@ describe('Fase C: fila de revisão do Copiloto', () => {
     expect(queue2.find((g: any) => g.intentDomain === 'pedidos').negativeFeedbacks).toBe(1);
   });
 
+  it('correlação preserva o fallbackReason conhecido do feedback (erro não vira sem_rota)', () => {
+    // Regressão do 2º review do PR #370: mesma pergunta com sucesso no
+    // Gemini e erro do provedor — o feedback da bolha de erro carrega
+    // fallbackReason erro_modelo e não pode ser reclassificado.
+    const mixedEvents = [
+      { event: 'copilot_chat', routeTaken: 'gemini', intentDomain: 'clientes', intentKind: 'consulta', fallbackReason: 'sem_rota', chipId: null, questionHash: 'hash-misto', status: 'success' },
+      { event: 'copilot_chat', routeTaken: 'erro', intentDomain: 'clientes', intentKind: 'consulta', fallbackReason: 'erro_modelo', chipId: null, questionHash: 'hash-misto', status: 'error', errorCode: 'deadline-exceeded' },
+    ];
+    const errorFeedback = {
+      id: 'fb-erro', rating: 'down', reason: 'lento', routeTaken: 'erro',
+      intentDomain: null, intentKind: null, fallbackReason: 'erro_modelo', chipId: null,
+      questionMasked: 'histórico da cliente [nome]', questionHash: 'hash-misto',
+      status: 'new', resolutionPr: null,
+    };
+    const queue = buildReviewQueue(mixedEvents, [sanitizeFeedback(errorFeedback)]);
+    const erroGroup = queue.find((g: any) => g.fallbackReason === 'erro_modelo');
+    expect(erroGroup.negativeFeedbacks).toBe(1);
+    expect(erroGroup.examples[0]).toMatchObject({ id: 'fb-erro' });
+    const geminiGroup = queue.find((g: any) => g.fallbackReason === 'sem_rota');
+    expect(geminiGroup.negativeFeedbacks).toBe(0);
+  });
+
   it('relatório imprime os ids de feedback do grupo mesmo sem opt-in (fluxo --decide)', () => {
     const report = formatReviewReport({ events, feedbacks: feedbacks.map(sanitizeFeedback) });
     // fb-2 é 👎 sem opt-in (sem exemplo mascarado) e mesmo assim o id sai.
