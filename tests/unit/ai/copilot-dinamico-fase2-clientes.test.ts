@@ -332,6 +332,59 @@ describe('Copiloto dinâmico fase 2: regressões do review', () => {
     expect(result.reply).toContain('Mostrando 11–15 de 15');
   });
 
+  it('proprietário (role user, sem permissions.customers explícito) consulta o próprio histórico no executor real', async () => {
+    const executor = makeHistoryExecutor();
+    const owner = getCallerScope('func-1', { role: 'user', active: true, permissions: {} });
+    const result = await executor.executeGetCustomerHistory({ customerId: 'anaTeste03' }, owner);
+    expect(result.orders).toHaveLength(1);
+    expect(result.orders[0]).toMatchObject({ remainingAmount: 250 });
+
+    const deniedEmployee = getCallerScope('func-1', {
+      role: 'funcionario', active: true,
+      permissions: { aiCopilot: true, customers: { view: false }, orders: { view: true } },
+    });
+    await expect(executor.executeGetCustomerHistory({ customerId: 'anaTeste03' }, deniedEmployee))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+
+    const mcpScope = {
+      ...getCallerScope('user-9', { role: 'user', active: true, permissions: {} }),
+      mcpScopes: ['orders:read', 'payments:read'],
+    };
+    await expect(executor.executeGetCustomerHistory({ customerId: 'anaTeste03' }, mcpScope))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it('devedores com qualificador de valor: filtro representado e aplicado; qualificador sem representação cai fora', async () => {
+    expect(parseCustomerQuery('clientes devedores com saldo acima de 100 reais')).toMatchObject({
+      kind: 'debtors', minRemaining: 100, minExclusive: true,
+    });
+    expect(parseCustomerQuery('clientes devedores pelo menos 200')).toMatchObject({
+      kind: 'debtors', minRemaining: 200, minExclusive: false,
+    });
+    expect(parseCustomerQuery('clientes devedores atrasados')).toBeNull();
+    expect(parseCustomerQuery('quem está devendo há mais de 30 dias?')).toBeNull();
+    const roundTrip = customerPlanFromSerialized(serializeCustomerPlan(
+      parseCustomerQuery('clientes devedores com saldo acima de 100 reais'),
+    ));
+    expect(roundTrip).toMatchObject({ kind: 'debtors', minRemaining: 100, minExclusive: true });
+
+    const { deps } = makeDeps({
+      executeQueryOrdersView: vi.fn(async () => ({
+        orders: [
+          { customerId: 'c-50', customerName: 'Deve Pouco', status: 'pending', remainingAmount: 50, deliveryDate: '2026-12-20', orderNumber: '#1' },
+          { customerId: 'c-150', customerName: 'Deve Muito', status: 'pending', remainingAmount: 150, deliveryDate: '2026-12-20', orderNumber: '#2' },
+        ],
+        totalFound: 2, hasMore: false, isPartial: false,
+      })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('clientes devedores com saldo acima de 100 reais'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'customer_query' });
+    expect(result.reply).toContain('Deve Muito');
+    expect(result.reply).not.toContain('Deve Pouco');
+    expect(result.reply).toContain('Filtro aplicado: saldo acima de');
+    expect(result.reply).toContain('150,00');
+  });
+
   it('ordinal pós-esclarecimento não desvia consulta nova ("top 2 clientes devedores")', async () => {
     const now = new Date().toISOString();
     const { deps, toolsExecutor } = makeDeps({

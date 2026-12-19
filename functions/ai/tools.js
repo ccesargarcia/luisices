@@ -978,7 +978,17 @@ class AiToolsExecutor {
 
   /** Histórico restrito ao cliente autorizado e aos pedidos visíveis ao usuário. */
   async executeGetCustomerHistory(args = {}, scope) {
-    requireMcpModulePermission(scope, 'customers', 'view', 'consultar o histórico do cliente');
+    // MCP: permissão estrita de módulo, como sempre. Interno (Copiloto):
+    // a leitura leniente de módulo — proprietário (role user) sem a chave
+    // do módulo consulta os próprios clientes (isolamento por dono segue
+    // valendo); funcionário continua deny-by-default sem a permissão.
+    if (Array.isArray(scope.mcpScopes)) {
+      requireMcpModulePermission(scope, 'customers', 'view', 'consultar o histórico do cliente');
+    } else if (!hasModuleReadPermission(scope, 'customers')) {
+      const error = new Error('Você não possui permissão para consultar o histórico do cliente.');
+      error.code = 'permission-denied';
+      throw error;
+    }
     const customer = await this.repos.getScopedCustomerDocument(scope, String(args.customerId || ''));
     if (!customer || customer.data.deletedAt || customer.data.isDeleted) {
       const error = new Error('Cliente não encontrado ou sem permissão para consultá-lo.');

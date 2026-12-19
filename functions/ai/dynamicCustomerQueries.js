@@ -93,6 +93,44 @@ function isDebtorIntent(normalized) {
   return DEBTOR_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+function parseAmountToken(token) {
+  const value = Number(String(token).replace(/\./g, '').replace(',', '.'));
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Qualificadores de valor na pergunta de devedores. Sem qualificador,
+ * retorna {} (consulta genérica). Com qualificador representável
+ * (acima de / pelo menos / abaixo de ...), retorna o filtro. Com
+ * qualificador NÃO representável (atrasados, vencidos, há N dias),
+ * retorna null: a pergunta não pode ser respondida com outro conjunto
+ * financeiro — segue no Gemini.
+ */
+function parseDebtorAmountFilters(normalized) {
+  const hasQualifier = /\b(acima|abaixo|mais de|menos de|maior|maiores|menor|menores|pelo menos|no minimo|minimo|superior|inferior|vencid\w*|atrasad\w*)\b/.test(normalized);
+  if (!hasQualifier) return {};
+  if (/\b(vencid\w*|atrasad\w*)\b/.test(normalized)) return null;
+  // "mais de 30 dias" é tempo, não valor: qualificador não representável.
+  if (/\b\d+\s*(dias?|meses|mes|semanas?|anos?)\b/.test(normalized)) return null;
+  const minMatch = normalized.match(/\b(acima de|mais de|maior(?:es)? (?:que|de)|superior a)\s*(?:r\$ ?)?(\d+(?:[.,]\d+)?)\b/)
+    || normalized.match(/\b(pelo menos|no minimo|minimo de)\s*(?:r\$ ?)?(\d+(?:[.,]\d+)?)\b/);
+  const maxMatch = normalized.match(/\b(?:abaixo de|menos de|menor(?:es)? (?:que|de)|inferior a)\s*(?:r\$ ?)?(\d+(?:[.,]\d+)?)\b/);
+  const filters = {};
+  if (minMatch) {
+    const value = parseAmountToken(minMatch[2]);
+    if (value == null) return null;
+    filters.minRemaining = value;
+    filters.minExclusive = !/^(pelo menos|no minimo|minimo de)$/.test(minMatch[1]);
+  }
+  if (maxMatch) {
+    const value = parseAmountToken(maxMatch[1]);
+    if (value == null) return null;
+    filters.maxRemaining = value;
+  }
+  if (filters.minRemaining == null && filters.maxRemaining == null) return null;
+  return filters;
+}
+
 /**
  * Remove contexto passado que não é a intenção atual — o caso real da
  * triagem: "A cliente Ana Teste, do telefone 11 98888-7777, pediu um
@@ -113,12 +151,15 @@ function parseNormalized(normalized) {
   if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized) || MIXED_OPERATIONAL.test(normalized)) return null;
 
   if (isDebtorIntent(normalized)) {
+    const amountFilters = parseDebtorAmountFilters(normalized);
+    if (amountFilters === null) return null;
     return {
       kind: 'debtors',
       limit: extractLimit(normalized),
       offset: 0,
       sortBy: 'remaining',
       labels: ['clientes com saldo em aberto'],
+      ...amountFilters,
     };
   }
 
@@ -383,8 +424,18 @@ function formatDebtorsList(debtors, plan, meta = {}) {
   const total = Number.isFinite(meta.totalDebtors) ? meta.totalDebtors : debtors.length;
   const offset = plan.offset || 0;
   const header = '💰 **Clientes com saldo em aberto**';
+  const filterParts = [];
+  if (Number.isFinite(plan.minRemaining)) {
+    filterParts.push(plan.minExclusive
+      ? `saldo acima de ${formatBrl(plan.minRemaining)}`
+      : `saldo de pelo menos ${formatBrl(plan.minRemaining)}`);
+  }
+  if (Number.isFinite(plan.maxRemaining)) {
+    filterParts.push(`saldo abaixo de ${formatBrl(plan.maxRemaining)}`);
+  }
+  const filterLine = filterParts.length ? `\nFiltro aplicado: ${filterParts.join(' e ')}.` : '';
   if (total === 0) {
-    return `${header}\n\nNenhuma cliente com saldo em aberto no seu escopo. 🎉`;
+    return `${header}${filterLine}\n\nNenhuma cliente com saldo em aberto no seu escopo. 🎉`;
   }
   const lines = debtors.map((debtor) => {
     const parts = [
@@ -406,7 +457,7 @@ function formatDebtorsList(debtors, plan, meta = {}) {
   const more = meta.hasMore
     ? '\nDiga **“mostra mais”** para continuar, ou **“ordena por nome”** para ordenar alfabeticamente.'
     : '';
-  return `${header}\n${showing}${grandTotal}${partial}\n\n${lines.join('\n')}${more}`;
+  return `${header}${filterLine}\n${showing}${grandTotal}${partial}\n\n${lines.join('\n')}${more}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -419,15 +470,28 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const PLAN_MODES = new Set(['customer', 'debtors', 'ambiguous']);
 const PLAN_INTENTS = new Set(['detail', 'contact', 'paid']);
 
+function validAmountFilter(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 && number <= 10000000 ? number : null;
+}
+
 function serializeCustomerPlan(plan) {
   if (!plan) return null;
   if (plan.kind === 'debtors') {
-    return {
+    const serialized = {
       mode: 'debtors',
       limit: plan.limit || 10,
       offset: plan.offset || 0,
       sortBy: plan.sortBy === 'name' ? 'name' : 'remaining',
     };
+    const minRemaining = validAmountFilter(plan.minRemaining);
+    if (minRemaining != null) {
+      serialized.minRemaining = minRemaining;
+      serialized.minExclusive = plan.minExclusive !== false;
+    }
+    const maxRemaining = validAmountFilter(plan.maxRemaining);
+    if (maxRemaining != null) serialized.maxRemaining = maxRemaining;
+    return serialized;
   }
   if (plan.kind === 'ambiguous') {
     const candidateIds = (plan.candidateIds || []).filter((id) => ID_PATTERN.test(String(id || ''))).slice(0, 5);
@@ -450,13 +514,21 @@ function customerPlanFromSerialized(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (!PLAN_MODES.has(raw.mode)) return null;
   if (raw.mode === 'debtors') {
-    return {
+    const plan = {
       kind: 'debtors',
       limit: Math.min(Math.max(Number(raw.limit) || 10, 1), 50),
       offset: Math.min(Math.max(Number(raw.offset) || 0, 0), 5000),
       sortBy: raw.sortBy === 'name' ? 'name' : 'remaining',
       labels: ['clientes com saldo em aberto'],
     };
+    const minRemaining = validAmountFilter(raw.minRemaining);
+    if (minRemaining != null) {
+      plan.minRemaining = minRemaining;
+      plan.minExclusive = raw.minExclusive !== false;
+    }
+    const maxRemaining = validAmountFilter(raw.maxRemaining);
+    if (maxRemaining != null) plan.maxRemaining = maxRemaining;
+    return plan;
   }
   if (raw.mode === 'ambiguous') {
     const candidateIds = Array.isArray(raw.candidateIds)

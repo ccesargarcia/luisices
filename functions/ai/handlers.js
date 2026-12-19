@@ -967,6 +967,16 @@ function createAiAgentChatHandler(deps = {}) {
         }
         if (allOrders.length < totalFound) partial = true;
         let debtors = aggregateDebtors(allOrders);
+        // Filtro de valor do plano ("acima de R$ 100"): aplicado sobre o
+        // total agregado por cliente, antes de totais e do corte.
+        if (Number.isFinite(customerPlan.minRemaining)) {
+          debtors = debtors.filter((debtor) => (customerPlan.minExclusive
+            ? debtor.totalRemaining > customerPlan.minRemaining
+            : debtor.totalRemaining >= customerPlan.minRemaining));
+        }
+        if (Number.isFinite(customerPlan.maxRemaining)) {
+          debtors = debtors.filter((debtor) => debtor.totalRemaining < customerPlan.maxRemaining);
+        }
         if (customerPlan.sortBy === 'name') {
           debtors = [...debtors].sort((a, b) => a.name.localeCompare(b.name));
         }
