@@ -931,6 +931,12 @@ export interface AiChatMessage {
     question: string;
     deterministicRoute: string | null;
     chipId: string | null;
+    // Só a bolha de erro preenche: rota 'erro' e o motivo de fallback
+    // derivado do código do erro (allowlist do backend). Nas respostas
+    // normais ficam ausentes e o backend deriva rota/intenção da rota
+    // determinística, como na Fase B original.
+    routeTaken?: string | null;
+    fallbackReason?: string | null;
   } | null;
 }
 
