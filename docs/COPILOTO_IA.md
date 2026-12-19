@@ -64,6 +64,31 @@ Privacidade: sem opt-in, gravam-se apenas metadados (veredito, motivo, rota/inte
 
 O salt `COPILOT_TELEMETRY_SALT` foi provisionado no dev em 19/12/2026 (Secret Manager do `luisices-dev` e variável de ambiente do projeto Vercel `luisices-dev`, mesmo valor). No callable GCP, o vínculo é feito por `functions/common/secrets.js` + `secrets:` em `functions/ai/callables.js`, com `defineSecret` apenas em dev/emulador — em produção o secret não existe e o hash permanece `null` por desenho até provisionarem lá. O script `scripts/sync-secrets-safe.mjs` conhece o nome e sincroniza quando a variável estiver presente no ambiente do workflow.
 
+## Aprendizado Fase C: fila de revisão e decisão registrada
+
+A fila de revisão semanal é o script `scripts/copilot-review-report.mjs` (`npm run copilot:review`). Ele combina os gaps da telemetria da Fase A com os feedbacks da Fase B e gera, em Markdown, a fila no formato da arquitetura (seção 3.8): título do gap (domínio/tipo/motivo, com chip quando houver), ocorrências com % Gemini e % erro, feedbacks negativos por motivo, até 3 exemplos de pergunta **já mascarados** na gravação, proposta sugerida pelos limiares da arquitetura (seção 6 — planner, FAQ versionada ou continuar no Gemini) e a linha de decisão vazia `[ ] promover [ ] adiar [ ] descartar`. A ordenação é por feedback negativo × frequência. O relatório nunca imprime `uid`/`tenantId` nem texto cru: do feedback só entram campos de allowlist e o `questionMasked`.
+
+Fluxo semanal (sob demanda — **não há job agendado** nesta fase; roda manualmente até pedirem automação):
+
+```bash
+# 1. Exportar as entradas (somente leitura)
+gcloud logging read 'textPayload:"copilot_chat"' --project=luisices-dev --freshness=7d --format=json > logs.json
+
+# 2. Gerar a fila: feedback por export local (NDJSON/array) ...
+npm run copilot:review -- --logs logs.json --feedback feedbacks.ndjson
+
+#    ... ou lendo a coleção via Admin SDK (ADC/service account com leitura)
+npm run copilot:review -- --logs logs.json --from-admin
+
+# 3. Caio decide item a item; a decisão é registrada no documento do feedback,
+#    atualizando SOMENTE status e resolutionPr:
+npm run copilot:review -- --decide <feedbackId> --status triaged
+npm run copilot:review -- --decide <feedbackId> --status promoted --pr 123
+npm run copilot:review -- --decide <feedbackId> --status discarded
+```
+
+O modo relatório é 100% somente leitura e não escreve nada — a única escrita do script é o `--decide` explícito acima, com `--status` validado por allowlist (`triaged | promoted | discarded`) e `--pr` opcional. Item promovido vira PR pequeno para `develop` pelo fluxo normal (teste com payload real, Codex limpo, merge com aval, validação logada no dev); o número desse PR volta ao documento via `--status promoted --pr <numero>`, fechando a rastreabilidade da decisão.
+
 ## Aprendizado Fase A: telemetria de intenção e relatório de gaps
 
 O evento `copilot_chat` também classifica a intenção sem PII (`functions/ai/telemetryIntent.js`): `routeTaken` (`faq`, `planner`, `esclarecimento`, `cache`, `gemini`, `erro`), `intentDomain`, `intentKind`, `fallbackReason` (`sem_rota`, `ambiguo`, `filtro_nao_suportado`, `permissao`, `imagem`, `erro_modelo`), `chipId` e `screen` somente de allowlists do backend (valor forjado vira `null` e nunca influencia roteamento ou permissão), `hasHistory`/`hasImage` e `questionHash`. O hash é HMAC-SHA256 da pergunta normalizada com salt secreto dedicado (`COPILOT_TELEMETRY_SALT`, mesmo valor no Firebase e na Vercel, mínimo de 16 caracteres); sem salt configurado ele é `null` de propósito — hash fraco de pergunta curta seria reconstruível por dicionário. Nenhum texto de pergunta/resposta, nome, telefone, e-mail ou id de cliente/pedido entra no evento, e nenhuma resposta muda por causa da telemetria.

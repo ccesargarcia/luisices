@@ -64,7 +64,8 @@
     "test:critical": "playwright test tests/e2e/critical-flows.spec.ts tests/e2e/permissions.spec.ts tests/e2e/security.spec.ts",
     "test:integration": "firebase emulators:exec --config firebase.test.json --project demo-luisices-review --only firestore,storage \"vitest run --config vitest.integration.config.ts\"",
     "test:presence": "firebase emulators:exec --config firebase.presence.test.json --project demo-luisices-presence --only database \"vitest run --config vitest.integration.config.ts tests/integration/rtdb-presence.test.ts\"",
-    "copilot:gaps": "node scripts/copilot-gaps-report.mjs"
+    "copilot:gaps": "node scripts/copilot-gaps-report.mjs",
+    "copilot:review": "node scripts/copilot-review-report.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
