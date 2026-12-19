@@ -914,7 +914,10 @@ class AiToolsExecutor {
     }
     const status = args.status || 'all';
     const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
-    const queryLimit = 100;
+    const requestedOffset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
+    // A leitura avança com a paginação: buscar sempre os primeiros 100
+    // tornava itens além do 100 inalcançáveis via "mostra mais".
+    const queryLimit = Math.min(5000, Math.max(100, requestedOffset + limit + 1));
     const fetched = await this.repos.getScopedOrdersByDeliveryDate(scope, {
       startDate,
       endDate,
@@ -947,7 +950,7 @@ class AiToolsExecutor {
           || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
       })
       : authorized;
-    const offset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
+    const offset = requestedOffset;
     const orders = sorted.slice(offset, offset + limit).map((order) => ({
       orderNumber: order.orderNumber,
       customerName: order.customerName,

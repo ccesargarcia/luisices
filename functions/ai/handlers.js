@@ -708,8 +708,10 @@ function createAiAgentChatHandler(deps = {}) {
               ? [{
                 kind: 'order_query',
                 query: serializeOrderPlan({
-                  kind: 'schedule',
-                  days: 1,
+                  // Mesmo executor/ordenação da primeira página
+                  // (query_orders_view), só com janela de um dia.
+                  kind: 'orders',
+                  windowDays: 1,
                   args: { limit: 30 },
                   labels: [],
                   limit: 30,
