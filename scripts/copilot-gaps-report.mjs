@@ -27,6 +27,10 @@ export function parseCopilotEvents(text) {
 
   const pushCandidate = (candidate) => {
     if (!candidate || typeof candidate !== 'object') return;
+    if (typeof candidate.textPayload === 'string') {
+      try { pushCandidate(JSON.parse(candidate.textPayload)); } catch { /* sem evento */ }
+      return;
+    }
     const payload = candidate.jsonPayload && typeof candidate.jsonPayload === 'object'
       ? candidate.jsonPayload
       : candidate;
@@ -47,12 +51,7 @@ export function parseCopilotEvents(text) {
     const clean = line.trim();
     if (!clean) continue;
     try {
-      const parsed = JSON.parse(clean);
-      if (typeof parsed?.textPayload === 'string') {
-        try { pushCandidate(JSON.parse(parsed.textPayload)); } catch { /* linha sem evento */ }
-      } else {
-        pushCandidate(parsed);
-      }
+      pushCandidate(JSON.parse(clean));
     } catch {
       // Linha de log comum (Vercel) pode trazer o JSON no meio do texto.
       const start = clean.indexOf('{"event":"copilot_chat"');
