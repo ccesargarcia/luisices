@@ -12,6 +12,7 @@ const {
 } = require('./schemas');
 const { INPUT_LIMITS, TIMEOUTS, MODEL_CONFIG, TOOL_LIMITS, BUSINESS_TIMEZONE } = require('./config');
 const { matchDeterministicRoute } = require('./deterministicRoutes');
+const { matchAlexaHelp, isAlexaInformationalQuestion } = require('./alexaHelp');
 const {
   isFinancialAnalysisIntent,
   planFinancialAnalysis,
@@ -28,6 +29,33 @@ function needsCatalogContext(message = '') {
   const normalized = String(message).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return /\b(produtos?|insumos?|materiais|catalogo|estoque|precos?|precificacao|orcamento|simular|simulacao|quanto cobrar|quanto custa|quanto vale|custa|custam|vale|valem|custo|margem)\b/.test(normalized)
     || /\b(criar|novo|nova|cadastrar|montar|preparar|registrar)\b.*\b(pedido|encomenda)\b/.test(normalized);
+}
+
+function sanitizeTelemetryAttempts(attempts = []) {
+  return (Array.isArray(attempts) ? attempts : []).map((attempt) => ({
+    model: attempt?.model || null,
+    provider: attempt?.provider || null,
+    status: attempt?.status || null,
+    durationMs: Number.isFinite(attempt?.durationMs) ? Math.round(attempt.durationMs) : null,
+  }));
+}
+
+function logCopilotTelemetry({ route, deterministicRoute = null, modelUsed = null, catalogLoaded = false, startedAt, attempts = [], status = 'success', errorCode = null }) {
+  try {
+    console.info(JSON.stringify({
+      event: 'copilot_chat',
+      route,
+      deterministicRoute,
+      modelUsed,
+      catalogLoaded,
+      durationMs: Math.max(0, Date.now() - startedAt),
+      attempts: sanitizeTelemetryAttempts(attempts),
+      status,
+      errorCode,
+    }));
+  } catch {
+    // Telemetria nunca pode quebrar a resposta do Copiloto.
+  }
 }
 
 function sanitizeContextLabel(value, maxLength = 80) {
@@ -514,6 +542,7 @@ function createAiAgentChatHandler(deps = {}) {
   } = deps;
 
   return async function handleAiAgentChat(request) {
+    const handlerStartedAt = Date.now();
     const callerUid = request?.auth?.uid;
     if (!callerUid) {
       const err = new Error('É necessário estar autenticado.');
@@ -542,7 +571,34 @@ function createAiAgentChatHandler(deps = {}) {
     }
 
 
-    // 2a. Contexto estruturado (PR 2): tela por allowlist, entidade em foco e
+    // 2a. FAQ Alexa: pergunta informativa inequívoca responde das
+    // constantes reais, antes de contexto, budget, catálogo ou Gemini.
+    // Tela e histórico irrelevantes não bloqueiam; imagem segue no Gemini.
+    const alexaHelp = !(image && image.base64) ? matchAlexaHelp(cleanMessage) : null;
+    if (alexaHelp) {
+      logCopilotTelemetry({
+        route: 'deterministic',
+        deterministicRoute: 'alexa_help',
+        startedAt: handlerStartedAt,
+      });
+      return {
+        success: true,
+        reply: alexaHelp.reply,
+        orderDraft: null,
+        whatsappDraft: null,
+        pricingEstimate: null,
+        galleryItems: null,
+        modelUsed: null,
+        cachedContentTokens: 0,
+        catalogLoaded: false,
+        deterministicRoute: 'alexa_help',
+        synthesisUsed: false,
+        contextApplied: false,
+        references: [],
+      };
+    }
+
+    // 2b. Contexto estruturado (PR 2): tela por allowlist, entidade em foco e
     // referências recentes validadas no backend contra tenant/papel/
     // permissões. Texto livre do cliente nunca vira verdade; entidade fora
     // do escopo é descartada sem revelar existência.
@@ -554,6 +610,7 @@ function createAiAgentChatHandler(deps = {}) {
     ));
     const ambiguousReference = findAmbiguousReference(cleanMessage, resolvedContext);
     if (ambiguousReference) {
+      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'context_disambiguation', startedAt: handlerStartedAt });
       return {
         success: true,
         reply: formatDisambiguation(ambiguousReference),
@@ -601,6 +658,7 @@ function createAiAgentChatHandler(deps = {}) {
         reply = formatOrdersView(deterministicResult, `📦 Nenhuma entrega prevista para ${dayLabel} (${deliveryDate}).`);
       }
       if (reply) {
+        logCopilotTelemetry({ route: 'deterministic', deterministicRoute: deterministicRoute.name, startedAt: handlerStartedAt });
         return {
           success: true,
           reply,
@@ -662,6 +720,7 @@ function createAiAgentChatHandler(deps = {}) {
           ? toolsExecutor.executeFinancialSummary(effectivePlan.contextArgs, scope)
           : Promise.resolve(null),
       ]);
+      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'financial_analysis', startedAt: handlerStartedAt });
       return {
         success: true,
         reply: formatFinancialAnalysis(current, previous, context, effectivePlan),
@@ -697,13 +756,20 @@ function createAiAgentChatHandler(deps = {}) {
     if (cache && !hasImage && !hasHistory && !hasClientContext) {
       const cached = cache.get(cacheKey);
       if (cached) {
+        logCopilotTelemetry({
+          route: 'cache',
+          deterministicRoute: cached.deterministicRoute || null,
+          modelUsed: cached.modelUsed || null,
+          catalogLoaded: Boolean(cached.catalogLoaded),
+          startedAt: handlerStartedAt,
+        });
         return cached;
       }
     }
 
     // 4. Reserva e catálogo sob demanda em paralelo. Financeiro, pedidos,
     // clientes, briefing e galeria não pagam a leitura de produtos/insumos.
-    const catalogNeeded = needsCatalogContext(cleanMessage);
+    const catalogNeeded = needsCatalogContext(cleanMessage) && !isAlexaInformationalQuestion(cleanMessage);
     const [budgetResult, catalogResult] = await Promise.allSettled([
       budgetManager ? budgetManager.reserveBudget(scope.uid, 2000) : Promise.resolve(null),
       catalogNeeded ? repositories.getCatalogKnowledge(scope) : Promise.resolve(''),
@@ -998,9 +1064,24 @@ function createAiAgentChatHandler(deps = {}) {
         await budgetManager.reconcileBudget(reservation, totalTokensConsumed);
       }
 
+      logCopilotTelemetry({
+        route: 'gemini',
+        modelUsed: responsePayload.modelUsed,
+        catalogLoaded: catalogNeeded,
+        startedAt: handlerStartedAt,
+        attempts: geminiAttempts,
+      });
       return responsePayload;
     } catch (error) {
       geminiAttempts = error.attempts || geminiAttempts;
+      logCopilotTelemetry({
+        route: 'gemini',
+        catalogLoaded: catalogNeeded,
+        startedAt: handlerStartedAt,
+        attempts: geminiAttempts,
+        status: 'error',
+        errorCode: typeof error?.code === 'string' ? error.code : null,
+      });
       await settleFailedReservation(budgetManager, reservation, error, totalTokensConsumed, geminiAttempts);
       throw error;
     }
@@ -1280,6 +1361,7 @@ module.exports = {
   downloadImageAsBase64,
   cleanAiOutput,
   needsCatalogContext,
+  sanitizeTelemetryAttempts,
   needsSynthesis,
   structuredToolResult,
   deriveReferences,
