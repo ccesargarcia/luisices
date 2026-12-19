@@ -4,7 +4,7 @@
 
 const { BUSINESS_TIMEZONE, TOOL_LIMITS } = require('./config');
 const { calculateRecipePricing, calculateHourlyRate, DEFAULT_PRICING_SETTINGS } = require('./pricing/pricingCalculator');
-const { sanitizeCollaboratorInfo, filterOrdersByScope } = require('./authorization');
+const { sanitizeCollaboratorInfo, filterOrdersByScope, hasModuleReadPermission } = require('./authorization');
 const { resolvePaymentAmounts, sumPaymentCents, normalizePaymentMethod } = require('./financialMath');
 const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
 const catalogTools = require('./catalogTools');
@@ -883,10 +883,18 @@ class AiToolsExecutor {
       });
     }
     const offset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
+    // Uso interno do Copiloto (fora do schema MCP): teto ampliado para
+    // UMA leitura em lote (agregações), em vez de repetir a varredura
+    // completa a cada página. O conjunto já passou pelos mesmos filtros
+    // de escopo/pagamento; o corte continua declarado em hasMore.
+    const bulkLimit = args.maxResults == null
+      ? null
+      : Math.min(Math.max(Number(args.maxResults) || 0, 0), 500);
+    const sliceLimit = bulkLimit != null && bulkLimit > 0 ? bulkLimit : limit;
     return {
-      orders: filtered.slice(offset, offset + limit),
+      orders: filtered.slice(offset, offset + sliceLimit),
       totalFound: filtered.length,
-      hasMore: filtered.length > offset + limit,
+      hasMore: filtered.length > offset + sliceLimit,
       // Com filtro, a leitura vai até 5000 e estoura em vez de truncar;
       // sem filtro a janela pode ser parcial e isso precisa ser declarado.
       isPartial: !hasHistoryFilter && orders.length >= maxLimit,
@@ -978,7 +986,17 @@ class AiToolsExecutor {
 
   /** Histórico restrito ao cliente autorizado e aos pedidos visíveis ao usuário. */
   async executeGetCustomerHistory(args = {}, scope) {
-    requireMcpModulePermission(scope, 'customers', 'view', 'consultar o histórico do cliente');
+    // MCP: permissão estrita de módulo, como sempre. Interno (Copiloto):
+    // a leitura leniente de módulo — proprietário (role user) sem a chave
+    // do módulo consulta os próprios clientes (isolamento por dono segue
+    // valendo); funcionário continua deny-by-default sem a permissão.
+    if (Array.isArray(scope.mcpScopes)) {
+      requireMcpModulePermission(scope, 'customers', 'view', 'consultar o histórico do cliente');
+    } else if (!hasModuleReadPermission(scope, 'customers')) {
+      const error = new Error('Você não possui permissão para consultar o histórico do cliente.');
+      error.code = 'permission-denied';
+      throw error;
+    }
     const customer = await this.repos.getScopedCustomerDocument(scope, String(args.customerId || ''));
     if (!customer || customer.data.deletedAt || customer.data.isDeleted) {
       const error = new Error('Cliente não encontrado ou sem permissão para consultá-lo.');
@@ -988,7 +1006,15 @@ class AiToolsExecutor {
     const db = this.repos.db;
     const customerName = String(customer.data.name || customer.data.fullName || '').trim();
     const customerPhone = String(customer.data.phone || customer.data.whatsapp || '').replace(/\D/g, '');
-    const canReadOrders = scope.isAdmin || scope.mcpScopes?.includes('orders:read');
+    // Chamador MCP: autorização vem dos escopos OAuth. Chamador interno
+    // (Copiloto) não tem mcpScopes: a autorização vem das permissões de
+    // módulo do perfil, como nas demais rotas internas — sem isso, até o
+    // admin recebia o histórico sem valores e o funcionário com
+    // orders.view caía em ordersPermissionRequired.
+    const isMcpCaller = Array.isArray(scope.mcpScopes);
+    const canReadOrders = isMcpCaller
+      ? scope.mcpScopes.includes('*') || scope.mcpScopes.includes('orders:read')
+      : scope.isAdmin || hasModuleReadPermission(scope, 'orders');
     if (!canReadOrders) {
       return {
         customer: { id: customer.id, name: customerName, phone: customer.data.phone || customer.data.whatsapp || '', city: customer.data.city || '' },
@@ -1013,7 +1039,9 @@ class AiToolsExecutor {
       ))
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 20);
-    const canReadPayments = scope.mcpScopes?.includes('payments:read') || scope.mcpScopes?.includes('financial:read');
+    const canReadPayments = isMcpCaller
+      ? scope.mcpScopes.includes('*') || scope.mcpScopes.includes('payments:read') || scope.mcpScopes.includes('financial:read')
+      : canReadOrders;
     return {
       customer: { id: customer.id, name: customerName, phone: customer.data.phone || customer.data.whatsapp || '', city: customer.data.city || '' },
       orders: visible.slice(0, limit).map((order) => ({

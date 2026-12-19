@@ -59,6 +59,10 @@ const ROUTE_INTENT = Object.freeze({
   order_query_clarification: {
     intentDomain: 'pedidos', intentKind: 'lista', routeTaken: 'esclarecimento', fallbackReason: 'ambiguo',
   },
+  customer_query: { intentDomain: 'clientes', intentKind: 'consulta', routeTaken: 'planner' },
+  customer_query_clarification: {
+    intentDomain: 'clientes', intentKind: 'consulta', routeTaken: 'esclarecimento', fallbackReason: 'ambiguo',
+  },
   context_disambiguation: {
     intentDomain: 'outro', intentKind: 'consulta', routeTaken: 'esclarecimento', fallbackReason: 'ambiguo',
   },

@@ -83,6 +83,14 @@ function orderOrdersByCreationDate(query) {
     : query;
 }
 
+/** Normalização de busca: minúsculas sem acentos, aplicada aos dois lados. */
+function normalizeSearchText(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 function sanitizeCustomerForAi(id, data = {}) {
   return {
     id,
@@ -156,6 +164,7 @@ function sanitizeOrderForAi(id, data = {}) {
   return {
     orderId: id,
     orderNumber: data.orderNumber || (id ? `#${id.slice(-5)}` : 'S/N'),
+    customerId: String(data.customerId || ''),
     customerName: data.customerName || data.clientName || 'Cliente não informado',
     customerPhone: data.customerPhone || data.phone || '',
     productName: pName,
@@ -662,15 +671,18 @@ class AiDataRepositories {
     const totalScoped = scoped.length;
 
     let filtered = scoped;
-    const searchTerm = (options.searchTerm || '').trim().toLowerCase();
+    const searchTerm = normalizeSearchText((options.searchTerm || '').trim());
     const isFiltered = Boolean(searchTerm);
 
     if (isFiltered) {
       const cleanPhoneSearch = searchTerm.replace(/\D/g, '');
       filtered = scoped.filter((c) => {
-        const nameMatch = c.name && c.name.toLowerCase().includes(searchTerm);
-        const cityMatch = c.city && c.city.toLowerCase().includes(searchTerm);
-        const emailMatch = c.email && c.email.toLowerCase().includes(searchTerm);
+        // Acentos normalizados dos dois lados: buscar "jose" encontra
+        // "José" e a grafia exata "josé" não some no filtro antes da
+        // resolução de nome do chamador.
+        const nameMatch = c.name && normalizeSearchText(c.name).includes(searchTerm);
+        const cityMatch = c.city && normalizeSearchText(c.city).includes(searchTerm);
+        const emailMatch = c.email && normalizeSearchText(c.email).includes(searchTerm);
         const phoneMatch = cleanPhoneSearch && c.phone && c.phone.replace(/\D/g, '').includes(cleanPhoneSearch);
         return nameMatch || cityMatch || emailMatch || phoneMatch;
       });

@@ -16,6 +16,18 @@ const { matchAlexaHelp, isAlexaInformationalQuestion } = require('./alexaHelp');
 const { matchStoreHelp, isStoreInformationalQuestion } = require('./storeHelp');
 const { parseOrderQuery, parseOrderFollowUp, formatOrderList, serializeOrderPlan, planFromSerialized } = require('./dynamicOrderQueries');
 const {
+  parseCustomerQuery,
+  parseCustomerFollowUp,
+  resolveCustomerByName,
+  formatNameClarification,
+  formatCustomerNotFound,
+  formatCustomerDetail,
+  aggregateDebtors,
+  formatDebtorsList,
+  serializeCustomerPlan,
+  customerPlanFromSerialized,
+} = require('./dynamicCustomerQueries');
+const {
   isFinancialAnalysisIntent,
   planFinancialAnalysis,
   formatFinancialAnalysis,
@@ -782,10 +794,29 @@ function createAiAgentChatHandler(deps = {}) {
     // leitura do MCP; negação é clara e não vaza dado. Ambiguidade vira
     // pergunta; intenção mista/escrita/análise retorna null no parser e
     // segue no Gemini. Imagem sempre segue no fluxo normal.
+    // Domínio do follow-up = planner da referência estruturada MAIS
+    // RECENTE: com uma consulta de pedidos antiga e uma de clientes nova
+    // na mesma conversa, "mostra mais" pagina a consulta nova — sem esta
+    // precedência, o bloco de pedidos (que roda primeiro) roubava o
+    // follow-up dos devedores. Consulta fresca do outro domínio continua
+    // casando pelo parser direto.
+    const plannerKinds = ['order_query', 'customer_query'];
+    let latestPlannerKind = null;
+    let latestPlannerAt = '';
+    for (const reference of resolvedContext?.references || []) {
+      if (!reference || !plannerKinds.includes(reference.kind)) continue;
+      const at = String(reference.capturedAt || '');
+      if (!latestPlannerKind || at >= latestPlannerAt) {
+        latestPlannerKind = reference.kind;
+        latestPlannerAt = at;
+      }
+    }
     const seedReference = resolvedContext?.references?.find((reference) => reference.kind === 'order_query');
     const seedPlan = seedReference ? planFromSerialized(seedReference.query) : null;
     const orderPlan = !hasImageInput
-      ? (parseOrderFollowUp(cleanMessage, history, seedPlan) || parseOrderQuery(cleanMessage))
+      ? (latestPlannerKind === 'customer_query'
+        ? parseOrderQuery(cleanMessage)
+        : (parseOrderFollowUp(cleanMessage, history, seedPlan) || parseOrderQuery(cleanMessage)))
       : null;
     if (orderPlan && toolsExecutor) {
       if (orderPlan.kind === 'clarify') {
@@ -864,6 +895,200 @@ function createAiAgentChatHandler(deps = {}) {
           }]),
         ].slice(0, 8),
       };
+    }
+
+    // 2b3. Consultas dinâmicas de clientes (fase 2 dinâmica; promoção do
+    // grupo 2 da triagem da Fase C): cliente nomeada e devedores sobre os
+    // executores existentes, sem Gemini. Permissão do módulo de clientes
+    // pré-checada espelhando o MCP; resolução de nome em camadas com
+    // esclarecimento em ambiguidade — nunca escolhe uma pessoa por
+    // substring. Imagem sempre segue no fluxo normal.
+    const seedCustomerReference = resolvedContext?.references?.find((reference) => reference.kind === 'customer_query');
+    const seedCustomerPlan = seedCustomerReference ? customerPlanFromSerialized(seedCustomerReference.query) : null;
+    const customerPlan = !hasImageInput
+      ? (latestPlannerKind === 'order_query'
+        ? parseCustomerQuery(cleanMessage)
+        : (parseCustomerFollowUp(cleanMessage, history, seedCustomerPlan) || parseCustomerQuery(cleanMessage)))
+      : null;
+    const canRunCustomerPlan = customerPlan && toolsExecutor
+      && (customerPlan.kind === 'debtors'
+        ? typeof toolsExecutor.executeQueryOrdersView === 'function'
+        : typeof toolsExecutor.executeGetCustomerHistory === 'function'
+          && (customerPlan.customerId || typeof toolsExecutor.executeQueryCustomers === 'function'));
+    if (canRunCustomerPlan) {
+      try {
+        requireModuleReadPermission(scope, 'customers', 'consultar clientes');
+        // Devedores leem saldos de pedidos: o gate de pedidos também vale,
+        // como no planner de pedidos — customers.view sozinho não expõe
+        // dado financeiro derivado de pedidos.
+        if (customerPlan.kind === 'debtors') {
+          requireModuleReadPermission(scope, 'orders', 'consultar os saldos de pedidos');
+        }
+      } catch (permissionError) {
+        logCopilotTelemetry({
+          route: 'deterministic',
+          deterministicRoute: 'customer_query',
+          startedAt: handlerStartedAt,
+          status: 'error',
+          errorCode: typeof permissionError?.code === 'string' ? permissionError.code : 'permission-denied',
+          telemetry: telemetryBase,
+        });
+        throw permissionError;
+      }
+      const customerCapturedAt = new Date().toISOString();
+      const customerReferences = [];
+      let customerReply = null;
+      if (customerPlan.kind === 'debtors') {
+        // UMA leitura em lote por requisição (teto interno de 500
+        // pedidos, já ordenados por saldo desc pelo executor) e agregação
+        // por cliente ANTES de cortar: paginar o executor repetiria a
+        // varredura completa do Firestore a cada página, porque ele
+        // filtra em memória sobre a leitura inteira. Truncamento é
+        // declarado em parcialidade.
+        const bulkResult = await toolsExecutor.executeQueryOrdersView(
+          {
+            paymentStatus: 'unpaid',
+            sortBy: 'remainingAmount',
+            sortDirection: 'desc',
+            limit: 50,
+            offset: 0,
+            maxResults: 500,
+          },
+          scope,
+        );
+        const allOrders = bulkResult.orders || [];
+        const totalFound = Number.isFinite(bulkResult.totalFound) ? bulkResult.totalFound : allOrders.length;
+        let partial = Boolean(bulkResult.isPartial) || Boolean(bulkResult.hasMore);
+        if (allOrders.length < totalFound) partial = true;
+        let debtors = aggregateDebtors(allOrders);
+        // Filtro de valor do plano ("acima de R$ 100"): aplicado sobre o
+        // total agregado por cliente, antes de totais e do corte.
+        if (Number.isFinite(customerPlan.minRemaining)) {
+          debtors = debtors.filter((debtor) => (customerPlan.minExclusive
+            ? debtor.totalRemaining > customerPlan.minRemaining
+            : debtor.totalRemaining >= customerPlan.minRemaining));
+        }
+        if (Number.isFinite(customerPlan.maxRemaining)) {
+          debtors = debtors.filter((debtor) => debtor.totalRemaining < customerPlan.maxRemaining);
+        }
+        if (customerPlan.sortBy === 'name') {
+          debtors = [...debtors].sort((a, b) => a.name.localeCompare(b.name));
+        }
+        const totalRemaining = debtors.reduce((sum, debtor) => sum + debtor.totalRemaining, 0);
+        const offset = customerPlan.offset || 0;
+        const slice = debtors.slice(offset, offset + customerPlan.limit);
+        customerReply = formatDebtorsList(slice, customerPlan, {
+          totalDebtors: debtors.length,
+          totalRemaining,
+          isPartial: partial,
+          hasMore: debtors.length > offset + customerPlan.limit,
+        });
+        customerReferences.push({
+          kind: 'customer_query',
+          query: serializeCustomerPlan(customerPlan),
+          capturedAt: customerCapturedAt,
+        });
+      } else {
+        let customerId = customerPlan.customerId || null;
+        const intent = customerPlan.intent || 'detail';
+        if (!customerId && customerPlan.nameQuery) {
+          const search = await toolsExecutor.executeQueryCustomers(
+            { searchTerm: customerPlan.nameQuery, limit: 50 },
+            scope,
+          );
+          if (search.hasMore || search.isPartial) {
+            // Busca truncada não é conjunto completo: concluir unicidade
+            // sobre a primeira página pode apontar a pessoa errada (a
+            // busca também casa cidade/e-mail). Pede refinamento em vez
+            // de resolver sobre a amostra.
+            logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'customer_query_clarification', startedAt: handlerStartedAt, telemetry: telemetryBase });
+            return {
+              success: true,
+              reply: `A busca por “${customerPlan.nameQuery}” retornou clientes demais para eu identificar com segurança quem é — a lista passou do limite de leitura. Me diga o nome completo ou uma grafia mais específica que eu busco de novo.`,
+              orderDraft: null,
+              whatsappDraft: null,
+              pricingEstimate: null,
+              galleryItems: null,
+              modelUsed: null,
+              cachedContentTokens: 0,
+              catalogLoaded: false,
+              deterministicRoute: 'customer_query_clarification',
+              synthesisUsed: false,
+              contextApplied: hasClientContext,
+              references: [],
+            };
+          }
+          const resolution = resolveCustomerByName(customerPlan.nameQuery, search.customers || []);
+          if (resolution.status === 'ambiguous') {
+            logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'customer_query_clarification', startedAt: handlerStartedAt, telemetry: telemetryBase });
+            return {
+              success: true,
+              reply: formatNameClarification(customerPlan.nameQuery, resolution.candidates),
+              orderDraft: null,
+              whatsappDraft: null,
+              pricingEstimate: null,
+              galleryItems: null,
+              modelUsed: null,
+              cachedContentTokens: 0,
+              catalogLoaded: false,
+              deterministicRoute: 'customer_query_clarification',
+              synthesisUsed: false,
+              contextApplied: hasClientContext,
+              references: [{
+                kind: 'customer_query',
+                query: serializeCustomerPlan({
+                  kind: 'ambiguous',
+                  candidateIds: resolution.candidates.map((candidate) => candidate.id),
+                }),
+                capturedAt: customerCapturedAt,
+              }],
+            };
+          }
+          if (resolution.status === 'not_found') {
+            customerReply = formatCustomerNotFound(customerPlan.nameQuery);
+          } else {
+            customerId = resolution.customer.id;
+          }
+        }
+        if (customerId && !customerReply) {
+          try {
+            const historyResult = await toolsExecutor.executeGetCustomerHistory(
+              { customerId, limit: 20 },
+              scope,
+            );
+            customerReply = formatCustomerDetail(historyResult, { intent });
+            customerReferences.push(
+              {
+                kind: 'customer_query',
+                query: serializeCustomerPlan({ kind: 'customer', customerId, intent }),
+                capturedAt: customerCapturedAt,
+              },
+              { kind: 'customer', id: customerId, capturedAt: customerCapturedAt },
+            );
+          } catch (historyError) {
+            if (historyError?.code !== 'not-found') throw historyError;
+            customerReply = formatCustomerNotFound(customerPlan.nameQuery || 'essa cliente');
+          }
+        }
+      }
+      if (customerReply) {
+        logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'customer_query', startedAt: handlerStartedAt, telemetry: telemetryBase });
+        return {
+          success: true,
+          reply: customerReply,
+          orderDraft: null,
+          whatsappDraft: null,
+          pricingEstimate: null,
+          galleryItems: null,
+          modelUsed: null,
+          cachedContentTokens: 0,
+          catalogLoaded: false,
+          deterministicRoute: 'customer_query',
+          synthesisUsed: false,
+          contextApplied: hasClientContext,
+          references: customerReferences.slice(0, 8),
+        };
+      }
     }
 
     // 2c. Análise financeira comparável: perguntas como "por que o
