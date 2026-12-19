@@ -897,6 +897,12 @@ function createAiAgentChatHandler(deps = {}) {
     if (canRunCustomerPlan) {
       try {
         requireModuleReadPermission(scope, 'customers', 'consultar clientes');
+        // Devedores leem saldos de pedidos: o gate de pedidos também vale,
+        // como no planner de pedidos — customers.view sozinho não expõe
+        // dado financeiro derivado de pedidos.
+        if (customerPlan.kind === 'debtors') {
+          requireModuleReadPermission(scope, 'orders', 'consultar os saldos de pedidos');
+        }
       } catch (permissionError) {
         logCopilotTelemetry({
           route: 'deterministic',

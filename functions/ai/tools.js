@@ -4,7 +4,7 @@
 
 const { BUSINESS_TIMEZONE, TOOL_LIMITS } = require('./config');
 const { calculateRecipePricing, calculateHourlyRate, DEFAULT_PRICING_SETTINGS } = require('./pricing/pricingCalculator');
-const { sanitizeCollaboratorInfo, filterOrdersByScope } = require('./authorization');
+const { sanitizeCollaboratorInfo, filterOrdersByScope, hasModuleReadPermission } = require('./authorization');
 const { resolvePaymentAmounts, sumPaymentCents, normalizePaymentMethod } = require('./financialMath');
 const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
 const catalogTools = require('./catalogTools');
@@ -988,7 +988,15 @@ class AiToolsExecutor {
     const db = this.repos.db;
     const customerName = String(customer.data.name || customer.data.fullName || '').trim();
     const customerPhone = String(customer.data.phone || customer.data.whatsapp || '').replace(/\D/g, '');
-    const canReadOrders = scope.isAdmin || scope.mcpScopes?.includes('orders:read');
+    // Chamador MCP: autorização vem dos escopos OAuth. Chamador interno
+    // (Copiloto) não tem mcpScopes: a autorização vem das permissões de
+    // módulo do perfil, como nas demais rotas internas — sem isso, até o
+    // admin recebia o histórico sem valores e o funcionário com
+    // orders.view caía em ordersPermissionRequired.
+    const isMcpCaller = Array.isArray(scope.mcpScopes);
+    const canReadOrders = isMcpCaller
+      ? scope.mcpScopes.includes('*') || scope.mcpScopes.includes('orders:read')
+      : scope.isAdmin || hasModuleReadPermission(scope, 'orders');
     if (!canReadOrders) {
       return {
         customer: { id: customer.id, name: customerName, phone: customer.data.phone || customer.data.whatsapp || '', city: customer.data.city || '' },
@@ -1013,7 +1021,9 @@ class AiToolsExecutor {
       ))
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 20);
-    const canReadPayments = scope.mcpScopes?.includes('payments:read') || scope.mcpScopes?.includes('financial:read');
+    const canReadPayments = isMcpCaller
+      ? scope.mcpScopes.includes('*') || scope.mcpScopes.includes('payments:read') || scope.mcpScopes.includes('financial:read')
+      : canReadOrders;
     return {
       customer: { id: customer.id, name: customerName, phone: customer.data.phone || customer.data.whatsapp || '', city: customer.data.city || '' },
       orders: visible.slice(0, limit).map((order) => ({

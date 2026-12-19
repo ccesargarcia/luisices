@@ -275,8 +275,13 @@ function formatCustomerDetail(history, { intent = 'detail' } = {}) {
 
   const hasAmounts = orders.some((order) => order.remainingAmount !== undefined || order.paidAmount !== undefined);
   const openOrders = orders.filter(isOpenOrder);
+  // Saldo a receber soma pedidos NÃO cancelados, concluídos inclusive:
+  // produção concluída com saldo positivo continua sendo dívida — a
+  // agregação de devedores já trata assim.
   const totalRemaining = hasAmounts
-    ? orders.filter(isOpenOrder).reduce((sum, order) => sum + (Number(order.remainingAmount) || 0), 0)
+    ? orders
+      .filter((order) => order.status !== 'cancelled')
+      .reduce((sum, order) => sum + (Number(order.remainingAmount) || 0), 0)
     : null;
   const totalPaid = hasAmounts
     ? orders.reduce((sum, order) => sum + (Number(order.paidAmount) || 0), 0)
@@ -291,7 +296,7 @@ function formatCustomerDetail(history, { intent = 'detail' } = {}) {
       '',
       `💰 **${name}** já pagou **${formatBrl(totalPaid)}** em ${orders.length} pedido(s) listado(s).`,
       totalRemaining > 0
-        ? `Ainda falta receber **${formatBrl(totalRemaining)}** dos pedidos em aberto.`
+        ? `Ainda falta receber **${formatBrl(totalRemaining)}** (pedidos não cancelados).`
         : 'Nenhum saldo em aberto nos pedidos listados.',
     ];
     if (history.hasMore) lines.push('⚠️ A lista de pedidos foi truncada: os totais consideram só os pedidos exibidos.');

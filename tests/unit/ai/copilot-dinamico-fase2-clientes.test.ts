@@ -11,6 +11,10 @@ const {
   customerPlanFromSerialized,
 } = require('../../../functions/ai/dynamicCustomerQueries');
 const { classifyIntent } = require('../../../functions/ai/telemetryIntent');
+const { formatCustomerDetail } = require('../../../functions/ai/dynamicCustomerQueries');
+const { AiToolsExecutor } = require('../../../functions/ai/tools');
+const { AiDataRepositories } = require('../../../functions/ai/repositories');
+const { getCallerScope } = require('../../../functions/ai/authorization');
 
 const adminRequest = (message: string, extra: any = {}) => ({
   auth: { uid: 'admin-1' },
@@ -191,6 +195,112 @@ describe('Copiloto dinâmico fase 2: referência estruturada e follow-ups', () =
   });
 });
 
+describe('Copiloto dinâmico fase 2: regressões do review', () => {
+  it('saldo a receber inclui pedido concluído não cancelado com saldo positivo', () => {
+    const history = historyFor(anaTeste, [
+      {
+        orderNumber: '#2026-0009', productName: 'Kit festa', quantity: 1,
+        deliveryDate: '2026-12-10', status: 'completed', createdAt: '2026-12-01',
+        totalPrice: 300, paidAmount: 200, remainingAmount: 100,
+      },
+    ]);
+    const detail = formatCustomerDetail(history, { intent: 'detail' });
+    expect(detail).toContain('Saldo a receber');
+    expect(detail).toContain('100,00');
+    const paid = formatCustomerDetail(history, { intent: 'paid' });
+    expect(paid).toContain('Ainda falta receber');
+    expect(paid).not.toContain('Nenhum saldo em aberto');
+  });
+
+  const historyOrderDoc = {
+    id: 'ord-1',
+    data: () => ({
+      customerId: 'anaTeste03', customerName: 'Ana Teste', customerPhone: '11988887777',
+      userId: 'func-1', status: 'pending', productName: 'Kit festa', quantity: 1,
+      deliveryDate: '2026-12-22', createdAt: '2026-12-10T00:00:00.000Z',
+      price: 350, payment: { paidAmount: 100, remainingAmount: 250 },
+    }),
+  };
+  const makeHistoryExecutor = () => new AiToolsExecutor({
+    getScopedCustomerDocument: async () => ({
+      id: 'anaTeste03',
+      data: { name: 'Ana Teste', phone: '11988887777', city: 'São Paulo' },
+    }),
+    db: {
+      collection: () => ({
+        where: () => ({ limit: () => ({ get: async () => ({ docs: [historyOrderDoc] }) }) }),
+      }),
+    },
+  });
+
+  it('executor real: chamador interno (sem mcpScopes) usa permissão de módulo, não escopo OAuth', async () => {
+    const executor = makeHistoryExecutor();
+    const admin = getCallerScope('admin-1', { role: 'admin', active: true });
+    const adminResult = await executor.executeGetCustomerHistory({ customerId: 'anaTeste03' }, admin);
+    expect(adminResult.orders).toHaveLength(1);
+    expect(adminResult.orders[0]).toMatchObject({ totalPrice: 350, paidAmount: 100, remainingAmount: 250 });
+
+    const employee = getCallerScope('func-1', {
+      role: 'funcionario', active: true,
+      permissions: { aiCopilot: true, customers: { view: true }, orders: { view: true } },
+    });
+    const employeeResult = await executor.executeGetCustomerHistory({ customerId: 'anaTeste03' }, employee);
+    expect(employeeResult.orders).toHaveLength(1);
+    expect(employeeResult.orders[0]).toMatchObject({ remainingAmount: 250 });
+
+    const noOrders = getCallerScope('func-1', {
+      role: 'funcionario', active: true,
+      permissions: { aiCopilot: true, customers: { view: true }, orders: { view: false } },
+    });
+    const deniedResult = await executor.executeGetCustomerHistory({ customerId: 'anaTeste03' }, noOrders);
+    expect(deniedResult).toMatchObject({ orders: [], ordersPermissionRequired: 'orders:read' });
+  });
+
+  it('executor real: chamador MCP continua exigindo escopos orders:read e payments:read', async () => {
+    const executor = makeHistoryExecutor();
+    const base = getCallerScope('admin-1', { role: 'admin', active: true });
+    const ordersOnly = await executor.executeGetCustomerHistory(
+      { customerId: 'anaTeste03' },
+      { ...base, mcpScopes: ['customers:read', 'orders:read'] },
+    );
+    expect(ordersOnly.orders).toHaveLength(1);
+    expect(ordersOnly.orders[0].remainingAmount).toBeUndefined();
+    const withPayments = await executor.executeGetCustomerHistory(
+      { customerId: 'anaTeste03' },
+      { ...base, mcpScopes: ['customers:read', 'orders:read', 'payments:read'] },
+    );
+    expect(withPayments.orders[0]).toMatchObject({ remainingAmount: 250 });
+    const noOrdersScope = await executor.executeGetCustomerHistory(
+      { customerId: 'anaTeste03' },
+      { ...base, mcpScopes: ['customers:read'] },
+    );
+    expect(noOrdersScope).toMatchObject({ orders: [], ordersPermissionRequired: 'orders:read' });
+  });
+
+  it('busca de clientes normaliza acentos dos dois lados (José/Márcia)', async () => {
+    const docs = [
+      { id: 'joseSilva01', data: () => ({ name: 'José Silva', phone: '11977776666', city: 'São Paulo', email: 'jose@example.com' }) },
+      { id: 'marciaSouza02', data: () => ({ name: 'Márcia Souza', phone: '11977775555', city: 'Campinas', email: '' }) },
+    ];
+    const fakeDb = {
+      collection: () => ({
+        limit: () => ({
+          get: async () => ({ docs }),
+          startAfter: () => ({ get: async () => ({ docs: [] }) }),
+        }),
+      }),
+    };
+    const repos = new AiDataRepositories(fakeDb);
+    const admin = getCallerScope('admin-1', { role: 'admin', active: true });
+    const unaccented = await repos.getScopedCustomers(admin, { searchTerm: 'jose silva', limit: 50 });
+    expect(unaccented.customers.map((c: any) => c.id)).toEqual(['joseSilva01']);
+    const exactSpelling = await repos.getScopedCustomers(admin, { searchTerm: 'josé silva', limit: 50 });
+    expect(exactSpelling.customers.map((c: any) => c.id)).toEqual(['joseSilva01']);
+    const marcia = await repos.getScopedCustomers(admin, { searchTerm: 'marcia', limit: 50 });
+    expect(marcia.customers.map((c: any) => c.id)).toEqual(['marciaSouza02']);
+  });
+});
+
 describe('Copiloto dinâmico fase 2: handler', () => {
   it('caso real da triagem: o que falta para concluir o pedido da cliente nomeada', async () => {
     const { deps, generateContent, toolsExecutor } = makeDeps({
@@ -298,6 +408,21 @@ describe('Copiloto dinâmico fase 2: handler', () => {
     expect(followUp).toMatchObject({ success: true, deterministicRoute: 'customer_query' });
     expect(followUp.reply).toContain('já pagou');
     expect(followUp.reply).toContain('350,00');
+  });
+
+  it('devedores exigem também a permissão de pedidos (customers.view sozinho não expõe saldo)', async () => {
+    const { deps, toolsExecutor } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    await expect(handler({
+      auth: { uid: 'func-2' },
+      authProfile: {
+        role: 'funcionario',
+        active: true,
+        permissions: { aiCopilot: true, customers: { view: true }, orders: { view: false } },
+      },
+      data: { message: 'quem está devendo?' },
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    expect(toolsExecutor.executeQueryOrdersView).not.toHaveBeenCalled();
   });
 
   it('funcionário sem permissão de clientes recebe negação clara sem vazar dado', async () => {
