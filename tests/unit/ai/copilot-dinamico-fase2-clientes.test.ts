@@ -385,6 +385,32 @@ describe('Copiloto dinâmico fase 2: regressões do review', () => {
     expect(result.reply).toContain('150,00');
   });
 
+  it('valor monetário com separadores pt-BR é lido da mensagem original (1.000,50 não vira 1)', () => {
+    expect(parseCustomerQuery('clientes devedores acima de 1.000,50 reais')).toMatchObject({
+      kind: 'debtors', minRemaining: 1000.5,
+    });
+    expect(parseCustomerQuery('clientes devedores acima de 100,50 reais')).toMatchObject({
+      kind: 'debtors', minRemaining: 100.5,
+    });
+    expect(parseCustomerQuery('clientes devedores com saldo acima de R$ 2.500 reais')).toMatchObject({
+      kind: 'debtors', minRemaining: 2500,
+    });
+  });
+
+  it('"já pagou" com restrição temporal ou de pedido não casa (total seria de outro escopo)', async () => {
+    expect(parseCustomerQuery('quanto a Maria Silva já pagou este mês?')).toBeNull();
+    expect(parseCustomerQuery('quanto a Maria Silva já pagou do pedido dela?')).toBeNull();
+    expect(parseCustomerQuery('quanto a Maria Silva já pagou no total?')).toMatchObject({
+      kind: 'customer_lookup', intent: 'paid',
+    });
+    const { deps, generateContent } = makeDeps({
+      executeQueryCustomers: vi.fn(async () => ({ customers: [anaTeste], totalFiltered: 1, hasMore: false })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto a Ana Teste já pagou este mês?'));
+    expect(result.deterministicRoute).not.toBe('customer_query');
+    expect(generateContent).toHaveBeenCalled();
+  });
+
   it('ordinal pós-esclarecimento não desvia consulta nova ("top 2 clientes devedores")', async () => {
     const now = new Date().toISOString();
     const { deps, toolsExecutor } = makeDeps({

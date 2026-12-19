@@ -94,9 +94,12 @@ function isDebtorIntent(normalized) {
 }
 
 function parseAmountToken(token) {
+  // Formato pt-BR sobre a mensagem ORIGINAL: "1.000,50" → 1000.50.
   const value = Number(String(token).replace(/\./g, '').replace(',', '.'));
   return Number.isFinite(value) && value > 0 ? value : null;
 }
+
+const AMOUNT_PATTERN = '(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:,\\d{1,2})?)';
 
 /**
  * Qualificadores de valor na pergunta de devedores. Sem qualificador,
@@ -106,15 +109,18 @@ function parseAmountToken(token) {
  * retorna null: a pergunta não pode ser respondida com outro conjunto
  * financeiro — segue no Gemini.
  */
-function parseDebtorAmountFilters(normalized) {
+function parseDebtorAmountFilters(normalized, rawSearch = '') {
   const hasQualifier = /\b(acima|abaixo|mais de|menos de|maior|maiores|menor|menores|pelo menos|no minimo|minimo|superior|inferior|vencid\w*|atrasad\w*)\b/.test(normalized);
   if (!hasQualifier) return {};
   if (/\b(vencid\w*|atrasad\w*)\b/.test(normalized)) return null;
   // "mais de 30 dias" é tempo, não valor: qualificador não representável.
   if (/\b\d+\s*(dias?|meses|mes|semanas?|anos?)\b/.test(normalized)) return null;
-  const minMatch = normalized.match(/\b(acima de|mais de|maior(?:es)? (?:que|de)|superior a)\s*(?:r\$ ?)?(\d+(?:[.,]\d+)?)\b/)
-    || normalized.match(/\b(pelo menos|no minimo|minimo de)\s*(?:r\$ ?)?(\d+(?:[.,]\d+)?)\b/);
-  const maxMatch = normalized.match(/\b(?:abaixo de|menos de|menor(?:es)? (?:que|de)|inferior a)\s*(?:r\$ ?)?(\d+(?:[.,]\d+)?)\b/);
+  // O valor é extraído da mensagem original (rawSearch): a normalização
+  // de intenção apaga '.' e ',' e destruiria "1.000,50" antes da leitura.
+  const source = rawSearch || normalized;
+  const minMatch = source.match(new RegExp(`\\b(acima de|mais de|maior(?:es)? (?:que|de)|superior a)\\s*(?:r\\$\\s*)?${AMOUNT_PATTERN}`))
+    || source.match(new RegExp(`\\b(pelo menos|no minimo|minimo de)\\s*(?:r\\$\\s*)?${AMOUNT_PATTERN}`));
+  const maxMatch = source.match(new RegExp(`\\b(?:abaixo de|menos de|menor(?:es)? (?:que|de)|inferior a)\\s*(?:r\\$\\s*)?${AMOUNT_PATTERN}`));
   const filters = {};
   if (minMatch) {
     const value = parseAmountToken(minMatch[2]);
@@ -147,11 +153,15 @@ function stripPastContext(normalized) {
     .trim();
 }
 
-function parseNormalized(normalized) {
+// Qualificador temporal que o total "já pagou" (soma do histórico
+// listado, sem período) não representa: "este mês", "mês passado" etc.
+const TEMPORAL_QUALIFIER = /\b((este|nesse|neste|deste|desse) (mes|ano)|(mes|ano|semana) (passad\w*|anterior)|ultim\w* (mes|ano|semana|dias|meses)|nos ultimos|no mes de|ontem|anteontem)\b/;
+
+function parseNormalized(normalized, rawSearch = '') {
   if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized) || MIXED_OPERATIONAL.test(normalized)) return null;
 
   if (isDebtorIntent(normalized)) {
-    const amountFilters = parseDebtorAmountFilters(normalized);
+    const amountFilters = parseDebtorAmountFilters(normalized, rawSearch);
     if (amountFilters === null) return null;
     return {
       kind: 'debtors',
@@ -168,6 +178,18 @@ function parseNormalized(normalized) {
     if (!match) continue;
     const nameQuery = cleanName(match[1]);
     if (!nameQuery) continue;
+    if (trigger.intent === 'paid') {
+      // Qualquer restrição depois de "já pagou" (período, pedido
+      // específico) muda o escopo do total e o plano não a representa:
+      // não casa — segue no Gemini. Só preenchimento ("no total",
+      // "por favor") é tolerado.
+      const remainder = normalized
+        .slice(match.index + match[0].length)
+        .replace(/\b(por favor|no total|ao todo|no geral)\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (remainder) return null;
+    }
     return {
       kind: 'customer_lookup',
       nameQuery,
@@ -186,6 +208,7 @@ function parseNormalized(normalized) {
       const intent = /\b(telefone|contato)\b/.test(normalized)
         ? 'contact'
         : /\bja pagou\b/.test(normalized) ? 'paid' : 'detail';
+      if (intent === 'paid' && TEMPORAL_QUALIFIER.test(normalized)) return null;
       return { kind: 'customer_lookup', nameQuery, intent, limit: 20 };
     }
   }
@@ -200,10 +223,16 @@ function parseNormalized(normalized) {
 function parseCustomerQuery(message = '') {
   const normalized = normalizeMessage(message);
   if (!normalized || normalized.length > 140) return null;
-  const direct = parseNormalized(normalized);
+  // Versão crua (minúsculas sem acentos, pontuação preservada) só para
+  // extrair valores monetários com separadores pt-BR intactos.
+  const rawSearch = String(message || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const direct = parseNormalized(normalized, rawSearch);
   if (direct) return direct;
   const stripped = stripPastContext(normalized);
-  if (stripped !== normalized) return parseNormalized(stripped);
+  if (stripped !== normalized) return parseNormalized(stripped, stripPastContext(rawSearch));
   return null;
 }
 
