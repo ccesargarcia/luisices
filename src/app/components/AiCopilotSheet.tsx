@@ -29,10 +29,12 @@ import {
   X,
   ChevronDown,
   Minimize2,
+  ThumbsUp,
+  ThumbsDown,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOrders } from '../../contexts/OrdersContext';
-import { firebaseAiAgentService } from '../../services/firebaseAiAgentService';
+import { firebaseAiAgentService, CopilotFeedbackReason } from '../../services/firebaseAiAgentService';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import {
   AiChatMessage,
@@ -342,6 +344,9 @@ export function AiCopilotSheet({
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [loading, setLoading] = useState(false);
   const [lastFailure, setLastFailure] = useState<{ errorId: string; userMsgId: string; text: string; image: { base64: string; mimeType: string } | null; chipId?: string | null } | null>(null);
+  // Feedback (Fase B): rascunho do painel de motivo por mensagem. O opt-in
+  // de enviar a pergunta para revisão nasce desmarcado, sempre.
+  const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, { reason: CopilotFeedbackReason | null; includeQuestion: boolean; sending: boolean }>>({});
   const [waitingSeconds, setWaitingSeconds] = useState(0);
   const [selectedOrderForDetails, setSelectedOrderForDetails] = useState<Order | null>(null);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
@@ -531,6 +536,12 @@ export function AiCopilotSheet({
         pricingEstimate: response.pricingEstimate || null,
         galleryItems: response.galleryItems || null,
         references: response.references || null,
+        feedback: null,
+        feedbackContext: {
+          question: finalMessageText,
+          deterministicRoute: response.deterministicRoute ?? null,
+          chipId: chipId || retry?.chipId || null,
+        },
       };
 
       setMessages(prev => [...prev, assistantMsg]);
@@ -559,6 +570,47 @@ export function AiCopilotSheet({
       setMessages(prev => [...prev, errorMsg]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Feedback da Fase B: um envio por mensagem; 👍 registra direto, 👎 pede
+  // motivo e oferece (desmarcado) enviar a pergunta mascarada para revisão.
+  const handleFeedbackUp = async (msg: AiChatMessage) => {
+    if (msg.feedback) return;
+    try {
+      await firebaseAiAgentService.submitCopilotFeedback({
+        rating: 'up',
+        deterministicRoute: msg.feedbackContext?.deterministicRoute || null,
+        chipId: msg.feedbackContext?.chipId || null,
+      });
+      setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, feedback: 'up' as const } : m)));
+    } catch {
+      toast.error('Não foi possível registrar o feedback agora.');
+    }
+  };
+
+  const handleFeedbackDownSubmit = async (msg: AiChatMessage) => {
+    const draft = feedbackDrafts[msg.id];
+    if (msg.feedback || !draft?.reason || draft.sending) return;
+    setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...draft, sending: true } }));
+    try {
+      await firebaseAiAgentService.submitCopilotFeedback({
+        rating: 'down',
+        reason: draft.reason,
+        includeQuestion: draft.includeQuestion,
+        question: draft.includeQuestion ? (msg.feedbackContext?.question || null) : null,
+        deterministicRoute: msg.feedbackContext?.deterministicRoute || null,
+        chipId: msg.feedbackContext?.chipId || null,
+      });
+      setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, feedback: 'down' as const } : m)));
+      setFeedbackDrafts(prev => {
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+    } catch {
+      setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...draft, sending: false } }));
+      toast.error('Não foi possível registrar o feedback agora.');
     }
   };
 
@@ -787,6 +839,77 @@ export function AiCopilotSheet({
                         </button>
                       ))}
                     </div>
+                  )}
+
+                  {/* Feedback da resposta (Fase B do aprendizado) */}
+                  {msg.role === 'assistant' && msg.id !== 'init-1' && !msg.id.startsWith('assistant-err-') && msg.feedbackContext && (
+                    msg.feedback ? (
+                      <div className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+                        <Check className="size-3.5" />
+                        Feedback registrado. Obrigado!
+                      </div>
+                    ) : (
+                      <div className="pt-1">
+                        <div className="flex items-center gap-1">
+                          <span className="text-[11px] text-muted-foreground mr-0.5">Esta resposta foi útil?</span>
+                          <button
+                            type="button"
+                            aria-label="Resposta útil"
+                            onClick={() => handleFeedbackUp(msg)}
+                            className="p-1.5 rounded-full border border-border/60 hover:bg-primary/5 hover:border-primary/30 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                          >
+                            <ThumbsUp className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Resposta errada"
+                            onClick={() => setFeedbackDrafts(prev => (prev[msg.id] ? prev : { ...prev, [msg.id]: { reason: null, includeQuestion: false, sending: false } }))}
+                            className="p-1.5 rounded-full border border-border/60 hover:bg-destructive/5 hover:border-destructive/30 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                          >
+                            <ThumbsDown className="size-3.5" />
+                          </button>
+                        </div>
+                        {feedbackDrafts[msg.id] && (
+                          <div className="mt-2 space-y-2 rounded-xl border border-border/60 bg-card/60 p-2.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {([
+                                ['resposta_errada', 'Resposta errada'],
+                                ['dado_desatualizado', 'Dado desatualizado'],
+                                ['nao_entendeu', 'Não entendeu'],
+                                ['lento', 'Foi lento'],
+                                ['outro', 'Outro'],
+                              ] as Array<[CopilotFeedbackReason, string]>).map(([value, label]) => (
+                                <button
+                                  key={value}
+                                  type="button"
+                                  onClick={() => setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...prev[msg.id], reason: value } }))}
+                                  className={`text-[11px] px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${feedbackDrafts[msg.id].reason === value ? 'border-primary/50 bg-primary/10 text-foreground font-medium' : 'border-border/70 bg-card text-foreground/80 hover:border-primary/30'}`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                            <label className="flex items-start gap-2 text-[11px] text-muted-foreground cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={feedbackDrafts[msg.id].includeQuestion}
+                                onChange={(e) => setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...prev[msg.id], includeQuestion: e.target.checked } }))}
+                                className="mt-0.5 accent-primary"
+                              />
+                              <span>Enviar minha pergunta para revisão. Nomes, telefones e valores são removidos automaticamente antes de salvar.</span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={!feedbackDrafts[msg.id].reason || feedbackDrafts[msg.id].sending}
+                              onClick={() => handleFeedbackDownSubmit(msg)}
+                              className="text-[11px] px-3 py-1.5 rounded-full bg-primary text-primary-foreground font-medium disabled:opacity-50 transition-opacity cursor-pointer"
+                            >
+                              {feedbackDrafts[msg.id].sending ? 'Enviando…' : 'Enviar feedback'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
                   )}
 
                   {/* Card 1: Central Interativa de WhatsApp com Edição e Envio */}

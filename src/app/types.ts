@@ -921,6 +921,17 @@ export interface AiChatMessage {
     aiTags?: string[];
   }> | null;
   references?: AiCopilotReference[] | null;
+  // Feedback da Fase B do aprendizado: veredito já enviado para esta
+  // mensagem (null/ausente = ainda não avaliou). Um feedback por mensagem.
+  feedback?: 'up' | 'down' | null;
+  // Contexto mínimo para o feedback: a pergunta que gerou a resposta, a
+  // rota determinística e o chip de origem. A pergunta só sai do aparelho
+  // se o usuário optar por enviá-la para revisão (mascarada no backend).
+  feedbackContext?: {
+    question: string;
+    deterministicRoute: string | null;
+    chipId: string | null;
+  } | null;
 }
 
 export interface AiCopilotSheetProps {
