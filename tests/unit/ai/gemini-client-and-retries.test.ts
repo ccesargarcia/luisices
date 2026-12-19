@@ -1,7 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
-const { GeminiClient } = require('../../../functions/ai/geminiClient');
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+const { GeminiClient, resetModelFailures } = require('../../../functions/ai/geminiClient');
 
 describe('IA-06: Cliente Gemini, Resiliência e Política de Tentativas', () => {
+  // Circuit breaker é estado compartilhado do processo: isola cada teste
+  // para o fail-fast não vazar entre casos.
+  beforeEach(() => resetModelFailures());
   it('deve falhar imediatamente se a chave de API não for informada', async () => {
     const client = new GeminiClient({ apiKey: '' });
     await expect(client.generateContent({ contents: [] })).rejects.toThrow('Chave GEMINI_API_KEY não configurada');

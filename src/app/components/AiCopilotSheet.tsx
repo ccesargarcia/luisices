@@ -52,6 +52,7 @@ import { AiPricingDetails } from './AiPricingDetails';
 import { optimizeImageForAi } from '../utils/imageOptimizer';
 import { GalleryImage } from './gallery/GalleryImage';
 import { buildCopilotClientContext } from '../utils/copilotContext';
+import { COPILOT_SUGGESTIONS, COPILOT_DETERMINISTIC_SUGGESTIONS } from '../utils/copilotSuggestions';
 
 export type { AiCopilotSheetProps };
 
@@ -77,16 +78,8 @@ function copilotWaitingMessage(elapsedSeconds: number): string {
     : 'Consultando o Copiloto...';
 }
 
-const SUGGESTIONS = [
-  '📋 Resumo do Dia (Prazos e produção)',
-  '🎙️ Como criar pedidos e vincular minha voz pela Alexa?',
-  '📸 Como publicar produtos em lote por fotos na lojinha?',
-  '👥 Quais pedidos estão atribuídos à minha equipe?',
-  '💬 Gerar mensagem de cobrança amigável para cliente',
-  '💰 Quanto cobrar por 30 camisetas pretas silk 1 cor?',
-  '🖼️ Buscar fotos e modelos de camisetas na nossa galeria',
-  '⚠️ Quais pedidos correm risco de atraso?',
-];
+// Chips vivem em utils/copilotSuggestions: label com emoji para exibição,
+// prompt limpo alinhado aos matchers determinísticos do backend.
 
 interface WhatsAppComposerProps {
   draft: AiWhatsAppDraft;
@@ -348,6 +341,7 @@ export function AiCopilotSheet({
   const [input, setInput] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [lastFailure, setLastFailure] = useState<{ errorId: string; userMsgId: string; text: string } | null>(null);
   const [waitingSeconds, setWaitingSeconds] = useState(0);
   const [selectedOrderForDetails, setSelectedOrderForDetails] = useState<Order | null>(null);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
@@ -474,24 +468,30 @@ export function AiCopilotSheet({
     }
   };
 
-  const handleSend = async (textToSend?: string) => {
+  const handleSend = async (textToSend?: string, retry?: { errorId: string; userMsgId: string }) => {
     if (loading) return;
 
     const messageText = (textToSend || input).trim();
     if ((!messageText && !attachedImage) || loading) return;
 
-    const currentImage = attachedImage;
+    const currentImage = retry ? null : attachedImage;
     const finalMessageText = messageText || 'Analise detalhadamente esta imagem enviada: identifique o tipo de produto, cores, detalhes visuais, materiais e possíveis técnicas de personalização.';
 
     const userMsg: AiChatMessage = {
-      id: `user-${Date.now()}`,
+      id: retry?.userMsgId || `user-${Date.now()}`,
       role: 'user',
       text: finalMessageText,
       timestamp: new Date().toISOString(),
       imageUrl: currentImage?.preview,
     };
 
-    setMessages(prev => [...prev, userMsg]);
+    if (retry) {
+      // Tentar de novo não duplica a pergunta: só remove a bolha de erro.
+      setMessages(prev => prev.filter(m => m.id !== retry.errorId));
+      setLastFailure(null);
+    } else {
+      setMessages(prev => [...prev, userMsg]);
+    }
     setInput('');
     setAttachedImage(null);
     setShowSuggestions(false);
@@ -499,7 +499,7 @@ export function AiCopilotSheet({
 
     try {
       const history = messages
-        .filter(m => m.id !== 'init-1' && !m.id.startsWith('assistant-err-') && Boolean(m.text?.trim()))
+        .filter(m => m.id !== 'init-1' && !m.id.startsWith('assistant-err-') && m.id !== retry?.userMsgId && Boolean(m.text?.trim()))
         .slice(-6)
         .map(m => ({
           role: m.role,
@@ -536,13 +536,14 @@ export function AiCopilotSheet({
       setMessages(prev => [...prev, assistantMsg]);
     } catch (err: any) {
       console.error('[AiCopilot] Erro ao enviar mensagem:', err);
-      toast.error(err.message || 'Erro ao comunicar com o Copiloto de IA.');
+      const errorId = `assistant-err-${Date.now()}`;
       const errorMsg: AiChatMessage = {
-        id: `assistant-err-${Date.now()}`,
+        id: errorId,
         role: 'assistant',
-        text: 'Desculpe, ocorreu um erro ao processar sua solicitação. Verifique se a chave de IA está configurada ou tente novamente em instantes.',
+        text: 'O Copiloto não conseguiu responder agora — o serviço de IA está lento ou indisponível neste momento. Você pode tentar de novo ou usar um dos atalhos abaixo, que respondem na hora.',
         timestamp: new Date().toISOString(),
       };
+      setLastFailure({ errorId, userMsgId: userMsg.id, text: finalMessageText });
       setMessages(prev => [...prev, errorMsg]);
     } finally {
       setLoading(false);
@@ -551,6 +552,7 @@ export function AiCopilotSheet({
 
   const handleClearHistory = () => {
     setMessages([INITIAL_MESSAGE]);
+    setLastFailure(null);
     setShowSuggestions(true);
     try {
       localStorage.removeItem(storageKey);
@@ -752,6 +754,28 @@ export function AiCopilotSheet({
                   <div className="leading-relaxed">
                     {msg.role === 'assistant' ? renderMessageTextWithOrderLinks(cleanHumanText(msg.text)) : msg.text}
                   </div>
+
+                  {lastFailure && msg.id === lastFailure.errorId && !loading && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSend(lastFailure.text, { errorId: lastFailure.errorId, userMsgId: lastFailure.userMsgId })}
+                        className="text-xs px-3 py-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-foreground font-medium transition-colors cursor-pointer"
+                      >
+                        Tentar de novo
+                      </button>
+                      {COPILOT_DETERMINISTIC_SUGGESTIONS.map((sug) => (
+                        <button
+                          key={sug.prompt}
+                          type="button"
+                          onClick={() => handleSend(sug.prompt)}
+                          className="text-xs px-3 py-1.5 rounded-full border border-border/70 bg-card hover:bg-primary/5 hover:border-primary/30 text-foreground/90 transition-colors cursor-pointer"
+                        >
+                          {sug.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Card 1: Central Interativa de WhatsApp com Edição e Envio */}
                   {msg.whatsappDraft && (
@@ -973,18 +997,18 @@ export function AiCopilotSheet({
               </button>
             </div>
             <div className="flex gap-1.5 overflow-x-auto scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-0.5 pb-1 items-center">
-              {SUGGESTIONS.map((sug, idx) => (
+              {COPILOT_SUGGESTIONS.map((sug) => (
                 <button
-                  key={idx}
+                  key={sug.prompt}
                   type="button"
                   onClick={() => {
                     setShowSuggestions(false);
-                    handleSend(sug);
+                    handleSend(sug.prompt);
                   }}
                   disabled={loading}
                   className="text-left text-xs whitespace-nowrap px-3 py-1.5 rounded-full border border-border/70 bg-card hover:bg-primary/5 hover:border-primary/30 text-foreground/90 transition-colors shrink-0 shadow-2xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {sug}
+                  {sug.label}
                 </button>
               ))}
             </div>

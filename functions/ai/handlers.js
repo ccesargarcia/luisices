@@ -630,14 +630,17 @@ function createAiAgentChatHandler(deps = {}) {
 
     // 2b. Atalhos determinísticos (fase 2): consultas de leitura inequívocas
     // executam a ferramenta existente direto, sem Gemini e sem reserva de
-    // orçamento. Com histórico ou imagem, o contexto pode mudar o sentido,
-    // então o fluxo normal decide. Erros da ferramenta (permissão, validação
-    // ou leitura) propagam sem mascarar e sem fallback ao Gemini, que
-    // chamaria a mesma leitura e esconderia a indisponibilidade.
+    // orçamento. Frase inteira ancorada de briefing/entregas não depende do
+    // histórico — um erro anterior na conversa não pode desligar o atalho
+    // que salvaria o usuário. Financeiro com histórico pode depender do
+    // período/escopo conversado, então só atalha sem histórico. Imagem
+    // sempre segue no fluxo normal. Erros da ferramenta (permissão,
+    // validação ou leitura) propagam sem mascarar e sem fallback ao Gemini,
+    // que chamaria a mesma leitura e esconderia a indisponibilidade.
     const hasHistoryInput = Array.isArray(history) && history.length > 0;
     const hasImageInput = Boolean(image && image.base64);
-    const deterministicRoute = (!hasHistoryInput && !hasImageInput)
-      ? matchDeterministicRoute(cleanMessage)
+    const deterministicRoute = !hasImageInput
+      ? matchDeterministicRoute(cleanMessage, { allowFinancial: !hasHistoryInput })
       : null;
     if (deterministicRoute && toolsExecutor) {
       let reply;
