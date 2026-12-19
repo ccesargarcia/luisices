@@ -118,15 +118,18 @@ describe('Copiloto fase 2: execução sem Gemini nem orçamento', () => {
     expect(args.endDate).toBe(args.startDate);
   });
 
-  it('histórico, imagem ou ambiguidade caem no Gemini', async () => {
+  it('briefing sobrevive a histórico; imagem ou ambiguidade caem no Gemini', async () => {
     const { deps, generateContent, toolsExecutor } = makeDeps();
     const handler = createAiAgentChatHandler(deps);
-    await handler(request('resumo do dia', { history: [{ role: 'user', text: 'oi' }] }));
+    // Fase 1 (2026-12-19): frase inteira ancorada não depende do histórico;
+    // um erro anterior na conversa não desliga o atalho.
+    const withHistory = await handler(request('resumo do dia', { history: [{ role: 'user', text: 'oi' }] }));
+    expect(withHistory.deterministicRoute).toBe('daily_briefing');
     await handler(request('resumo do dia', { image: { base64: 'abc', mimeType: 'image/jpeg' } }));
     const ambiguous = await handler(request('me ajuda a pensar no ateliê'));
     expect(ambiguous.deterministicRoute).toBeNull();
-    expect(generateContent).toHaveBeenCalledTimes(3);
-    expect(toolsExecutor.executeDailyBriefing).not.toHaveBeenCalled();
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(toolsExecutor.executeDailyBriefing).toHaveBeenCalledTimes(1);
   });
 
   it('erro de permissão da ferramenta propaga sem chamar Gemini', async () => {

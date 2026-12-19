@@ -80,6 +80,8 @@ const BUSINESS_ERROR_CODES = new Set([
   // conversa no GCP só dobra a espera. Gateway 504 sem este código continua
   // elegível como falha de infraestrutura.
   'deadline-exceeded',
+  // Fail-fast do circuit breaker: provedor degradado responde igual no GCP.
+  'unavailable',
 ]);
 
 export class VercelInfraError extends Error {

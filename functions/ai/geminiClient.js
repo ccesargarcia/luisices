@@ -115,12 +115,18 @@ class GeminiClient {
       err.isNonRetryable = true;
       throw err;
     }
-    let candidateModels = configuredModels.filter((model) => this.isModelHealthy(model));
+    const candidateModels = configuredModels.filter((model) => this.isModelHealthy(model));
 
     if (candidateModels.length === 0) {
-      // Se todos estiverem suspensos, faz uma tentativa controlada na ordem
-      // configurada em vez de deixar a lista vazia ou duplicar modelos.
-      candidateModels = configuredModels;
+      // Fail-fast: com todos os modelos suspensos pelo circuit breaker,
+      // repetir as tentativas só cobra do usuário a espera inteira de novo
+      // num provedor já degradado. Erro imediato, sem fetch.
+      const err = new Error('O Copiloto está temporariamente indisponível. Tente novamente em instantes.');
+      err.code = 'unavailable';
+      err.isNonRetryable = true;
+      err.attempts = [];
+      err.providerAttempted = false;
+      throw err;
     }
 
     let lastError = null;
@@ -341,8 +347,13 @@ class GeminiClient {
   }
 }
 
+function resetModelFailures() {
+  SHARED_MODEL_FAILURES.clear();
+}
+
 module.exports = {
   GeminiClient,
   isSupportedGeminiModel,
   isVertexLocationSupported,
+  resetModelFailures,
 };

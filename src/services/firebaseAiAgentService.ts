@@ -67,6 +67,11 @@ export class FirebaseAiAgentService {
         Object.assign(err, { code: 'deadline-exceeded', status: response.status });
         throw err;
       }
+      if (response.status === 503 && payload?.error?.code === 'unavailable') {
+        const err = new Error(payload?.error?.message || `O ${errorLabel} está temporariamente indisponível.`);
+        Object.assign(err, { code: 'unavailable', status: response.status });
+        throw err;
+      }
       if (response.status >= 500) {
         throw new VercelInfraError(`Erro no ${errorLabel} (${response.status}).`, response.status);
       }

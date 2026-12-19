@@ -12,17 +12,27 @@ function normalizeMessage(message = '') {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[?!.,;:]+/g, ' ')
+    // Emoji e símbolos (chips de sugestão, texto colado) não fazem parte da
+    // intenção: sem removê-los, "🎙️ Como criar..." nunca casa os padrões
+    // ancorados no início da frase. Separadores numéricos de mês
+    // ("2026-09", "09/2026") são preservados: a análise financeira depende
+    // deles para reconhecer meses explícitos.
+    .replace(/[^\p{L}\p{N}\s\-/]+/gu, ' ')
+    .replace(/(?<!\d)[\-/]+|[\-/]+(?!\d)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 const BRIEFING_PATTERNS = [
-  /^(me )?(mostra|mostrar|quero|ver)? ?(o )?(resumo|briefing) do dia$/,
+  /^(me )?(mostra|mostrar|quero|ver)? ?(o )?(resumo|briefing) do dia( prazos e producao)?$/,
   /^(me )?(mostra|mostrar|quero|ver)? ?(o )?resumo de hoje$/,
   /^(me )?(mostra|mostrar|quero|ver)? ?(a )?agenda (de hoje|do dia)$/,
   /^como esta (o|meu) dia( hoje)?$/,
   /^raio x do dia$/,
+  // Formas naturais curtas: "resumo" seco é o resumo do dia (financeiro
+  // exige a palavra "financeiro", então não há ambiguidade de escopo).
+  /^(meu )?resumo$/,
+  /^como esta hoje$/,
 ];
 
 const FINANCIAL_TODAY_PATTERNS = [
@@ -48,17 +58,19 @@ const DELIVERY_PATTERNS = [
  * Para entregas, args.deliveryDayOffset é 0 (hoje) ou 1 (amanhã); o handler
  * converte para a data de negócio e chama query_orders_view com start/end.
  */
-function matchDeterministicRoute(message = '') {
+function matchDeterministicRoute(message = '', { allowFinancial = true } = {}) {
   const normalized = normalizeMessage(message);
   if (!normalized || normalized.length > 80) return null;
 
   if (BRIEFING_PATTERNS.some((pattern) => pattern.test(normalized))) {
     return { name: 'daily_briefing', args: {} };
   }
-  if (FINANCIAL_TODAY_PATTERNS.some((pattern) => pattern.test(normalized))) {
+  // Com histórico, o financeiro pode depender do período/escopo da conversa;
+  // briefing e entregas são frase inteira ancorada e não dependem dela.
+  if (allowFinancial && FINANCIAL_TODAY_PATTERNS.some((pattern) => pattern.test(normalized))) {
     return { name: 'get_financial_summary', args: { period: 'today' } };
   }
-  if (FINANCIAL_MONTH_PATTERNS.some((pattern) => pattern.test(normalized))) {
+  if (allowFinancial && FINANCIAL_MONTH_PATTERNS.some((pattern) => pattern.test(normalized))) {
     return { name: 'get_financial_summary', args: { period: 'month' } };
   }
   for (const pattern of DELIVERY_PATTERNS) {
