@@ -1,0 +1,313 @@
+/**
+ * Parser/planner dinâmico de consultas de pedidos (fase 1 dinâmica).
+ *
+ * Não é lista de frases decoradas: extrai intenção e parâmetros (status,
+ * pagamento, janela de entrega, ordenação, limite) de variações naturais e
+ * monta o plano para os executores existentes. Ambiguidade resolvível vira
+ * pergunta de esclarecimento; intenção mista, escrita, análise ou filtro
+ * fora do escopo retorna null e segue no fluxo Gemini.
+ */
+
+const { normalizeMessage } = require('./deterministicRoutes');
+
+const STATUS_FILTERS = [
+  { key: 'overdue', label: 'atrasados', pattern: /\batrasad[oa]s?\b|\bem atraso\b|\bvencid[oa]s?\b/ },
+  { key: 'in-progress', label: 'em produção', pattern: /\bem producao\b|\bproduzindo\b|\bem andamento\b/ },
+  { key: 'pending', label: 'pendentes', pattern: /\bpendentes?\b|\baguardando producao\b|\bna fila\b/ },
+  { key: 'completed', label: 'concluídos', pattern: /\bconcluid[oa]s?\b|\bentregues\b|\bfinalizad[oa]s?\b/ },
+  { key: 'cancelled', label: 'cancelados', pattern: /\bcancelad[oa]s?\b/ },
+];
+
+const PAYMENT_FILTERS = [
+  { key: 'partial', label: 'pagamento parcial', pattern: /\bpagamento parcial\b|\bparcialmente pagos?\b|\bpagos? parcialmente\b|\bparciais\b/ },
+  { key: 'pending', label: 'sem sinal/sem pagamento', pattern: /\bsem sinal\b|\bsem pagamento\b|\bnao pagos?\b|\baguardando (?:sinal|pagamento)\b|\bsem entrada\b/ },
+  { key: 'paid', label: 'pagos/quitados', pattern: /\bquitad[oa]s?\b|\btotalmente pagos?\b|\bpagos?\b/ },
+];
+
+// Análise, criação de texto, escrita e risco/prioridade são do Gemini:
+// o banco calcula, mas a interpretação não é uma lista simples.
+const GEMINI_ONLY = /\b(risco|prioriz\w*|recomend\w*|analis\w*|compar\w*|por ?que|tendencia|diagnostico|cria|criar|crie|cadastrar|registra|registrar|envia|enviar|manda|mandar|cobranca|cobrar|mensagem|whatsapp|orcamento|preco|quanto cobrar)\b/;
+// Filtros que esta fase não executa: deixar o Gemini tentar com as
+// ferramentas dele em vez de fingir uma lista filtrada.
+const UNSUPPORTED_FILTER = /\b(equipe|atribuid\w*|responsavel|sem responsavel|tema|cor|cliente|clientes)\b/;
+
+function extractLimit(normalized) {
+  const match = normalized.match(/\b(?:top|primeir[oa]s?|mostra(?:r)?|lista(?:r)?|limite de|so|apenas)\s+(\d{1,3})\b/)
+    || normalized.match(/\b(\d{1,3})\s+(?:pedidos|entregas|encomendas)\b/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 1) return null;
+  return Math.min(value, 50);
+}
+
+function extractSort(normalized) {
+  if (/\bmaior(?:es)? saldo\b|\bmais devem\b|\bdevendo mais\b|\bsaldo (?:maior|decrescente)\b/.test(normalized)) {
+    return { sortBy: 'remainingAmount', sortDirection: 'desc', label: 'maior saldo primeiro' };
+  }
+  if (/\bmenor(?:es)? saldo\b|\bsaldo (?:menor|crescente)\b/.test(normalized)) {
+    return { sortBy: 'remainingAmount', sortDirection: 'asc', label: 'menor saldo primeiro' };
+  }
+  if (/\bmaior(?:es)? valor\b|\bmais caros?\b|\bvalor (?:maior|decrescente)\b/.test(normalized)) {
+    return { sortBy: 'totalPrice', sortDirection: 'desc', label: 'maior valor primeiro' };
+  }
+  if (/\bprazo\b|\bentrega mais (?:perto|proxima)\b|\bmais urgentes?\b|\borden\w* por (?:prazo|entrega|data)\b/.test(normalized)) {
+    return { sortBy: 'deliveryDate', sortDirection: 'asc', label: 'prazo de entrega mais próximo primeiro' };
+  }
+  if (/\borden\w* por saldo\b/.test(normalized)) {
+    return { sortBy: 'remainingAmount', sortDirection: 'desc', label: 'maior saldo primeiro' };
+  }
+  return null;
+}
+
+function extractDeliveryWindow(normalized) {
+  if (/\b(entregas|pedidos|encomendas)\b/.test(normalized)
+    && /\b(da semana|esta semana|nessa semana|na semana|proximos 7 dias|proxima semana)\b/.test(normalized)) {
+    return { days: 7, label: 'entregas dos próximos 7 dias' };
+  }
+  const match = normalized.match(/\bproximos (\d{1,2}) dias\b/);
+  if (match && /\b(entregas|pedidos|encomendas)\b/.test(normalized)) {
+    const days = Math.min(Math.max(Number(match[1]), 1), 31);
+    return { days, label: `entregas dos próximos ${days} dias` };
+  }
+  return null;
+}
+
+function isOrderListIntent(normalized) {
+  if (/\b(pedidos|entregas|encomendas)\b/.test(normalized)) return true;
+  // "quantos atrasados?" / "quantos em produção?" sem a palavra pedidos.
+  if (/^quant[oa]s\b/.test(normalized)
+    && STATUS_FILTERS.some((filter) => filter.pattern.test(normalized))) return true;
+  return false;
+}
+
+/**
+ * Retorna plano { kind:'orders'|'schedule', args, labels, limit, offset }
+ * ou { kind:'clarify', reply } ou null (Gemini).
+ */
+function parseOrderQuery(message = '') {
+  const normalized = normalizeMessage(message);
+  if (!normalized || normalized.length > 140) return null;
+  if (GEMINI_ONLY.test(normalized)) return null;
+  if (!isOrderListIntent(normalized)) return null;
+  if (UNSUPPORTED_FILTER.test(normalized)) return null;
+
+  const statuses = STATUS_FILTERS.filter((filter) => filter.pattern.test(normalized));
+  // "aguardando pagamento" é filtro de pagamento, não status pendente.
+  let payments = PAYMENT_FILTERS.filter((filter) => filter.pattern.test(normalized));
+  // "não pagos" contém "pagos": a negação vence, não é ambiguidade.
+  if (payments.some((p) => p.key === 'pending')) {
+    payments = payments.filter((p) => p.key !== 'paid');
+  }
+  if (payments.some((p) => p.key === 'partial')) {
+    payments = payments.filter((p) => p.key !== 'paid');
+  }
+  const sort = extractSort(normalized);
+  const limit = extractLimit(normalized) || 10;
+  const window = extractDeliveryWindow(normalized);
+  const wantsBalanceRanking = Boolean(sort && sort.sortBy === 'remainingAmount');
+
+  if (statuses.length > 1) {
+    return {
+      kind: 'clarify',
+      reply: [
+        'Você pediu mais de um status de uma vez e eu não quero misturar as listas.',
+        `Qual você quer ver primeiro: ${statuses.map((s) => `**${s.label}**`).join(' ou ')}?`,
+        'Exemplo: “pedidos atrasados” ou “pedidos em produção”.',
+      ].join('\n'),
+    };
+  }
+  if (payments.length > 1) {
+    return {
+      kind: 'clarify',
+      reply: [
+        'Você pediu mais de uma situação de pagamento de uma vez.',
+        `Qual você quer ver primeiro: ${payments.map((p) => `**${p.label}**`).join(' ou ')}?`,
+      ].join('\n'),
+    };
+  }
+
+  const labels = [];
+  if (window && !statuses.length && !payments.length && !wantsBalanceRanking) {
+    labels.push(window.label);
+    if (sort) labels.push(sort.label);
+    return {
+      kind: 'schedule',
+      days: window.days,
+      args: { limit },
+      labels,
+      limit,
+      offset: 0,
+      sort,
+    };
+  }
+
+  if (!statuses.length && !payments.length && !wantsBalanceRanking && !window) {
+    return {
+      kind: 'clarify',
+      reply: [
+        'Posso listar direto do banco, sem esperar a IA. Qual filtro você quer?',
+        '• **pedidos atrasados**',
+        '• **pedidos em produção**',
+        '• **pedidos sem sinal** ou **com pagamento parcial**',
+        '• **entregas da semana**',
+        '• **pedidos com maior saldo**',
+      ].join('\n'),
+    };
+  }
+
+  const args = { limit };
+  if (statuses.length) {
+    args.status = statuses[0].key === 'overdue' ? 'atrasado' : statuses[0].key;
+    labels.push(`status: ${statuses[0].label}`);
+  }
+  if (payments.length) {
+    args.paymentStatus = payments[0].key;
+    labels.push(`pagamento: ${payments[0].label}`);
+  } else if (wantsBalanceRanking && !statuses.length) {
+    // Ranking de saldo sem outro filtro: só saldo em aberto. Com status,
+    // ordena dentro do status sem esconder quem já pagou.
+    args.paymentStatus = 'unpaid';
+    labels.push('pagamento: com saldo em aberto');
+  }
+  if (sort) {
+    args.sortBy = sort.sortBy;
+    args.sortDirection = sort.sortDirection;
+    labels.push(sort.label);
+  }
+  if (window) labels.push(window.label);
+
+  return {
+    kind: 'orders',
+    args,
+    labels,
+    limit,
+    offset: 0,
+    sort,
+    windowDays: window ? window.days : null,
+  };
+}
+
+/**
+ * Follow-ups mínimos sobre a última consulta de pedidos da conversa.
+ * O plano anterior é re-derivado das mensagens do usuário no histórico
+ * (nunca de texto livre do assistente) e o modificador é aplicado.
+ */
+function parseOrderFollowUp(message = '', history = []) {
+  const normalized = normalizeMessage(message);
+  if (!normalized || normalized.length > 60) return null;
+
+  const isMore = /^(mostra|mostrar|ver|lista|listar)? ?(mais|outros|proximos|continuar|continua)( \d{1,3})?$/.test(normalized)
+    || /^ver mais$/.test(normalized);
+  const sort = extractSort(normalized);
+  const isSortOnly = Boolean(sort) && /^(e )?(ordena|ordenar|ordenado|classifica|classificar)\b/.test(normalized);
+  const statusOnly = STATUS_FILTERS.filter((filter) => filter.pattern.test(normalized));
+  const isStatusOnly = statusOnly.length === 1
+    && /^(e )?(so|somente|apenas|filtra|filtrar)? ?(os |as )?(atrasad\w*|em producao|pendentes?|concluid\w*|cancelad\w*|em atraso)$/.test(normalized);
+
+  if (!isMore && !isSortOnly && !isStatusOnly) return null;
+  if (!Array.isArray(history) || history.length === 0) return null;
+
+  let previous = null;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const entry = history[i];
+    if (!entry || entry.role !== 'user' || typeof entry.text !== 'string') continue;
+    const plan = parseOrderQuery(entry.text);
+    if (plan && plan.kind !== 'clarify') {
+      previous = plan;
+      break;
+    }
+  }
+  if (!previous) return null;
+
+  const plan = {
+    ...previous,
+    args: { ...previous.args },
+    labels: [...previous.labels],
+  };
+  if (isMore) {
+    plan.offset = (previous.offset || 0) + previous.limit;
+    plan.args.offset = plan.offset;
+    plan.labels.push(`continuando a partir do item ${plan.offset + 1}`);
+  }
+  if (isSortOnly) {
+    plan.offset = 0;
+    plan.args.offset = 0;
+    plan.args.sortBy = sort.sortBy;
+    plan.args.sortDirection = sort.sortDirection;
+    plan.sort = sort;
+    plan.labels = plan.labels.filter((label) => !/primeiro$/.test(label));
+    plan.labels.push(sort.label);
+  }
+  if (isStatusOnly) {
+    plan.offset = 0;
+    plan.args.offset = 0;
+    plan.kind = 'orders';
+    if (previous.kind === 'schedule') plan.windowDays = previous.days;
+    plan.args.status = statusOnly[0].key === 'overdue' ? 'atrasado' : statusOnly[0].key;
+    plan.labels = plan.labels.filter((label) => !label.startsWith('status:'));
+    plan.labels.push(`status: ${statusOnly[0].label}`);
+  }
+  return plan;
+}
+
+const STATUS_LABELS = {
+  pending: 'pendente',
+  'in-progress': 'em produção',
+  completed: 'concluído',
+  cancelled: 'cancelado',
+  overdue: 'atrasado',
+  unknown: 'status desconhecido',
+};
+
+function formatBrl(value) {
+  return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function formatDateBr(value) {
+  const dateOnly = String(value || '').slice(0, 10);
+  const match = dateOnly.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : 'sem prazo';
+}
+
+/**
+ * Lista com filtros, total e parcialidade visíveis. Nunca apresenta
+ * amostra truncada como total completo.
+ */
+function formatOrderList(result, plan) {
+  const orders = result.orders || [];
+  const totalFound = Number.isFinite(result.totalFound) ? result.totalFound : orders.length;
+  const offset = plan.offset || 0;
+  const header = `📦 **Pedidos — ${plan.labels.join(' · ')}**`;
+  if (orders.length === 0) {
+    return `${header}\n\nNenhum pedido encontrado com esses filtros no seu escopo.`;
+  }
+  const lines = orders.map((order) => {
+    const responsible = order.assignedToName || order.createdByName || null;
+    const parts = [
+      `• **${order.orderNumber}** — ${order.customerName || 'cliente'} (${order.productName || order.productSummary || 'produto'})`,
+      `entrega ${formatDateBr(order.deliveryDate)}`,
+      STATUS_LABELS[order.status] || order.status || 'sem status',
+    ];
+    if (Number.isFinite(Number(order.remainingAmount))) {
+      parts.push(`saldo ${formatBrl(order.remainingAmount)}`);
+    }
+    if (responsible) parts.push(`resp. ${responsible}`);
+    return parts.join(' | ');
+  });
+  const showing = offset > 0
+    ? `Mostrando ${offset + 1}–${offset + orders.length} de ${totalFound} encontrado(s).`
+    : `Encontrei ${totalFound} pedido(s); mostrando ${orders.length}.`;
+  const partial = result.isPartial
+    ? '\n⚠️ A busca atingiu o limite de leitura: o total pode ser maior que o exibido.'
+    : '';
+  const more = result.hasMore
+    ? '\nDiga **“mostra mais”** para continuar, ou **“ordena por saldo”** para reordenar.'
+    : '';
+  return `${header}\n${showing}${partial}\n\n${lines.join('\n')}${more}`;
+}
+
+module.exports = {
+  parseOrderQuery,
+  parseOrderFollowUp,
+  formatOrderList,
+};

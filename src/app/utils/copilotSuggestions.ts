@@ -6,20 +6,20 @@
  * cru já quebrou a FAQ da Alexa: "🎙️ Como criar..." não casa padrão
  * ancorado no início da frase e caía no Gemini.
  *
- * `route` declara o contrato chip↔matcher: 'daily_briefing' e 'alexa_help'
+ * `route` declara o contrato chip↔matcher: 'daily_briefing', 'alexa_help' e 'store_help'
  * devem cair em rota determinística conhecida; 'free' é pergunta livre
  * intencional que depende do modelo.
  */
 export interface CopilotSuggestion {
   label: string;
   prompt: string;
-  route: 'daily_briefing' | 'alexa_help' | 'free';
+  route: 'daily_briefing' | 'alexa_help' | 'store_help' | 'free';
 }
 
 export const COPILOT_SUGGESTIONS: CopilotSuggestion[] = [
   { label: '📋 Resumo do Dia (Prazos e produção)', prompt: 'Resumo do dia', route: 'daily_briefing' },
   { label: '🎙️ Como criar pedidos e vincular minha voz pela Alexa?', prompt: 'Como criar pedidos e vincular minha voz pela Alexa?', route: 'alexa_help' },
-  { label: '📸 Como publicar produtos em lote por fotos na lojinha?', prompt: 'Como publicar produtos em lote por fotos na lojinha?', route: 'free' },
+  { label: '📸 Como publicar produtos em lote por fotos na lojinha?', prompt: 'Como publicar produtos em lote por fotos na lojinha?', route: 'store_help' },
   { label: '👥 Quais pedidos estão atribuídos à minha equipe?', prompt: 'Quais pedidos estão atribuídos à minha equipe?', route: 'free' },
   { label: '💬 Gerar mensagem de cobrança amigável para cliente', prompt: 'Gerar mensagem de cobrança amigável para cliente', route: 'free' },
   { label: '💰 Quanto cobrar por 30 camisetas pretas silk 1 cor?', prompt: 'Quanto cobrar por 30 camisetas pretas silk 1 cor?', route: 'free' },

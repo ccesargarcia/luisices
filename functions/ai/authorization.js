@@ -257,6 +257,34 @@ function sanitizeCollaboratorInfo(member, scope) {
   };
 }
 
+/**
+ * Permissão de leitura de módulo para rotas determinísticas do Copiloto,
+ * espelhando a leitura do MCP (requireMcpModuleReadPermission em tools.js):
+ * admin passa; funcionário exige permissions[module].view (ou true);
+ * usuário comum sem a chave do módulo passa restrito ao próprio escopo
+ * (isolamento por dono continua valendo), mas negação explícita bloqueia.
+ */
+function hasModuleReadPermission(scope, module) {
+  if (!scope?.uid || !scope.active) return false;
+  if (scope.isAdmin) return true;
+  const hasExplicitModulePerm = Boolean(
+    scope.permissions && Object.prototype.hasOwnProperty.call(scope.permissions, module),
+  );
+  if (!scope.isEmployee && !hasExplicitModulePerm) return true;
+  const permission = scope.permissions?.[module];
+  return permission === true
+    || (permission && typeof permission === 'object' && permission.view === true);
+}
+
+function requireModuleReadPermission(scope, module, label) {
+  if (!hasModuleReadPermission(scope, module)) {
+    const err = new Error(`Você não possui permissão para ${label}. Peça a um administrador para liberar a visualização do módulo.`);
+    err.code = 'permission-denied';
+    throw err;
+  }
+  return true;
+}
+
 module.exports = {
   getCallerScope,
   validateAiAccess,
@@ -266,4 +294,6 @@ module.exports = {
   filterOrdersByScope,
   filterCustomersByScope,
   filterGalleryByScope,
+  hasModuleReadPermission,
+  requireModuleReadPermission,
 };
