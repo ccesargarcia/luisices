@@ -31,8 +31,12 @@ export interface CopilotErrorFeedbackContext {
 export function feedbackFallbackReasonForErrorCode(
   errorCode?: string | null,
 ): CopilotErrorFallbackReason | null {
-  if (errorCode === 'permission-denied') return 'permissao';
-  if (errorCode === 'deadline-exceeded' || errorCode === 'unavailable' || errorCode === 'resource-exhausted') {
+  // Erros do callable GCP chegam com o prefixo do Firebase
+  // ('functions/deadline-exceeded'); os da Vercel vêm sem prefixo.
+  // Normaliza antes de comparar, como em aiOperations.ts.
+  const code = typeof errorCode === 'string' ? errorCode.replace(/^functions\//, '') : '';
+  if (code === 'permission-denied') return 'permissao';
+  if (code === 'deadline-exceeded' || code === 'unavailable' || code === 'resource-exhausted') {
     return 'erro_modelo';
   }
   return null;

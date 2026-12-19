@@ -42,6 +42,19 @@ describe('buildErrorFeedbackContext', () => {
     expect(feedbackFallbackReasonForErrorCode('permission-denied')).toBe('permissao');
   });
 
+  it('normaliza códigos com prefixo functions/ do callable GCP (achado Codex)', () => {
+    expect(feedbackFallbackReasonForErrorCode('functions/deadline-exceeded')).toBe('erro_modelo');
+    expect(feedbackFallbackReasonForErrorCode('functions/unavailable')).toBe('erro_modelo');
+    expect(feedbackFallbackReasonForErrorCode('functions/resource-exhausted')).toBe('erro_modelo');
+    expect(feedbackFallbackReasonForErrorCode('functions/permission-denied')).toBe('permissao');
+    expect(feedbackFallbackReasonForErrorCode('functions/internal')).toBeNull();
+    const ctx = buildErrorFeedbackContext({
+      question: 'pergunta livre',
+      errorCode: 'functions/deadline-exceeded',
+    });
+    expect(ctx.fallbackReason).toBe('erro_modelo');
+  });
+
   it('código desconhecido ou ausente vira null honesto, sem inventar motivo', () => {
     expect(feedbackFallbackReasonForErrorCode('invalid-argument')).toBeNull();
     expect(feedbackFallbackReasonForErrorCode('unauthenticated')).toBeNull();
