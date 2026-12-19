@@ -2,7 +2,7 @@
  * Handlers dos Endpoints de IA com Injeção de Dependências - Luisices
  */
 
-const { getCallerScope, validateAiAccess, validateGalleryAccess } = require('./authorization');
+const { getCallerScope, validateAiAccess, validateGalleryAccess, requireModuleReadPermission } = require('./authorization');
 const {
   TOOLS_DECLARATIONS,
   COPILOT_SYNTHESIS_INSTRUCTION,
@@ -13,6 +13,8 @@ const {
 const { INPUT_LIMITS, TIMEOUTS, MODEL_CONFIG, TOOL_LIMITS, BUSINESS_TIMEZONE } = require('./config');
 const { matchDeterministicRoute } = require('./deterministicRoutes');
 const { matchAlexaHelp, isAlexaInformationalQuestion } = require('./alexaHelp');
+const { matchStoreHelp, isStoreInformationalQuestion } = require('./storeHelp');
+const { parseOrderQuery, parseOrderFollowUp, formatOrderList, serializeOrderPlan, planFromSerialized } = require('./dynamicOrderQueries');
 const {
   isFinancialAnalysisIntent,
   planFinancialAnalysis,
@@ -575,6 +577,29 @@ function createAiAgentChatHandler(deps = {}) {
     // constantes reais, antes de contexto, budget, catálogo ou Gemini.
     // Tela e histórico irrelevantes não bloqueiam; imagem segue no Gemini.
     const alexaHelp = !(image && image.base64) ? matchAlexaHelp(cleanMessage) : null;
+    const storeHelp = !(image && image.base64) && !alexaHelp ? matchStoreHelp(cleanMessage) : null;
+    if (storeHelp) {
+      logCopilotTelemetry({
+        route: 'deterministic',
+        deterministicRoute: 'store_help',
+        startedAt: handlerStartedAt,
+      });
+      return {
+        success: true,
+        reply: storeHelp.reply,
+        orderDraft: null,
+        whatsappDraft: null,
+        pricingEstimate: null,
+        galleryItems: null,
+        modelUsed: null,
+        cachedContentTokens: 0,
+        catalogLoaded: false,
+        deterministicRoute: 'store_help',
+        synthesisUsed: false,
+        contextApplied: false,
+        references: [],
+      };
+    }
     if (alexaHelp) {
       logCopilotTelemetry({
         route: 'deterministic',
@@ -675,13 +700,113 @@ function createAiAgentChatHandler(deps = {}) {
           deterministicRoute: deterministicRoute.name,
           synthesisUsed: false,
           contextApplied: hasClientContext,
-          references: deriveReferences([{
-            name: deterministicRoute.name,
-            result: deterministicResult,
-            args: deterministicRoute.args,
-          }]),
+          references: [
+            // Entregas de hoje/amanhã também atualizam o plano efetivo,
+            // para um "mostra mais" seguinte paginar esta lista e não a
+            // consulta anterior guardada na referência.
+            ...(deterministicRoute.name === 'query_orders_view'
+              ? [{
+                kind: 'order_query',
+                query: serializeOrderPlan({
+                  // Mesmo executor/ordenação da primeira página
+                  // (query_orders_view), só com janela de um dia.
+                  kind: 'orders',
+                  windowDays: 1,
+                  args: { limit: 30 },
+                  labels: [],
+                  limit: 30,
+                  offset: 0,
+                  windowOffsetDays: deterministicRoute.args.deliveryDayOffset || 0,
+                }),
+                capturedAt: new Date().toISOString(),
+              }]
+              : []),
+            ...deriveReferences([{
+              name: deterministicRoute.name,
+              result: deterministicResult,
+              args: deterministicRoute.args,
+            }]),
+          ].slice(0, 8),
         };
       }
+    }
+
+    // 2b2. Consultas dinâmicas de pedidos (fase 1 dinâmica): parser de
+    // intenção/parâmetros sobre os executores existentes, sem Gemini e sem
+    // reserva de orçamento. Permissão de módulo pré-checada espelhando a
+    // leitura do MCP; negação é clara e não vaza dado. Ambiguidade vira
+    // pergunta; intenção mista/escrita/análise retorna null no parser e
+    // segue no Gemini. Imagem sempre segue no fluxo normal.
+    const seedReference = resolvedContext?.references?.find((reference) => reference.kind === 'order_query');
+    const seedPlan = seedReference ? planFromSerialized(seedReference.query) : null;
+    const orderPlan = !hasImageInput
+      ? (parseOrderFollowUp(cleanMessage, history, seedPlan) || parseOrderQuery(cleanMessage))
+      : null;
+    if (orderPlan && toolsExecutor) {
+      if (orderPlan.kind === 'clarify') {
+        logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'order_query_clarification', startedAt: handlerStartedAt });
+        return {
+          success: true,
+          reply: orderPlan.reply,
+          orderDraft: null,
+          whatsappDraft: null,
+          pricingEstimate: null,
+          galleryItems: null,
+          modelUsed: null,
+          cachedContentTokens: 0,
+          catalogLoaded: false,
+          deterministicRoute: 'order_query_clarification',
+          synthesisUsed: false,
+          contextApplied: hasClientContext,
+          references: [],
+        };
+      }
+      requireModuleReadPermission(scope, 'orders', 'consultar pedidos');
+      let orderResult;
+      if (orderPlan.kind === 'schedule') {
+        const scheduleOffset = orderPlan.windowOffsetDays || 0;
+        const startDate = businessDateWithOffset(scheduleOffset);
+        const endDate = businessDateWithOffset(scheduleOffset + orderPlan.days - 1);
+        orderResult = await toolsExecutor.executeQueryDeliverySchedule(
+          { startDate, endDate, ...orderPlan.args },
+          scope,
+        );
+      } else {
+        const queryArgs = { ...orderPlan.args };
+        if (orderPlan.windowDays) {
+          const windowOffset = orderPlan.windowOffsetDays || 0;
+          queryArgs.startDate = businessDateWithOffset(windowOffset);
+          queryArgs.endDate = businessDateWithOffset(windowOffset + orderPlan.windowDays - 1);
+        }
+        orderResult = await toolsExecutor.executeQueryOrdersView(queryArgs, scope);
+      }
+      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'order_query', startedAt: handlerStartedAt });
+      return {
+        success: true,
+        reply: formatOrderList(orderResult, orderPlan),
+        orderDraft: null,
+        whatsappDraft: null,
+        pricingEstimate: null,
+        galleryItems: null,
+        modelUsed: null,
+        cachedContentTokens: 0,
+        catalogLoaded: false,
+        deterministicRoute: 'order_query',
+        synthesisUsed: false,
+        contextApplied: hasClientContext,
+        references: [
+          {
+            kind: 'order_query',
+            query: serializeOrderPlan(orderPlan),
+            capturedAt: new Date().toISOString(),
+          },
+          ...deriveReferences([{
+            name: 'query_orders_view',
+            result: orderResult,
+            args: orderPlan.args,
+          }]),
+        ].slice(0, 8),
+      };
     }
 
     // 2c. Análise financeira comparável: perguntas como "por que o
@@ -772,7 +897,7 @@ function createAiAgentChatHandler(deps = {}) {
 
     // 4. Reserva e catálogo sob demanda em paralelo. Financeiro, pedidos,
     // clientes, briefing e galeria não pagam a leitura de produtos/insumos.
-    const catalogNeeded = needsCatalogContext(cleanMessage) && !isAlexaInformationalQuestion(cleanMessage);
+    const catalogNeeded = needsCatalogContext(cleanMessage) && !isAlexaInformationalQuestion(cleanMessage) && !isStoreInformationalQuestion(cleanMessage);
     const [budgetResult, catalogResult] = await Promise.allSettled([
       budgetManager ? budgetManager.reserveBudget(scope.uid, 2000) : Promise.resolve(null),
       catalogNeeded ? repositories.getCatalogKnowledge(scope) : Promise.resolve(''),

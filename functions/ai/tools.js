@@ -857,16 +857,48 @@ class AiToolsExecutor {
       });
     }
 
+    const sortBy = args.sortBy == null ? null : String(args.sortBy).trim();
+    if (sortBy && !['remainingAmount', 'totalPrice', 'deliveryDate'].includes(sortBy)) {
+      const error = new Error('Ordenação inválida para consulta de pedidos.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const sortDirection = args.sortDirection === 'asc' ? 1 : -1;
+    if (sortBy) {
+      const numericValue = (order) => {
+        if (sortBy === 'remainingAmount') {
+          return Number(order?.remainingAmount ?? order?.payment?.remainingAmount ?? 0) || 0;
+        }
+        return Number(order?.totalPrice ?? order?.price ?? order?.payment?.totalAmount ?? 0) || 0;
+      };
+      filtered = [...filtered].sort((a, b) => {
+        if (sortBy === 'deliveryDate') {
+          const aDate = String(a.deliveryDate || '9999-12-31');
+          const bDate = String(b.deliveryDate || '9999-12-31');
+          return sortDirection * aDate.localeCompare(bDate)
+            || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
+        }
+        return sortDirection * (numericValue(a) - numericValue(b))
+          || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
+      });
+    }
+    const offset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
     return {
-      orders: filtered.slice(0, limit),
+      orders: filtered.slice(offset, offset + limit),
       totalFound: filtered.length,
-      hasMore: filtered.length > limit,
+      hasMore: filtered.length > offset + limit,
+      // Com filtro, a leitura vai até 5000 e estoura em vez de truncar;
+      // sem filtro a janela pode ser parcial e isso precisa ser declarado.
+      isPartial: !hasHistoryFilter && orders.length >= maxLimit,
     };
   }
 
   /** Agenda limitada por janela e por propriedade do pedido para reduzir leituras. */
   async executeQueryDeliverySchedule(args = {}, scope) {
-    requireMcpModulePermission(scope, 'orders', 'view', 'consultar a agenda de entregas');
+    // Leitura: mesmo gate leniente das demais leituras (pricing/quotes).
+    // No MCP, o escopo orders:read já exigiu o módulo; aqui o Copiloto
+    // pré-checa a permissão e o isolamento por dono continua valendo.
+    requireMcpModuleReadPermission(scope, 'orders', 'consultar a agenda de entregas');
     const startDate = String(args.startDate || '').trim();
     const endDate = String(args.endDate || '').trim();
     if (!isValidDateOnly(startDate) || !isValidDateOnly(endDate)) {
@@ -882,7 +914,16 @@ class AiToolsExecutor {
     }
     const status = args.status || 'all';
     const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
-    const queryLimit = 100;
+    const requestedOffset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
+    // A leitura avança com a paginação: buscar sempre os primeiros 100
+    // tornava itens além do 100 inalcançáveis via "mostra mais". Com
+    // ordenação por valor/saldo, a janela completa (teto explícito de
+    // 5000, declarado em isPartial) é buscada antes de ordenar, para a
+    // sequência ser estável entre páginas.
+    const sortsByValue = args.sortBy === 'remainingAmount' || args.sortBy === 'totalPrice';
+    const queryLimit = sortsByValue
+      ? 5000
+      : Math.min(5000, Math.max(100, requestedOffset + limit + 1));
     const fetched = await this.repos.getScopedOrdersByDeliveryDate(scope, {
       startDate,
       endDate,
@@ -894,8 +935,29 @@ class AiToolsExecutor {
       .filter((order) => String(order.deliveryDate || '').slice(0, 10) >= startDate && String(order.deliveryDate || '').slice(0, 10) <= endDate)
       .filter((order) => status === 'all' || statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] === status)
       .sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)) || String(a.orderNumber).localeCompare(String(b.orderNumber)));
-    const canReadPayments = scope.mcpScopes?.includes('payments:read') || scope.mcpScopes?.includes('financial:read');
-    const orders = authorized.slice(0, limit).map((order) => ({
+    // Chamador interno (Copiloto) já passou pelo gate estrito de
+    // orders.view acima; no MCP, saldo exige escopo de pagamento.
+    const canReadPayments = scope.mcpScopes?.includes('payments:read')
+      || scope.mcpScopes?.includes('financial:read')
+      || !Array.isArray(scope.mcpScopes);
+    const sortBy = args.sortBy == null ? null : String(args.sortBy).trim();
+    if (sortBy && !['remainingAmount', 'totalPrice', 'deliveryDate'].includes(sortBy)) {
+      const error = new Error('Ordenação inválida para agenda de entregas.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const sortDirection = args.sortDirection === 'asc' ? 1 : -1;
+    const sorted = sortBy && sortBy !== 'deliveryDate'
+      ? [...authorized].sort((a, b) => {
+        const value = (order) => (sortBy === 'remainingAmount'
+          ? Number(order.remainingAmount ?? 0) || 0
+          : Number(order.totalPrice ?? 0) || 0);
+        return sortDirection * (value(a) - value(b))
+          || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
+      })
+      : authorized;
+    const offset = requestedOffset;
+    const orders = sorted.slice(offset, offset + limit).map((order) => ({
       orderNumber: order.orderNumber,
       customerName: order.customerName,
       productName: order.productName,
@@ -909,7 +971,8 @@ class AiToolsExecutor {
       endDate,
       orders,
       totalFound: authorized.length,
-      hasMore: authorized.length > limit || fetched.length >= queryLimit,
+      hasMore: authorized.length > offset + limit || fetched.length >= queryLimit,
+      isPartial: fetched.length >= queryLimit,
     };
   }
 

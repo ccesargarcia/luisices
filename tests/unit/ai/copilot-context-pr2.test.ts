@@ -242,7 +242,7 @@ describe('Copiloto síntese PR 2', () => {
     ]);
   });
 
-  it('consulta simples continua no template, sem segunda chamada', async () => {
+  it('consulta simples de pedidos responde direto do banco, sem Gemini', async () => {
     const chat = handlerMock({
       calls: [{ name: 'query_orders_view', args: {} }],
       toolsExecutor: {
@@ -252,10 +252,14 @@ describe('Copiloto síntese PR 2', () => {
       },
     });
     const result = await chat.handler(request('Quais pedidos estão em produção?'));
-    expect(chat.generateContent).toHaveBeenCalledTimes(1);
+    // Fase 1 dinâmica: lista de pedidos por status é consulta direta ao
+    // banco (order_query), sem chamar o modelo nem sintetizar.
+    expect(chat.generateContent).not.toHaveBeenCalled();
     expect(result.synthesisUsed).toBe(false);
+    expect(result.deterministicRoute).toBe('order_query');
     expect(result.reply).toContain('Encontrei 1 pedido(s)');
     expect(result.references).toEqual([
+      expect.objectContaining({ kind: 'order_query' }),
       expect.objectContaining({ kind: 'order', id: 'order-ana' }),
     ]);
   });

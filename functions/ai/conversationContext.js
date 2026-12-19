@@ -36,7 +36,8 @@ const FINANCIAL_PERIODS = new Set([
 ]);
 
 const ENTITY_KINDS = new Set(['customer', 'order', 'quote']);
-const REFERENCE_KINDS = new Set(['customer', 'order', 'quote', 'draft', 'period']);
+const REFERENCE_KINDS = new Set(['customer', 'order', 'quote', 'draft', 'period', 'order_query']);
+const { planFromSerialized, serializeOrderPlan } = require('./dynamicOrderQueries');
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_REFERENCES = 8;
 const REFERENCE_TTL_MS = 2 * 60 * 60 * 1000;
@@ -81,6 +82,12 @@ function sanitizeReference(raw, nowMs) {
   const capturedAt = new Date(capturedAtMs).toISOString();
   if (kind === 'period') {
     return isValidPeriod(raw.period) ? { kind, period: raw.period, capturedAt } : null;
+  }
+  if (kind === 'order_query') {
+    // Plano de consulta de pedidos (filtros/ordenação/paginação, sem dado
+    // pessoal): validado por enum/range; inválido é descartado.
+    const plan = planFromSerialized(raw.query);
+    return plan ? { kind, query: serializeOrderPlan(plan), capturedAt } : null;
   }
   if (kind === 'draft') {
     // Rascunho não tem documento persistido: só a presença é referência,
@@ -191,7 +198,7 @@ async function resolveClientContext(raw, scope, repositories, now = new Date()) 
   const [focusedEntity, ...resolvedReferences] = await Promise.all([
     resolveEntity(sanitized.focusedEntity, scope, repositories),
     ...sanitized.references.map(async (reference) => {
-      if (reference.kind === 'period' || reference.kind === 'draft') return reference;
+      if (reference.kind === 'period' || reference.kind === 'draft' || reference.kind === 'order_query') return reference;
       const resolved = await resolveEntity(reference, scope, repositories);
       return resolved ? { ...resolved, capturedAt: reference.capturedAt } : null;
     }),
@@ -235,6 +242,7 @@ function describeEntity(entity) {
 function describeReference(reference) {
   if (reference.kind === 'period') return `período financeiro recente: ${reference.period}`;
   if (reference.kind === 'draft') return 'rascunho de pedido preparado nesta conversa (não salvo)';
+  if (reference.kind === 'order_query') return 'última lista de pedidos consultada nesta conversa';
   return describeEntity(reference);
 }
 

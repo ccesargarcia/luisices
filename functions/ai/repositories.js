@@ -519,7 +519,7 @@ class AiDataRepositories {
   async getScopedOrdersByDeliveryDate(scope, { startDate, endDate, limit } = {}) {
     if (!this.db) return [];
 
-    const queryLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const queryLimit = Math.min(Math.max(Number(limit) || 100, 1), 5000);
     const sortOrders = (list) => list.sort((a, b) =>
       String(a.deliveryDate || '').localeCompare(String(b.deliveryDate || '')) ||
       String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''))
@@ -530,6 +530,11 @@ class AiDataRepositories {
       .where('deliveryDate', '>=', startDate)
       .where('deliveryDate', '<=', endDate)
       .orderBy('deliveryDate', 'asc')
+      // Desempate na própria consulta, antes do limite: sem ele, páginas
+      // seguintes recortam uma sequência diferente quando muitos pedidos
+      // compartilham a mesma data. Índices compostos em firestore.indexes.json;
+      // enquanto não estiverem prontos, o fallback em memória mantém a ordem.
+      .orderBy('orderNumber', 'asc')
       .limit(queryLimit);
 
     try {

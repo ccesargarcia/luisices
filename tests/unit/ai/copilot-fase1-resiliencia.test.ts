@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 const { createAiAgentChatHandler } = require('../../../functions/ai/handlers');
 const { matchDeterministicRoute, normalizeMessage } = require('../../../functions/ai/deterministicRoutes');
 const { matchAlexaHelp } = require('../../../functions/ai/alexaHelp');
+const { matchStoreHelp } = require('../../../functions/ai/storeHelp');
 const { GeminiClient, resetModelFailures } = require('../../../functions/ai/geminiClient');
 const { extractExplicitMonths } = require('../../../functions/ai/financialAnalysis');
 import { COPILOT_SUGGESTIONS } from '../../../src/app/utils/copilotSuggestions';
@@ -82,9 +83,13 @@ describe('Copiloto fase 1: chips, atalhos com histórico e fail-fast', () => {
       } else if (suggestion.route === 'alexa_help') {
         expect(matchAlexaHelp(suggestion.prompt), suggestion.label).not.toBeNull();
         expect(matchAlexaHelp(suggestion.label), suggestion.label).not.toBeNull();
+      } else if (suggestion.route === 'store_help') {
+        expect(matchStoreHelp(suggestion.prompt), suggestion.label).not.toBeNull();
+        expect(matchStoreHelp(suggestion.label), suggestion.label).not.toBeNull();
       } else {
         expect(matchDeterministicRoute(suggestion.prompt), suggestion.label).toBeNull();
         expect(matchAlexaHelp(suggestion.prompt), suggestion.label).toBeNull();
+        expect(matchStoreHelp(suggestion.prompt), suggestion.label).toBeNull();
       }
     }
   });
