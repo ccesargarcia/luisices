@@ -152,6 +152,44 @@ describe('Copiloto: análise financeira comparável', () => {
     expect(afterSummary.previousArgs).toEqual({ period: 'last_month_same_period' });
   });
 
+  it('regressão: turno não financeiro no histórico não vaza período (validação 2026-12-20)', () => {
+    const now = new Date('2026-12-20T10:00:00-03:00');
+    // Sequência real da validação: "Entregas da semana" → "Analisa por que o
+    // financeiro caiu" caía em week × previous_7_days em vez do MTD do #354.
+    const leaked = planFinancialAnalysis('Analisa por que o financeiro caiu', [
+      { role: 'user', text: 'Entregas da semana' },
+      { role: 'model', text: 'Encontrei 3 pedido(s) com entrega nesta semana.' },
+    ], now);
+    expect(leaked.currentArgs).toEqual({ period: 'month' });
+    expect(leaked.previousArgs).toEqual({ period: 'last_month_same_period' });
+    expect(leaked.contextArgs).toEqual({ period: 'last_month' });
+
+    // Turno financeiro com período continua sendo herdado por pergunta nova.
+    const financialWeek = planFinancialAnalysis('analisa por que o financeiro caiu', [
+      { role: 'user', text: 'resumo financeiro da semana passada' },
+    ], now);
+    expect(financialWeek.currentArgs).toEqual({ period: 'previous_7_days' });
+    expect(financialWeek.previousArgs).toEqual({ period: 'seven_days_before_previous' });
+
+    // Follow-up só de período dentro da conversa financeira muda o período:
+    // setembro → "e em outubro de 2026?" → análise compara outubro × setembro.
+    const periodFollowUp = planFinancialAnalysis('por que o faturamento caiu?', [
+      { role: 'user', text: 'resumo financeiro de setembro de 2026' },
+      { role: 'user', text: 'e em outubro de 2026?' },
+    ], now);
+    expect(periodFollowUp.currentArgs).toEqual({ period: '2026-10' });
+    expect(periodFollowUp.previousArgs).toEqual({ period: '2026-09' });
+
+    // Mas turno de outro assunto depois do financeiro não vira "follow-up
+    // de período": a análise segue no padrão MTD.
+    const subjectChange = planFinancialAnalysis('analisa por que o financeiro caiu', [
+      { role: 'user', text: 'resumo financeiro' },
+      { role: 'user', text: 'Entregas da semana' },
+    ], now);
+    expect(subjectChange.currentArgs).toEqual({ period: 'month' });
+    expect(subjectChange.previousArgs).toEqual({ period: 'last_month_same_period' });
+  });
+
   it('não-admin não analisa outro colaborador; admin passa o identificador com escopo', async () => {
     const deniedDeps = makeDeps({});
     const deniedHandler = createAiAgentChatHandler(deniedDeps.deps);
