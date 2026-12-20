@@ -96,6 +96,78 @@ const STORE_MARKER = /\b(?:na|da|do|pra|para a) (?:lojinha|vitrine|loja)\b/;
 const STORE_SOURCE_SWAP = /^(?:e )?(?:na|da) (?:lojinha|vitrine|loja)$/;
 const STORE_SOURCE_SWAP_IN_TEXT = /\be (?:na|da) (?:lojinha|vitrine|loja)\b/;
 const CATALOG_SOURCE_SWAP = /^(?:e )?no catalogo$/;
+// Troca de fonte para INSUMOS só existe a partir de LISTA ("e nos
+// insumos?" depois de uma lista escopa a lista aos insumos). Para
+// item não há troca para insumos — como nas demais trocas, a forma é
+// ancorada: marcador solto no meio de frase nova não é troca.
+const SUPPLY_SOURCE_SWAP = /^(?:e )?(?:nos|dos|das|de) insumos?$/;
+
+/**
+ * Fonte de uma lista (plano ou referência restaurada): a vitrine é
+ * 'store'; a lista interna carrega a fonte no próprio plano ('supply',
+ * 'catalog' ou 'auto' — a soma das fontes internas).
+ */
+function listPlanSource(plan) {
+  if (!plan) return null;
+  if (plan.kind === 'store_list' || plan.source === 'store') return 'store';
+  if (plan.kind === 'search_list') {
+    return plan.source === 'supply' || plan.source === 'catalog' ? plan.source : 'auto';
+  }
+  return null;
+}
+
+/**
+ * Troca explícita de fonte a partir de LISTA: gera a lista equivalente
+ * na fonte nova, preservando o termo e RESETANDO a paginação para a
+ * primeira página da fonte nova (a página exibida era da outra
+ * fonte). O escopo explícito da troca manda, como nas trocas de item:
+ * destino 'catalog'/'supply' é search_list escopada; destino 'store'
+ * é a lista da vitrine. Troca para a MESMA fonte (ou destino inválido)
+ * devolve null — comportamento seguro que já existia quando a troca a
+ * partir de lista não era suportada. Sem esta troca, "O que tem na
+ * lojinha?" → "e no catálogo?" caía no Gemini (lento, com timeout de
+ * provedor na validação logada em dev de 2026-12-20).
+ */
+function swapListPlanSource(seedPlan, target) {
+  const current = listPlanSource(seedPlan);
+  if (!current || !target || target === current) return null;
+  const limit = seedPlan.limit || 10;
+  const term = seedPlan.term || '';
+  if (target === 'store') {
+    const plan = { kind: 'store_list', source: 'store', limit, offset: 0 };
+    if (term) plan.term = term;
+    return plan;
+  }
+  if (target === 'catalog' || target === 'supply') {
+    return { kind: 'search_list', source: target, term, limit, offset: 0 };
+  }
+  return null;
+}
+
+/** Destino de uma troca explícita de fonte em mensagem de follow-up. */
+function detectListSourceSwap(normalized) {
+  if (STORE_SOURCE_SWAP.test(normalized) || STORE_SOURCE_SWAP_IN_TEXT.test(normalized)) return 'store';
+  if (CATALOG_SOURCE_SWAP.test(normalized) || /\be no catalogo\b/.test(normalized) || /\be internamente\b/.test(normalized)) return 'catalog';
+  if (SUPPLY_SOURCE_SWAP.test(normalized)) return 'supply';
+  return null;
+}
+
+/**
+ * Paginação de lista ("mostra mais", "mostra mais 5"): devolve o
+ * limite pedido na mensagem ou null quando não há número. O offset
+ * avança pela página EXIBIDA (limite anterior); o número, quando
+ * existe, é o limite da próxima página (regressão revisor interno
+ * PR #377: "mostra mais 5" repetia o limite anterior).
+ */
+function matchListMore(normalized) {
+  const isMore = /^(mostra|mostrar|ver|lista|listar)? ?(mais|outros|proximos|continuar|continua)( \d{1,3})?$/.test(normalized)
+    || /^ver mais$/.test(normalized);
+  if (!isMore) return null;
+  const requested = normalized.match(/(\d{1,3})$/);
+  return {
+    requestedLimit: requested ? Math.min(Math.max(Number(requested[1]), 1), 50) : null,
+  };
+}
 
 // Marcador explícito do catálogo interno ("... no catálogo") é FONTE,
 // não parte do nome do item. Só a construção posicional no FIM da frase
@@ -833,9 +905,11 @@ function matchSelectionOrdinal(normalized) {
  * Follow-ups sobre a última consulta de catálogo/lojinha da conversa.
  * Com seed (referência estruturada validada): troca de fonte mantendo o
  * item ("e na lojinha?" / "e no catálogo?"), troca de item mantendo a
- * fonte ("e o Y?"), seleção pós-esclarecimento e paginação de lista
- * ("mostra mais"). Sem seed, reconstrói a consulta das mensagens do
- * usuário no histórico.
+ * fonte ("e o Y?"), seleção pós-esclarecimento, paginação de lista
+ * ("mostra mais") e troca de fonte a partir de LISTA (a lista
+ * equivalente na fonte nova, termo preservado e paginação resetada).
+ * Sem seed, reconstrói a consulta das mensagens do usuário no
+ * histórico — de item e de lista, valendo o contexto mais recente.
  */
 function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
   const normalized = normalizeMessage(message);
@@ -1013,40 +1087,70 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
   }
 
   if (seedPlan?.kind === 'store_list' || seedPlan?.kind === 'search_list') {
-    const isMore = /^(mostra|mostrar|ver|lista|listar)? ?(mais|outros|proximos|continuar|continua)( \d{1,3})?$/.test(normalized)
-      || /^ver mais$/.test(normalized);
-    if (isMore) {
-      // "mostra mais 5" pede a QUANTIDADE da próxima página: o número
-      // era casado pela regex e descartado, e a paginação repetia o
-      // limite anterior (regressão revisor interno PR #377). O offset
-      // avança pela página EXIBIDA (limite anterior); o limite novo é
-      // o pedido, limitado à faixa válida de plano.
-      const requested = normalized.match(/(\d{1,3})$/);
-      const requestedLimit = requested
-        ? Math.min(Math.max(Number(requested[1]), 1), 50)
-        : null;
+    const more = matchListMore(normalized);
+    if (more) {
       return {
         ...seedPlan,
-        limit: requestedLimit || seedPlan.limit || 10,
+        limit: more.requestedLimit || seedPlan.limit || 10,
         offset: (seedPlan.offset || 0) + (seedPlan.limit || 10),
       };
     }
+    // Troca explícita de fonte a partir de LISTA: a lista equivalente
+    // na fonte nova, com o termo preservado e a paginação resetada
+    // (ver swapListPlanSource). Troca para a mesma fonte devolve null
+    // ali dentro — comportamento seguro, como já era.
+    const swapTarget = detectListSourceSwap(normalized);
+    if (swapTarget) return swapListPlanSource(seedPlan, swapTarget);
     return null;
   }
 
   // Sem seed: follow-up referencial de fonte ("e na lojinha?") sobre uma
-  // consulta de item reconstruível do histórico do usuário.
+  // consulta reconstruível do histórico do usuário — de ITEM, como
+  // sempre, e agora também de LISTA, de forma simétrica: a varredura
+  // acompanha qual foi o contexto mais recente (item ou lista) e a
+  // troca se aplica a ele.
   if (!Array.isArray(history)) history = [];
   const wantsStore = STORE_SOURCE_SWAP.test(normalized) || STORE_SOURCE_SWAP_IN_TEXT.test(normalized);
   const wantsCatalog = CATALOG_SOURCE_SWAP.test(normalized) || /\be no catalogo\b/.test(normalized);
-  if (!wantsStore && !wantsCatalog) return null;
+  const wantsSupply = SUPPLY_SOURCE_SWAP.test(normalized);
+  if (!wantsStore && !wantsCatalog && !wantsSupply) return null;
   let lastLookup = null;
+  let lastList = null;
+  let lastWasList = false;
   for (const entry of history) {
     if (!entry || entry.role !== 'user' || typeof entry.text !== 'string') continue;
     const parsed = parseCatalogQuery(entry.text);
     if (parsed && parsed.kind === 'item_lookup') {
       lastLookup = parsed;
+      lastWasList = false;
       continue;
+    }
+    if (parsed && (parsed.kind === 'search_list' || parsed.kind === 'store_list')) {
+      lastList = parsed;
+      lastWasList = true;
+      continue;
+    }
+    const entryNormalized = normalizeMessage(entry.text);
+    if (lastWasList && lastList) {
+      // Follow-ups intermediários movem a LISTA ativa: a troca de
+      // fonte troca a fonte dela e o "mostra mais" avança a página —
+      // sem acompanhar, a troca final reconstruía a lista original,
+      // não a que o usuário estava vendo.
+      const intermediateSwap = detectListSourceSwap(entryNormalized);
+      if (intermediateSwap) {
+        const swapped = swapListPlanSource(lastList, intermediateSwap);
+        if (swapped) lastList = swapped;
+        continue;
+      }
+      const intermediateMore = matchListMore(entryNormalized);
+      if (intermediateMore) {
+        lastList = {
+          ...lastList,
+          limit: intermediateMore.requestedLimit || lastList.limit || 10,
+          offset: (lastList.offset || 0) + (lastList.limit || 10),
+        };
+        continue;
+      }
     }
     if (!lastLookup) continue;
     // Follow-ups intermediários também movem a consulta reconstruída:
@@ -1056,7 +1160,6 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
     // "e na lojinha?" após uma troca de item buscava o item antigo na
     // lojinha (regressão revisor interno PR #377). Preço referencial
     // ("e quanto custa ele?") não é troca de item e não move nada.
-    const entryNormalized = normalizeMessage(entry.text);
     if (STORE_SOURCE_SWAP.test(entryNormalized) || STORE_SOURCE_SWAP_IN_TEXT.test(entryNormalized)) {
       lastLookup = { ...lastLookup, source: 'store' };
       continue;
@@ -1068,8 +1171,26 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
     const historySwap = entryNormalized.match(/^e (?:o |a )?(.+)$/);
     if (historySwap && !/^(quanto|qual|quem|quando|onde)\b/.test(historySwap[1].trim())) {
       const swappedName = cleanItemQuery(historySwap[1]);
-      if (swappedName) lastLookup = { ...lastLookup, nameQuery: swappedName };
+      if (swappedName) {
+        lastLookup = { ...lastLookup, nameQuery: swappedName };
+        // A troca de item bem-sucedida devolve o contexto mais
+        // recente ao ITEM, simétrico ao item_lookup parseado: sem
+        // limpar a marca, uma lista de turnos atrás continuava
+        // "ativa" para sempre e a troca de fonte final mirava a
+        // lista velha, não o item trocado (regressão revisor interno
+        // troca de fonte a partir de lista: item → lista → "e o
+        // papel kraft?" → "e no catálogo?").
+        lastWasList = false;
+      }
     }
+  }
+  // O contexto mais recente manda: lista ativa troca como lista
+  // (mesma fonte → null, via swapListPlanSource); senão, o caminho de
+  // item de sempre. "e nos insumos?" sobre ITEM segue sem troca —
+  // insumos só é destino a partir de lista.
+  if (lastWasList && lastList) {
+    const target = wantsStore ? 'store' : wantsCatalog ? 'catalog' : 'supply';
+    return swapListPlanSource(lastList, target);
   }
   if (!lastLookup) return null;
   if (wantsStore && lastLookup.source !== 'store') {

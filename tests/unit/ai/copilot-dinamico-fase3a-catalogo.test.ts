@@ -1472,3 +1472,138 @@ describe('Copiloto dinâmico fase 3A: truncamento da query bruta de produtos (re
     expect(generateContent).not.toHaveBeenCalled();
   });
 });
+
+describe('Copiloto dinâmico: troca de fonte a partir de LISTA (regressão validação dev 2026-12-20)', () => {
+  // A troca de fonte determinística só funcionava a partir de
+  // referência de ITEM. Depois de uma LISTA da lojinha, "e no
+  // catálogo?" retornava null no follow-up e caía no Gemini (lento,
+  // com timeout de provedor na validação logada em dev). A troca a
+  // partir de lista gera a lista equivalente na fonte nova, com o
+  // termo preservado e a paginação resetada para a primeira página.
+  it('parser: lista da lojinha → "e no catálogo?" gera a lista do catálogo', () => {
+    const seed = { kind: 'store_list', source: 'store', limit: 10, offset: 0 };
+    expect(parseCatalogFollowUp('e no catálogo?', [], seed)).toMatchObject({
+      kind: 'search_list', source: 'catalog', term: '', limit: 10, offset: 0,
+    });
+  });
+
+  it('parser: lista do catálogo → "e na lojinha?" gera a lista da vitrine', () => {
+    const seed = { kind: 'search_list', source: 'catalog', term: '', limit: 10, offset: 0 };
+    expect(parseCatalogFollowUp('e na lojinha?', [], seed)).toMatchObject({
+      kind: 'store_list', source: 'store', limit: 10, offset: 0,
+    });
+  });
+
+  it('parser: troca a partir de lista COM termo mantém o termo filtrado', () => {
+    const storeSeed = { kind: 'store_list', source: 'store', term: 'caixas', limit: 10, offset: 0 };
+    expect(parseCatalogFollowUp('e no catálogo?', [], storeSeed)).toMatchObject({
+      kind: 'search_list', source: 'catalog', term: 'caixas', offset: 0,
+    });
+    const catalogSeed = { kind: 'search_list', source: 'catalog', term: 'caixas', limit: 10, offset: 0 };
+    expect(parseCatalogFollowUp('e na lojinha?', [], catalogSeed)).toMatchObject({
+      kind: 'store_list', source: 'store', term: 'caixas', offset: 0,
+    });
+  });
+
+  it('parser: lista de insumos troca para lojinha e para o catálogo mantendo o termo', () => {
+    const seed = { kind: 'search_list', source: 'supply', term: 'papel', limit: 10, offset: 0 };
+    expect(parseCatalogFollowUp('e na lojinha?', [], seed)).toMatchObject({
+      kind: 'store_list', source: 'store', term: 'papel', offset: 0,
+    });
+    expect(parseCatalogFollowUp('e no catálogo?', [], seed)).toMatchObject({
+      kind: 'search_list', source: 'catalog', term: 'papel', offset: 0,
+    });
+  });
+
+  it('parser: lista ampla (auto) → "e nos insumos?" escopa a lista aos insumos com o termo', () => {
+    const seed = { kind: 'search_list', source: 'auto', term: 'caixas', limit: 10, offset: 0 };
+    expect(parseCatalogFollowUp('e nos insumos?', [], seed)).toMatchObject({
+      kind: 'search_list', source: 'supply', term: 'caixas', offset: 0,
+    });
+    const catalogSeed = { kind: 'search_list', source: 'catalog', term: 'caixas', limit: 10, offset: 0 };
+    expect(parseCatalogFollowUp('e nos insumos?', [], catalogSeed)).toMatchObject({
+      kind: 'search_list', source: 'supply', term: 'caixas', offset: 0,
+    });
+  });
+
+  it('parser: troca reseta a paginação (seed na página 2 volta ao offset 0) e a referência faz round-trip', () => {
+    const seed = { kind: 'store_list', source: 'store', limit: 10, offset: 10 };
+    const swapped = parseCatalogFollowUp('e no catálogo?', [], seed);
+    expect(swapped).toMatchObject({ kind: 'search_list', source: 'catalog', offset: 0 });
+    const restored = catalogPlanFromSerialized(serializeCatalogPlan(swapped));
+    expect(restored).toMatchObject({ kind: 'search_list', source: 'catalog', offset: 0 });
+    // E a lista trocada pagina a partir da nova fonte.
+    expect(parseCatalogFollowUp('mostra mais', [], restored)).toMatchObject({
+      kind: 'search_list', source: 'catalog', offset: 10,
+    });
+  });
+
+  it('parser: troca para a MESMA fonte a partir de lista segue null (comportamento seguro)', () => {
+    expect(parseCatalogFollowUp('e na lojinha?', [], { kind: 'store_list', source: 'store', limit: 10, offset: 0 })).toBeNull();
+    expect(parseCatalogFollowUp('e no catálogo?', [], { kind: 'search_list', source: 'catalog', term: '', limit: 10, offset: 0 })).toBeNull();
+    expect(parseCatalogFollowUp('e nos insumos?', [], { kind: 'search_list', source: 'supply', term: '', limit: 10, offset: 0 })).toBeNull();
+  });
+
+  it('parser: follow-up não relacionado a partir de lista segue como está (null)', () => {
+    const seed = { kind: 'store_list', source: 'store', limit: 10, offset: 0 };
+    expect(parseCatalogFollowUp('e o papel kraft?', [], seed)).toBeNull();
+    expect(parseCatalogFollowUp('bom dia', [], seed)).toBeNull();
+  });
+
+  it('reconstrução sem seed: histórico com lista da lojinha → "e no catálogo?" gera a lista do catálogo', () => {
+    const history = [{ role: 'user', text: 'o que tem na lojinha?' }];
+    expect(parseCatalogFollowUp('e no catálogo?', history)).toMatchObject({
+      kind: 'search_list', source: 'catalog', term: '', offset: 0,
+    });
+  });
+
+  it('reconstrução sem seed: lista com termo + "mostra mais" intermediário → troca mantém termo e reseta offset', () => {
+    const history = [
+      { role: 'user', text: 'quais os preços das caixas na lojinha?' },
+      { role: 'user', text: 'mostra mais' },
+    ];
+    expect(parseCatalogFollowUp('e no catálogo?', history)).toMatchObject({
+      kind: 'search_list', source: 'catalog', term: 'caixas', offset: 0,
+    });
+  });
+
+  it('reconstrução sem seed: guarda — "e nos insumos?" após lookup de ITEM segue null (troca de item p/ insumos não existe)', () => {
+    const history = [{ role: 'user', text: 'quanto custa a caixa kraft 15x15?' }];
+    expect(parseCatalogFollowUp('e nos insumos?', history)).toBeNull();
+  });
+
+  it('handler: "o que tem na lojinha?" → "e no catálogo?" responde a lista do catálogo sem Gemini', async () => {
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('o que tem na lojinha?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    const second = await handler(adminRequest('e no catálogo?', {
+      history: [
+        { role: 'user', text: 'o que tem na lojinha?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'storefront', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    // Item que só existe no catálogo interno (não está na vitrine).
+    expect(second.reply).toContain('Convite de Casamento');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('handler: lista do catálogo → "e na lojinha?" responde a vitrine sem Gemini', async () => {
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quais os preços dos produtos do catálogo?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    const second = await handler(adminRequest('e na lojinha?', {
+      history: [
+        { role: 'user', text: 'quais os preços dos produtos do catálogo?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'storefront', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(second.reply).toContain('Caneca Personalizada');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+});
