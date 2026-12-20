@@ -58,6 +58,7 @@ const catalogProducts: Product[] = [
   { id: 'p2', userId: 'u1', name: 'Agenda 2027', unitPrice: 89.9, createdAt: '2026-01-01T00:00:00.000Z' },
   { id: 'p3', userId: 'u1', name: 'Amostra Grátis', unitPrice: 0, createdAt: '2026-01-01T00:00:00.000Z' },
   { id: 'p4', userId: 'u1', name: 'Kit Luxo', unitPrice: 1234.56, createdAt: '2026-01-01T00:00:00.000Z' },
+  { id: 'p5', userId: 'u1', name: 'Kit Premium', unitPrice: 1500, createdAt: '2026-01-01T00:00:00.000Z' },
 ];
 
 const baseEditData: OrderEditState = {
@@ -301,15 +302,66 @@ describe('R2 — viradas de brinde e baseline legada (correção b)', () => {
   });
 });
 
-describe('R2 — sonda pré-existente (NÃO é regressão desta branch)', () => {
-  it("parseDecimalMoneyInput não aceita milhar ('1.234,56' -> null): recálculo com linha >= 1000 gera total não-finito, como na main", () => {
-    expect(parseDecimalMoneyInput('1.234,56')).toBeNull();
+describe('Codex P2 — preço de catálogo >= R$ 1.000 precisa continuar parseável', () => {
+  it("parseDecimalMoneyInput aceita a forma agrupada que o formatador produz ('1.234,56'): recálculo com linha >= 1000 gera total finito e correto", () => {
+    expect(parseDecimalMoneyInput('1.234,56')).toBe(1234.56);
     const result = computeEditPricingState({
       order: order(1100, [{ name: 'Kit Luxo', quantity: 1, unitPrice: 1234.56 }]),
       editProducts: [{ name: 'Kit Luxo', quantity: '2', unitPrice: '1.234,56' }],
       editProductsBaseline: [{ name: 'Kit Luxo', quantity: '1', unitPrice: '1.234,56' }],
     });
     expect(result.editPricingChanged).toBe(true);
-    expect(Number.isFinite(result.totalPrice)).toBe(false);
+    expect(Number.isFinite(result.totalPrice)).toBe(true);
+    expect(result.totalPrice).toBe(2469.12);
+  });
+
+  it('EDIÇÃO ponta a ponta: selecionar produto de R$ 1.500,00 grava preço parseável, total finito recalculado e o blur não reintroduz NaN', () => {
+    mount([{ name: 'Item Manual', quantity: '2', unitPrice: '50,00' }]);
+    selectOnRow(0, 'Kit Premium');
+    const items = state();
+    expect(items[0].name).toBe('Kit Premium');
+    // O seletor grava a forma agrupada do formatador…
+    expect(items[0].unitPrice).toBe('1.500,00');
+    // …que precisa voltar pelo parser (antes do fix: null -> NaN -> save recusado).
+    expect(parseDecimalMoneyInput(items[0].unitPrice)).toBe(1500);
+    const result = computeEditPricingState({
+      order: order(100, [{ name: 'Item Manual', quantity: 2, unitPrice: 50 }]),
+      editProducts: items,
+      editProductsBaseline: [{ name: 'Item Manual', quantity: '2', unitPrice: '50,00' }],
+    });
+    expect(result.editPricingChanged).toBe(true);
+    expect(Number.isFinite(result.totalPrice)).toBe(true);
+    expect(result.totalPrice).toBe(3000);
+
+    // Blur no campo de preço: o onBlur reformata com formatDecimalMoneyInput
+    // (agrupa de novo) — a string resultante precisa continuar parseável.
+    const priceInput = Array.from(document.querySelectorAll('input')).find(
+      (i) => i.value === '1.500,00'
+    ) as HTMLInputElement;
+    expect(priceInput, 'campo de preço com 1.500,00 visível').toBeTruthy();
+    act(() => {
+      priceInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    const afterBlur = state();
+    expect(afterBlur[0].unitPrice).toBe('1.500,00');
+    expect(parseDecimalMoneyInput(afterBlur[0].unitPrice)).toBe(1500);
+    const afterBlurPricing = computeEditPricingState({
+      order: order(100, [{ name: 'Item Manual', quantity: 2, unitPrice: 50 }]),
+      editProducts: afterBlur,
+      editProductsBaseline: [{ name: 'Item Manual', quantity: '2', unitPrice: '50,00' }],
+    });
+    expect(Number.isFinite(afterBlurPricing.totalPrice)).toBe(true);
+    expect(afterBlurPricing.totalPrice).toBe(3000);
+  });
+
+  it('CRIAÇÃO (componente compartilhado): mesma seleção >= 1000 no seletor grava preço parseável', () => {
+    // NewOrderItemsSelect é o mesmo componente usado na criação e na edição;
+    // o harness acima monta via OrderEditForm, que o reutiliza — a seleção do
+    // Kit Premium exercita o handler compartilhado de clique do catálogo.
+    mount([{ name: '', quantity: '1', unitPrice: '' }]);
+    selectOnRow(0, 'Kit Premium');
+    const items = state();
+    expect(items[0].unitPrice).toBe('1.500,00');
+    expect(parseDecimalMoneyInput(items[0].unitPrice)).toBe(1500);
   });
 });
