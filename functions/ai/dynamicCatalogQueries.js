@@ -350,7 +350,10 @@ const PLAN_MODES = new Set(['item', 'ambiguous', 'list']);
 function sanitizeCatalogText(value) {
   const normalized = normalizeName(value);
   if (!normalized || normalized.length > 70) return null;
-  if (!/^[a-z0-9][a-z0-9\s-]*$/.test(normalized)) return null;
+  // Barra e ponto são comuns em nome de item ("Caixa 15/15", "Papel
+  // 0.5mm") e seguros aqui: o nome saneado só volta como termo de busca
+  // e rótulo, nunca como id/comando.
+  if (!/^[a-z0-9][a-z0-9\s/.-]*$/.test(normalized)) return null;
   return normalized;
 }
 
@@ -362,6 +365,17 @@ function validCandidate(raw) {
   if (!PLAN_SOURCES.has(source) || source === 'auto') return null;
   if (!ID_PATTERN.test(id) || !name) return null;
   return { source, id, name };
+}
+
+/**
+ * Candidatos que sobrevivem ao saneamento da referência, na ordem
+ * original. O esclarecimento exibido e a referência serializada DEVEM
+ * sair desta mesma sequência: numerar a lista crua e serializar a
+ * filtrada desloca os ordinais ("a primeira" selecionaria o segundo
+ * item exibido e devolveria o preço errado).
+ */
+function serializableCatalogCandidates(candidates = []) {
+  return (Array.isArray(candidates) ? candidates : []).filter((candidate) => validCandidate(candidate));
 }
 
 function serializeCatalogPlan(plan) {
@@ -380,8 +394,10 @@ function serializeCatalogPlan(plan) {
     };
   }
   if (plan.kind === 'ambiguous') {
-    const candidates = (plan.candidates || []).map(validCandidate).filter(Boolean).slice(0, 5);
-    if (!candidates.length) return null;
+    // Posições preservadas (null no lugar do candidato inválido): filtrar
+    // aqui deslocaria a numeração que o usuário viu no esclarecimento.
+    const candidates = (plan.candidates || []).map(validCandidate).slice(0, 5);
+    if (!candidates.some(Boolean)) return null;
     return { mode: 'ambiguous', candidates, nameQuery: sanitizeCatalogText(plan.nameQuery) };
   }
   if (plan.kind === 'store_list' || plan.kind === 'search_list' || plan.kind === 'list') {
@@ -420,10 +436,12 @@ function catalogPlanFromSerialized(raw) {
     };
   }
   if (raw.mode === 'ambiguous') {
+    // Mesma preservação de posições da serialização: candidato inválido
+    // vira null no seu índice, nunca some deslocando os ordinais.
     const candidates = Array.isArray(raw.candidates)
-      ? raw.candidates.map(validCandidate).filter(Boolean).slice(0, 5)
+      ? raw.candidates.map(validCandidate).slice(0, 5)
       : [];
-    if (!candidates.length) return null;
+    if (!candidates.some(Boolean)) return null;
     return { kind: 'ambiguous', candidates, nameQuery: sanitizeCatalogText(raw.nameQuery) };
   }
   const limit = Math.min(Math.max(Number(raw.limit) || 10, 1), 50);
@@ -566,4 +584,5 @@ module.exports = {
   serializeCatalogPlan,
   catalogPlanFromSerialized,
   sanitizeCatalogText,
+  serializableCatalogCandidates,
 };

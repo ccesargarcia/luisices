@@ -443,6 +443,139 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
     expect(second.reply).toContain('Mostrando 11–12 de 12');
   });
 
+  it('insumos no teto do repositório (100) contam como janela truncada (regressão Codex)', async () => {
+    // getSupplies limita a leitura a 100 (admin) e o totalCount do
+    // executor conta só essa amostra: total === retornados NÃO prova
+    // conjunto completo.
+    const manySupplies = [
+      { id: 'ins-papel-kraft', name: 'Papel Kraft 180g', category: 'Papéis', unit: 'm', unitCost: 3.5, currentStock: 42 },
+      ...Array.from({ length: 99 }, (_, i) => ({
+        id: `ins-generico-${i}`, name: `Insumo Genérico ${i}`, category: 'Vários', unit: 'un', unitCost: 1, currentStock: 1,
+      })),
+    ];
+    const { deps, generateContent } = makeDeps({
+      executeListSupplies: vi.fn(async () => ({ success: true, totalCount: manySupplies.length, supplies: manySupplies })),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    // Match único dentro da amostra truncada não é aceito.
+    const unique = await handler(adminRequest('quanto custa o insumo papel kraft 180g?'));
+    expect(unique).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(unique.reply).toContain('termo mais específico');
+    expect(unique.reply).not.toContain('3,50');
+    // Ausência sobre a amostra truncada também não é concluída.
+    const absent = await handler(adminRequest('quanto custa o insumo agenda planner?'));
+    expect(absent).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(absent.reply).toContain('termo mais específico');
+    expect(absent.reply).not.toContain('Não encontrei');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('lojinha no teto do repositório (50) declara parcialidade e não conclui ausência (regressão Codex)', async () => {
+    // getStoreProducts limita a leitura a 50 e o totalCount conta só a
+    // amostra: lista sai com aviso e item fora da janela não vira
+    // "não encontrei" definitivo.
+    const manyStore = Array.from({ length: 50 }, (_, i) => ({
+      id: `loja-item-${i}`, name: `Item Vitrine ${String(i + 1).padStart(2, '0')}`, price: 10 + i, category: 'Vários', status: 'active', leadTimeDays: 2,
+    }));
+    const { deps, generateContent } = makeDeps({
+      executeListStoreProducts: vi.fn(async () => ({ success: true, totalCount: manyStore.length, products: manyStore })),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const list = await handler(adminRequest('quais produtos estão na lojinha?'));
+    expect(list).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(list.reply).toContain('pode haver mais produtos fora desta lista');
+    const absent = await handler(adminRequest('quanto custa a agenda planner na lojinha?'));
+    expect(absent).toMatchObject({ success: true, deterministicRoute: 'store_query_clarification' });
+    expect(absent.reply).toContain('termo mais específico');
+    expect(absent.reply).not.toContain('Não encontrei');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('esclarecimento com nome com barra: “a primeira” é o primeiro exibido (regressão Codex)', async () => {
+    const { deps } = makeDeps({
+      executeListProducts: vi.fn(async () => ({
+        success: true,
+        totalCount: 2,
+        products: [
+          { id: 'prod-caixa-1515', name: 'Caixa 15/15', unitPrice: 10, category: 'Embalagens', leadTimeDays: 2 },
+          { id: 'prod-caixa-azul', name: 'Caixa Azul', unitPrice: 9.9, category: 'Embalagens', leadTimeDays: 2 },
+        ],
+      })),
+      executeListSupplies: vi.fn(async () => ({ success: true, totalCount: 0, supplies: [] })),
+      executeListPricingModels: vi.fn(async () => ({ success: true, totalCount: 0, models: [] })),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa caixa?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(first.reply).toContain('1. **Caixa 15/15**');
+    expect(first.reply).toContain('2. **Caixa Azul**');
+    const second = await handler(adminRequest('a primeira', {
+      history: [
+        { role: 'user', text: 'quanto custa caixa?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Caixa 15/15');
+    expect(second.reply).toContain('10,00');
+    expect(second.reply).not.toContain('9,90');
+  });
+
+  it('candidato não serializável não desloca a numeração exibida (regressão Codex)', async () => {
+    const { deps } = makeDeps({
+      executeListProducts: vi.fn(async () => ({
+        success: true,
+        totalCount: 2,
+        products: [
+          { id: 'prod-caixa-grande', name: 'Caixa Personalizada de Papel Kraft Reciclado com Tampa Articulada e Visor Transparente', unitPrice: 30, category: 'Embalagens', leadTimeDays: 2 },
+          { id: 'prod-caixa-azul', name: 'Caixa Azul', unitPrice: 9.9, category: 'Embalagens', leadTimeDays: 2 },
+        ],
+      })),
+      executeListSupplies: vi.fn(async () => ({ success: true, totalCount: 0, supplies: [] })),
+      executeListPricingModels: vi.fn(async () => ({ success: true, totalCount: 0, models: [] })),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa caixa?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    // Exibido e serializado saem da mesma sequência: o item que não
+    // sobrevive ao saneamento não aparece numerado.
+    expect(first.reply).toContain('1. **Caixa Azul**');
+    expect(first.reply).not.toContain('Visor Transparente');
+    const second = await handler(adminRequest('a primeira', {
+      history: [
+        { role: 'user', text: 'quanto custa caixa?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Caixa Azul');
+    expect(second.reply).toContain('9,90');
+  });
+
+  it('serialização de candidatos preserva posições (inválido vira null no índice)', () => {
+    const serialized = serializeCatalogPlan({
+      kind: 'ambiguous',
+      nameQuery: 'caixa',
+      candidates: [
+        { source: 'catalog', id: 'prod-caixa-grande', name: 'Caixa Personalizada de Papel Kraft Reciclado com Tampa Articulada e Visor Transparente' },
+        { source: 'catalog', id: 'prod-caixa-azul', name: 'Caixa Azul' },
+      ],
+    });
+    expect(serialized.candidates).toHaveLength(2);
+    expect(serialized.candidates[0]).toBeNull();
+    expect(serialized.candidates[1]).toMatchObject({ id: 'prod-caixa-azul' });
+    const plan = catalogPlanFromSerialized(serialized);
+    expect(plan.candidates).toHaveLength(2);
+    expect(plan.candidates[0]).toBeNull();
+    // Selecionar o índice inválido não redireciona para o próximo item.
+    expect(parseCatalogFollowUp('a primeira', [], plan)).toBeNull();
+    expect(parseCatalogFollowUp('a segunda', [], plan)).toMatchObject({
+      kind: 'item_by_id', itemId: 'prod-caixa-azul',
+    });
+  });
+
   it('telemetria classifica as rotas novas nos domínios catalogo/lojinha', () => {
     expect(classifyIntent('quanto custa a caixa?', { deterministicRoute: 'catalog_query' }))
       .toMatchObject({ intentDomain: 'catalogo', routeTaken: 'planner' });

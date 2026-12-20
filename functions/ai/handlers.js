@@ -38,6 +38,7 @@ const {
   formatSearchList,
   serializeCatalogPlan,
   catalogPlanFromSerialized,
+  serializableCatalogCandidates,
 } = require('./dynamicCatalogQueries');
 const {
   isFinancialAnalysisIntent,
@@ -123,12 +124,18 @@ async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
     const result = await toolsExecutor.executeListSupplies({ searchTerm: '', limit: 100 }, scope);
     const supplies = Array.isArray(result?.supplies) ? result.supplies : [];
     const total = Number.isFinite(result?.totalCount) ? result.totalCount : supplies.length;
+    // O totalCount do executor conta só a amostra já limitada pelo
+    // repositório (getSupplies: limit 100 p/ admin/precificação, 50 p/
+    // proprietário) — comparar total × retornados nunca acusa corte.
+    // Bater no teto do repositório é o sinal conservador de janela
+    // possivelmente truncada, como nas fontes de produtos/modelos.
+    const repositoryCap = (scope?.isAdmin || scope?.canViewPricing) ? 100 : 50;
     return {
       candidates: supplies.map((s) => ({
         source, id: s.id, name: s.name, category: s.category || '',
         price: s.unitCost, unit: s.unit || 'un', currentStock: s.currentStock,
       })).filter(matchesTerm),
-      truncated: total > supplies.length,
+      truncated: total > supplies.length || supplies.length >= repositoryCap,
     };
   }
   if (source === 'pricing_model') {
@@ -152,7 +159,10 @@ async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
       source, id: p.id, name: p.name, category: p.category || '',
       price: p.price, leadTimeDays: p.leadTimeDays, status: p.status || 'active',
     })).filter(matchesTerm),
-    truncated: total > products.length,
+    // getStoreProducts limita a leitura a 50 no repositório e o
+    // totalCount conta só essa amostra: bater no teto é janela
+    // possivelmente truncada (mesmo sinal das outras fontes).
+    truncated: total > products.length || products.length >= 50,
   };
 }
 
@@ -1342,19 +1352,31 @@ function createAiAgentChatHandler(deps = {}) {
               [],
             );
           } else if (resolution && resolution.status === 'ambiguous') {
-            catalogResult = catalogReply(
-              formatItemClarification(catalogPlan.nameQuery, resolution.candidates),
-              clarificationRoute,
-              [{
-                kind: 'catalog_query',
-                query: serializeCatalogPlan({
-                  kind: 'ambiguous',
-                  candidates: resolution.candidates,
-                  nameQuery: catalogPlan.nameQuery,
-                }),
-                capturedAt: catalogCapturedAt,
-              }],
-            );
+            // Opções exibidas e referência serializada saem da MESMA
+            // sequência validada: candidato com nome rejeitado pelo
+            // saneamento não entra em nenhuma das duas, senão a
+            // numeração exibida desloca e "a primeira" seleciona o
+            // segundo item (preço errado).
+            const displayCandidates = serializableCatalogCandidates(resolution.candidates);
+            catalogResult = displayCandidates.length
+              ? catalogReply(
+                formatItemClarification(catalogPlan.nameQuery, displayCandidates),
+                clarificationRoute,
+                [{
+                  kind: 'catalog_query',
+                  query: serializeCatalogPlan({
+                    kind: 'ambiguous',
+                    candidates: displayCandidates,
+                    nameQuery: catalogPlan.nameQuery,
+                  }),
+                  capturedAt: catalogCapturedAt,
+                }],
+              )
+              : catalogReply(
+                `Encontrei mais de um item parecido com “${term}”, mas não consigo listar as opções com segurança. Me diga o nome completo do item que eu busco de novo.`,
+                clarificationRoute,
+                [],
+              );
           } else {
             catalogResult = catalogReply(
               formatItemNotFound(term, { source: catalogPlan.source, skippedSources }),
