@@ -923,20 +923,6 @@ class AiToolsExecutor {
     const status = args.status || 'all';
     const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
     const requestedOffset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
-    // A leitura avança com a paginação: buscar sempre os primeiros 100
-    // tornava itens além do 100 inalcançáveis via "mostra mais". Com
-    // ordenação por valor/saldo, a janela completa (teto explícito de
-    // 5000, declarado em isPartial) é buscada antes de ordenar, para a
-    // sequência ser estável entre páginas.
-    const sortsByValue = args.sortBy === 'remainingAmount' || args.sortBy === 'totalPrice';
-    const queryLimit = sortsByValue
-      ? 5000
-      : Math.min(5000, Math.max(100, requestedOffset + limit + 1));
-    const fetched = await this.repos.getScopedOrdersByDeliveryDate(scope, {
-      startDate,
-      endDate,
-      limit: queryLimit,
-    });
     const statusAliases = { pending: 'pending', pendente: 'pending', received: 'pending', recebido: 'pending', in_contact: 'pending', 'in-progress': 'in-progress', in_progress: 'in-progress', em_producao: 'in-progress', 'em produção': 'in-progress', 'em producao': 'in-progress', 'em-andamento': 'in-progress', em_andamento: 'in-progress', producao: 'in-progress', produção: 'in-progress', completed: 'completed', concluido: 'completed', concluído: 'completed', delivered: 'completed', entregue: 'completed', pronto: 'completed', finished: 'completed', cancelled: 'cancelled', canceled: 'cancelled', cancelado: 'cancelled', cancelada: 'cancelled' };
     // Exclusão opt-in de status: só se aplica quando o chamador pede
     // (planner do Copiloto oculta cancelados em "entregas da semana",
@@ -949,6 +935,23 @@ class AiToolsExecutor {
         .map((value) => statusAliases[String(value ?? '').toLowerCase().trim()] || String(value ?? '').toLowerCase().trim())
         .filter((value) => canonicalStatuses.has(value)))]
       : [];
+    // A leitura avança com a paginação: buscar sempre os primeiros 100
+    // tornava itens além do 100 inalcançáveis via "mostra mais". Com
+    // ordenação por valor/saldo, a janela completa (teto explícito de
+    // 5000, declarado em isPartial) é buscada antes de ordenar, para a
+    // sequência ser estável entre páginas. Com exclusão de status ativa
+    // vale o mesmo: a janela completa é buscada até o teto, senão
+    // registros excluídos ocupando as primeiras leituras esconderiam
+    // entregas válidas além delas.
+    const sortsByValue = args.sortBy === 'remainingAmount' || args.sortBy === 'totalPrice';
+    const queryLimit = sortsByValue || excludeStatuses.length
+      ? 5000
+      : Math.min(5000, Math.max(100, requestedOffset + limit + 1));
+    const fetched = await this.repos.getScopedOrdersByDeliveryDate(scope, {
+      startDate,
+      endDate,
+      limit: queryLimit,
+    });
     const authorized = filterOrdersByScope(fetched, scope)
       .filter((order) => !order.isDeleted)
       .filter((order) => String(order.deliveryDate || '').slice(0, 10) >= startDate && String(order.deliveryDate || '').slice(0, 10) <= endDate)
