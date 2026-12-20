@@ -89,6 +89,27 @@ npm run copilot:review -- --decide <feedbackId> --status discarded
 
 O modo relatório é 100% somente leitura e não escreve nada — a única escrita do script é o `--decide` explícito acima, com `--status` validado por allowlist (`triaged | promoted | discarded`) e `--pr` opcional. Item promovido vira PR pequeno para `develop` pelo fluxo normal (teste com payload real, Codex limpo, merge com aval, validação logada no dev); o número desse PR volta ao documento via `--status promoted --pr <numero>`, fechando a rastreabilidade da decisão.
 
+## Aprendizado Fase D: avaliação viva (golden suite + painel de métricas)
+
+A Fase D fecha o ciclo de aprendizado com medição contínua, em duas peças — nenhuma delas agenda job, cria tela ou escreve em qualquer lugar:
+
+**1. Golden suite offline de casos reais anonimizados** — `tests/unit/ai/copilot-aprendizado-fase-d.test.ts`. Cada caso é uma pergunta no formato em que ela chega de verdade (payload de chip com o label cru com emoji, frase completa com telefone/valor de contexto, follow-up com histórico) e o esperado é a **rota + propriedades da resposta**, nunca o texto exato quando ele depende de dado. Cobertura: chips determinísticos e livres, FAQs digitadas (Alexa e lojinha), atalhos (briefing, entregas, financeiro simples), planner de pedidos (status, saldo, entregas da semana, ambiguidade → esclarecimento), planner de clientes (nomeada, devedores, ambiguidade → esclarecimento, follow-up “e quanto ela já pagou?”), briefing com histórico, financeiro comparativo e os negativos (escrita pedida, pergunta criativa e manual sem FAQ **não** viram rota determinística). Caso que representa bug já corrigido carrega o PR da correção no nome (regressões nomeadas: #365 emoji/histórico, #366 planner de pedidos, #371 clientes, #354 financeiro). **Anonimização:** nomes, telefones, valores, datas e pedidos da suíte são 100% fictícios, criados para ela — os casos nascem dos *formatos* de pergunta observados na telemetria/feedback, nunca do conteúdo de conversas reais. A suíte roda offline com mocks (sem Gemini nem Firestore) e entra no CI como qualquer teste unitário: regressão de rota conhecida não passa.
+
+**2. Painel de métricas por rota** — `scripts/copilot-metrics-report.mjs` (`npm run copilot:metrics`), somente leitura, mesma entrada de telemetria das Fases A/C e feedback opcional (`--feedback` ou `--from-admin`):
+
+```bash
+gcloud logging read 'textPayload:"copilot_chat"' --project=luisices-dev --freshness=7d --format=json > logs.json
+npm run copilot:metrics -- logs.json --days 7 --feedback feedbacks.ndjson
+```
+
+O painel entrega as métricas da seção 9 da arquitetura: total de mensagens; % respondidas sem Gemini por rota e geral (rota `gemini` e rota `erro` fora — erro não é resposta); p50/p95 de `durationMs` por rota (o evento `copilot_chat` carrega a duração total do handler); taxa de erro por rota; feedback negativo por 100 respostas por rota; custo estimado de modelo; gaps abertos (`status: new`) e idade média deles. A janela `--days` (padrão 7) filtra pelas entradas com `timestamp` do gcloud e, sem timestamp, confia na exportação `--freshness` (mesma convenção das Fases A/C), declarando o modo no relatório.
+
+Limitações declaradas no próprio relatório, sem número inventado:
+
+- **Custo é premissa, não medição:** o evento `copilot_chat` não carrega tokens (as tentativas são sanitizadas). A estimativa usa a mensagem típica documentada no PR #352 (5.000 tokens de entrada + 500 de saída) × tarifa vigente de `MODEL_PRICING_SCHEDULES_USD` (`functions/ai/config.js`) na data de referência, com câmbio de referência documentado (R$ 5,78/US$); eventos de erro ficam fora da estimativa.
+- **Tempo médio até decisão não é calculável hoje:** a decisão da Fase C grava só `status`/`resolutionPr`, sem carimbo de data — o painel calcula a idade média dos gaps *abertos* (via `createdAt`, só agregado) e declara a limitação em vez de estimar o resto.
+- Duração é a do handler completo (rota + ferramenta/modelo), não só a do modelo.
+
 ## Aprendizado Fase A: telemetria de intenção e relatório de gaps
 
 O evento `copilot_chat` também classifica a intenção sem PII (`functions/ai/telemetryIntent.js`): `routeTaken` (`faq`, `planner`, `esclarecimento`, `cache`, `gemini`, `erro`), `intentDomain`, `intentKind`, `fallbackReason` (`sem_rota`, `ambiguo`, `filtro_nao_suportado`, `permissao`, `imagem`, `erro_modelo`), `chipId` e `screen` somente de allowlists do backend (valor forjado vira `null` e nunca influencia roteamento ou permissão), `hasHistory`/`hasImage` e `questionHash`. O hash é HMAC-SHA256 da pergunta normalizada com salt secreto dedicado (`COPILOT_TELEMETRY_SALT`, mesmo valor no Firebase e na Vercel, mínimo de 16 caracteres); sem salt configurado ele é `null` de propósito — hash fraco de pergunta curta seria reconstruível por dicionário. Nenhum texto de pergunta/resposta, nome, telefone, e-mail ou id de cliente/pedido entra no evento, e nenhuma resposta muda por causa da telemetria.

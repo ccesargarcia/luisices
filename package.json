@@ -65,7 +65,8 @@
     "test:integration": "firebase emulators:exec --config firebase.test.json --project demo-luisices-review --only firestore,storage \"vitest run --config vitest.integration.config.ts\"",
     "test:presence": "firebase emulators:exec --config firebase.presence.test.json --project demo-luisices-presence --only database \"vitest run --config vitest.integration.config.ts tests/integration/rtdb-presence.test.ts\"",
     "copilot:gaps": "node scripts/copilot-gaps-report.mjs",
-    "copilot:review": "node scripts/copilot-review-report.mjs"
+    "copilot:review": "node scripts/copilot-review-report.mjs",
+    "copilot:metrics": "node scripts/copilot-metrics-report.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
