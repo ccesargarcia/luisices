@@ -149,6 +149,24 @@ function isAnaphoricFinancialFollowUp(message = '') {
   return normalized.split(' ').filter(Boolean).length <= 8;
 }
 
+const OTHER_SUBJECT_TERMS = /\b(entregas|agenda|clientes|galeria|whatsapp|orcamento|resumo do dia)\b/;
+
+/**
+ * Follow-up só de período dentro da conversa financeira: curto, menciona
+ * período, sem termo financeiro e sem assunto novo (ex.: "e em outubro de
+ * 2026?" depois de "resumo financeiro de setembro de 2026"). Ele muda o
+ * período da conversa; ignorá-lo ressuscitaria o período do turno
+ * financeiro anterior. Turno de outro assunto ("Entregas da semana") não é
+ * follow-up de período: traz termo de outro domínio e segue bloqueado.
+ */
+function isPeriodOnlyFollowUp(text = '', now = new Date()) {
+  const normalized = normalizeMessage(text);
+  if (!normalized || FINANCIAL_TERMS.test(normalized)) return false;
+  if (OTHER_SUBJECT_TERMS.test(normalized)) return false;
+  if (normalized.split(' ').filter(Boolean).length > 8) return false;
+  return mentionsPeriod(text, now);
+}
+
 function isFinancialAnalysisIntent(message = '', history = []) {
   const normalized = normalizeMessage(message);
   if (!normalized || WRITE_TERMS.test(normalized)) return false;
@@ -158,7 +176,8 @@ function isFinancialAnalysisIntent(message = '', history = []) {
 
 /**
  * Retorna o plano de comparação ou null. Períodos do histórico só são
- * herdados de turnos do usuário que também são financeiros, ou quando a
+ * herdados de turnos do usuário que também são financeiros, de follow-ups
+ * curtos só de período dentro da conversa financeira, ou quando a
  * mensagem atual é follow-up curto/anafórico de finanças; rótulos de
  * respostas anteriores nunca contam. Sem herança válida, o padrão é o MTD
  * do PR #354 (mês atual até hoje × mesmo intervalo do mês anterior).
@@ -181,7 +200,7 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   const anaphoricFollowUp = isAnaphoricFinancialFollowUp(message);
   const contextText = [...userHistory].reverse().find((text) => (
     mentionsPeriod(text, now)
-    && (anaphoricFollowUp || isFinancialTurnText(text))
+    && (anaphoricFollowUp || isFinancialTurnText(text) || isPeriodOnlyFollowUp(text, now))
   )) || '';
   const periodText = extractExplicitMonths(message, now).length > 0
     || /\b(mes passado|mes anterior|semana|este mes|deste mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|deste ano|ano atual)\b/.test(normalized)

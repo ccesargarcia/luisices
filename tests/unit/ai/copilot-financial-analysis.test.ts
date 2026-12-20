@@ -170,6 +170,24 @@ describe('Copiloto: análise financeira comparável', () => {
     ], now);
     expect(financialWeek.currentArgs).toEqual({ period: 'previous_7_days' });
     expect(financialWeek.previousArgs).toEqual({ period: 'seven_days_before_previous' });
+
+    // Follow-up só de período dentro da conversa financeira muda o período:
+    // setembro → "e em outubro de 2026?" → análise compara outubro × setembro.
+    const periodFollowUp = planFinancialAnalysis('por que o faturamento caiu?', [
+      { role: 'user', text: 'resumo financeiro de setembro de 2026' },
+      { role: 'user', text: 'e em outubro de 2026?' },
+    ], now);
+    expect(periodFollowUp.currentArgs).toEqual({ period: '2026-10' });
+    expect(periodFollowUp.previousArgs).toEqual({ period: '2026-09' });
+
+    // Mas turno de outro assunto depois do financeiro não vira "follow-up
+    // de período": a análise segue no padrão MTD.
+    const subjectChange = planFinancialAnalysis('analisa por que o financeiro caiu', [
+      { role: 'user', text: 'resumo financeiro' },
+      { role: 'user', text: 'Entregas da semana' },
+    ], now);
+    expect(subjectChange.currentArgs).toEqual({ period: 'month' });
+    expect(subjectChange.previousArgs).toEqual({ period: 'last_month_same_period' });
   });
 
   it('não-admin não analisa outro colaborador; admin passa o identificador com escopo', async () => {

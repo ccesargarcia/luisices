@@ -395,6 +395,20 @@ describe('Fase D — golden suite: financeiro comparativo (PR #354)', () => {
     expect(generateContent).not.toHaveBeenCalled();
   });
 
+  it('follow-up só de período muda o período da conversa financeira — setembro → "e em outubro de 2026?" → análise de outubro', async () => {
+    const { deps, generateContent, toolsExecutor } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('por que o faturamento caiu?', {
+      history: [
+        { role: 'user', text: 'resumo financeiro de setembro de 2026' },
+        { role: 'user', text: 'e em outubro de 2026?' },
+      ],
+    }));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'financial_analysis' });
+    expect(toolsExecutor.executeFinancialSummary.mock.calls.map((call: any[]) => call[0].period))
+      .toEqual(['2026-10', '2026-09']);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
   it('período explícito na mensagem atual vence o histórico — "deste mês" ignora setembro do histórico', async () => {
     const { deps, generateContent, toolsExecutor } = makeDeps();
     const result = await createAiAgentChatHandler(deps)(adminRequest('compara o financeiro deste mês', {
