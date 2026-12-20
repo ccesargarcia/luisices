@@ -4,6 +4,12 @@
 
 const { filterOrdersByScope, filterCustomersByScope, filterGalleryByScope } = require('./authorization');
 const { TOOL_LIMITS, CACHE_CONFIG } = require('./config');
+const {
+  SUPPLIES_RAW_LIMIT_PRIVILEGED,
+  SUPPLIES_RAW_LIMIT_OWNER,
+  STORE_PRODUCTS_RAW_LIMIT,
+  PRICING_RECIPES_DEFAULT_LIMIT,
+} = require('./catalogLimits');
 let traceMcpStep = (_phase, work) => work();
 try {
   ({ traceMcpStep } = require('../mcp/tracing'));
@@ -716,17 +722,38 @@ class AiDataRepositories {
    * Busca insumos cadastrados na coleção real 'supplies' com blindagem de escopo (R05)
    */
   async getSupplies(scope) {
-    if (!this.db) return [];
+    const { supplies } = await this.getSuppliesWithMeta(scope);
+    return supplies;
+  }
+
+  /**
+   * Variante de getSupplies com o metadado de completude da query
+   * BRUTA: queryTruncated diz se a janela da query (limit 100 p/
+   * admin/precificação, 50 p/ proprietário) saturou ANTES do filtro
+   * de active/escopo. Sem esse sinal, insumos inativos dentro da
+   * janela encolhem o retorno abaixo do teto e o consumidor conclui
+   * "não truncado" sobre uma amostra cortada — item ativo fora da
+   * janela some sem rastro e a rota responde match único errado ou
+   * "não encontrei" confiante (mesma classe do queryTruncated de
+   * listProducts; regressão revisor interno PR #377). getSupplies
+   * segue devolvendo o array puro de sempre: esta variante é o canal
+   * ADITIVO para quem precisa do metadado (executeListSupplies), e
+   * nenhum consumidor atual muda de contrato.
+   */
+  async getSuppliesWithMeta(scope) {
+    if (!this.db) return { supplies: [], queryTruncated: false };
     try {
       // Coleção oficial: 'supplies'
+      const privileged = scope.isAdmin || scope.canViewPricing;
+      const rawLimit = privileged ? SUPPLIES_RAW_LIMIT_PRIVILEGED : SUPPLIES_RAW_LIMIT_OWNER;
       let snap;
-      if (scope.isAdmin || scope.canViewPricing) {
-        snap = await this.db.collection('supplies').limit(100).get();
+      if (privileged) {
+        snap = await this.db.collection('supplies').limit(rawLimit).get();
       } else {
-        snap = await this.db.collection('supplies').where('userId', '==', scope.uid).limit(50).get();
+        snap = await this.db.collection('supplies').where('userId', '==', scope.uid).limit(rawLimit).get();
       }
 
-      return snap.docs.map((d) => {
+      const supplies = snap.docs.map((d) => {
         const data = d.data() || {};
         return {
           id: d.id,
@@ -744,6 +771,7 @@ class AiDataRepositories {
           userId: String(data.userId || ''),
         };
       }).filter((s) => s.active && (scope.isAdmin || scope.canViewPricing || s.userId === scope.uid));
+      return { supplies, queryTruncated: snap.docs.length >= rawLimit };
     } catch (err) {
       console.warn('[getSupplies] Erro ao consultar supplies:', err.message);
       throw new Error(`Falha ao consultar insumos: ${err.message}`);
@@ -753,13 +781,31 @@ class AiDataRepositories {
   /**
    * Busca produtos da lojinha
    */
-  async getStoreProducts({ includeInactive = false } = {}) {
-    if (!this.db) return [];
+  async getStoreProducts(options = {}) {
+    const { products } = await this.getStoreProductsWithMeta(options);
+    return products;
+  }
+
+  /**
+   * Variante de getStoreProducts com o metadado de completude da query
+   * BRUTA: queryTruncated diz se a janela da query (limit
+   * STORE_PRODUCTS_RAW_LIMIT) saturou. A query já filtra `active` no
+   * Firestore quando includeInactive é falso, mas o consumidor da rota
+   * (listStoreProducts com includeInactive: true) recebe a coleção
+   * inteira sem filtro nenhum — saturação da janela é o único sinal de
+   * que pode haver produto fora da amostra, e inferir do array
+   * retornado falha quando o executor fatia/filtra depois (mesma
+   * classe dos queryTruncated de produtos e insumos). getStoreProducts
+   * segue devolvendo o array puro de sempre: esta variante é o canal
+   * ADITIVO para quem precisa do metadado (listStoreProducts).
+   */
+  async getStoreProductsWithMeta({ includeInactive = false } = {}) {
+    if (!this.db) return { products: [], queryTruncated: false };
     try {
       const collection = this.db.collection('storeProducts');
       const query = includeInactive ? collection : collection.where('active', '!=', false);
-      const snap = await query.limit(50).get();
-      return snap.docs.map((d) => {
+      const snap = await query.limit(STORE_PRODUCTS_RAW_LIMIT).get();
+      const products = snap.docs.map((d) => {
         const data = d.data() || {};
         return {
           id: d.id,
@@ -775,6 +821,7 @@ class AiDataRepositories {
           internalProductId: typeof data.internalProductId === "string" ? data.internalProductId : null,
         };
       });
+      return { products, queryTruncated: snap.docs.length >= STORE_PRODUCTS_RAW_LIMIT };
     } catch (err) {
       console.warn('[getStoreProducts] Erro ao consultar storeProducts:', err.message);
       throw new Error(`Falha ao consultar produtos: ${err.message}`);
@@ -972,15 +1019,33 @@ class AiDataRepositories {
    * Busca receitas/modelos de precificação salvos
    */
   async getPricingRecipes(scope, options = {}) {
-    if (!this.db) return [];
+    const { recipes } = await this.getPricingRecipesWithMeta(scope, options);
+    return recipes;
+  }
+
+  /**
+   * Variante de getPricingRecipes com o metadado de completude da
+   * query BRUTA: queryTruncated diz se a janela da query (o limit
+   * pedido, ou PRICING_RECIPES_DEFAULT_LIMIT) saturou ANTES do filtro
+   * de escopo em memória. Sem esse sinal, o consumidor só enxerga o
+   * array pós-filtro/pós-fatia e conclui "não truncado" sobre uma
+   * amostra cortada — modelo acessível fora da janela some sem rastro
+   * (mesma classe dos queryTruncated de produtos, insumos e lojinha).
+   * getPricingRecipes segue devolvendo o array puro de sempre: esta
+   * variante é o canal ADITIVO para quem precisa do metadado
+   * (executeListPricingModels).
+   */
+  async getPricingRecipesWithMeta(scope, options = {}) {
+    if (!this.db) return { recipes: [], queryTruncated: false };
     try {
+      const rawLimit = options.limit || PRICING_RECIPES_DEFAULT_LIMIT;
       let snap;
       if (scope.isAdmin || scope.canViewPricing) {
-        snap = await this.db.collection('pricingRecipes').limit(options.limit || 50).get();
+        snap = await this.db.collection('pricingRecipes').limit(rawLimit).get();
       } else {
-        snap = await this.db.collection('pricingRecipes').where('userId', '==', scope.uid).limit(options.limit || 50).get();
+        snap = await this.db.collection('pricingRecipes').where('userId', '==', scope.uid).limit(rawLimit).get();
       }
-      return snap.docs.map((d) => {
+      const recipes = snap.docs.map((d) => {
         const data = d.data() || {};
         return {
           id: d.id,
@@ -996,9 +1061,10 @@ class AiDataRepositories {
           userId: String(data.userId || ''),
         };
       }).filter((r) => scope.isAdmin || scope.canViewPricing || r.userId === scope.uid);
+      return { recipes, queryTruncated: snap.docs.length >= rawLimit };
     } catch (err) {
       console.warn('[getPricingRecipes] Erro ao consultar modelos:', err.message);
-      return [];
+      return { recipes: [], queryTruncated: false };
     }
   }
 

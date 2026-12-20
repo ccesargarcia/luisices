@@ -72,7 +72,13 @@ function cleanItemQuery(raw) {
   if (words.length > 8) return null;
   for (const word of words) {
     if (ITEM_STOPWORDS.has(word)) return null;
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(word)) return null;
+    // Barra e ponto fazem parte de nome de item ("Caixa 15/15",
+    // "Papel 0.5mm") — o saneamento da referência (sanitizeCatalogText)
+    // já os aceitava, mas esta validação os rejeitava e o nome com
+    // barra era inconsultável na consulta direta (regressão revisor
+    // interno PR #377). A palavra continua precisando começar e
+    // terminar em alfanumérico: separador solto não vira nome.
+    if (!/^[a-z0-9](?:[a-z0-9./-]*[a-z0-9])?$/.test(word)) return null;
   }
   if (words.length === 1 && ITEM_STOPWORDS.has(words[0])) return null;
   return name;
@@ -80,12 +86,31 @@ function cleanItemQuery(raw) {
 
 const STORE_MARKER = /\b(?:na|da|do|pra|para a) (?:lojinha|vitrine|loja)\b/;
 
+// Troca de fonte no follow-up: a mensagem é SÓ o marcador, com ou sem
+// o "e" inicial ("na lojinha?" é a forma curta natural — exigir o "e"
+// mandava a frase ao Gemini), ou o marcador aparece depois do "e" numa
+// frase maior. "loja" sem diminutivo é marcador da lojinha como em
+// STORE_MARKER: sem reconhecê-la aqui, "e na loja?" caía na troca
+// genérica de item e buscava "na loja" como NOME de item no catálogo
+// (regressões revisor interno PR #377).
+const STORE_SOURCE_SWAP = /^(?:e )?(?:na|da) (?:lojinha|vitrine|loja)$/;
+const STORE_SOURCE_SWAP_IN_TEXT = /\be (?:na|da) (?:lojinha|vitrine|loja)\b/;
+const CATALOG_SOURCE_SWAP = /^(?:e )?no catalogo$/;
+
 // Marcador explícito do catálogo interno ("... no catálogo") é FONTE,
 // não parte do nome do item. Só a construção posicional no FIM da frase
 // é marcador: "catálogo" dentro do nome ("catálogo de amostras",
 // "caixa do catálogo de ofertas") NÃO é tocado, porque o marcador
 // seguido de mais texto não casa o fim da frase.
 const CATALOG_TRAILING_MARKER = /\s+(?:no|do|da|na) catalogo(?:\s+interno)?$/;
+// O mesmo marcador no INÍCIO da frase ("no catálogo, quanto custa a
+// caixa kraft 15x15?") também é fonte pedida: sem reconhecê-lo, a
+// consulta caía no escopo amplo 'auto' e o "no catalogo" inicial ainda
+// contaminava a extração do nome (regressão revisor interno PR #377).
+// Ancorado no início e seguido do restante da pergunta — "catálogo"
+// como primeira palavra de um nome continua impossível aqui porque o
+// marcador exige a preposição e um espaço depois dele.
+const CATALOG_LEADING_MARKER = /^(?:no|do|da|na) catalogo(?:\s+interno)?\s+/;
 
 function extractLimit(normalized, fallback = 10) {
   const match = normalized.match(/\b(?:top|primeir[oa]s?|mostra(?:r)?|lista(?:r)?|limite de|so|apenas)\s+(\d{1,3})\b/);
@@ -132,9 +157,14 @@ function parseNormalized(normalized) {
   // catálogo?" buscava o nome literal "caixa kraft 15x15 no catalogo"
   // e respondia "não encontrei" com o produto existindo — só os
   // marcadores de lojinha eram removidos (regressão Codex PR #377).
-  const hasCatalogMarker = CATALOG_TRAILING_MARKER.test(withoutMarker);
+  // O marcador no INÍCIO da frase ("no catálogo, quanto custa...?")
+  // sai do texto e vira a fonte do mesmo jeito (regressão revisor
+  // interno PR #377).
+  const withoutLeadingCatalogMarker = withoutMarker.replace(CATALOG_LEADING_MARKER, '');
+  const hasCatalogMarker = withoutLeadingCatalogMarker !== withoutMarker
+    || CATALOG_TRAILING_MARKER.test(withoutLeadingCatalogMarker);
   const withoutCatalogMarker = hasCatalogMarker
-    ? withoutMarker.replace(CATALOG_TRAILING_MARKER, '').trim()
+    ? withoutLeadingCatalogMarker.replace(CATALOG_TRAILING_MARKER, '').trim()
     : withoutMarker;
 
   // Lista da vitrine: pergunta de lista ancorada na lojinha.
@@ -188,6 +218,23 @@ function parseNormalized(normalized) {
           return {
             kind: 'search_list',
             source: 'supply',
+            term: '',
+            limit: extractLimit(normalized),
+            offset: 0,
+          };
+        }
+        // Espelho para o catálogo: em "quais os preços dos produtos
+        // do catálogo?", o marcador de catálogo era a fonte e o
+        // restante é só o genérico "produtos" — lista de produtos SEM
+        // filtro, escopada ao catálogo. Sem este ramo, a pergunta
+        // caía no Gemini mesmo com a lista de insumos sem filtro
+        // existindo (regressão revisor interno PR #377). Texto
+        // restante além do genérico ("produtos de festa do
+        // catálogo") não é lista geral — segue o fluxo.
+        if (hasCatalogMarker && /^(?:produtos?|itens?)?$/.test(withoutSupplyMarker)) {
+          return {
+            kind: 'search_list',
+            source: 'catalog',
             term: '',
             limit: extractLimit(normalized),
             offset: 0,
@@ -376,6 +423,17 @@ function formatStoreList(items, plan, meta = {}) {
       ? `${header}\n\nNenhum produto ativo com “${plan.term}” na vitrine no seu escopo.`
       : `${header}\n\nNenhum produto ativo na vitrine no seu escopo.`;
   }
+  if (items.length === 0) {
+    // Fatia vazia com total > 0 é paginação ALÉM DO FIM ("mostra mais"
+    // repetido depois da última página): sem esta guarda, a faixa
+    // exibida era impossível ("Mostrando 21–20 de 15"). A resposta
+    // coerente é dizer que a lista acabou (regressão revisor interno
+    // PR #377).
+    const partial = meta.isPartial
+      ? '\n⚠️ A leitura da vitrine atingiu o limite: pode haver mais produtos fora desta lista.'
+      : '';
+    return `${header}\nVocê já viu todos os ${total} produto(s) ativo(s) desta lista — não há mais produtos para mostrar.${partial}`;
+  }
   const lines = items.map((item) => {
     const parts = [`• **${item.name}** — ${priceText(item)}`];
     if (item.category) parts.push(item.category);
@@ -396,24 +454,41 @@ function formatStoreList(items, plan, meta = {}) {
 function formatSearchList(items, plan, meta = {}) {
   const total = Number.isFinite(meta.totalFound) ? meta.totalFound : items.length;
   const offset = plan.offset || 0;
-  // term '' é a lista de insumos sem filtro ("quais os preços dos
-  // insumos?"): o cabeçalho nomeia a fonte em vez de um termo vazio.
-  // Lista com escopo explícito de catálogo também nomeia a fonte: a
-  // resposta é só dos produtos, não da soma das fontes internas.
+  // term '' é a lista sem filtro de uma fonte ("quais os preços dos
+  // insumos?" / "quais os preços dos produtos do catálogo?"): o
+  // cabeçalho e os textos de vazio nomeiam a FONTE da lista, não um
+  // termo vazio — lista geral do catálogo com rótulo de insumos
+  // mentiria a origem dos itens. Lista com termo e escopo explícito
+  // de catálogo também nomeia a fonte: a resposta é só dos produtos,
+  // não da soma das fontes internas.
+  const emptyNoun = plan.source === 'catalog' ? 'produto' : 'insumo';
   const header = plan.term
     ? (plan.source === 'catalog'
       ? `🏷️ **Preços no catálogo — “${plan.term}”**`
       : `🏷️ **Preços — “${plan.term}”**`)
-    : '🧱 **Preços — insumos**';
+    : plan.source === 'catalog'
+      ? '🏷️ **Preços — catálogo**'
+      : '🧱 **Preços — insumos**';
   if (total === 0) {
     if (meta.isPartial) {
       return plan.term
         ? `${header}\n\nNão encontrei item com esse termo **na parte lida** — a leitura atingiu o limite e pode haver item fora desta amostra.`
-        : `${header}\n\nNão encontrei insumo **na parte lida** — a leitura atingiu o limite e pode haver insumo fora desta amostra.`;
+        : `${header}\n\nNão encontrei ${emptyNoun} **na parte lida** — a leitura atingiu o limite e pode haver ${emptyNoun} fora desta amostra.`;
     }
     return plan.term
       ? `${header}\n\nNenhum item encontrado com “${plan.term}” no seu escopo.`
-      : `${header}\n\nNenhum insumo cadastrado no seu escopo.`;
+      : `${header}\n\nNenhum ${emptyNoun} cadastrado no seu escopo.`;
+  }
+  if (items.length === 0) {
+    // Fatia vazia com total > 0 é paginação ALÉM DO FIM ("mostra mais"
+    // repetido depois da última página): sem esta guarda, a faixa
+    // exibida era impossível ("Mostrando 21–20 de 15"). A resposta
+    // coerente é dizer que a lista acabou (regressão revisor interno
+    // PR #377).
+    const partial = meta.isPartial
+      ? '\n⚠️ A leitura atingiu o limite: o total pode ser maior que o exibido.'
+      : '';
+    return `${header}\nVocê já viu todos os ${total} item(ns) desta lista — não há mais itens para mostrar.${partial}`;
   }
   const lines = items.map((item) => `• **${item.name}** — ${priceText(item)} (${SOURCE_LABELS[item.source] || 'no catálogo'})`);
   const showing = offset > 0
@@ -535,10 +610,10 @@ function serializeCatalogPlan(plan) {
       if (term) serialized.term = term;
     } else {
       const term = sanitizeCatalogText(plan.term);
-      // Lista de insumos sem filtro (term '') só é serializável com a
-      // fonte supply explícita: sem termo e sem fonte, a referência não
-      // diria o que listar na paginação.
-      if (!term && plan.source !== 'supply') return null;
+      // Lista sem filtro (term '') só é serializável com uma fonte
+      // única explícita (supply ou catalog): sem termo e sem fonte, a
+      // referência não diria o que listar na paginação.
+      if (!term && plan.source !== 'supply' && plan.source !== 'catalog') return null;
       if (term) serialized.term = term;
       // Escopo explícito de catálogo também é preservado: sem ele, a
       // restauração voltava 'auto' e o "mostra mais" paginaria a soma
@@ -603,9 +678,9 @@ function catalogPlanFromSerialized(raw) {
   }
   if (raw.listSource === 'internal') {
     const term = sanitizeCatalogText(raw.term);
-    // Espelho da serialização: term ausente só é válido como lista de
-    // insumos sem filtro (fonte supply explícita).
-    if (!term && raw.source !== 'supply') return null;
+    // Espelho da serialização: term ausente só é válido como lista
+    // sem filtro de fonte única explícita (supply ou catalog).
+    if (!term && raw.source !== 'supply' && raw.source !== 'catalog') return null;
     return {
       kind: 'search_list',
       // Espelho da serialização: 'catalog' explícito volta 'catalog'
@@ -621,8 +696,138 @@ function catalogPlanFromSerialized(raw) {
 
 // Seleção pós-esclarecimento precisa ser a mensagem INTEIRA (mesma regra
 // do planner de clientes): ordinal solto no meio de frase nova não é
-// seleção.
-const SELECTION_ONLY = /^(?:a |o |numero |n )?(primeir[oa]|segund[oa]|terceir[oa]|quint[oa]|quart[oa]|outr[oa]|1|2|3|4|5)$/;
+// seleção. O reconhecimento é ESTRUTURAL, por tokens — não uma lista de
+// regexes por ordem de palavras. Três rodadas de revisão (Codex e
+// revisor interno, PR #377) mostraram que enumerar ordens sempre deixa
+// a combinação vizinha de fora: a correção cobria "verbo + ordinal",
+// "ordinal ± substantivo" e "substantivo + número", e escapavam
+// "quero a opção 2", "a opção 2" e "número dois". Aqui a gramática é
+// uma só: a mensagem inteira precisa ser consumida por
+//
+//   [verbo de escolha opcional] [artigo opcional]
+//   valor e/ou substantivo, em qualquer ordem natural
+//
+// onde valor = ordinal por extenso (primeira…quinta, outra), dígito
+// 1–5 (com ª/º opcional) ou cardinal por extenso (um…cinco), e
+// substantivo = opção/item/número. Sobrou token sem papel, faltou
+// valor, ou há dois valores/substantivos → NÃO é seleção (null).
+// Cardinal por extenso solto ("dois") não é seleção: só vale
+// acompanhado do substantivo ("opção dois", "número dois"), onde a
+// intenção é inequívoca. Quem valida a faixa (índice dentro dos
+// candidatos exibidos) é o handler, como sempre foi.
+//
+// Extensões léxicas fechadas (revisor interno, conferência do
+// reconhecedor estrutural): a gramática por papéis estava certa, mas
+// quatro conjuntos de vocabulário natural ficavam fora dela —
+// (1) o substantivo COMPOSTO "opção número"/"item número" (a forma
+// mais comum em pt-BR) conta como UM substantivo, só nos compostos
+// da lista fechada abaixo; (2) a abreviação "nº" é o substantivo "n"
+// (sobrevive à normalização como token próprio; o mapeamento é só
+// deste reconhecedor, sem tocar na normalização global); (3) "vai
+// na" é locução verbal de escolha e o "na" é o artigo dela — "vai"
+// solto continua fora da gramática; (4) o sufixo de cortesia
+// "por favor" é consumido só no fim da mensagem e uma única vez —
+// em qualquer outra posição, os tokens ficam sem papel e a frase é
+// rejeitada como sempre.
+//
+// Cluster léxico final (revisor interno, bloco M da conferência das
+// extensões): cinco vizinhos naturais da mesma família, todos de
+// vocabulário, nenhum de estrutura — (5) "vai no" é a contrapartida
+// masculina de "vai na" ("vai no segundo", pensando em "o item/o
+// produto") e entra como locução, com o "no" como artigo dela;
+// (6) "vou" (forma de "ir" coerente com "vai de"/"vai na"/"vai no")
+// e "manda" entram no conjunto fechado de verbos de escolha — e,
+// para "vou na segunda" consumir o "na", as contrações "na"/"no"
+// (em + a / em + o) têm o mesmo papel de artigo que "a"/"o": token
+// seguinte sem papel continua rejeitando ("vou na caixa" e "manda
+// a caixa" NÃO são seleção); (7) as cortesias finais ganham as
+// formas fechadas "por gentileza" (equivalente a "por favor") e
+// "pfv" (abreviação de chat, token único) — consumidas uma única
+// vez e só no fim, como a original.
+const SELECTION_VERB_PHRASES = [
+  ['vai', 'de'],
+  ['vai', 'na'],
+  ['vai', 'no'],
+  ['fica', 'com'],
+  ['da', 'me'],
+  ['me', 'da'],
+];
+const SELECTION_VERBS = new Set(['quero', 'escolho', 'prefiro', 'pego', 'vou', 'manda']);
+const SELECTION_NOUNS = new Set(['opcao', 'item', 'numero', 'n']);
+const SELECTION_NOUN_COMPOUNDS = new Set([
+  'opcao numero',
+  'item numero',
+  // Com a abreviação mapeada para "n": "opção nº", "item nº".
+  'opcao n',
+  'item n',
+]);
+// "na"/"no" são as contrações de em + a / em + o: mesmo papel de
+// artigo ("vou na segunda", "quero no segundo").
+const SELECTION_ARTICLES = new Set(['a', 'o', 'na', 'no']);
+// Cortesias finais fechadas: consumidas uma única vez e só no fim
+// da mensagem ("a segunda por favor", "…por gentileza", "…pfv").
+const SELECTION_COURTESY_SUFFIXES = [
+  ['por', 'favor'],
+  ['por', 'gentileza'],
+];
+const SELECTION_COURTESY_TOKENS = new Set(['pfv']);
+const SELECTION_ORDINAL = /^(?:primeir|segund|terceir|quart|quint|outr)[oa]$/;
+const SELECTION_DIGIT = /^[1-5](?:[ºª]|[oa])?$/;
+const SELECTION_CARDINAL_WORDS = new Set(['um', 'uma', 'dois', 'tres', 'quatro', 'cinco']);
+
+function matchSelectionOrdinal(normalized) {
+  const tokens = String(normalized || '')
+    .split(' ')
+    .filter(Boolean)
+    // "nº"/"n°" são o substantivo "n" (abreviação de número).
+    .map((token) => (token === 'nº' || token === 'n°' ? 'n' : token));
+  // Cortesia final: uma das formas fechadas, consumida uma única
+  // vez e só no fim ("por favor"/"por gentileza", ou o token "pfv").
+  if (tokens.length >= 2
+    && SELECTION_COURTESY_SUFFIXES.some(
+      ([first, second]) => tokens[tokens.length - 2] === first
+        && tokens[tokens.length - 1] === second,
+    )) {
+    tokens.length -= 2;
+  } else if (SELECTION_COURTESY_TOKENS.has(tokens[tokens.length - 1])) {
+    tokens.length -= 1;
+  }
+  let i = 0;
+
+  // Verbo de escolha opcional no início ("quero", "vai de", "fica com"…).
+  const phrase = SELECTION_VERB_PHRASES.find(
+    ([first, second]) => tokens[0] === first && tokens[1] === second,
+  );
+  if (phrase) i = 2;
+  else if (SELECTION_VERBS.has(tokens[0])) i = 1;
+
+  let value = null;
+  let valueIsCardinalWord = false;
+  let nounSeen = false;
+  for (; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (SELECTION_ARTICLES.has(token)) continue;
+    if (SELECTION_NOUNS.has(token)) {
+      if (nounSeen) return null;
+      nounSeen = true;
+      // Substantivo composto da lista fechada ("opção número",
+      // "item número", "opção nº"): o segundo substantivo é parte
+      // do mesmo substantivo, não um segundo. Fora da lista, dois
+      // substantivos seguem rejeitados no próximo token.
+      if (SELECTION_NOUN_COMPOUNDS.has(`${token} ${tokens[i + 1] || ''}`)) i += 1;
+      continue;
+    }
+    const isValue = SELECTION_ORDINAL.test(token)
+      || SELECTION_DIGIT.test(token)
+      || SELECTION_CARDINAL_WORDS.has(token);
+    if (!isValue || value !== null) return null;
+    value = token;
+    valueIsCardinalWord = SELECTION_CARDINAL_WORDS.has(token);
+  }
+  if (value === null) return null;
+  if (valueIsCardinalWord && !nounSeen) return null;
+  return value;
+}
 
 /**
  * Follow-ups sobre a última consulta de catálogo/lojinha da conversa.
@@ -673,15 +878,36 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
   }
 
   if (seedPlan?.kind === 'ambiguous') {
-    const selection = normalized.match(SELECTION_ONLY);
-    if (!selection) return null;
-    const token = selection[1];
+    const selectionToken = matchSelectionOrdinal(normalized);
+    if (!selectionToken) {
+      // Seleção pelo NOME COMPLETO: a própria resposta de
+      // esclarecimento promete "responda com o número ou o nome
+      // completo do item", mas só o ordinal era aceito e o nome
+      // completo caía no Gemini (regressão revisor interno PR #377).
+      // Match EXATO normalizado contra os candidatos exibidos —
+      // substring continuaria sendo chute silencioso. Posições null
+      // (candidato inválido na serialização) são ignoradas sem
+      // deslocar nada: o match é pelo nome, não pelo índice exibido.
+      const byNameIndex = (seedPlan.candidates || [])
+        .findIndex((candidate) => candidate && normalizeName(candidate.name) === normalized);
+      if (byNameIndex < 0) return null;
+      const candidate = seedPlan.candidates[byNameIndex];
+      return {
+        kind: 'item_by_id',
+        source: candidate.source,
+        itemId: candidate.id,
+        itemName: candidate.name,
+        intent: 'price',
+        scope: seedPlan.scope,
+      };
+    }
+    const token = selectionToken;
     let index = null;
-    if (/^(?:primeir|1)/.test(token)) index = 0;
-    else if (/^(?:segund|2)/.test(token)) index = 1;
-    else if (/^(?:terceir|3)/.test(token)) index = 2;
-    else if (/^(?:quart|4)/.test(token)) index = 3;
-    else if (/^(?:quint|5)/.test(token)) index = 4;
+    if (/^(?:primeir|1|uma?$)/.test(token)) index = 0;
+    else if (/^(?:segund|2|dois)/.test(token)) index = 1;
+    else if (/^(?:terceir|3|tres)/.test(token)) index = 2;
+    else if (/^(?:quart|4|quatro)/.test(token)) index = 3;
+    else if (/^(?:quint|5|cinco)/.test(token)) index = 4;
     else if (/^outr/.test(token) && seedPlan.candidates.length === 2) index = 1;
     if (index == null) return null;
     const candidate = seedPlan.candidates[index];
@@ -699,12 +925,18 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
   }
 
   if (seedPlan?.kind === 'item') {
-    if (/\be (na|da) (lojinha|vitrine)\b/.test(normalized) || /^e na lojinha$/.test(normalized)) {
+    if (STORE_SOURCE_SWAP.test(normalized) || STORE_SOURCE_SWAP_IN_TEXT.test(normalized)) {
       if (seedPlan.source === 'store') return null;
       return { kind: 'item_lookup', source: 'store', nameQuery: seedPlan.itemName, intent: 'price' };
     }
-    if (/\be no catalogo\b/.test(normalized) || /\be internamente\b/.test(normalized)) {
-      if (seedPlan.source !== 'store') return null;
+    if (CATALOG_SOURCE_SWAP.test(normalized) || /\be no catalogo\b/.test(normalized) || /\be internamente\b/.test(normalized)) {
+      // A troca vale de QUALQUER fonte não-catálogo (lojinha E
+      // insumos/modelos): exigir seed da lojinha deixava "e no
+      // catálogo?" após consultar um insumo sem resposta
+      // determinística, assimetria com as demais trocas explícitas
+      // (regressão revisor interno PR #377). Já estando no catálogo,
+      // não há troca.
+      if (seedPlan.source === 'catalog') return null;
       // Troca EXPLÍCITA de fonte preserva o escopo pedido: "e no
       // catálogo?" é source 'catalog', igual à consulta direta "...no
       // catálogo". Com 'auto', o handler somava insumos e modelos e um
@@ -762,7 +994,20 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
     const isMore = /^(mostra|mostrar|ver|lista|listar)? ?(mais|outros|proximos|continuar|continua)( \d{1,3})?$/.test(normalized)
       || /^ver mais$/.test(normalized);
     if (isMore) {
-      return { ...seedPlan, offset: (seedPlan.offset || 0) + (seedPlan.limit || 10) };
+      // "mostra mais 5" pede a QUANTIDADE da próxima página: o número
+      // era casado pela regex e descartado, e a paginação repetia o
+      // limite anterior (regressão revisor interno PR #377). O offset
+      // avança pela página EXIBIDA (limite anterior); o limite novo é
+      // o pedido, limitado à faixa válida de plano.
+      const requested = normalized.match(/(\d{1,3})$/);
+      const requestedLimit = requested
+        ? Math.min(Math.max(Number(requested[1]), 1), 50)
+        : null;
+      return {
+        ...seedPlan,
+        limit: requestedLimit || seedPlan.limit || 10,
+        offset: (seedPlan.offset || 0) + (seedPlan.limit || 10),
+      };
     }
     return null;
   }
@@ -770,22 +1015,48 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
   // Sem seed: follow-up referencial de fonte ("e na lojinha?") sobre uma
   // consulta de item reconstruível do histórico do usuário.
   if (!Array.isArray(history)) history = [];
-  const wantsStore = /\be (na|da) (lojinha|vitrine)\b/.test(normalized);
-  const wantsCatalog = /\be no catalogo\b/.test(normalized);
+  const wantsStore = STORE_SOURCE_SWAP.test(normalized) || STORE_SOURCE_SWAP_IN_TEXT.test(normalized);
+  const wantsCatalog = CATALOG_SOURCE_SWAP.test(normalized) || /\be no catalogo\b/.test(normalized);
   if (!wantsStore && !wantsCatalog) return null;
   let lastLookup = null;
   for (const entry of history) {
     if (!entry || entry.role !== 'user' || typeof entry.text !== 'string') continue;
     const parsed = parseCatalogQuery(entry.text);
-    if (parsed && parsed.kind === 'item_lookup') lastLookup = parsed;
+    if (parsed && parsed.kind === 'item_lookup') {
+      lastLookup = parsed;
+      continue;
+    }
+    if (!lastLookup) continue;
+    // Follow-ups intermediários também movem a consulta reconstruída:
+    // a troca de item ("e o papel kraft?") muda o item atual e a troca
+    // de fonte muda a fonte. Sem acompanhar os dois, a reconstrução
+    // respondia sobre o PRIMEIRO lookup parseável da conversa —
+    // "e na lojinha?" após uma troca de item buscava o item antigo na
+    // lojinha (regressão revisor interno PR #377). Preço referencial
+    // ("e quanto custa ele?") não é troca de item e não move nada.
+    const entryNormalized = normalizeMessage(entry.text);
+    if (STORE_SOURCE_SWAP.test(entryNormalized) || STORE_SOURCE_SWAP_IN_TEXT.test(entryNormalized)) {
+      lastLookup = { ...lastLookup, source: 'store' };
+      continue;
+    }
+    if (CATALOG_SOURCE_SWAP.test(entryNormalized) || /\be no catalogo\b/.test(entryNormalized)) {
+      lastLookup = { ...lastLookup, source: 'catalog' };
+      continue;
+    }
+    const historySwap = entryNormalized.match(/^e (?:o |a )?(.+)$/);
+    if (historySwap && !/^(quanto|qual|quem|quando|onde)\b/.test(historySwap[1].trim())) {
+      const swappedName = cleanItemQuery(historySwap[1]);
+      if (swappedName) lastLookup = { ...lastLookup, nameQuery: swappedName };
+    }
   }
   if (!lastLookup) return null;
   if (wantsStore && lastLookup.source !== 'store') {
     return { kind: 'item_lookup', source: 'store', nameQuery: lastLookup.nameQuery, intent: 'price' };
   }
-  if (wantsCatalog && lastLookup.source === 'store') {
+  if (wantsCatalog && lastLookup.source !== 'catalog') {
     // Mesmo escopo explícito do caminho com seed: 'catalog', nunca
-    // 'auto' (regressão Codex PR #377).
+    // 'auto' (regressão Codex PR #377) — e de qualquer fonte, como no
+    // caminho com seed (regressão revisor interno PR #377).
     return { kind: 'item_lookup', source: 'catalog', nameQuery: lastLookup.nameQuery, intent: 'price' };
   }
   return null;

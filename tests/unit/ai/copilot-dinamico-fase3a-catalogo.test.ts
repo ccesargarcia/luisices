@@ -1265,3 +1265,114 @@ describe('Copiloto dinâmico fase 3A: pré-checagem espelha o executor real (reg
     expect(calls.listStoreProducts).toBe(1);
   });
 });
+
+// Executor REAL com db falso que RESPEITA o .limit(n) da query: reproduz
+// a coleção com mais de 500 produtos em que a janela bruta do
+// listProducts satura ANTES do filtro de visibilidade (thread
+// PRRT_kwDORTbd5s7GuzDq). Os mocks anteriores ignoravam o limite e
+// devolviam todos os docs, então a perda de completude não aparecia.
+function makeRawWindowDeps(docs: any[]) {
+  const fakeDb = {
+    collection: (name: string) => {
+      if (name !== 'products') throw new Error(`coleção inesperada: ${name}`);
+      return { limit: (n: number) => ({ get: async () => ({ docs: docs.slice(0, n) }) }) };
+    },
+  };
+  const realExecutor: any = new AiToolsExecutor({
+    db: fakeDb,
+    getSupplies: async () => [],
+    getPricingRecipes: async () => [],
+    getStoreProducts: async () => [],
+  });
+  realExecutor.executeDailyBriefing = vi.fn(async () => ({}));
+  realExecutor.executeFinancialSummary = vi.fn(async () => ({}));
+  realExecutor.executeQueryOrdersView = vi.fn(async () => ({ orders: [], totalFound: 0, hasMore: false, isPartial: false }));
+  realExecutor.executeQueryDeliverySchedule = vi.fn(async () => ({ orders: [], totalFound: 0, hasMore: false, isPartial: false }));
+  realExecutor.executeQueryCustomers = vi.fn(async () => ({ customers: [], totalScoped: 0, totalFiltered: 0, hasMore: false }));
+  realExecutor.executeGetCustomerHistory = vi.fn(async () => ({ customer: {}, orders: [], totalFound: 0, hasMore: false }));
+  const generateContent = vi.fn(async () => ({
+    modelUsed: 'gemini-3.8-flash',
+    attempts: [{ model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'success', durationMs: 12 }],
+    tokens: { totalTokens: 10, cachedContentTokens: 0 },
+    data: { candidates: [{ content: { parts: [{ text: 'resposta do modelo' }] } }] },
+  }));
+  const budgetManager = {
+    reserveBudget: vi.fn(async () => ({ reservedTokens: 2000 })),
+    releaseBudget: vi.fn(async () => {}),
+    reconcileBudget: vi.fn(async () => {}),
+  };
+  const repositories = { getCatalogKnowledge: vi.fn(async () => 'catálogo') };
+  return {
+    deps: { repositories, geminiClient: { generateContent }, budgetManager, toolsExecutor: realExecutor },
+    realExecutor,
+    generateContent,
+  };
+}
+
+const docProduto = (id: string, data: any) => ({ id, data: () => data });
+// 499 produtos privados de outro usuário: ocupam a janela bruta sem
+// serem visíveis ao dono que consulta.
+const fillerDocs = Array.from({ length: 499 }, (_, i) => docProduto(`prod-alheio-${i + 1}`, {
+  name: `Produto Alheio ${i + 1}`, unitPrice: 1, category: 'Diversos', leadTimeDays: 5, userId: 'outro-1', isPublic: false,
+}));
+const caixaAzulDoc = docProduto('prod-caixa-azul', {
+  name: 'Caixa Azul', unitPrice: 10, category: 'Embalagens', leadTimeDays: 3, userId: 'dono-1', isPublic: false,
+});
+const caixaVerdeDoc = docProduto('prod-caixa-verde', {
+  name: 'Caixa Verde', unitPrice: 20, category: 'Embalagens', leadTimeDays: 4, userId: 'outro-1', isPublic: true,
+});
+// 501 docs: Caixa Azul dentro da janela (posição 251), Caixa Verde
+// acessível (pública) FORA dela (posição 501).
+const crowdedDocs = [...fillerDocs.slice(0, 250), caixaAzulDoc, ...fillerDocs.slice(250), caixaVerdeDoc];
+
+describe('Copiloto dinâmico fase 3A: truncamento da query bruta de produtos (regressão Codex PR #377)', () => {
+  it('executor propaga queryTruncated quando a janela bruta de 500 satura, mesmo com 1 item visível', async () => {
+    const { realExecutor } = makeRawWindowDeps(crowdedDocs);
+    const result = await realExecutor.executeListProducts(
+      { searchTerm: '', limit: 100 },
+      { uid: 'dono-1', active: true, permissions: { products: { view: true } } },
+    );
+    // Contrato antigo intacto: só a Caixa Azul é visível na janela.
+    expect(result.products.map((p: any) => p.name)).toEqual(['Caixa Azul']);
+    expect(result.totalCount).toBe(1);
+    // Metadado novo: a query bruta estourou a janela de 500.
+    expect(result.queryTruncated).toBe(true);
+  });
+
+  it('executor NÃO marca queryTruncated quando a janela bruta não satura (guarda)', async () => {
+    const { realExecutor } = makeRawWindowDeps([caixaAzulDoc, ...fillerDocs.slice(0, 2)]);
+    const result = await realExecutor.executeListProducts(
+      { searchTerm: '', limit: 100 },
+      { uid: 'dono-1', active: true, permissions: { products: { view: true } } },
+    );
+    expect(result.products.map((p: any) => p.name)).toEqual(['Caixa Azul']);
+    expect(result.queryTruncated).toBe(false);
+  });
+
+  it('match único dentro da janela saturada NÃO é aceito: cai no refinamento, sem responder o preço da amostra', async () => {
+    const { deps, generateContent } = makeRawWindowDeps(crowdedDocs);
+    const handler = createAiAgentChatHandler(deps);
+    const result = await handler(ownerRequest('quanto custa a caixa?', {
+      products: { view: true }, pricing: { view: true },
+    }));
+    // A Caixa Verde (pública, R$ 20) existe fora da janela: aceitar a
+    // Caixa Azul como única responderia o preço do item errado.
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(result.reply).toContain('termo mais específico');
+    expect(result.reply).not.toContain('Caixa Azul');
+    expect(result.reply).not.toContain('10,00');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('janela não saturada continua aceitando o match único (guarda)', async () => {
+    const { deps, generateContent } = makeRawWindowDeps([caixaAzulDoc, ...fillerDocs.slice(0, 2)]);
+    const handler = createAiAgentChatHandler(deps);
+    const result = await handler(ownerRequest('quanto custa a caixa?', {
+      products: { view: true }, pricing: { view: true },
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Caixa Azul');
+    expect(result.reply).toContain('10,00');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+});

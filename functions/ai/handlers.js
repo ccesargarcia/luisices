@@ -47,6 +47,12 @@ const {
 } = require('./financialAnalysis');
 const { classifyIntent, questionHash, sanitizeChipId } = require('./telemetryIntent');
 const {
+  CATALOG_LIST_LIMIT,
+  SUPPLIES_RAW_LIMIT_PRIVILEGED,
+  SUPPLIES_RAW_LIMIT_OWNER,
+  STORE_PRODUCTS_RAW_LIMIT,
+} = require('./catalogLimits');
+const {
   SCREEN_LABELS,
   resolveClientContext,
   buildContextLines,
@@ -141,7 +147,7 @@ async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
   const matchesTerm = (candidate) => !normalizedTerm
     || termVariants.some((variant) => normalizeMessage(`${candidate.name} ${candidate.category || ''}`).includes(variant));
   if (source === 'catalog') {
-    const result = await toolsExecutor.executeListProducts({ searchTerm: '', limit: 100 }, scope);
+    const result = await toolsExecutor.executeListProducts({ searchTerm: '', limit: CATALOG_LIST_LIMIT }, scope);
     const products = Array.isArray(result?.products) ? result.products : [];
     return {
       candidates: products.map((p) => ({
@@ -149,12 +155,16 @@ async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
         price: p.unitPrice, leadTimeDays: p.leadTimeDays,
       })).filter(matchesTerm),
       // listProducts fatia no limite pedido sem sinalizar total: bater no
-      // teto de leitura é o sinal de amostra possivelmente truncada.
-      truncated: products.length >= 100,
+      // teto de leitura é o sinal de amostra possivelmente truncada. A
+      // query bruta do executor limita a coleção inteira a 500 ANTES do
+      // filtro de visibilidade: janela bruta saturada também é amostra
+      // truncada, mesmo com poucos itens pós-filtro — o executor propaga
+      // esse fato em queryTruncated (regressão Codex PR #377).
+      truncated: products.length >= CATALOG_LIST_LIMIT || result?.queryTruncated === true,
     };
   }
   if (source === 'supply') {
-    const result = await toolsExecutor.executeListSupplies({ searchTerm: '', limit: 100 }, scope);
+    const result = await toolsExecutor.executeListSupplies({ searchTerm: '', limit: CATALOG_LIST_LIMIT }, scope);
     const supplies = Array.isArray(result?.supplies) ? result.supplies : [];
     const total = Number.isFinite(result?.totalCount) ? result.totalCount : supplies.length;
     // O totalCount do executor conta só a amostra já limitada pelo
@@ -162,29 +172,41 @@ async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
     // proprietário) — comparar total × retornados nunca acusa corte.
     // Bater no teto do repositório é o sinal conservador de janela
     // possivelmente truncada, como nas fontes de produtos/modelos.
-    const repositoryCap = (scope?.isAdmin || scope?.canViewPricing) ? 100 : 50;
+    // MAS o teto é medido sobre o array PÓS-filtro de active/escopo:
+    // insumos inativos dentro da janela encolhem o retorno abaixo do
+    // teto e escondem ativos fora dela sem sinal nenhum — por isso o
+    // executor também propaga a saturação da query BRUTA em
+    // queryTruncated (getSuppliesWithMeta), como listProducts faz
+    // (regressão revisor interno PR #377).
+    const repositoryCap = (scope?.isAdmin || scope?.canViewPricing)
+      ? SUPPLIES_RAW_LIMIT_PRIVILEGED
+      : SUPPLIES_RAW_LIMIT_OWNER;
     return {
       candidates: supplies.map((s) => ({
         source, id: s.id, name: s.name, category: s.category || '',
         price: s.unitCost, unit: s.unit || 'un', currentStock: s.currentStock,
       })).filter(matchesTerm),
-      truncated: total > supplies.length || supplies.length >= repositoryCap,
+      truncated: total > supplies.length || supplies.length >= repositoryCap || result?.queryTruncated === true,
     };
   }
   if (source === 'pricing_model') {
-    const result = await toolsExecutor.executeListPricingModels({ searchTerm: '', limit: 100 }, scope);
+    const result = await toolsExecutor.executeListPricingModels({ searchTerm: '', limit: CATALOG_LIST_LIMIT }, scope);
     const models = Array.isArray(result?.models) ? result.models : [];
     return {
       candidates: models.map((m) => ({
         source, id: m.id, name: m.productName, category: m.category || '',
         price: m.suggestedUnitPrice,
       })).filter(matchesTerm),
-      // getPricingRecipes limita a leitura a 100 sem devolver total:
-      // bater no teto é amostra possivelmente truncada, como produtos.
-      truncated: models.length >= 100,
+      // getPricingRecipesWithMeta limita a leitura ao limit pedido sem
+      // devolver total: bater no teto é amostra possivelmente truncada,
+      // como produtos. E a janela BRUTA pode saturar com o array
+      // pós-filtro curto (escopo filtra em memória depois do limit):
+      // o executor propaga essa saturação em queryTruncated, como nas
+      // demais fontes (completude uniforme, revisão interna PR #377).
+      truncated: models.length >= CATALOG_LIST_LIMIT || result?.queryTruncated === true,
     };
   }
-  const result = await toolsExecutor.executeListStoreProducts({ searchTerm: '', limit: 50 }, scope);
+  const result = await toolsExecutor.executeListStoreProducts({ searchTerm: '', limit: STORE_PRODUCTS_RAW_LIMIT }, scope);
   const products = Array.isArray(result?.products) ? result.products : [];
   const total = Number.isFinite(result?.totalCount) ? result.totalCount : products.length;
   return {
@@ -192,10 +214,14 @@ async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
       source, id: p.id, name: p.name, category: p.category || '',
       price: p.price, leadTimeDays: p.leadTimeDays, status: p.status || 'active',
     })).filter(matchesTerm),
-    // getStoreProducts limita a leitura a 50 no repositório e o
-    // totalCount conta só essa amostra: bater no teto é janela
-    // possivelmente truncada (mesmo sinal das outras fontes).
-    truncated: total > products.length || products.length >= 50,
+    // getStoreProductsWithMeta limita a leitura à janela da vitrine no
+    // repositório e o totalCount conta só essa amostra: bater no teto
+    // é janela possivelmente truncada. A janela BRUTA também pode
+    // saturar sem o array pós-fatia acusar (o executor fatia/filtra
+    // depois): listStoreProducts propaga a saturação em
+    // queryTruncated, como nas demais fontes (completude uniforme,
+    // revisão interna PR #377).
+    truncated: total > products.length || products.length >= STORE_PRODUCTS_RAW_LIMIT || result?.queryTruncated === true,
   };
 }
 

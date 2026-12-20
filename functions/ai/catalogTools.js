@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { CATALOG_PRODUCTS_RAW_LIMIT, CATALOG_LIST_LIMIT, STORE_PRODUCTS_RAW_LIMIT } = require('./catalogLimits');
 function getMcpIdempotencyContext(db, scope, toolName, key, args) {
   const idempotencyKey = typeof key === 'string' ? key.trim() : '';
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) fail('invalid-argument', 'Informe uma chave de idempotência válida.');
@@ -103,15 +104,27 @@ function mapProduct(id, data = {}) {
 async function listProducts(repos, args, scope) {
   requirePermission(scope, 'products', 'view', 'consultar produtos internos');
   const db = repos.db;
-  const limit = Math.min(100, Math.max(1, Number(args.limit) || 50));
-  const snap = await db.collection('products').limit(500).get();
+  const limit = Math.min(CATALOG_LIST_LIMIT, Math.max(1, Number(args.limit) || 50));
+  const rawLimit = CATALOG_PRODUCTS_RAW_LIMIT;
+  const snap = await db.collection('products').limit(rawLimit).get();
   const search = String(args.searchTerm || '').trim().toLowerCase();
   const items = snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }))
     .filter((item) => scope.isAdmin || scope.isEmployee || item.userId === scope.uid || item.isPublic === true)
     .filter((item) => !search || `${item.name || ''} ${item.category || ''}`.toLowerCase().includes(search))
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'))
     .slice(0, limit);
-  return { success: true, totalCount: items.length, products: items.map((item) => mapProduct(item.id, item)) };
+  return {
+    success: true,
+    totalCount: items.length,
+    products: items.map((item) => mapProduct(item.id, item)),
+    // Completude da query BRUTA (campo aditivo, consumidores antigos o
+    // ignoram): a janela de 500 é aplicada ANTES do filtro de
+    // visibilidade, então ela pode saturar mesmo com poucos itens
+    // visíveis no retorno — quem infere truncamento só do array
+    // pós-filtro aceita match sobre amostra incompleta, com itens
+    // acessíveis fora da janela invisíveis (regressão Codex PR #377).
+    queryTruncated: snap.docs.length >= rawLimit,
+  };
 }
 
 async function createProduct(repos, args, scope) {
@@ -185,12 +198,25 @@ function normalizedStatus(status) {
 
 async function listStoreProducts(repos, args, scope) {
   requireStorePermission(scope, 'view', 'consultar produtos da vitrine');
-  const products = await repos.getStoreProducts({ includeInactive: true });
+  // Completude da query bruta da vitrine, quando o repositório expõe a
+  // variante com metadados (getStoreProductsWithMeta): campo ADITIVO
+  // queryTruncated, como em listProducts/listSupplies. Repositório sem
+  // a variante (mocks e consumidores antigos) segue no contrato de
+  // array puro de getStoreProducts e o campo sai false.
+  const storeMeta = typeof repos.getStoreProductsWithMeta === 'function'
+    ? await repos.getStoreProductsWithMeta({ includeInactive: true })
+    : null;
+  const products = storeMeta ? storeMeta.products : await repos.getStoreProducts({ includeInactive: true });
   const term = String(args.searchTerm || '').trim().toLowerCase();
   const category = String(args.category || '').trim().toLowerCase();
   const filtered = products.filter((p) => (!term || `${p.name} ${p.category}`.toLowerCase().includes(term)) && (!category || p.category.toLowerCase() === category));
-  const limit = Math.min(50, Math.max(1, Number(args.limit) || 20));
-  return { success: true, totalCount: filtered.length, products: filtered.slice(0, limit) };
+  const limit = Math.min(STORE_PRODUCTS_RAW_LIMIT, Math.max(1, Number(args.limit) || 20));
+  return {
+    success: true,
+    totalCount: filtered.length,
+    products: filtered.slice(0, limit),
+    queryTruncated: storeMeta ? storeMeta.queryTruncated === true : false,
+  };
 }
 
 async function createStoreProduct(repos, args, scope) {
