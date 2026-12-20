@@ -370,6 +370,69 @@ describe('Fase D — golden suite: financeiro comparativo (PR #354)', () => {
       .toEqual(['month', 'last_month_same_period', 'last_month']);
     expect(generateContent).not.toHaveBeenCalled();
   });
+
+  it('regressão: "Entregas da semana" no histórico NÃO vaza período para a análise — segue MTD (validação 2026-12-20)', async () => {
+    const { deps, generateContent, toolsExecutor } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('Analisa por que o financeiro caiu', {
+      history: [
+        { role: 'user', text: 'Entregas da semana' },
+        { role: 'model', text: 'Encontrei 3 pedido(s) com entrega nesta semana.' },
+      ],
+    }));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'financial_analysis' });
+    expect(result.reply).toContain('mês atual até hoje contra o mesmo intervalo de dias do mês anterior');
+    expect(result.reply).not.toContain('últimos 7 dias contra os 7 dias anteriores');
+    expect(toolsExecutor.executeFinancialSummary.mock.calls.map((call: any[]) => call[0].period))
+      .toEqual(['month', 'last_month_same_period', 'last_month']);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('follow-up financeiro legítimo continua herdando o contexto — "resumo financeiro do mês" → "e por que caiu?" (MTD)', async () => {
+    const { deps, generateContent, toolsExecutor } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('e por que caiu?', {
+      history: [{ role: 'user', text: 'resumo financeiro do mês' }],
+    }));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'financial_analysis' });
+    expect(toolsExecutor.executeFinancialSummary.mock.calls.map((call: any[]) => call[0].period))
+      .toEqual(['month', 'last_month_same_period', 'last_month']);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('follow-up anafórico herda período de turno financeiro — "resumo financeiro de setembro de 2026" → "e por que caiu?"', async () => {
+    const { deps, generateContent, toolsExecutor } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('e por que caiu?', {
+      history: [{ role: 'user', text: 'resumo financeiro de setembro de 2026' }],
+    }));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'financial_analysis' });
+    expect(toolsExecutor.executeFinancialSummary.mock.calls.map((call: any[]) => call[0].period))
+      .toEqual(['2026-09', '2026-08']);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('follow-up só de período muda o período da conversa financeira — setembro → "e em outubro de 2026?" → análise de outubro', async () => {
+    const { deps, generateContent, toolsExecutor } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('por que o faturamento caiu?', {
+      history: [
+        { role: 'user', text: 'resumo financeiro de setembro de 2026' },
+        { role: 'user', text: 'e em outubro de 2026?' },
+      ],
+    }));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'financial_analysis' });
+    expect(toolsExecutor.executeFinancialSummary.mock.calls.map((call: any[]) => call[0].period))
+      .toEqual(['2026-10', '2026-09']);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('período explícito na mensagem atual vence o histórico — "deste mês" ignora setembro do histórico', async () => {
+    const { deps, generateContent, toolsExecutor } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('compara o financeiro deste mês', {
+      history: [{ role: 'user', text: 'resumo financeiro de setembro' }],
+    }));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'financial_analysis' });
+    expect(toolsExecutor.executeFinancialSummary.mock.calls.map((call: any[]) => call[0].period))
+      .toEqual(['month', 'last_month_same_period', 'last_month']);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
 });
 
 describe('Fase D — golden suite: casos negativos (nunca viram rota determinística)', () => {
