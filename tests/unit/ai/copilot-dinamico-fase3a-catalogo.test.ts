@@ -145,6 +145,47 @@ describe('Copiloto dinâmico fase 3A: parser de catálogo/lojinha', () => {
     expect(parseCatalogQuery('quais os preços dos insumos de festa?')).toBeNull();
   });
 
+  it('marcador “no catálogo” não vira parte do nome do item (regressão Codex PR #377)', () => {
+    // Só os marcadores de lojinha eram removidos: o planner buscava o
+    // nome literal "caixa kraft 15x15 no catalogo" e respondia "Não
+    // encontrei" com o produto existindo.
+    expect(parseCatalogQuery('quanto custa a caixa kraft 15x15 no catálogo?')).toMatchObject({
+      kind: 'item_lookup', source: 'catalog', nameQuery: 'caixa kraft 15x15',
+    });
+    expect(parseCatalogQuery('quanto custa a caixa kraft 15x15 do catálogo?')).toMatchObject({
+      kind: 'item_lookup', source: 'catalog', nameQuery: 'caixa kraft 15x15',
+    });
+    expect(parseCatalogQuery('tem caixa kraft no catálogo?')).toMatchObject({
+      kind: 'item_lookup', source: 'catalog', nameQuery: 'caixa kraft', intent: 'existence',
+    });
+    // "Catálogo" DENTRO do nome não é marcador: só a construção
+    // posicional no fim da frase é removida — o nome sai inteiro.
+    expect(parseCatalogQuery('quanto custa o catálogo de amostras?')).toMatchObject({
+      kind: 'item_lookup', source: 'auto', nameQuery: 'catalogo de amostras',
+    });
+    expect(parseCatalogQuery('quanto custa a caixa do catálogo de ofertas?')).toMatchObject({
+      kind: 'item_lookup', source: 'auto', nameQuery: 'caixa do catalogo de ofertas',
+    });
+  });
+
+  it('lista da lojinha retém o termo pedido (regressão Codex PR #377)', () => {
+    // O branch retornava store_list sem filtro antes de extrair o
+    // termo: a resposta listava a vitrine inteira.
+    expect(parseCatalogQuery('quais os preços das caixas na lojinha?')).toMatchObject({
+      kind: 'store_list', source: 'store', term: 'caixas',
+    });
+    // Sem termo pedido, a lista continua sendo a vitrine sem filtro.
+    const unfiltered = parseCatalogQuery('o que tem na lojinha?');
+    expect(unfiltered).toMatchObject({ kind: 'store_list', source: 'store' });
+    expect((unfiltered as any).term).toBeUndefined();
+    // O termo sobrevive à serialização da referência: o "mostra mais"
+    // pagina a busca filtrada, não a vitrine inteira.
+    const plan = parseCatalogQuery('quais os preços das caixas na lojinha?');
+    expect(catalogPlanFromSerialized(serializeCatalogPlan(plan))).toMatchObject({
+      kind: 'store_list', source: 'store', term: 'caixas',
+    });
+  });
+
   it('follow-up com item novo explícito não é capturado pela troca de fonte (regressão Codex PR #377)', () => {
     const seed = {
       kind: 'item', source: 'catalog', itemId: 'prod-caixa-kraft',
@@ -692,6 +733,42 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
     expect(second.reply).toContain('32,00');
     expect(second.reply).not.toContain('15,90');
     expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('“quanto custa a caixa kraft 15x15 no catálogo?” acha o produto e responde o preço (regressão Codex PR #377)', async () => {
+    const { deps, generateContent } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa a caixa kraft 15x15 no catálogo?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Caixa Kraft 15x15');
+    expect(result.reply).toContain('12,50');
+    expect(result.reply).toContain('no catálogo');
+    expect(result.reply).not.toContain('Não encontrei');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('“quais os preços das caixas na lojinha?” lista só caixas, sem Caneca (regressão Codex PR #377)', async () => {
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const result = await handler(adminRequest('quais os preços das caixas na lojinha?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('Caixa Kraft 15x15');
+    expect(result.reply).toContain('15,90');
+    expect(result.reply).toContain('Encontrei 1 produto(s) ativo(s)');
+    expect(result.reply).not.toContain('Caneca');
+    expect(result.reply).not.toContain('Quadro Decorativo');
+    expect(generateContent).not.toHaveBeenCalled();
+    // A referência guarda o termo: paginação segue na busca filtrada.
+    const ref = result.references.find((r: any) => r.kind === 'catalog_query');
+    expect(ref.query).toMatchObject({ mode: 'list', listSource: 'store', term: 'caixas' });
+  });
+
+  it('lista da lojinha sem termo continua sendo a vitrine inteira (guarda da regressão Codex PR #377)', async () => {
+    const { deps } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('o que tem na lojinha?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('Encontrei 2 produto(s) ativo(s)');
+    expect(result.reply).toContain('Caneca Personalizada');
+    expect(result.reply).toContain('Caixa Kraft 15x15');
   });
 });
 

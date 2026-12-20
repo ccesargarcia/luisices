@@ -80,6 +80,13 @@ function cleanItemQuery(raw) {
 
 const STORE_MARKER = /\b(?:na|da|do|pra|para a) (?:lojinha|vitrine|loja)\b/;
 
+// Marcador explícito do catálogo interno ("... no catálogo") é FONTE,
+// não parte do nome do item. Só a construção posicional no FIM da frase
+// é marcador: "catálogo" dentro do nome ("catálogo de amostras",
+// "caixa do catálogo de ofertas") NÃO é tocado, porque o marcador
+// seguido de mais texto não casa o fim da frase.
+const CATALOG_TRAILING_MARKER = /\s+(?:no|do|da|na) catalogo(?:\s+interno)?$/;
+
 function extractLimit(normalized, fallback = 10) {
   const match = normalized.match(/\b(?:top|primeir[oa]s?|mostra(?:r)?|lista(?:r)?|limite de|so|apenas)\s+(\d{1,3})\b/);
   if (!match) return fallback;
@@ -120,9 +127,39 @@ function parseNormalized(normalized) {
   const hasStoreMarker = STORE_MARKER.test(normalized);
   const withoutMarker = normalized.replace(STORE_MARKER, ' ').replace(/\s+/g, ' ').trim();
 
+  // Marcador de catálogo no fim da frase sai do texto e vira a fonte
+  // pedida: sem remover, "quanto custa a caixa kraft 15x15 no
+  // catálogo?" buscava o nome literal "caixa kraft 15x15 no catalogo"
+  // e respondia "não encontrei" com o produto existindo — só os
+  // marcadores de lojinha eram removidos (regressão Codex PR #377).
+  const hasCatalogMarker = CATALOG_TRAILING_MARKER.test(withoutMarker);
+  const withoutCatalogMarker = hasCatalogMarker
+    ? withoutMarker.replace(CATALOG_TRAILING_MARKER, '').trim()
+    : withoutMarker;
+
   // Lista da vitrine: pergunta de lista ancorada na lojinha.
   if (hasStoreMarker && STORE_LIST_PATTERNS.some((pattern) => pattern.test(normalized))) {
-    return { kind: 'store_list', source: 'store', limit: extractLimit(normalized), offset: 0 };
+    // O termo pedido ("quais os preços das CAIXAS na lojinha?") não
+    // pode ser descartado: sem ele o handler chamava a busca com termo
+    // vazio e listava a vitrine inteira, com produtos sem relação na
+    // resposta (Caneca junto da Caixa Kraft — regressão Codex PR
+    // #377). O termo sai do texto já sem o marcador de lojinha, pelos
+    // mesmos padrões de lista por termo das fontes internas; sem termo
+    // válido ("o que tem na lojinha?"), a lista é a vitrine sem
+    // filtro, como antes.
+    let term = '';
+    for (const pattern of SEARCH_LIST_PATTERNS) {
+      const match = withoutMarker.match(pattern);
+      if (!match) continue;
+      const candidate = cleanItemQuery(match[1]);
+      if (candidate) {
+        term = candidate;
+        break;
+      }
+    }
+    const plan = { kind: 'store_list', source: 'store', limit: extractLimit(normalized), offset: 0 };
+    if (term) plan.term = term;
+    return plan;
   }
 
   // Insumo nomeado explicitamente: fonte é a de insumos.
@@ -131,7 +168,7 @@ function parseNormalized(normalized) {
   // Lista curta por termo/categoria ("quais os preços dos azulejos?").
   if (!hasStoreMarker) {
     for (const pattern of SEARCH_LIST_PATTERNS) {
-      const match = withoutMarker.match(pattern);
+      const match = withoutCatalogMarker.match(pattern);
       if (!match) continue;
       // O marcador de fonte ("insumos") NÃO é termo de busca: sem
       // removê-lo antes de extrair o termo, "quais os preços dos
@@ -169,8 +206,14 @@ function parseNormalized(normalized) {
   }
 
   // Item nomeado: preço ou existência.
-  const source = hasStoreMarker ? 'store' : supplyMarker ? 'supply' : 'auto';
-  const text = withoutMarker
+  const source = hasStoreMarker
+    ? 'store'
+    : supplyMarker
+      ? 'supply'
+      : hasCatalogMarker
+        ? 'catalog'
+        : 'auto';
+  const text = withoutCatalogMarker
     .replace(/\binsumos?\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -297,7 +340,9 @@ function formatItemNotFound(nameQuery, { source = 'auto', skippedSources = [] } 
     ? 'na lojinha'
     : source === 'supply'
       ? 'nos insumos'
-      : 'no catálogo (produtos, insumos e modelos de precificação)';
+      : source === 'catalog'
+        ? 'no catálogo'
+        : 'no catálogo (produtos, insumos e modelos de precificação)';
   const lines = [`Não encontrei “${nameQuery}” ${where} no seu escopo.`];
   if (skippedSources.length) {
     lines.push(`⚠️ Não consultei ${skippedSources.join(' e ')} por falta de permissão de leitura — o item pode estar lá.`);
@@ -309,12 +354,21 @@ function formatItemNotFound(nameQuery, { source = 'auto', skippedSources = [] } 
 function formatStoreList(items, plan, meta = {}) {
   const total = Number.isFinite(meta.totalActive) ? meta.totalActive : items.length;
   const offset = plan.offset || 0;
-  const header = '🛍️ **Produtos na lojinha** (ativos na vitrine)';
+  // Lista com termo ("preços das caixas na lojinha") nomeia o termo no
+  // cabeçalho e no vazio: a resposta é da busca filtrada, não da
+  // vitrine inteira.
+  const header = plan.term
+    ? `🛍️ **Produtos na lojinha — “${plan.term}”** (ativos na vitrine)`
+    : '🛍️ **Produtos na lojinha** (ativos na vitrine)';
   if (total === 0) {
     if (meta.isPartial) {
-      return `${header}\n\nNão encontrei produto ativo **na parte lida** da vitrine — a leitura atingiu o limite e pode haver mais produtos fora desta amostra.`;
+      return plan.term
+        ? `${header}\n\nNão encontrei produto ativo com esse termo **na parte lida** da vitrine — a leitura atingiu o limite e pode haver mais produtos fora desta amostra.`
+        : `${header}\n\nNão encontrei produto ativo **na parte lida** da vitrine — a leitura atingiu o limite e pode haver mais produtos fora desta amostra.`;
     }
-    return `${header}\n\nNenhum produto ativo na vitrine no seu escopo.`;
+    return plan.term
+      ? `${header}\n\nNenhum produto ativo com “${plan.term}” na vitrine no seu escopo.`
+      : `${header}\n\nNenhum produto ativo na vitrine no seu escopo.`;
   }
   const lines = items.map((item) => {
     const parts = [`• **${item.name}** — ${priceText(item)}`];
@@ -437,7 +491,13 @@ function serializeCatalogPlan(plan) {
       limit: Math.min(Math.max(Number(plan.limit) || 10, 1), 50),
       offset: Math.min(Math.max(Number(plan.offset) || 0, 0), 5000),
     };
-    if (!isStore) {
+    if (isStore) {
+      // Lista da lojinha COM termo preserva o termo na referência:
+      // sem ele, o "mostra mais" paginaria a vitrine inteira em vez da
+      // busca filtrada que o usuário pediu.
+      const term = sanitizeCatalogText(plan.term);
+      if (term) serialized.term = term;
+    } else {
       const term = sanitizeCatalogText(plan.term);
       // Lista de insumos sem filtro (term '') só é serializável com a
       // fonte supply explícita: sem termo e sem fonte, a referência não
@@ -479,7 +539,10 @@ function catalogPlanFromSerialized(raw) {
   const limit = Math.min(Math.max(Number(raw.limit) || 10, 1), 50);
   const offset = Math.min(Math.max(Number(raw.offset) || 0, 0), 5000);
   if (raw.listSource === 'store') {
-    return { kind: 'store_list', source: 'store', limit, offset };
+    const plan = { kind: 'store_list', source: 'store', limit, offset };
+    const term = sanitizeCatalogText(raw.term);
+    if (term) plan.term = term;
+    return plan;
   }
   if (raw.listSource === 'internal') {
     const term = sanitizeCatalogText(raw.term);

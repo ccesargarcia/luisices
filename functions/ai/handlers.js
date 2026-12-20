@@ -128,8 +128,18 @@ function requireCatalogSourcePermission(scope, source) {
  */
 async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
   const normalizedTerm = normalizeMessage(String(term || '')).trim();
+  // Tolerância de plural no termo ("caixas" casa "Caixa Kraft"): sem
+  // ela, a lista filtrada por termo no plural voltaria vazia com o item
+  // existindo no singular — um "não encontrei" à toa, a mesma classe
+  // de erro do marcador de fonte virando termo de busca.
+  const singularTerm = normalizedTerm
+    ? normalizedTerm.split(' ')
+      .map((word) => (word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word))
+      .join(' ')
+    : '';
+  const termVariants = [...new Set([normalizedTerm, singularTerm].filter(Boolean))];
   const matchesTerm = (candidate) => !normalizedTerm
-    || normalizeMessage(`${candidate.name} ${candidate.category || ''}`).includes(normalizedTerm);
+    || termVariants.some((variant) => normalizeMessage(`${candidate.name} ${candidate.category || ''}`).includes(variant));
   if (source === 'catalog') {
     const result = await toolsExecutor.executeListProducts({ searchTerm: '', limit: 100 }, scope);
     const products = Array.isArray(result?.products) ? result.products : [];
@@ -1283,7 +1293,10 @@ function createAiAgentChatHandler(deps = {}) {
         let catalogResult = null;
         if (catalogPlan.kind === 'store_list') {
           requireCatalogSourcePermission(scope, 'store');
-          const fetched = await fetchCatalogCandidates(toolsExecutor, 'store', '', scope);
+          // Termo do plano ("preços das caixas na lojinha") filtra a
+          // lista; sem termo, é a vitrine inteira (regressão Codex PR
+          // #377: termo descartado listava produtos sem relação).
+          const fetched = await fetchCatalogCandidates(toolsExecutor, 'store', catalogPlan.term || '', scope);
           const active = fetched.candidates.filter((item) => item.status === 'active');
           const offset = catalogPlan.offset || 0;
           const slice = active.slice(offset, offset + catalogPlan.limit);
