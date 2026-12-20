@@ -1014,7 +1014,12 @@ function createAiAgentChatHandler(deps = {}) {
     // precedência, o bloco de pedidos (que roda primeiro) roubava o
     // follow-up dos devedores. Consulta fresca do outro domínio continua
     // casando pelo parser direto.
-    const plannerKinds = ['order_query', 'customer_query', 'catalog_query'];
+    // Os QUATRO planners dinâmicos entram na seleção: sem team_query
+    // aqui, a referência de equipe era ignorada e um "mostra mais"
+    // após listar a equipe paginava o planner antigo (regressão Codex
+    // PR #382). Cada bloco abaixo compara latestPlannerKind com o
+    // próprio kind — a precedência é sempre pelo capturedAt.
+    const plannerKinds = ['order_query', 'customer_query', 'catalog_query', 'team_query'];
     let latestPlannerKind = null;
     let latestPlannerAt = '';
     for (const reference of resolvedContext?.references || []) {

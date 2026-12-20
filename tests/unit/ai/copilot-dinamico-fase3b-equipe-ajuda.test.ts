@@ -377,6 +377,79 @@ describe('Fase 3B: handler ponta a ponta — equipe', () => {
     expect(second.reply).toContain('Mostrando 11–14 de 14');
   });
 
+  it('follow-up segue a referência MAIS RECENTE: equipe nova vence pedidos antigos (regressão Codex PR #382)', async () => {
+    const now = new Date();
+    const older = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
+    const newer = now.toISOString();
+    const { deps, toolsExecutor } = makeDeps({
+      executeUserSummary: vi.fn(async () => ({ authorized: true, isList: true, members: bigTeamFixture })),
+      executeQueryOrdersView: vi.fn(async () => ({
+        orders: [{
+          orderNumber: '#1', customerName: 'Cliente 0', productName: 'Kit', status: 'pending',
+          deliveryDate: '2026-12-20', totalPrice: 100, paidAmount: 50, remainingAmount: 50,
+        }],
+        totalFound: 25, hasMore: true, isPartial: false,
+      })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('mostra mais', {
+      history: [
+        { role: 'user', text: 'quais pedidos estão atrasados?' },
+        { role: 'user', text: 'Quem é a equipe?' },
+      ],
+      context: {
+        screen: 'users',
+        references: [
+          { kind: 'order_query', query: { kind: 'orders', status: 'atrasado', limit: 10, offset: 0 }, capturedAt: older },
+          { kind: 'team_query', query: { mode: 'team_list', filter: 'all', role: null, limit: 10, offset: 0 }, capturedAt: newer },
+        ],
+      },
+    }));
+    // A referência de equipe é a MAIS RECENTE: "mostra mais" pagina a
+    // EQUIPE. A allowlist plannerKinds da seleção de planner mais
+    // recente omitia team_query — a referência de equipe era ignorada,
+    // latestPlannerKind caía no order_query antigo e o bloco de pedidos
+    // (que roda primeiro) paginava os pedidos em vez da equipe.
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'team_query' });
+    expect(result.reply).toContain('Mostrando 11–14 de 14');
+    expect(toolsExecutor.executeUserSummary).toHaveBeenCalled();
+    expect(toolsExecutor.executeQueryOrdersView).not.toHaveBeenCalled();
+  });
+
+  it('follow-up segue a referência MAIS RECENTE: pedidos novos vencem equipe antiga (regressão Codex PR #382)', async () => {
+    const now = new Date();
+    const older = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
+    const newer = now.toISOString();
+    const { deps, toolsExecutor } = makeDeps({
+      executeUserSummary: vi.fn(async () => ({ authorized: true, isList: true, members: bigTeamFixture })),
+      executeQueryOrdersView: vi.fn(async () => ({
+        orders: [{
+          orderNumber: '#1', customerName: 'Cliente 0', productName: 'Kit', status: 'pending',
+          deliveryDate: '2026-12-20', totalPrice: 100, paidAmount: 50, remainingAmount: 50,
+        }],
+        totalFound: 25, hasMore: true, isPartial: false,
+      })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('mostra mais', {
+      history: [
+        { role: 'user', text: 'Quem é a equipe?' },
+        { role: 'user', text: 'quais pedidos estão atrasados?' },
+      ],
+      context: {
+        screen: 'orders',
+        references: [
+          { kind: 'team_query', query: { mode: 'team_list', filter: 'all', role: null, limit: 10, offset: 0 }, capturedAt: older },
+          { kind: 'order_query', query: { kind: 'orders', status: 'atrasado', limit: 10, offset: 0 }, capturedAt: newer },
+        ],
+      },
+    }));
+    // Sentido inverso: com pedidos MAIS RECENTES que a equipe, o
+    // follow-up é dos pedidos — a precedência é pelo timestamp, nunca
+    // uma preferência fixa pela equipe.
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'order_query' });
+    expect(toolsExecutor.executeQueryOrdersView).toHaveBeenCalled();
+    expect(toolsExecutor.executeUserSummary).not.toHaveBeenCalled();
+  });
+
   it('troca de filtro segue a referência; troca com consulta nova NÃO é capturada', async () => {
     const { deps } = makeDeps();
     const handler = createAiAgentChatHandler(deps);
