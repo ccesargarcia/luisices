@@ -124,6 +124,37 @@ describe('Copiloto dinâmico fase 3A: parser de catálogo/lojinha', () => {
     });
   });
 
+  it('marcador “insumos” não vira termo de busca na lista (regressão Codex PR #377)', () => {
+    // O branch de lista mantinha "insumos" como termo e o filtro por
+    // nome/categoria excluía itens existentes ("Papel Kraft"),
+    // respondendo "nenhum item encontrado".
+    expect(parseCatalogQuery('quais os preços dos insumos?')).toMatchObject({
+      kind: 'search_list', source: 'supply', term: '',
+    });
+    expect(parseCatalogQuery('quais os preços dos insumos papel kraft?')).toMatchObject({
+      kind: 'search_list', source: 'supply', term: 'papel kraft',
+    });
+    // Marcador + resto que não é termo válido não vira lista genérica.
+    expect(parseCatalogQuery('quais os preços dos insumos de festa?')).toBeNull();
+  });
+
+  it('follow-up com item novo explícito não é capturado pela troca de fonte (regressão Codex PR #377)', () => {
+    const seed = {
+      kind: 'item', source: 'catalog', itemId: 'prod-caixa-kraft',
+      itemName: 'Caixa Kraft 15x15', intent: 'price',
+    };
+    // "e na lojinha, quanto custa a caneca?" pergunta pela CANECA: o
+    // follow-up devolve null e quem responde é o parser direto.
+    expect(parseCatalogFollowUp('e na lojinha, quanto custa a caneca?', [], seed)).toBeNull();
+    expect(parseCatalogQuery('e na lojinha, quanto custa a caneca?')).toMatchObject({
+      kind: 'item_lookup', source: 'store', nameQuery: 'caneca',
+    });
+    // Troca de fonte pura continua mantendo o item atual.
+    expect(parseCatalogFollowUp('e na lojinha?', [], seed)).toMatchObject({
+      kind: 'item_lookup', source: 'store', nameQuery: 'Caixa Kraft 15x15',
+    });
+  });
+
   it('não casa manual, escrita, análise, estimativa nem outros domínios', () => {
     expect(parseCatalogQuery('Como publicar produtos em lote por fotos na lojinha?')).toBeNull();
     expect(parseCatalogQuery('Como criar pedidos e vincular minha voz pela Alexa?')).toBeNull();
@@ -588,5 +619,71 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
   it('parseCatalogFollowUp sem seed nem histórico não inventa follow-up', () => {
     expect(parseCatalogFollowUp('e na lojinha?', [], null)).toBeNull();
     expect(parseCatalogFollowUp('mostra mais', [], null)).toBeNull();
+  });
+
+  it('“quais os preços dos insumos?” lista os insumos de verdade, sem filtrar pelo marcador (regressão Codex PR #377)', async () => {
+    const { deps, generateContent } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quais os preços dos insumos?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Papel Kraft 180g');
+    expect(result.reply).toContain('3,50/m');
+    expect(result.reply).toContain('Papel Couché 250g');
+    expect(result.reply).not.toContain('Nenhum item encontrado');
+    expect(result.reply).not.toContain('Nenhum insumo cadastrado');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('“quais os preços dos insumos papel kraft?” acha o Papel Kraft (regressão Codex PR #377)', async () => {
+    const { deps, generateContent } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quais os preços dos insumos papel kraft?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Papel Kraft 180g');
+    expect(result.reply).not.toContain('Papel Couché');
+    expect(result.reply).not.toContain('Nenhum item encontrado');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('lista de insumos sem filtro pagina com “mostra mais” pela referência serializada (regressão Codex PR #377)', async () => {
+    const manySupplies = Array.from({ length: 12 }, (_, i) => ({
+      id: `ins-generico-${i}`, name: `Insumo Genérico ${String(i + 1).padStart(2, '0')}`,
+      category: 'Vários', unit: 'un', unitCost: 1 + i, currentStock: 10,
+    }));
+    const { deps } = makeDeps({
+      executeListSupplies: vi.fn(async () => ({ success: true, totalCount: manySupplies.length, supplies: manySupplies })),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quais os preços dos insumos?'));
+    expect(first.deterministicRoute).toBe('catalog_query');
+    expect(first.reply).toContain('Encontrei 12 item(ns); mostrando 10');
+    const ref = first.references.find((r: any) => r.kind === 'catalog_query');
+    expect(ref.query).toMatchObject({ mode: 'list', listSource: 'internal', source: 'supply' });
+    const second = await handler(adminRequest('mostra mais', {
+      history: [
+        { role: 'user', text: 'quais os preços dos insumos?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Mostrando 11–12 de 12');
+  });
+
+  it('follow-up “e na lojinha, quanto custa a caneca?” responde a caneca, não o item anterior (regressão Codex PR #377)', async () => {
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('Quanto custa a caixa kraft 15x15?'));
+    expect(first.deterministicRoute).toBe('catalog_query');
+    const second = await handler(adminRequest('e na lojinha, quanto custa a caneca?', {
+      history: [
+        { role: 'user', text: 'Quanto custa a caixa kraft 15x15?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(second.reply).toContain('Caneca Personalizada');
+    expect(second.reply).toContain('32,00');
+    expect(second.reply).not.toContain('15,90');
+    expect(generateContent).not.toHaveBeenCalled();
   });
 });

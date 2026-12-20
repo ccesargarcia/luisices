@@ -133,8 +133,31 @@ function parseNormalized(normalized) {
     for (const pattern of SEARCH_LIST_PATTERNS) {
       const match = withoutMarker.match(pattern);
       if (!match) continue;
-      const term = cleanItemQuery(match[1]);
-      if (!term) continue;
+      // O marcador de fonte ("insumos") NÃO é termo de busca: sem
+      // removê-lo antes de extrair o termo, "quais os preços dos
+      // insumos?" procuraria a palavra "insumos" no nome/categoria de
+      // cada insumo e excluiria itens existentes ("Papel Kraft"),
+      // respondendo "nenhum item encontrado" à toa — e o nomeado
+      // "insumos papel kraft" falharia pelo mesmo motivo (regressão
+      // Codex PR #377). O branch de item nomeado já remove o marcador
+      // do texto; a lista passa a fazer o mesmo.
+      const withoutSupplyMarker = match[1].replace(/\binsumos?\b/g, ' ').replace(/\s+/g, ' ').trim();
+      const term = cleanItemQuery(withoutSupplyMarker);
+      if (!term) {
+        // O marcador era o "termo" inteiro: lista de insumos SEM
+        // filtro. Se sobrou texto que não é termo válido ("insumos de
+        // festa"), não é lista genérica — segue o fluxo.
+        if (supplyMarker && !withoutSupplyMarker) {
+          return {
+            kind: 'search_list',
+            source: 'supply',
+            term: '',
+            limit: extractLimit(normalized),
+            offset: 0,
+          };
+        }
+        continue;
+      }
       return {
         kind: 'search_list',
         source: supplyMarker ? 'supply' : 'auto',
@@ -313,12 +336,18 @@ function formatStoreList(items, plan, meta = {}) {
 function formatSearchList(items, plan, meta = {}) {
   const total = Number.isFinite(meta.totalFound) ? meta.totalFound : items.length;
   const offset = plan.offset || 0;
-  const header = `🏷️ **Preços — “${plan.term}”**`;
+  // term '' é a lista de insumos sem filtro ("quais os preços dos
+  // insumos?"): o cabeçalho nomeia a fonte em vez de um termo vazio.
+  const header = plan.term ? `🏷️ **Preços — “${plan.term}”**` : '🧱 **Preços — insumos**';
   if (total === 0) {
     if (meta.isPartial) {
-      return `${header}\n\nNão encontrei item com esse termo **na parte lida** — a leitura atingiu o limite e pode haver item fora desta amostra.`;
+      return plan.term
+        ? `${header}\n\nNão encontrei item com esse termo **na parte lida** — a leitura atingiu o limite e pode haver item fora desta amostra.`
+        : `${header}\n\nNão encontrei insumo **na parte lida** — a leitura atingiu o limite e pode haver insumo fora desta amostra.`;
     }
-    return `${header}\n\nNenhum item encontrado com “${plan.term}” no seu escopo.`;
+    return plan.term
+      ? `${header}\n\nNenhum item encontrado com “${plan.term}” no seu escopo.`
+      : `${header}\n\nNenhum insumo cadastrado no seu escopo.`;
   }
   const lines = items.map((item) => `• **${item.name}** — ${priceText(item)} (${SOURCE_LABELS[item.source] || 'no catálogo'})`);
   const showing = offset > 0
@@ -410,8 +439,11 @@ function serializeCatalogPlan(plan) {
     };
     if (!isStore) {
       const term = sanitizeCatalogText(plan.term);
-      if (!term) return null;
-      serialized.term = term;
+      // Lista de insumos sem filtro (term '') só é serializável com a
+      // fonte supply explícita: sem termo e sem fonte, a referência não
+      // diria o que listar na paginação.
+      if (!term && plan.source !== 'supply') return null;
+      if (term) serialized.term = term;
       serialized.source = plan.source === 'supply' ? 'supply' : 'auto';
     }
     return serialized;
@@ -451,11 +483,13 @@ function catalogPlanFromSerialized(raw) {
   }
   if (raw.listSource === 'internal') {
     const term = sanitizeCatalogText(raw.term);
-    if (!term) return null;
+    // Espelho da serialização: term ausente só é válido como lista de
+    // insumos sem filtro (fonte supply explícita).
+    if (!term && raw.source !== 'supply') return null;
     return {
       kind: 'search_list',
       source: raw.source === 'supply' ? 'supply' : 'auto',
-      term,
+      term: term || '',
       limit,
       offset,
     };
@@ -480,6 +514,27 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
   const normalized = normalizeMessage(message);
   if (!normalized || normalized.length > 80) return null;
   if (GEMINI_ONLY.test(normalized) || MUTATION.test(normalized)) return null;
+
+  // Consulta nova com item explícito NÃO é follow-up de fonte: depois
+  // de consultar a Caixa Kraft, "e na lojinha, quanto custa a caneca?"
+  // pergunta pela CANECA na lojinha. Sem esta guarda, o teste não
+  // ancorado de troca de fonte ("e na lojinha" em qualquer ponto da
+  // frase) capturava a mensagem e buscava o item ANTERIOR na fonte
+  // nova, devolvendo o preço errado — e o parser direto, que extrai a
+  // caneca corretamente, nunca era alcançado porque o handler tenta o
+  // follow-up primeiro (regressão Codex PR #377). Se a mensagem se
+  // resolve sozinha como lookup de um item novo (nome explícito, não
+  // pronominal, diferente do item da referência), devolve null e o
+  // parser direto assume. "e na lojinha?" puro não casa lookup nenhum
+  // e continua sendo troca de fonte do item atual; nome pronominal
+  // ("ele") é o follow-up referencial de preço, tratado abaixo.
+  const freshLookup = parseNormalized(normalized);
+  if (freshLookup && freshLookup.kind === 'item_lookup') {
+    const freshName = normalizeName(freshLookup.nameQuery);
+    const referentialName = /^(ele|ela|dele|dela|esse|essa|desse|dessa|isso)$/.test(freshName);
+    const seedItemName = seedPlan?.kind === 'item' ? normalizeName(seedPlan.itemName) : null;
+    if (freshName && !referentialName && freshName !== seedItemName) return null;
+  }
 
   if (seedPlan?.kind === 'ambiguous') {
     const selection = normalized.match(SELECTION_ONLY);
