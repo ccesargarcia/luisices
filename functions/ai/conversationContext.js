@@ -36,10 +36,11 @@ const FINANCIAL_PERIODS = new Set([
 ]);
 
 const ENTITY_KINDS = new Set(['customer', 'order', 'quote']);
-const REFERENCE_KINDS = new Set(['customer', 'order', 'quote', 'draft', 'period', 'order_query', 'customer_query', 'catalog_query']);
+const REFERENCE_KINDS = new Set(['customer', 'order', 'quote', 'draft', 'period', 'order_query', 'customer_query', 'catalog_query', 'team_query']);
 const { planFromSerialized, serializeOrderPlan } = require('./dynamicOrderQueries');
 const { customerPlanFromSerialized, serializeCustomerPlan } = require('./dynamicCustomerQueries');
 const { catalogPlanFromSerialized, serializeCatalogPlan } = require('./dynamicCatalogQueries');
+const { teamPlanFromSerialized, serializeTeamPlan } = require('./dynamicTeamQueries');
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_REFERENCES = 8;
 const REFERENCE_TTL_MS = 2 * 60 * 60 * 1000;
@@ -103,6 +104,12 @@ function sanitizeReference(raw, nowMs) {
     // pessoal): validado por enum/pattern; inválido é descartado.
     const plan = catalogPlanFromSerialized(raw.query);
     return plan ? { kind, query: serializeCatalogPlan(plan), capturedAt } : null;
+  }
+  if (kind === 'team_query') {
+    // Plano de consulta de equipe (filtro/papel/paginação, sem nome,
+    // e-mail ou uid): validado por enum/range; inválido é descartado.
+    const plan = teamPlanFromSerialized(raw.query);
+    return plan ? { kind, query: serializeTeamPlan(plan), capturedAt } : null;
   }
   if (kind === 'draft') {
     // Rascunho não tem documento persistido: só a presença é referência,
@@ -213,7 +220,7 @@ async function resolveClientContext(raw, scope, repositories, now = new Date()) 
   const [focusedEntity, ...resolvedReferences] = await Promise.all([
     resolveEntity(sanitized.focusedEntity, scope, repositories),
     ...sanitized.references.map(async (reference) => {
-      if (reference.kind === 'period' || reference.kind === 'draft' || reference.kind === 'order_query' || reference.kind === 'customer_query' || reference.kind === 'catalog_query') return reference;
+      if (reference.kind === 'period' || reference.kind === 'draft' || reference.kind === 'order_query' || reference.kind === 'customer_query' || reference.kind === 'catalog_query' || reference.kind === 'team_query') return reference;
       const resolved = await resolveEntity(reference, scope, repositories);
       return resolved ? { ...resolved, capturedAt: reference.capturedAt } : null;
     }),
@@ -260,6 +267,7 @@ function describeReference(reference) {
   if (reference.kind === 'order_query') return 'última lista de pedidos consultada nesta conversa';
   if (reference.kind === 'customer_query') return 'última consulta de clientes consultada nesta conversa';
   if (reference.kind === 'catalog_query') return 'última consulta de catálogo/lojinha consultada nesta conversa';
+  if (reference.kind === 'team_query') return 'última lista da equipe consultada nesta conversa';
   return describeEntity(reference);
 }
 

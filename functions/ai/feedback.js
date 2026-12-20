@@ -48,6 +48,8 @@ const MAX_QUESTION_CHARS = 500;
 const DETERMINISTIC_ROUTE_INTENT = Object.freeze({
   alexa_help: { routeTaken: 'faq', intentDomain: 'ajuda', intentKind: 'ajuda', fallbackReason: null },
   store_help: { routeTaken: 'faq', intentDomain: 'lojinha', intentKind: 'ajuda', fallbackReason: null },
+  team_help: { routeTaken: 'faq', intentDomain: 'equipe', intentKind: 'ajuda', fallbackReason: null },
+  team_query: { routeTaken: 'planner', intentDomain: 'equipe', intentKind: 'lista', fallbackReason: null },
   daily_briefing: { routeTaken: 'planner', intentDomain: 'agenda', intentKind: 'consulta', fallbackReason: null },
   get_financial_summary: { routeTaken: 'planner', intentDomain: 'financeiro', intentKind: 'consulta', fallbackReason: null },
   financial_analysis: { routeTaken: 'planner', intentDomain: 'financeiro', intentKind: 'analise', fallbackReason: null },

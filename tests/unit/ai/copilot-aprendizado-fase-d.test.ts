@@ -357,6 +357,45 @@ describe('Fase D — golden suite: planner de clientes (PR #371)', () => {
   });
 });
 
+describe('Fase D — golden suite: planner de equipe e FAQ de ajuda (fase 3B)', () => {
+  beforeEach(() => resetModelFailures());
+
+  const teamMembers = [
+    { uid: 'u-fict-1', name: 'Helena Prado', email: 'helena@ficticio.local', role: 'admin', active: true },
+    { uid: 'u-fict-2', name: 'Rita Câmara', email: 'rita@ficticio.local', role: 'funcionario', active: true },
+    { uid: 'u-fict-3', name: 'Marcos Vale', email: 'marcos@ficticio.local', role: 'funcionario', active: false },
+  ];
+  const teamDeps = () => makeDeps({
+    executeUserSummary: vi.fn(async () => ({ authorized: true, isList: true, members: teamMembers })),
+  });
+
+  it('"quem é a equipe?" lista o cadastro real sem Gemini e sem e-mail — fase 3B', async () => {
+    const { deps, generateContent } = teamDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('Quem é a equipe?'));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'team_query' });
+    expect(result.reply).toContain('Helena Prado');
+    expect(result.reply).toContain('Marcos Vale');
+    expect(result.reply).not.toContain('@ficticio.local');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('"quem está de folga hoje?" NÃO vira lista do cadastro: sem dado de escala, segue no modelo — fase 3B', async () => {
+    const { deps, generateContent, toolsExecutor } = teamDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('Quem está de folga hoje?'));
+    expect(result.deterministicRoute).not.toBe('team_query');
+    expect(toolsExecutor.executeUserSummary).not.toHaveBeenCalled();
+    expect(generateContent).toHaveBeenCalled();
+  });
+
+  it('"como convido um novo membro para a equipe?" responde a FAQ de ajuda sem Gemini — fase 3B', async () => {
+    const { deps, generateContent } = teamDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('Como convido um novo membro para a equipe?'));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'team_help' });
+    expect(result.reply).toContain('Enviar Convite');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+});
+
 describe('Fase D — golden suite: financeiro comparativo (PR #354)', () => {
   beforeEach(() => resetModelFailures());
 
