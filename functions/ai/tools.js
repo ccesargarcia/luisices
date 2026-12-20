@@ -8,6 +8,7 @@ const { sanitizeCollaboratorInfo, filterOrdersByScope, hasModuleReadPermission }
 const { resolvePaymentAmounts, sumPaymentCents, normalizePaymentMethod } = require('./financialMath');
 const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
 const catalogTools = require('./catalogTools');
+const { CATALOG_LIST_LIMIT } = require('./catalogLimits');
 
 function getBusinessDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -3862,25 +3863,44 @@ class AiToolsExecutor {
 
   async executeListSupplies(args = {}, scope) {
     requireMcpModuleReadPermission(scope, 'pricing', 'visualizar insumos');
-    const supplies = await this.repos.getSupplies(scope);
+    // Metadado de completude da query bruta de insumos, quando o
+    // repositório expõe a variante com metadados (getSuppliesWithMeta):
+    // campo ADITIVO no resultado, como o queryTruncated de
+    // listProducts. Repositório sem a variante (mocks e consumidores
+    // antigos) segue no contrato de array puro de getSupplies e o
+    // campo sai false — nenhum consumidor atual muda de formato.
+    const suppliesMeta = typeof this.repos.getSuppliesWithMeta === 'function'
+      ? await this.repos.getSuppliesWithMeta(scope)
+      : null;
+    const supplies = suppliesMeta ? suppliesMeta.supplies : await this.repos.getSupplies(scope);
     const searchTerm = String(args.searchTerm || '').toLowerCase().trim();
     let filtered = supplies;
     if (searchTerm) {
       filtered = supplies.filter((s) => s.name.toLowerCase().includes(searchTerm) || s.category.toLowerCase().includes(searchTerm));
     }
-    const limit = Math.min(100, Math.max(1, Number(args.limit) || 50));
+    const limit = Math.min(CATALOG_LIST_LIMIT, Math.max(1, Number(args.limit) || 50));
     const resultList = filtered.slice(0, limit);
     return {
       success: true,
       totalCount: filtered.length,
       supplies: resultList,
+      queryTruncated: suppliesMeta ? suppliesMeta.queryTruncated === true : false,
       formattedSummary: `📦 Encontrados ${resultList.length} insumos de estoque:\n` + resultList.map((s) => `• ${s.name}: R$ ${s.unitCost.toFixed(2)}/un | Estoque: ${s.currentStock || 0}`).join('\n'),
     };
   }
 
   async executeListPricingModels(args = {}, scope) {
     requireMcpModuleReadPermission(scope, 'pricing', 'visualizar modelos de precificação');
-    const recipes = await this.repos.getPricingRecipes(scope, { limit: args.limit || 20 });
+    // Metadado de completude da query bruta de modelos, quando o
+    // repositório expõe a variante com metadados
+    // (getPricingRecipesWithMeta): campo ADITIVO no resultado, como o
+    // queryTruncated de listProducts/listSupplies. Repositório sem a
+    // variante (mocks e consumidores antigos) segue no contrato de
+    // array puro de getPricingRecipes e o campo sai false.
+    const recipesMeta = typeof this.repos.getPricingRecipesWithMeta === 'function'
+      ? await this.repos.getPricingRecipesWithMeta(scope, { limit: args.limit || 20 })
+      : null;
+    const recipes = recipesMeta ? recipesMeta.recipes : await this.repos.getPricingRecipes(scope, { limit: args.limit || 20 });
     const searchTerm = String(args.searchTerm || '').toLowerCase().trim();
     let filtered = recipes;
     if (searchTerm) {
@@ -3890,6 +3910,7 @@ class AiToolsExecutor {
       success: true,
       totalCount: filtered.length,
       models: filtered,
+      queryTruncated: recipesMeta ? recipesMeta.queryTruncated === true : false,
       formattedSummary: `📋 Encontrados ${filtered.length} modelos de precificação salvos:\n` + filtered.map((r) => `• ${r.productName} (R$ ${r.suggestedUnitPrice.toFixed(2)})`).join('\n'),
     };
   }

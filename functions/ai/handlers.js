@@ -2,7 +2,7 @@
  * Handlers dos Endpoints de IA com Injeção de Dependências - Luisices
  */
 
-const { getCallerScope, validateAiAccess, validateGalleryAccess, requireModuleReadPermission } = require('./authorization');
+const { getCallerScope, validateAiAccess, validateGalleryAccess, requireModuleReadPermission, hasModuleReadPermission } = require('./authorization');
 const {
   TOOLS_DECLARATIONS,
   COPILOT_SYNTHESIS_INSTRUCTION,
@@ -11,7 +11,7 @@ const {
   buildCopilotSystemInstruction,
 } = require('./schemas');
 const { INPUT_LIMITS, TIMEOUTS, MODEL_CONFIG, TOOL_LIMITS, BUSINESS_TIMEZONE } = require('./config');
-const { matchDeterministicRoute } = require('./deterministicRoutes');
+const { matchDeterministicRoute, normalizeMessage } = require('./deterministicRoutes');
 const { matchAlexaHelp, isAlexaInformationalQuestion } = require('./alexaHelp');
 const { matchStoreHelp, isStoreInformationalQuestion } = require('./storeHelp');
 const { parseOrderQuery, parseOrderFollowUp, formatOrderList, serializeOrderPlan, planFromSerialized } = require('./dynamicOrderQueries');
@@ -28,11 +28,30 @@ const {
   customerPlanFromSerialized,
 } = require('./dynamicCustomerQueries');
 const {
+  parseCatalogQuery,
+  parseCatalogFollowUp,
+  resolveCatalogItem,
+  formatItemDetail,
+  formatItemClarification,
+  formatItemNotFound,
+  formatStoreList,
+  formatSearchList,
+  serializeCatalogPlan,
+  catalogPlanFromSerialized,
+  serializableCatalogCandidates,
+} = require('./dynamicCatalogQueries');
+const {
   isFinancialAnalysisIntent,
   planFinancialAnalysis,
   formatFinancialAnalysis,
 } = require('./financialAnalysis');
 const { classifyIntent, questionHash, sanitizeChipId } = require('./telemetryIntent');
+const {
+  CATALOG_LIST_LIMIT,
+  SUPPLIES_RAW_LIMIT_PRIVILEGED,
+  SUPPLIES_RAW_LIMIT_OWNER,
+  STORE_PRODUCTS_RAW_LIMIT,
+} = require('./catalogLimits');
 const {
   SCREEN_LABELS,
   resolveClientContext,
@@ -45,6 +64,165 @@ function needsCatalogContext(message = '') {
   const normalized = String(message).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return /\b(produtos?|insumos?|materiais|catalogo|estoque|precos?|precificacao|orcamento|simular|simulacao|quanto cobrar|quanto custa|quanto vale|custa|custam|vale|valem|custo|margem)\b/.test(normalized)
     || /\b(criar|novo|nova|cadastrar|montar|preparar|registrar)\b.*\b(pedido|encomenda)\b/.test(normalized);
+}
+
+// ---------------------------------------------------------------------------
+// Fase 3A dinâmica: fontes de catálogo/lojinha e permissão por fonte.
+// Os executores leem o Firestore a cada chamada (sem o cache de 60s de
+// getCatalogKnowledge, que só alimenta o contexto do Gemini): preço
+// respondido aqui é preço lido no ato.
+// ---------------------------------------------------------------------------
+
+const CATALOG_SOURCE_MODULES = { catalog: 'products', supply: 'pricing', pricing_model: 'pricing' };
+const CATALOG_SOURCE_SKIPPED_LABELS = {
+  catalog: 'produtos do catálogo',
+  supply: 'insumos',
+  pricing_model: 'modelos de precificação',
+  store: 'a lojinha',
+};
+
+// Espelho da concessão dos executores de catálogo e lojinha
+// (requirePermission/requireStorePermission em catalogTools.js): admin
+// passa; fora isso, só concessão EXPLÍCITA (true ou {view: true}).
+// hasModuleReadPermission NÃO serve para essas duas fontes: ela concede
+// por padrão ao perfil comum sem a chave do módulo — semântica dos
+// executores de precificação (requireMcpModuleReadPermission em
+// tools.js), que insumos/modelos usam e por isso seguem com ela. Com a
+// pré-checagem genérica, a fonte era liberada aqui, o executor negava no
+// meio da consulta automática e o permission-denied abortava a busca
+// inteira sem tentar as demais fontes (regressão Codex PR #377).
+function hasExplicitCatalogViewPermission(scope, module) {
+  if (!scope?.uid || !scope.active) return false;
+  if (scope.isAdmin) return true;
+  const permission = scope.permissions?.[module];
+  return permission === true
+    || (permission && typeof permission === 'object' && permission.view === true);
+}
+
+function canReadCatalogSource(scope, source) {
+  if (scope?.isAdmin) return true;
+  if (source === 'store') {
+    return scope?.permissions?.store === true || hasExplicitCatalogViewPermission(scope, 'storeProducts');
+  }
+  if (source === 'catalog') {
+    return hasExplicitCatalogViewPermission(scope, 'products');
+  }
+  const module = CATALOG_SOURCE_MODULES[source];
+  return module ? hasModuleReadPermission(scope, module) : false;
+}
+
+function requireCatalogSourcePermission(scope, source) {
+  if (canReadCatalogSource(scope, source)) return true;
+  // A recusa sai da pré-checagem espelhada, não do require genérico:
+  // hasModuleReadPermission concederia por padrão justamente os perfis
+  // que o executor nega, rearmando o aborto no meio da consulta.
+  const err = source === 'store'
+    ? new Error('Você não possui permissão para consultar a lojinha. Peça a um administrador para liberar a visualização do módulo.')
+    : new Error('Você não possui permissão para consultar o catálogo. Peça a um administrador para liberar a visualização do módulo.');
+  err.code = 'permission-denied';
+  throw err;
+}
+
+/**
+ * UMA leitura em lote por fonte (sem termo) + filtro local normalizado.
+ * Os executores filtram com toLowerCase puro, sem remover acentos: passar
+ * o termo normalizado ("couche") não casaria o cadastro ("Couché"), e o
+ * termo cru falharia no sentido oposto. Lendo o lote e filtrando aqui —
+ * normalizado dos dois lados, sobre nome+categoria como os executores —
+ * a resolução de nome enxerga o conjunto inteiro da janela, como na
+ * agregação de devedores da fase 2. Truncamento da janela é sinalizado.
+ */
+async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
+  const normalizedTerm = normalizeMessage(String(term || '')).trim();
+  // Tolerância de plural no termo ("caixas" casa "Caixa Kraft"): sem
+  // ela, a lista filtrada por termo no plural voltaria vazia com o item
+  // existindo no singular — um "não encontrei" à toa, a mesma classe
+  // de erro do marcador de fonte virando termo de busca.
+  const singularTerm = normalizedTerm
+    ? normalizedTerm.split(' ')
+      .map((word) => (word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word))
+      .join(' ')
+    : '';
+  const termVariants = [...new Set([normalizedTerm, singularTerm].filter(Boolean))];
+  const matchesTerm = (candidate) => !normalizedTerm
+    || termVariants.some((variant) => normalizeMessage(`${candidate.name} ${candidate.category || ''}`).includes(variant));
+  if (source === 'catalog') {
+    const result = await toolsExecutor.executeListProducts({ searchTerm: '', limit: CATALOG_LIST_LIMIT }, scope);
+    const products = Array.isArray(result?.products) ? result.products : [];
+    return {
+      candidates: products.map((p) => ({
+        source, id: p.id, name: p.name, category: p.category || '',
+        price: p.unitPrice, leadTimeDays: p.leadTimeDays,
+      })).filter(matchesTerm),
+      // listProducts fatia no limite pedido sem sinalizar total: bater no
+      // teto de leitura é o sinal de amostra possivelmente truncada. A
+      // query bruta do executor limita a coleção inteira a 500 ANTES do
+      // filtro de visibilidade: janela bruta saturada também é amostra
+      // truncada, mesmo com poucos itens pós-filtro — o executor propaga
+      // esse fato em queryTruncated (regressão Codex PR #377).
+      truncated: products.length >= CATALOG_LIST_LIMIT || result?.queryTruncated === true,
+    };
+  }
+  if (source === 'supply') {
+    const result = await toolsExecutor.executeListSupplies({ searchTerm: '', limit: CATALOG_LIST_LIMIT }, scope);
+    const supplies = Array.isArray(result?.supplies) ? result.supplies : [];
+    const total = Number.isFinite(result?.totalCount) ? result.totalCount : supplies.length;
+    // O totalCount do executor conta só a amostra já limitada pelo
+    // repositório (getSupplies: limit 100 p/ admin/precificação, 50 p/
+    // proprietário) — comparar total × retornados nunca acusa corte.
+    // Bater no teto do repositório é o sinal conservador de janela
+    // possivelmente truncada, como nas fontes de produtos/modelos.
+    // MAS o teto é medido sobre o array PÓS-filtro de active/escopo:
+    // insumos inativos dentro da janela encolhem o retorno abaixo do
+    // teto e escondem ativos fora dela sem sinal nenhum — por isso o
+    // executor também propaga a saturação da query BRUTA em
+    // queryTruncated (getSuppliesWithMeta), como listProducts faz
+    // (regressão revisor interno PR #377).
+    const repositoryCap = (scope?.isAdmin || scope?.canViewPricing)
+      ? SUPPLIES_RAW_LIMIT_PRIVILEGED
+      : SUPPLIES_RAW_LIMIT_OWNER;
+    return {
+      candidates: supplies.map((s) => ({
+        source, id: s.id, name: s.name, category: s.category || '',
+        price: s.unitCost, unit: s.unit || 'un', currentStock: s.currentStock,
+      })).filter(matchesTerm),
+      truncated: total > supplies.length || supplies.length >= repositoryCap || result?.queryTruncated === true,
+    };
+  }
+  if (source === 'pricing_model') {
+    const result = await toolsExecutor.executeListPricingModels({ searchTerm: '', limit: CATALOG_LIST_LIMIT }, scope);
+    const models = Array.isArray(result?.models) ? result.models : [];
+    return {
+      candidates: models.map((m) => ({
+        source, id: m.id, name: m.productName, category: m.category || '',
+        price: m.suggestedUnitPrice,
+      })).filter(matchesTerm),
+      // getPricingRecipesWithMeta limita a leitura ao limit pedido sem
+      // devolver total: bater no teto é amostra possivelmente truncada,
+      // como produtos. E a janela BRUTA pode saturar com o array
+      // pós-filtro curto (escopo filtra em memória depois do limit):
+      // o executor propaga essa saturação em queryTruncated, como nas
+      // demais fontes (completude uniforme, revisão interna PR #377).
+      truncated: models.length >= CATALOG_LIST_LIMIT || result?.queryTruncated === true,
+    };
+  }
+  const result = await toolsExecutor.executeListStoreProducts({ searchTerm: '', limit: STORE_PRODUCTS_RAW_LIMIT }, scope);
+  const products = Array.isArray(result?.products) ? result.products : [];
+  const total = Number.isFinite(result?.totalCount) ? result.totalCount : products.length;
+  return {
+    candidates: products.map((p) => ({
+      source, id: p.id, name: p.name, category: p.category || '',
+      price: p.price, leadTimeDays: p.leadTimeDays, status: p.status || 'active',
+    })).filter(matchesTerm),
+    // getStoreProductsWithMeta limita a leitura à janela da vitrine no
+    // repositório e o totalCount conta só essa amostra: bater no teto
+    // é janela possivelmente truncada. A janela BRUTA também pode
+    // saturar sem o array pós-fatia acusar (o executor fatia/filtra
+    // depois): listStoreProducts propaga a saturação em
+    // queryTruncated, como nas demais fontes (completude uniforme,
+    // revisão interna PR #377).
+    truncated: total > products.length || products.length >= STORE_PRODUCTS_RAW_LIMIT || result?.queryTruncated === true,
+  };
 }
 
 function sanitizeTelemetryAttempts(attempts = []) {
@@ -800,7 +978,7 @@ function createAiAgentChatHandler(deps = {}) {
     // precedência, o bloco de pedidos (que roda primeiro) roubava o
     // follow-up dos devedores. Consulta fresca do outro domínio continua
     // casando pelo parser direto.
-    const plannerKinds = ['order_query', 'customer_query'];
+    const plannerKinds = ['order_query', 'customer_query', 'catalog_query'];
     let latestPlannerKind = null;
     let latestPlannerAt = '';
     for (const reference of resolvedContext?.references || []) {
@@ -814,7 +992,7 @@ function createAiAgentChatHandler(deps = {}) {
     const seedReference = resolvedContext?.references?.find((reference) => reference.kind === 'order_query');
     const seedPlan = seedReference ? planFromSerialized(seedReference.query) : null;
     const orderPlan = !hasImageInput
-      ? (latestPlannerKind === 'customer_query'
+      ? (latestPlannerKind && latestPlannerKind !== 'order_query'
         ? parseOrderQuery(cleanMessage)
         : (parseOrderFollowUp(cleanMessage, history, seedPlan) || parseOrderQuery(cleanMessage)))
       : null;
@@ -906,7 +1084,7 @@ function createAiAgentChatHandler(deps = {}) {
     const seedCustomerReference = resolvedContext?.references?.find((reference) => reference.kind === 'customer_query');
     const seedCustomerPlan = seedCustomerReference ? customerPlanFromSerialized(seedCustomerReference.query) : null;
     const customerPlan = !hasImageInput
-      ? (latestPlannerKind === 'order_query'
+      ? (latestPlannerKind && latestPlannerKind !== 'customer_query'
         ? parseCustomerQuery(cleanMessage)
         : (parseCustomerFollowUp(cleanMessage, history, seedCustomerPlan) || parseCustomerQuery(cleanMessage)))
       : null;
@@ -1088,6 +1266,219 @@ function createAiAgentChatHandler(deps = {}) {
           contextApplied: hasClientContext,
           references: customerReferences.slice(0, 8),
         };
+      }
+    }
+
+    // 2b4. Consultas dinâmicas de catálogo e lojinha (fase 3A dinâmica):
+    // preço/existência de item nomeado e listas da vitrine/por termo
+    // sobre os executores existentes, sem Gemini. Permissão pré-checada
+    // POR FONTE espelhando a concessão REAL de cada executor (produtos
+    // e lojinha exigem concessão explícita; insumos/modelos seguem a
+    // leitura de módulo de precificação); fonte sem permissão é
+    // excluída da busca e a exclusão é declarada
+    // quando nada é encontrado — nunca vaza existência nem preço.
+    // Resolução de nome em camadas com esclarecimento em ambiguidade.
+    // Preço lido no ato: os executores desta rota não usam o cache de
+    // 60s do catálogo (esse cache só alimenta o contexto do Gemini).
+    const seedCatalogReference = resolvedContext?.references?.find((reference) => reference.kind === 'catalog_query');
+    const seedCatalogPlan = seedCatalogReference ? catalogPlanFromSerialized(seedCatalogReference.query) : null;
+    const catalogPlan = !hasImageInput
+      ? (latestPlannerKind && latestPlannerKind !== 'catalog_query'
+        ? parseCatalogQuery(cleanMessage)
+        : (parseCatalogFollowUp(cleanMessage, history, seedCatalogPlan) || parseCatalogQuery(cleanMessage)))
+      : null;
+    const canRunCatalogPlan = catalogPlan && toolsExecutor
+      && typeof toolsExecutor.executeListProducts === 'function'
+      && typeof toolsExecutor.executeListSupplies === 'function'
+      && typeof toolsExecutor.executeListPricingModels === 'function'
+      && typeof toolsExecutor.executeListStoreProducts === 'function';
+    if (canRunCatalogPlan) {
+      const isStorePlan = catalogPlan.kind === 'store_list' || catalogPlan.source === 'store';
+      const routeName = isStorePlan ? 'store_query' : 'catalog_query';
+      const clarificationRoute = isStorePlan ? 'store_query_clarification' : 'catalog_query_clarification';
+      const catalogCapturedAt = new Date().toISOString();
+      const catalogReply = (reply, deterministicRoute, references = []) => {
+        logCopilotTelemetry({ route: 'deterministic', deterministicRoute, startedAt: handlerStartedAt, telemetry: telemetryBase });
+        return {
+          success: true,
+          reply,
+          orderDraft: null,
+          whatsappDraft: null,
+          pricingEstimate: null,
+          galleryItems: null,
+          modelUsed: null,
+          cachedContentTokens: 0,
+          catalogLoaded: false,
+          deterministicRoute,
+          synthesisUsed: false,
+          contextApplied: hasClientContext,
+          references: references.slice(0, 8),
+        };
+      };
+      try {
+        let catalogResult = null;
+        if (catalogPlan.kind === 'store_list') {
+          requireCatalogSourcePermission(scope, 'store');
+          // Termo do plano ("preços das caixas na lojinha") filtra a
+          // lista; sem termo, é a vitrine inteira (regressão Codex PR
+          // #377: termo descartado listava produtos sem relação).
+          const fetched = await fetchCatalogCandidates(toolsExecutor, 'store', catalogPlan.term || '', scope);
+          const active = fetched.candidates.filter((item) => item.status === 'active');
+          const offset = catalogPlan.offset || 0;
+          const slice = active.slice(offset, offset + catalogPlan.limit);
+          catalogResult = catalogReply(
+            formatStoreList(slice, catalogPlan, {
+              totalActive: active.length,
+              isPartial: fetched.truncated,
+              hasMore: active.length > offset + catalogPlan.limit,
+            }),
+            routeName,
+            [{ kind: 'catalog_query', query: serializeCatalogPlan(catalogPlan), capturedAt: catalogCapturedAt }],
+          );
+        } else if (catalogPlan.kind === 'search_list') {
+          // Escopo explícito do plano é honrado na execução: lista "no
+          // catálogo" lê SÓ produtos; sem honrar, insumos e modelos
+          // entravam misturados na resposta (regressão Codex PR #377).
+          const wantedSources = catalogPlan.source === 'supply'
+            ? ['supply']
+            : catalogPlan.source === 'catalog'
+              ? ['catalog']
+              : ['catalog', 'supply', 'pricing_model'];
+          const allowedSources = wantedSources.filter((source) => canReadCatalogSource(scope, source));
+          if (!allowedSources.length) requireCatalogSourcePermission(scope, wantedSources[0]);
+          let combined = [];
+          let anyTruncated = false;
+          for (const source of allowedSources) {
+            const fetched = await fetchCatalogCandidates(toolsExecutor, source, catalogPlan.term, scope);
+            combined = combined.concat(fetched.candidates);
+            anyTruncated = anyTruncated || fetched.truncated;
+          }
+          combined.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+          const offset = catalogPlan.offset || 0;
+          const slice = combined.slice(offset, offset + catalogPlan.limit);
+          catalogResult = catalogReply(
+            formatSearchList(slice, catalogPlan, {
+              totalFound: combined.length,
+              isPartial: anyTruncated,
+              hasMore: combined.length > offset + catalogPlan.limit,
+            }),
+            routeName,
+            [{ kind: 'catalog_query', query: serializeCatalogPlan(catalogPlan), capturedAt: catalogCapturedAt }],
+          );
+        } else {
+          // item_lookup / item_by_id
+          const wantedSources = catalogPlan.source === 'auto'
+            ? ['catalog', 'supply', 'pricing_model']
+            : [catalogPlan.source];
+          let allowedSources = wantedSources.filter((source) => canReadCatalogSource(scope, source));
+          if (!allowedSources.length) {
+            requireCatalogSourcePermission(scope, wantedSources[0]);
+            allowedSources = wantedSources;
+          }
+          const skippedSources = wantedSources
+            .filter((source) => !allowedSources.includes(source))
+            .map((source) => CATALOG_SOURCE_SKIPPED_LABELS[source]);
+          const term = catalogPlan.kind === 'item_by_id' ? catalogPlan.itemName : catalogPlan.nameQuery;
+          let candidates = [];
+          let anyTruncated = false;
+          for (const source of allowedSources) {
+            const fetched = await fetchCatalogCandidates(toolsExecutor, source, term, scope);
+            candidates = candidates.concat(fetched.candidates);
+            anyTruncated = anyTruncated || fetched.truncated;
+          }
+          let resolvedItem = null;
+          let resolution = null;
+          if (catalogPlan.kind === 'item_by_id') {
+            resolvedItem = candidates.find((item) => item.source === catalogPlan.source && item.id === catalogPlan.itemId) || null;
+          } else {
+            resolution = resolveCatalogItem(catalogPlan.nameQuery, candidates);
+            if (resolution.status === 'found') resolvedItem = resolution.item;
+          }
+          // Seleção por ID (referência/esclarecimento) não depende de
+          // unicidade e vale mesmo com a janela truncada; match por NOME
+          // único sobre amostra truncada pode ser o item errado — nesse
+          // caso cai no refinamento abaixo, nunca no preço da amostra.
+          if (resolvedItem && (catalogPlan.kind === 'item_by_id' || !anyTruncated)) {
+            catalogResult = catalogReply(
+              formatItemDetail(resolvedItem, { intent: catalogPlan.intent || 'price' }),
+              routeName,
+              [{
+                kind: 'catalog_query',
+                query: serializeCatalogPlan({
+                  kind: 'item_lookup',
+                  itemId: resolvedItem.id,
+                  itemName: resolvedItem.name,
+                  source: resolvedItem.source,
+                  // Escopo PEDIDO (não a fonte do item resolvido): é
+                  // ele que a troca de item do follow-up retém. O
+                  // item_lookup traz o escopo no próprio source; o
+                  // item_by_id herda o escopo propagado da referência
+                  // de origem (regressão Codex PR #377).
+                  scope: catalogPlan.kind === 'item_by_id' ? catalogPlan.scope : catalogPlan.source,
+                  intent: catalogPlan.intent || 'price',
+                }),
+                capturedAt: catalogCapturedAt,
+              }],
+            );
+          } else if (anyTruncated) {
+            // Busca truncada não é conjunto completo: concluir ausência
+            // ou unicidade sobre a amostra pode apontar o item errado.
+            catalogResult = catalogReply(
+              `A busca por “${term}” retornou itens demais para eu identificar com segurança — a lista passou do limite de leitura. Me diga um termo mais específico que eu busco de novo.`,
+              clarificationRoute,
+              [],
+            );
+          } else if (resolution && resolution.status === 'ambiguous') {
+            // Opções exibidas e referência serializada saem da MESMA
+            // sequência validada: candidato com nome rejeitado pelo
+            // saneamento não entra em nenhuma das duas, senão a
+            // numeração exibida desloca e "a primeira" seleciona o
+            // segundo item (preço errado).
+            const displayCandidates = serializableCatalogCandidates(resolution.candidates);
+            catalogResult = displayCandidates.length
+              ? catalogReply(
+                formatItemClarification(catalogPlan.nameQuery, displayCandidates),
+                clarificationRoute,
+                [{
+                  kind: 'catalog_query',
+                  query: serializeCatalogPlan({
+                    kind: 'ambiguous',
+                    candidates: displayCandidates,
+                    nameQuery: catalogPlan.nameQuery,
+                    // Escopo pedido da consulta que gerou a ambiguidade:
+                    // a seleção o herda e a troca de item seguinte não
+                    // alarga a consulta (regressão Codex PR #377).
+                    scope: catalogPlan.source,
+                  }),
+                  capturedAt: catalogCapturedAt,
+                }],
+              )
+              : catalogReply(
+                `Encontrei mais de um item parecido com “${term}”, mas não consigo listar as opções com segurança. Me diga o nome completo do item que eu busco de novo.`,
+                clarificationRoute,
+                [],
+              );
+          } else {
+            catalogResult = catalogReply(
+              formatItemNotFound(term, { source: catalogPlan.source, skippedSources }),
+              routeName,
+              [],
+            );
+          }
+        }
+        if (catalogResult) return catalogResult;
+      } catch (catalogError) {
+        if (catalogError?.code === 'permission-denied') {
+          logCopilotTelemetry({
+            route: 'deterministic',
+            deterministicRoute: routeName,
+            startedAt: handlerStartedAt,
+            status: 'error',
+            errorCode: 'permission-denied',
+            telemetry: telemetryBase,
+          });
+        }
+        throw catalogError;
       }
     }
 
