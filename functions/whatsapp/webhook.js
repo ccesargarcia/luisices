@@ -27,8 +27,8 @@ const evolutionWhatsAppWebhook = onRequest(
       return;
     }
 
-    const expectedApiKey = (EVOLUTION_API_KEY.value && EVOLUTION_API_KEY.value()) || process.env.EVOLUTION_API_KEY;
-    const providedApiKey = req.headers['x-api-key'] || req.headers['apikey'] || (req.headers.authorization ? req.headers.authorization.replace(/^Bearer\s+/i, '') : null);
+    const expectedApiKey = ((EVOLUTION_API_KEY.value && EVOLUTION_API_KEY.value()) || process.env.EVOLUTION_API_KEY || '').trim();
+    const providedApiKey = (req.headers['x-api-key'] || req.headers['apikey'] || (req.headers.authorization ? req.headers.authorization.replace(/^Bearer\s+/i, '') : '') || '').trim();
 
     if (!expectedApiKey) {
       return res.status(503).json({ error: 'Autenticação do webhook não configurada.' });
