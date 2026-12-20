@@ -124,6 +124,31 @@ function historyHasFinancialContext(history = []) {
     && FINANCIAL_TERMS.test(normalizeMessage(item.text)));
 }
 
+function isFinancialTurnText(text = '') {
+  return FINANCIAL_TERMS.test(normalizeMessage(text));
+}
+
+const PERIOD_MENTION_PATTERN = /\b(mes passado|mes anterior|semana passada|esta semana|semana|este mes|deste mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|deste ano|ano atual)\b/;
+
+function mentionsPeriod(text = '', now = new Date()) {
+  const normalized = normalizeMessage(text);
+  return extractExplicitMonths(text, now).length > 0
+    || PERIOD_MENTION_PATTERN.test(normalized)
+    || /\b20\d{2}\b/.test(normalized);
+}
+
+/**
+ * Follow-up curto/anafórico de finanças: a intenção analítica só se sustenta
+ * pelo contexto financeiro do histórico, porque a mensagem não traz termo
+ * financeiro próprio (ex.: "e por que caiu?" depois de um resumo financeiro).
+ * Mensagem com termo financeiro próprio é pergunta nova, não anáfora.
+ */
+function isAnaphoricFinancialFollowUp(message = '') {
+  const normalized = normalizeMessage(message);
+  if (!normalized || FINANCIAL_TERMS.test(normalized)) return false;
+  return normalized.split(' ').filter(Boolean).length <= 8;
+}
+
 function isFinancialAnalysisIntent(message = '', history = []) {
   const normalized = normalizeMessage(message);
   if (!normalized || WRITE_TERMS.test(normalized)) return false;
@@ -132,10 +157,14 @@ function isFinancialAnalysisIntent(message = '', history = []) {
 }
 
 /**
- * Retorna o plano de comparação ou null. Períodos explícitos do usuário no
- * histórico são considerados; rótulos de respostas anteriores, não — assim,
- * depois de ver o mês anterior, "por que caiu?" continua comparando o mês
- * atual até hoje com o mesmo intervalo do mês anterior.
+ * Retorna o plano de comparação ou null. Períodos do histórico só são
+ * herdados de turnos do usuário que também são financeiros, ou quando a
+ * mensagem atual é follow-up curto/anafórico de finanças; rótulos de
+ * respostas anteriores nunca contam. Sem herança válida, o padrão é o MTD
+ * do PR #354 (mês atual até hoje × mesmo intervalo do mês anterior).
+ * Herdar de qualquer turno vazava contexto: "Entregas da semana" empurrava
+ * "analisa por que o financeiro caiu" para semana × 7 dias anteriores
+ * (regressão vista na validação logada de 2026-12-20).
  */
 function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   if (!isFinancialAnalysisIntent(message, history)) return null;
@@ -149,10 +178,10 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   const lastUserHistory = userHistory[userHistory.length - 1] || '';
   if (lastUserHistory && hasUnsupportedFilter(lastUserHistory)
     && !/\b(financeiro|faturamento|vendas|desempenho)\b/.test(normalized)) return null;
+  const anaphoricFollowUp = isAnaphoricFinancialFollowUp(message);
   const contextText = [...userHistory].reverse().find((text) => (
-    extractExplicitMonths(text, now).length > 0
-    || /\b(mes passado|mes anterior|semana passada|esta semana|semana|este mes|deste mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|deste ano|ano atual)\b/.test(normalizeMessage(text))
-    || /\b20\d{2}\b/.test(normalizeMessage(text))
+    mentionsPeriod(text, now)
+    && (anaphoricFollowUp || isFinancialTurnText(text))
   )) || '';
   const periodText = extractExplicitMonths(message, now).length > 0
     || /\b(mes passado|mes anterior|semana|este mes|deste mes|mes atual|hoje|ontem|ano passado|ano anterior|este ano|deste ano|ano atual)\b/.test(normalized)
