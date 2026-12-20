@@ -243,7 +243,16 @@ export function summarizeMetrics(events, feedbacks, options = {}) {
     if (Number.isFinite(event.durationMs)) row.durations.push(event.durationMs);
   }
 
-  for (const feedback of feedbacks) {
+  // Taxas por rota usam SÓ feedback da janela: numerador e denominador
+  // precisam cobrir o mesmo período, senão um 👎 antigo infla a taxa da
+  // semana (achado do review do PR #372). Feedback sem createdAt legível
+  // não pode ser provado fora da janela e entra; o backlog de gaps
+  // abertos, abaixo, continua sendo sobre a coleção inteira.
+  const feedbacksInWindow = feedbacks.filter((feedback) => (
+    !Number.isFinite(feedback.createdAtMs)
+    || (feedback.createdAtMs >= windowStartMs && feedback.createdAtMs <= asOfMs)
+  ));
+  for (const feedback of feedbacksInWindow) {
     const row = ensureRoute(feedback.routeTaken || 'sem_rota_registrada');
     row.feedbacks += 1;
     if (feedback.rating === 'down') row.negativeFeedbacks += 1;
@@ -306,6 +315,7 @@ export function summarizeMetrics(events, feedbacks, options = {}) {
     durationsCount: allDurations.length,
     byRoute,
     feedbackTotal: feedbacks.length,
+    feedbackInWindow: feedbacksInWindow.length,
     openGaps: openFeedbacks.length,
     decidedFeedbacks: decidedCount,
     openGapAvgAgeDays: openAgesDays.length > 0
@@ -361,7 +371,7 @@ export function formatMetricsReport(summary) {
     '',
     '## Gaps e feedback',
     '',
-    `Feedbacks na entrada: **${summary.feedbackTotal}** · gaps abertos (status \`new\`): **${summary.openGaps}** · já decididos: **${summary.decidedFeedbacks}**`,
+    `Feedbacks na entrada: **${summary.feedbackTotal}** · dentro da janela (base das taxas por rota): **${summary.feedbackInWindow}** · gaps abertos (status \`new\`, coleção inteira): **${summary.openGaps}** · já decididos: **${summary.decidedFeedbacks}**`,
     summary.openGaps === 0
       ? 'Idade média dos gaps abertos: — (sem gaps abertos na entrada; todos os feedbacks já foram decididos).'
       : summary.openGapAvgAgeDays !== null

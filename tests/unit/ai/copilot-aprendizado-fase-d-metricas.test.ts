@@ -69,6 +69,12 @@ const feedbacksRaw = [
     id: 'fb-4', rating: 'down', reason: 'nao_entendeu', routeTaken: 'planner', status: 'new',
     createdAt: '2026-12-19T20:00:00.000Z', uid: 'segredo-uid', tenantId: 'segredo-tenant',
   },
+  {
+    // Regressão do review do PR #372: 👎 antigo (fora da janela) não pode
+    // inflar a taxa de feedback negativo da semana na rota gemini.
+    id: 'fb-5', rating: 'down', reason: 'lento', routeTaken: 'gemini', status: 'promoted',
+    createdAt: '2026-10-01T20:00:00.000Z', uid: 'segredo-uid', tenantId: 'segredo-tenant',
+  },
 ];
 
 describe('Fase D: percentis do painel de métricas', () => {
@@ -130,8 +136,11 @@ describe('Fase D: resumo de métricas por rota', () => {
     expect(summary.durationsCount).toBe(11);
   });
 
-  it('feedback negativo por 100 respostas cruza copilotFeedback pela rota', () => {
+  it('feedback negativo por 100 respostas cruza copilotFeedback pela rota, só com feedback da janela', () => {
     const gemini = summary.byRoute.find((r: any) => r.route === 'gemini');
+    // fb-5 (👎 de outubro, fora da janela de 7 dias) NÃO entra na taxa,
+    // mas continua contando no total da coleção e nos decididos.
+    expect(summary.feedbackInWindow).toBe(4);
     expect(gemini.feedbacks).toBe(2);
     expect(gemini.negativeFeedbacks).toBe(2);
     expect(gemini.negativePer100).toBe(50);
@@ -149,9 +158,9 @@ describe('Fase D: resumo de métricas por rota', () => {
   });
 
   it('gaps abertos e idade média; tempo até decisão declarado não calculável', () => {
-    expect(summary.feedbackTotal).toBe(4);
+    expect(summary.feedbackTotal).toBe(5);
     expect(summary.openGaps).toBe(2);
-    expect(summary.decidedFeedbacks).toBe(2);
+    expect(summary.decidedFeedbacks).toBe(3);
     // fb-1: 2 dias; fb-4: 0 dias → média 1 dia
     expect(summary.openGapAvgAgeDays).toBe(1);
     expect(summary.openGapsWithAge).toBe(2);

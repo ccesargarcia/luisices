@@ -102,7 +102,7 @@ gcloud logging read 'textPayload:"copilot_chat"' --project=luisices-dev --freshn
 npm run copilot:metrics -- logs.json --days 7 --feedback feedbacks.ndjson
 ```
 
-O painel entrega as métricas da seção 9 da arquitetura: total de mensagens; % respondidas sem Gemini por rota e geral (rota `gemini` e rota `erro` fora — erro não é resposta); p50/p95 de `durationMs` por rota (o evento `copilot_chat` carrega a duração total do handler); taxa de erro por rota; feedback negativo por 100 respostas por rota; custo estimado de modelo; gaps abertos (`status: new`) e idade média deles. A janela `--days` (padrão 7) filtra pelas entradas com `timestamp` do gcloud e, sem timestamp, confia na exportação `--freshness` (mesma convenção das Fases A/C), declarando o modo no relatório.
+O painel entrega as métricas da seção 9 da arquitetura: total de mensagens; % respondidas sem Gemini por rota e geral (partição erro × via Gemini × sem modelo, que soma o total — evento `gemini` com `status: error` conta uma vez só, como erro); p50/p95 de `durationMs` por rota (o evento `copilot_chat` carrega a duração total do handler); taxa de erro por rota; feedback negativo por 100 respostas por rota; custo estimado de modelo; gaps abertos (`status: new`) e idade média deles. A janela `--days` (padrão 7) filtra pelas entradas com `timestamp` do gcloud e, sem timestamp, confia na exportação `--freshness` (mesma convenção das Fases A/C), declarando o modo no relatório. As taxas de feedback usam só feedback **da janela** (pelo `createdAt`) — numerador e denominador do mesmo período; o backlog de gaps abertos é métrica separada, sobre a coleção inteira.
 
 Limitações declaradas no próprio relatório, sem número inventado:
 
