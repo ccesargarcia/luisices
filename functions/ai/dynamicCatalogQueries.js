@@ -495,8 +495,21 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
       if (seedPlan.source !== 'store') return null;
       return { kind: 'item_lookup', source: 'auto', nameQuery: seedPlan.itemName, intent: 'price' };
     }
+    // Preço referencial do item atual ("e quanto custa ele?", "e qual o
+    // preço dele?") vem ANTES da troca genérica de item: sem essa ordem,
+    // "quanto custa ele" viraria nome de item e a rota por id ficaria
+    // inalcançável. Relê o preço pelo id (preço é fato vivo).
+    if (/^(e )?quanto custa( ele| ela| esse| essa)?$/.test(normalized) || /^(e )?qual o preco( dele| dela| desse| dessa)?$/.test(normalized)) {
+      return {
+        kind: 'item_by_id',
+        source: seedPlan.source,
+        itemId: seedPlan.itemId,
+        itemName: seedPlan.itemName,
+        intent: 'price',
+      };
+    }
     const swap = normalized.match(/^e (?:o |a )?(.+)$/);
-    if (swap) {
+    if (swap && !/^(quanto|qual|quem|quando|onde)\b/.test(swap[1].trim())) {
       const nameQuery = cleanItemQuery(swap[1]);
       if (nameQuery) {
         return {
@@ -506,15 +519,6 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
           intent: 'price',
         };
       }
-    }
-    if (/^(e )?quanto custa( ele| ela| esse| essa)?$/.test(normalized) || /^(e )?qual o preco( dele| dela| desse| dessa)?$/.test(normalized)) {
-      return {
-        kind: 'item_by_id',
-        source: seedPlan.source,
-        itemId: seedPlan.itemId,
-        itemName: seedPlan.itemName,
-        intent: 'price',
-      };
     }
     return null;
   }

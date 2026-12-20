@@ -317,6 +317,54 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
     expect(second.reply).toContain('32,00');
   });
 
+  it('match único por nome sobre amostra truncada NÃO é aceito: pede refinamento (regressão Codex)', async () => {
+    const many = [
+      { id: 'prod-caixa-azul', name: 'Caixa Azul', unitPrice: 9.9, category: 'Embalagens', leadTimeDays: 2 },
+      ...Array.from({ length: 99 }, (_, i) => ({
+        id: `prod-generico-${i}`, name: `Genérico ${i}`, unitPrice: 1, category: 'Vários', leadTimeDays: 1,
+      })),
+    ];
+    const { deps, generateContent } = makeDeps({
+      executeListProducts: vi.fn(async () => ({ success: true, totalCount: many.length, products: many })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa a caixa azul?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(result.reply).toContain('termo mais específico');
+    expect(result.reply).not.toContain('9,90');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('modelos de preço no teto de leitura (100) contam como janela truncada (regressão Codex)', async () => {
+    const manyModels = Array.from({ length: 100 }, (_, i) => ({
+      id: `mod-generico-${i}`, productName: `Modelo Genérico ${i}`, category: 'outros', suggestedUnitPrice: 5,
+    }));
+    const { deps } = makeDeps({
+      executeListPricingModels: vi.fn(async () => ({ success: true, totalCount: manyModels.length, models: manyModels })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa a agenda planner 2027?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(result.reply).toContain('termo mais específico');
+    expect(result.reply).not.toContain('Não encontrei');
+  });
+
+  it('follow-up referencial “e quanto custa ele?” relê o preço do item atual (regressão Codex)', async () => {
+    const { deps } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('Quanto custa a caixa kraft 15x15?'));
+    for (const followUp of ['e quanto custa ele?', 'e qual o preço dele?']) {
+      const second = await handler(adminRequest(followUp, {
+        history: [
+          { role: 'user', text: 'Quanto custa a caixa kraft 15x15?' },
+          { role: 'assistant', text: first.reply },
+        ],
+        context: { screen: 'products', references: first.references },
+      }));
+      expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+      expect(second.reply).toContain('Caixa Kraft 15x15');
+      expect(second.reply).toContain('12,50');
+    }
+  });
+
   it('permissão negada em todas as fontes: erro claro, sem vazar preço', async () => {
     const { deps, generateContent } = makeDeps();
     const handler = createAiAgentChatHandler(deps);

@@ -139,7 +139,9 @@ async function fetchCatalogCandidates(toolsExecutor, source, term, scope) {
         source, id: m.id, name: m.productName, category: m.category || '',
         price: m.suggestedUnitPrice,
       })).filter(matchesTerm),
-      truncated: false,
+      // getPricingRecipes limita a leitura a 100 sem devolver total:
+      // bater no teto é amostra possivelmente truncada, como produtos.
+      truncated: models.length >= 100,
     };
   }
   const result = await toolsExecutor.executeListStoreProducts({ searchTerm: '', limit: 50 }, scope);
@@ -1311,7 +1313,11 @@ function createAiAgentChatHandler(deps = {}) {
             resolution = resolveCatalogItem(catalogPlan.nameQuery, candidates);
             if (resolution.status === 'found') resolvedItem = resolution.item;
           }
-          if (resolvedItem) {
+          // Seleção por ID (referência/esclarecimento) não depende de
+          // unicidade e vale mesmo com a janela truncada; match por NOME
+          // único sobre amostra truncada pode ser o item errado — nesse
+          // caso cai no refinamento abaixo, nunca no preço da amostra.
+          if (resolvedItem && (catalogPlan.kind === 'item_by_id' || !anyTruncated)) {
             catalogResult = catalogReply(
               formatItemDetail(resolvedItem, { intent: catalogPlan.intent || 'price' }),
               routeName,
