@@ -484,3 +484,85 @@ describe('Fase D — golden suite: casos negativos (nunca viram rota determinís
     expect(generateContent).toHaveBeenCalled();
   });
 });
+
+describe('Fase D — golden suite: planner de catálogo/lojinha (fase 3A)', () => {
+  beforeEach(() => resetModelFailures());
+
+  // Fixtures 100% fictícias de catálogo/lojinha (não existem em nenhum
+  // ambiente): mesmo item com preço diferente no catálogo e na lojinha.
+  const catalogDeps = () => makeDeps({
+    executeListProducts: vi.fn(async () => ({
+      success: true,
+      totalCount: 2,
+      products: [
+        { id: 'prod-fict-caixa-kraft', name: 'Caixa Kraft 15x15', unitPrice: 12.5, category: 'Embalagens', leadTimeDays: 3 },
+        { id: 'prod-fict-caixa-branca', name: 'Caixa Branca 20x20', unitPrice: 18, category: 'Embalagens', leadTimeDays: 5 },
+      ],
+    })),
+    executeListSupplies: vi.fn(async () => ({ success: true, totalCount: 0, supplies: [] })),
+    executeListPricingModels: vi.fn(async () => ({ success: true, totalCount: 0, models: [] })),
+    executeListStoreProducts: vi.fn(async () => ({
+      success: true,
+      totalCount: 1,
+      products: [
+        { id: 'loja-fict-caixa-kraft', name: 'Caixa Kraft 15x15', price: 15.9, category: 'Embalagens', status: 'active', leadTimeDays: 3 },
+      ],
+    })),
+  });
+
+  it('preço de item nomeado cai em catalog_query com o preço do cadastro, sem Gemini', async () => {
+    const { deps, generateContent } = catalogDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('Quanto custa a caixa kraft 15x15?'));
+    expect(result).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('12,50');
+    expect(result.reply).toContain('no catálogo');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('mesmo item na lojinha cai em store_query com o preço da vitrine', async () => {
+    const { deps, generateContent } = catalogDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa a caixa kraft 15x15 na lojinha?'));
+    expect(result).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('15,90');
+    expect(result.reply).toContain('na lojinha');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('follow-up “e na lojinha?” troca a fonte mantendo o item', async () => {
+    const { deps } = catalogDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('Quanto custa a caixa kraft 15x15?'));
+    const second = await handler(adminRequest('e na lojinha?', {
+      history: [
+        { role: 'user', text: 'Quanto custa a caixa kraft 15x15?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(second.reply).toContain('15,90');
+  });
+
+  it('ambiguidade de item vira esclarecimento, nunca escolha silenciosa', async () => {
+    const { deps, generateContent } = catalogDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa caixa?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(result.reply).toContain('Caixa Kraft 15x15');
+    expect(result.reply).toContain('Caixa Branca 20x20');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('lista da lojinha cai em store_query', async () => {
+    const { deps } = catalogDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quais produtos estão na lojinha?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('Caixa Kraft 15x15');
+  });
+
+  it('estimativa com artigo indefinido (“quanto custa um...”) NÃO vira planner — segue no Gemini', async () => {
+    const { deps, generateContent } = catalogDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa um topo de bolo shaker?'));
+    expect(result.deterministicRoute).toBeNull();
+    expect(generateContent).toHaveBeenCalled();
+  });
+});

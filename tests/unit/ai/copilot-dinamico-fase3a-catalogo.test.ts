@@ -1,0 +1,411 @@
+import { describe, expect, it, vi } from 'vitest';
+
+const { createAiAgentChatHandler } = require('../../../functions/ai/handlers');
+const {
+  parseCatalogQuery,
+  parseCatalogFollowUp,
+  resolveCatalogItem,
+  serializeCatalogPlan,
+  catalogPlanFromSerialized,
+} = require('../../../functions/ai/dynamicCatalogQueries');
+const { classifyIntent } = require('../../../functions/ai/telemetryIntent');
+const { sanitizeClientContext } = require('../../../functions/ai/conversationContext');
+
+const adminRequest = (message: string, extra: any = {}) => ({
+  auth: { uid: 'admin-1' },
+  authProfile: { role: 'admin', active: true },
+  data: { message, ...extra },
+});
+
+const employeeRequest = (message: string, permissions: any, extra: any = {}) => ({
+  auth: { uid: 'func-1' },
+  authProfile: { role: 'funcionario', active: true, permissions: { aiCopilot: true, ...permissions } },
+  data: { message, ...extra },
+});
+
+// ---------- Fixtures fictícias de catálogo/insumos/modelos/lojinha ----------
+const catalogProducts = [
+  { id: 'prod-caixa-kraft', name: 'Caixa Kraft 15x15', unitPrice: 12.5, category: 'Embalagens', leadTimeDays: 3 },
+  { id: 'prod-caixa-branca', name: 'Caixa Branca 20x20', unitPrice: 18, category: 'Embalagens', leadTimeDays: 5 },
+  { id: 'prod-convite', name: 'Convite de Casamento', unitPrice: 8.9, category: 'Convites', leadTimeDays: 7 },
+];
+const supplies = [
+  { id: 'ins-papel-kraft', name: 'Papel Kraft 180g', category: 'Papéis', unit: 'm', unitCost: 3.5, currentStock: 42 },
+  { id: 'ins-papel-couche', name: 'Papel Couché 250g', category: 'Papéis', unit: 'un', unitCost: 1.2, currentStock: 300 },
+];
+const pricingModels = [
+  { id: 'mod-caixa', productName: 'Caixa Personalizada', category: 'papelaria_festa', suggestedUnitPrice: 22 },
+];
+const storeProducts = [
+  { id: 'loja-caixa-kraft', name: 'Caixa Kraft 15x15', price: 15.9, category: 'Embalagens', status: 'active', leadTimeDays: 3 },
+  { id: 'loja-caneca', name: 'Caneca Personalizada', price: 32, category: 'Presentes', status: 'active', leadTimeDays: 4 },
+  { id: 'loja-quadro', name: 'Quadro Decorativo', price: 89, category: 'Decoração', status: 'paused', leadTimeDays: 6 },
+];
+
+const byTerm = (items: any[], term: string, fields: (i: any) => string) => {
+  const t = String(term || '').toLowerCase();
+  if (!t) return items;
+  return items.filter((i) => fields(i).toLowerCase().includes(t));
+};
+
+function makeDeps(overrides: any = {}) {
+  const generateContent = vi.fn(async () => ({
+    modelUsed: 'gemini-3.8-flash',
+    attempts: [{ model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'success', durationMs: 12 }],
+    tokens: { totalTokens: 10, cachedContentTokens: 0 },
+    data: { candidates: [{ content: { parts: [{ text: 'resposta do modelo' }] } }] },
+  }));
+  const budgetManager = {
+    reserveBudget: vi.fn(async () => ({ reservedTokens: 2000 })),
+    releaseBudget: vi.fn(async () => {}),
+    reconcileBudget: vi.fn(async () => {}),
+  };
+  const repositories = { getCatalogKnowledge: vi.fn(async () => 'catálogo') };
+  const toolsExecutor = {
+    executeDailyBriefing: vi.fn(async () => ({})),
+    executeFinancialSummary: vi.fn(async () => ({})),
+    executeQueryOrdersView: vi.fn(async () => ({ orders: [], totalFound: 0, hasMore: false, isPartial: false })),
+    executeQueryDeliverySchedule: vi.fn(async () => ({ orders: [], totalFound: 0, hasMore: false, isPartial: false })),
+    executeQueryCustomers: vi.fn(async () => ({ customers: [], totalScoped: 0, totalFiltered: 0, hasMore: false })),
+    executeGetCustomerHistory: vi.fn(async () => ({ customer: {}, orders: [], totalFound: 0, hasMore: false })),
+    executeListProducts: vi.fn(async (args: any) => {
+      const filtered = byTerm(catalogProducts, args?.searchTerm, (p) => `${p.name} ${p.category}`);
+      const limit = Math.min(100, Math.max(1, Number(args?.limit) || 50));
+      const sliced = filtered.slice(0, limit);
+      return { success: true, totalCount: sliced.length, products: sliced };
+    }),
+    executeListSupplies: vi.fn(async (args: any) => {
+      const filtered = byTerm(supplies, args?.searchTerm, (s) => `${s.name} ${s.category}`);
+      const limit = Math.min(100, Math.max(1, Number(args?.limit) || 50));
+      return { success: true, totalCount: filtered.length, supplies: filtered.slice(0, limit) };
+    }),
+    executeListPricingModels: vi.fn(async (args: any) => {
+      const filtered = byTerm(pricingModels, args?.searchTerm, (m) => `${m.productName} ${m.category}`);
+      return { success: true, totalCount: filtered.length, models: filtered };
+    }),
+    executeListStoreProducts: vi.fn(async (args: any) => {
+      const filtered = byTerm(storeProducts, args?.searchTerm, (p) => `${p.name} ${p.category}`);
+      const limit = Math.min(50, Math.max(1, Number(args?.limit) || 20));
+      return { success: true, totalCount: filtered.length, products: filtered.slice(0, limit) };
+    }),
+    ...overrides,
+  };
+  return {
+    deps: { repositories, geminiClient: { generateContent }, budgetManager, toolsExecutor },
+    generateContent,
+    toolsExecutor,
+  };
+}
+
+describe('Copiloto dinâmico fase 3A: parser de catálogo/lojinha', () => {
+  it('casa preço e existência de item nomeado, com fonte certa', () => {
+    expect(parseCatalogQuery('Quanto custa a caixa kraft 15x15?')).toMatchObject({
+      kind: 'item_lookup', source: 'auto', nameQuery: 'caixa kraft 15x15', intent: 'price',
+    });
+    expect(parseCatalogQuery('Qual o preço do convite de casamento?')).toMatchObject({
+      kind: 'item_lookup', nameQuery: 'convite de casamento', intent: 'price',
+    });
+    expect(parseCatalogQuery('quanto custa o insumo papel kraft 180g?')).toMatchObject({
+      kind: 'item_lookup', source: 'supply', nameQuery: 'papel kraft 180g',
+    });
+    expect(parseCatalogQuery('quanto custa a caixa kraft 15x15 na lojinha?')).toMatchObject({
+      kind: 'item_lookup', source: 'store', nameQuery: 'caixa kraft 15x15',
+    });
+    expect(parseCatalogQuery('tem papel kraft?')).toMatchObject({
+      kind: 'item_lookup', intent: 'existence', nameQuery: 'papel kraft',
+    });
+    expect(parseCatalogQuery('vocês fazem convite de casamento?')).toMatchObject({
+      kind: 'item_lookup', intent: 'existence', nameQuery: 'convite de casamento',
+    });
+    expect(parseCatalogQuery('quais produtos estão na lojinha?')).toMatchObject({ kind: 'store_list', source: 'store' });
+    expect(parseCatalogQuery('o que tem na vitrine?')).toMatchObject({ kind: 'store_list', source: 'store' });
+    expect(parseCatalogQuery('quais os preços dos papéis?')).toMatchObject({
+      kind: 'search_list', term: 'papeis',
+    });
+  });
+
+  it('não casa manual, escrita, análise, estimativa nem outros domínios', () => {
+    expect(parseCatalogQuery('Como publicar produtos em lote por fotos na lojinha?')).toBeNull();
+    expect(parseCatalogQuery('Como criar pedidos e vincular minha voz pela Alexa?')).toBeNull();
+    expect(parseCatalogQuery('cadastre um produto novo no catálogo')).toBeNull();
+    expect(parseCatalogQuery('qual produto compensa mais?')).toBeNull();
+    expect(parseCatalogQuery('quanto cobrar por uma caixa personalizada?')).toBeNull();
+    expect(parseCatalogQuery('quanto custa pra fazer um convite?')).toBeNull();
+    expect(parseCatalogQuery('quanto custa um topo shaker?')).toBeNull();
+    expect(parseCatalogQuery('quanto custa o pedido da Maria Silva?')).toBeNull();
+    expect(parseCatalogQuery('quais são os pedidos da lojinha?')).toBeNull();
+    expect(parseCatalogQuery('resumo do dia')).toBeNull();
+    expect(parseCatalogQuery('quem está devendo?')).toBeNull();
+    expect(parseCatalogQuery('qual o preço dos produtos do catálogo?')).toBeNull();
+  });
+});
+
+describe('Copiloto dinâmico fase 3A: resolução de nome em camadas', () => {
+  const candidates = [
+    { source: 'catalog', id: 'prod-caixa-kraft', name: 'Caixa Kraft 15x15', price: 12.5 },
+    { source: 'catalog', id: 'prod-caixa-branca', name: 'Caixa Branca 20x20', price: 18 },
+    { source: 'pricing_model', id: 'mod-caixa', name: 'Caixa Personalizada', price: 22 },
+    { source: 'supply', id: 'ins-papel-kraft', name: 'Papel Kraft 180g', price: 3.5 },
+    { source: 'supply', id: 'ins-papel-couche', name: 'Papel Couché 250g', price: 1.2 },
+  ];
+
+  it('exata vence; prefixo único resolve; substring é último recurso', () => {
+    expect(resolveCatalogItem('caixa kraft 15x15', candidates)).toMatchObject({ status: 'found', item: { id: 'prod-caixa-kraft' } });
+    expect(resolveCatalogItem('convite', [
+      { source: 'catalog', id: 'prod-convite', name: 'Convite de Casamento', price: 8.9 },
+    ])).toMatchObject({ status: 'found' });
+    expect(resolveCatalogItem('couche', candidates)).toMatchObject({ status: 'found', item: { id: 'ins-papel-couche' } });
+  });
+
+  it('2+ candidatos plausíveis viram ambiguidade, nunca escolha silenciosa', () => {
+    const caixa = resolveCatalogItem('caixa', candidates);
+    expect(caixa.status).toBe('ambiguous');
+    expect(caixa.candidates).toHaveLength(3);
+    const papel = resolveCatalogItem('papel', candidates);
+    expect(papel.status).toBe('ambiguous');
+    expect(papel.candidates.map((c: any) => c.id)).toEqual(['ins-papel-kraft', 'ins-papel-couche']);
+    const kraft = resolveCatalogItem('kraft', candidates);
+    expect(kraft.status).toBe('ambiguous');
+    expect(kraft.candidates.map((c: any) => c.id).sort()).toEqual(['ins-papel-kraft', 'prod-caixa-kraft']);
+  });
+
+  it('inexistente declara não encontrado', () => {
+    expect(resolveCatalogItem('agenda planner', candidates).status).toBe('not_found');
+  });
+});
+
+describe('Copiloto dinâmico fase 3A: handler', () => {
+  it('preço de item nomeado responde do catálogo, sem Gemini, com fonte rotulada', async () => {
+    const { deps, generateContent } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('Quanto custa a caixa kraft 15x15?'));
+    expect(result).toMatchObject({ success: true, modelUsed: null, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('12,50');
+    expect(result.reply).toContain('no catálogo');
+    expect(generateContent).not.toHaveBeenCalled();
+    const ref = result.references.find((r: any) => r.kind === 'catalog_query');
+    expect(ref.query).toMatchObject({ mode: 'item', source: 'catalog', itemId: 'prod-caixa-kraft' });
+  });
+
+  it('preço de insumo sai com unidade e estoque do executor', async () => {
+    const { deps, generateContent } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa o insumo papel kraft 180g?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('3,50/m');
+    expect(result.reply).toContain('insumo');
+    expect(result.reply).toContain('estoque atual: 42 m');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('mesmo item na lojinha tem preço e rota próprios (fonte distinta)', async () => {
+    const { deps } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa a caixa kraft 15x15 na lojinha?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('15,90');
+    expect(result.reply).toContain('na lojinha');
+  });
+
+  it('item inexistente declara que não achou, sem Gemini e sem prometer cadastro', async () => {
+    const { deps, generateContent } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa a agenda planner 2027?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Não encontrei');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('ambiguidade vira esclarecimento com candidatos e preços; seleção resolve', async () => {
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa caixa?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(first.reply).toContain('Caixa Kraft 15x15');
+    expect(first.reply).toContain('Caixa Branca 20x20');
+    expect(first.reply).toContain('Caixa Personalizada');
+    expect(generateContent).not.toHaveBeenCalled();
+
+    const second = await handler(adminRequest('a primeira', {
+      history: [
+        { role: 'user', text: 'quanto custa caixa?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Caixa Kraft 15x15');
+    expect(second.reply).toContain('12,50');
+  });
+
+  it('lista da lojinha mostra só ativos, com total honesto', async () => {
+    const { deps } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quais produtos estão na lojinha?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('Encontrei 2 produto(s) ativo(s)');
+    expect(result.reply).toContain('Caneca Personalizada');
+    expect(result.reply).not.toContain('Quadro Decorativo');
+  });
+
+  it('produto pausado na lojinha é encontrado, mas declarado fora da vitrine', async () => {
+    const { deps } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa o quadro decorativo na lojinha?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('89,00');
+    expect(result.reply).toContain('não está ativo na vitrine');
+  });
+
+  it('lista por termo soma as fontes internas com preços rotulados', async () => {
+    const { deps } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quais os preços dos papéis?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Papel Kraft 180g');
+    expect(result.reply).toContain('Papel Couché 250g');
+    expect(result.reply).toContain('3,50/m');
+  });
+
+  it('busca truncada pede refinamento em vez de concluir sobre a amostra', async () => {
+    const many = Array.from({ length: 100 }, (_, i) => ({
+      id: `prod-generico-${i}`, name: `Genérico ${i}`, unitPrice: 1, category: 'Vários', leadTimeDays: 1,
+    }));
+    const { deps, generateContent } = makeDeps({
+      executeListProducts: vi.fn(async () => ({ success: true, totalCount: many.length, products: many })),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quanto custa a agenda planner 2027?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(result.reply).toContain('termo mais específico');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('follow-up “e na lojinha?” troca a fonte mantendo o item (com referência)', async () => {
+    const { deps } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('Quanto custa a caixa kraft 15x15?'));
+    expect(first.deterministicRoute).toBe('catalog_query');
+    const second = await handler(adminRequest('e na lojinha?', {
+      history: [
+        { role: 'user', text: 'Quanto custa a caixa kraft 15x15?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(second.reply).toContain('15,90');
+    expect(second.reply).toContain('na lojinha');
+  });
+
+  it('follow-up “e na lojinha?” sem referência reconstrói do histórico', async () => {
+    const { deps } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('e na lojinha?', {
+      history: [
+        { role: 'user', text: 'Quanto custa a caixa kraft 15x15?' },
+        { role: 'assistant', text: 'resposta anterior' },
+      ],
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('15,90');
+  });
+
+  it('follow-up “e a caneca?” troca o item mantendo a fonte lojinha', async () => {
+    const { deps } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa a caixa kraft 15x15 na lojinha?'));
+    const second = await handler(adminRequest('e a caneca personalizada?', {
+      history: [
+        { role: 'user', text: 'quanto custa a caixa kraft 15x15 na lojinha?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'storefront', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(second.reply).toContain('32,00');
+  });
+
+  it('permissão negada em todas as fontes: erro claro, sem vazar preço', async () => {
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    await expect(handler(employeeRequest('quanto custa a caixa kraft 15x15?', {
+      products: { view: false }, pricing: { view: false }, storeProducts: { view: false }, store: false,
+    }))).rejects.toMatchObject({ code: 'permission-denied' });
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('fonte sem permissão é excluída e a exclusão é declarada no não-encontrado', async () => {
+    const { deps } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const result = await handler(employeeRequest('quanto custa o papel kraft 180g?', {
+      products: { view: true }, pricing: { view: false }, storeProducts: { view: false }, store: false,
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Não encontrei');
+    expect(result.reply).toContain('Não consultei');
+    expect(result.reply).toContain('insumos');
+    expect(result.reply).not.toContain('3,50');
+  });
+
+  it('pergunta de manual da lojinha continua na FAQ, não no planner', async () => {
+    const { deps, generateContent } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('Como publicar produtos em lote por fotos na lojinha?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_help' });
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('referência catalog_query sobrevive à sanitização do contexto', () => {
+    const now = new Date();
+    const sanitized = sanitizeClientContext({
+      screen: 'products',
+      references: [{
+        kind: 'catalog_query',
+        query: serializeCatalogPlan({
+          kind: 'item_lookup', itemId: 'prod-caixa-kraft', itemName: 'Caixa Kraft 15x15', source: 'catalog', intent: 'price',
+        }),
+        capturedAt: now.toISOString(),
+      }],
+    }, now);
+    expect(sanitized.references).toHaveLength(1);
+    expect(sanitized.references[0].query).toMatchObject({ mode: 'item', itemId: 'prod-caixa-kraft' });
+    const roundTrip = catalogPlanFromSerialized(sanitized.references[0].query);
+    expect(roundTrip).toMatchObject({ kind: 'item', source: 'catalog', itemId: 'prod-caixa-kraft' });
+  });
+
+  it('serialização rejeita fonte/id inválidos e plano forjado', () => {
+    expect(catalogPlanFromSerialized({ mode: 'item', source: 'orders', itemId: 'x1', name: 'caixa' })).toBeNull();
+    expect(catalogPlanFromSerialized({ mode: 'item', source: 'catalog', itemId: '../etc', name: 'caixa' })).toBeNull();
+    expect(catalogPlanFromSerialized({ mode: 'lista-livre', term: 'caixa' })).toBeNull();
+    expect(serializeCatalogPlan({ kind: 'item_lookup', itemId: 'bad id!', itemName: 'caixa', source: 'catalog' })).toBeNull();
+  });
+
+  it('follow-up de lista pagina com “mostra mais”', async () => {
+    const manyStore = Array.from({ length: 12 }, (_, i) => ({
+      id: `loja-item-${i}`, name: `Item Vitrine ${String(i + 1).padStart(2, '0')}`, price: 10 + i, category: 'Vários', status: 'active', leadTimeDays: 2,
+    }));
+    const { deps } = makeDeps({
+      executeListStoreProducts: vi.fn(async (args: any) => {
+        const limit = Math.min(50, Math.max(1, Number(args?.limit) || 20));
+        return { success: true, totalCount: manyStore.length, products: manyStore.slice(0, limit) };
+      }),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quais produtos estão na lojinha?'));
+    expect(first.reply).toContain('Encontrei 12 produto(s) ativo(s); mostrando 10');
+    const second = await handler(adminRequest('mostra mais', {
+      history: [
+        { role: 'user', text: 'quais produtos estão na lojinha?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'storefront', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(second.reply).toContain('Mostrando 11–12 de 12');
+  });
+
+  it('telemetria classifica as rotas novas nos domínios catalogo/lojinha', () => {
+    expect(classifyIntent('quanto custa a caixa?', { deterministicRoute: 'catalog_query' }))
+      .toMatchObject({ intentDomain: 'catalogo', routeTaken: 'planner' });
+    expect(classifyIntent('quanto custa a caixa na lojinha?', { deterministicRoute: 'store_query' }))
+      .toMatchObject({ intentDomain: 'lojinha', routeTaken: 'planner' });
+    expect(classifyIntent('quanto custa caixa?', { deterministicRoute: 'catalog_query_clarification' }))
+      .toMatchObject({ intentDomain: 'catalogo', routeTaken: 'esclarecimento', fallbackReason: 'ambiguo' });
+  });
+
+  it('parseCatalogFollowUp sem seed nem histórico não inventa follow-up', () => {
+    expect(parseCatalogFollowUp('e na lojinha?', [], null)).toBeNull();
+    expect(parseCatalogFollowUp('mostra mais', [], null)).toBeNull();
+  });
+});
