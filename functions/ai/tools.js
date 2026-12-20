@@ -938,10 +938,22 @@ class AiToolsExecutor {
       limit: queryLimit,
     });
     const statusAliases = { pending: 'pending', pendente: 'pending', received: 'pending', recebido: 'pending', in_contact: 'pending', 'in-progress': 'in-progress', in_progress: 'in-progress', em_producao: 'in-progress', 'em produção': 'in-progress', 'em producao': 'in-progress', 'em-andamento': 'in-progress', em_andamento: 'in-progress', producao: 'in-progress', produção: 'in-progress', completed: 'completed', concluido: 'completed', concluído: 'completed', delivered: 'completed', entregue: 'completed', pronto: 'completed', finished: 'completed', cancelled: 'cancelled', canceled: 'cancelled', cancelado: 'cancelled', cancelada: 'cancelled' };
+    // Exclusão opt-in de status: só se aplica quando o chamador pede
+    // (planner do Copiloto oculta cancelados em "entregas da semana",
+    // como o daily_briefing). Sem o argumento, o comportamento é o de
+    // sempre — o default 'all' do MCP/Gemini continua mostrando todos
+    // os status, cancelados inclusive.
+    const canonicalStatuses = new Set(['pending', 'in-progress', 'completed', 'cancelled']);
+    const excludeStatuses = Array.isArray(args.excludeStatuses)
+      ? [...new Set(args.excludeStatuses
+        .map((value) => statusAliases[String(value ?? '').toLowerCase().trim()] || String(value ?? '').toLowerCase().trim())
+        .filter((value) => canonicalStatuses.has(value)))]
+      : [];
     const authorized = filterOrdersByScope(fetched, scope)
       .filter((order) => !order.isDeleted)
       .filter((order) => String(order.deliveryDate || '').slice(0, 10) >= startDate && String(order.deliveryDate || '').slice(0, 10) <= endDate)
       .filter((order) => status === 'all' || statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] === status)
+      .filter((order) => !excludeStatuses.includes(statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] || 'unknown'))
       .sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)) || String(a.orderNumber).localeCompare(String(b.orderNumber)));
     // Chamador interno (Copiloto) já passou pelo gate estrito de
     // orders.view acima; no MCP, saldo exige escopo de pagamento.

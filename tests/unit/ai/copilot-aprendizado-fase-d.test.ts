@@ -279,6 +279,20 @@ describe('Fase D — golden suite: planner de pedidos (PR #366)', () => {
     expect(generateContent).not.toHaveBeenCalled();
   });
 
+  it('entregas da semana pedem exclusão de cancelados ao executor — ressalva da validação logada de 2026-12-20', async () => {
+    // A rota schedule não passava status e o executor usava 'all':
+    // pedido cancelado com entrega na janela apareceria como entrega,
+    // divergindo do daily_briefing. O planner agora pede a exclusão
+    // (opt-in); concluídos continuam visíveis com status.
+    const { deps, generateContent, toolsExecutor } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('entregas da semana'));
+    expect(result).toMatchObject({ modelUsed: null, deterministicRoute: 'order_query' });
+    const args = toolsExecutor.executeQueryDeliverySchedule.mock.calls[0][0];
+    expect(args.excludeStatuses).toEqual(['cancelled']);
+    expect(result.reply).toContain('sem cancelados');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
   it('ambiguidade de status vira esclarecimento e NÃO executa consulta — PR #366', async () => {
     const { deps, generateContent, toolsExecutor } = makeDeps();
     const result = await createAiAgentChatHandler(deps)(adminRequest('pedidos atrasados e concluídos'));

@@ -475,6 +475,69 @@ describe('Consultas indexadas MCP (createdAt duplo + deliveryDate com fallback)'
     });
   });
 
+  it('executeQueryDeliverySchedule: excludeStatuses é opt-in e o default segue mostrando cancelados', async () => {
+    const docs: FakeDoc[] = [
+      {
+        id: 'sched-cancelled',
+        data: () => ({
+          orderNumber: '#611',
+          userId: 'user-1',
+          customerName: 'Ana',
+          productName: 'Topo',
+          quantity: 1,
+          price: 90,
+          paidAmount: 0,
+          deletedAt: null,
+          deliveryDate: '2026-10-05',
+          createdAt: '2026-10-01T10:00:00.000Z',
+          status: 'cancelado',
+        }),
+      },
+      {
+        id: 'sched-completed',
+        data: () => ({
+          orderNumber: '#612',
+          userId: 'user-1',
+          customerName: 'Bia',
+          productName: 'Kit',
+          quantity: 1,
+          price: 120,
+          paidAmount: 120,
+          deletedAt: null,
+          deliveryDate: '2026-10-06',
+          createdAt: '2026-10-01T11:00:00.000Z',
+          status: 'completed',
+        }),
+      },
+    ];
+
+    const { db } = createOrdersFirestoreMock(docs);
+    const repos = new AiDataRepositories(db);
+    const executor = new AiToolsExecutor(repos);
+    const scope = {
+      ...getCallerScope('user-1', { role: 'user', active: true, permissions: { orders: { view: true } } }),
+      permissions: { orders: { view: true } },
+      mcpScopes: ['orders:read', 'payments:read'],
+    };
+    const windowArgs = { startDate: '2026-10-01', endDate: '2026-10-10' };
+
+    // Sem o argumento (MCP/Gemini): comportamento de sempre, 'all'
+    // inclui o cancelado.
+    const all = await executor.executeQueryDeliverySchedule(windowArgs, scope);
+    expect(all.totalFound).toBe(2);
+    expect(all.orders.map((o: any) => o.status)).toContain('cancelled');
+
+    // Com o opt-in do planner do Copiloto: cancelado some da agenda e
+    // do total; concluído continua, com status.
+    const filtered = await executor.executeQueryDeliverySchedule(
+      { ...windowArgs, excludeStatuses: ['cancelled'] },
+      scope,
+    );
+    expect(filtered.totalFound).toBe(1);
+    expect(filtered.orders).toHaveLength(1);
+    expect(filtered.orders[0]).toMatchObject({ orderNumber: '#612', status: 'completed' });
+  });
+
   it('executeFinancialSummary preserva excludedMissingCreationDate para period !== "all" com createdAt null/"" sem ler outros meses', async () => {
     const docs: FakeDoc[] = [
       {
