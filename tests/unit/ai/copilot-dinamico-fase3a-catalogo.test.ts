@@ -950,6 +950,102 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
     expect(second.reply).toContain('9,90');
   });
 
+  it('seleção por nome com homônimos exibidos NÃO seleciona: mantém o esclarecimento (regressão Codex PR #377)', () => {
+    // Dois candidatos exibidos com o MESMO nome, de fontes diferentes:
+    // a seleção por nome completo exige unicidade — com 2+ homônimos,
+    // responder o nome não pode virar item_by_id do primeiro.
+    const seed = {
+      kind: 'ambiguous',
+      candidates: [
+        { source: 'catalog', id: 'prod-caixa-kraft-dup', name: 'caixa kraft' },
+        { source: 'supply', id: 'ins-caixa-kraft-dup', name: 'caixa kraft' },
+      ],
+      nameQuery: 'caixa kraft',
+      scope: 'auto',
+    };
+    const plan = parseCatalogFollowUp('caixa kraft', [], seed);
+    expect(plan).not.toMatchObject({ kind: 'item_by_id' });
+    expect(plan).toMatchObject({ kind: 'item_lookup', nameQuery: 'caixa kraft' });
+    // O ordinal continua selecionando normalmente sobre a mesma lista.
+    expect(parseCatalogFollowUp('a segunda', [], seed)).toMatchObject({
+      kind: 'item_by_id', itemId: 'ins-caixa-kraft-dup',
+    });
+    expect(parseCatalogFollowUp('2', [], seed)).toMatchObject({
+      kind: 'item_by_id', itemId: 'ins-caixa-kraft-dup',
+    });
+    // Guarda: nome ÚNICO entre os exibidos continua selecionando direto.
+    const uniqueSeed = {
+      kind: 'ambiguous',
+      candidates: [
+        { source: 'catalog', id: 'prod-caixa-kraft', name: 'caixa kraft 15x15' },
+        { source: 'catalog', id: 'prod-caixa-branca', name: 'caixa branca 20x20' },
+      ],
+      nameQuery: 'caixa',
+      scope: 'auto',
+    };
+    expect(parseCatalogFollowUp('caixa branca 20x20', [], uniqueSeed)).toMatchObject({
+      kind: 'item_by_id', itemId: 'prod-caixa-branca',
+    });
+  });
+
+  it('homônimos de fontes diferentes: responder o nome mantém o esclarecimento e “a segunda” seleciona o insumo (regressão Codex PR #377)', async () => {
+    const { deps, generateContent } = makeDeps({
+      executeListProducts: vi.fn(async () => ({
+        success: true,
+        totalCount: 1,
+        products: [
+          { id: 'prod-caixa-kraft-dup', name: 'Caixa Kraft', unitPrice: 20, category: 'Embalagens', leadTimeDays: 3 },
+        ],
+      })),
+      executeListSupplies: vi.fn(async () => ({
+        success: true,
+        totalCount: 1,
+        supplies: [
+          { id: 'ins-caixa-kraft-dup', name: 'Caixa Kraft', category: 'Embalagens', unit: 'un', unitCost: 4, currentStock: 10 },
+        ],
+      })),
+      executeListPricingModels: vi.fn(async () => ({ success: true, totalCount: 0, models: [] })),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa a caixa kraft?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(first.reply).toContain('1. **Caixa Kraft**');
+    expect(first.reply).toContain('20,00');
+    expect(first.reply).toContain('2. **Caixa Kraft**');
+    expect(first.reply).toContain('4,00');
+
+    // Responder o nome compartilhado NÃO devolve o preço de nenhum dos
+    // dois: o esclarecimento se mantém, pedindo o número da opção.
+    const second = await handler(adminRequest('Caixa Kraft', {
+      history: [
+        { role: 'user', text: 'quanto custa a caixa kraft?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(second.reply).toContain('1. **Caixa Kraft**');
+    expect(second.reply).toContain('2. **Caixa Kraft**');
+    expect(second.reply).toContain('Responda com o número');
+    expect(generateContent).not.toHaveBeenCalled();
+
+    // Aí sim o número seleciona o item certo: a 2ª opção é o insumo.
+    const third = await handler(adminRequest('a segunda', {
+      history: [
+        { role: 'user', text: 'quanto custa a caixa kraft?' },
+        { role: 'assistant', text: first.reply },
+        { role: 'user', text: 'Caixa Kraft' },
+        { role: 'assistant', text: second.reply },
+      ],
+      context: { screen: 'products', references: second.references },
+    }));
+    expect(third).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(third.reply).toContain('Caixa Kraft');
+    expect(third.reply).toContain('4,00');
+    expect(third.reply).not.toContain('20,00');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
   it('serialização de candidatos preserva posições (inválido vira null no índice)', () => {
     const serialized = serializeCatalogPlan({
       kind: 'ambiguous',

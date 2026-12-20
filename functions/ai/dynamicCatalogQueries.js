@@ -888,10 +888,32 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
       // substring continuaria sendo chute silencioso. Posições null
       // (candidato inválido na serialização) são ignoradas sem
       // deslocar nada: o match é pelo nome, não pelo índice exibido.
-      const byNameIndex = (seedPlan.candidates || [])
-        .findIndex((candidate) => candidate && normalizeName(candidate.name) === normalized);
-      if (byNameIndex < 0) return null;
-      const candidate = seedPlan.candidates[byNameIndex];
+      const candidates = seedPlan.candidates || [];
+      const matchIndexes = [];
+      candidates.forEach((candidate, index) => {
+        if (candidate && normalizeName(candidate.name) === normalized) matchIndexes.push(index);
+      });
+      if (matchIndexes.length > 1) {
+        // Homônimos entre os exibidos ("Caixa Kraft" produto do
+        // catálogo × "Caixa Kraft" insumo): a unicidade exigida na
+        // resolução vale também para a seleção por nome — pegar o
+        // primeiro por findIndex responderia um preço sem o usuário
+        // ter distinguido os itens (achado Codex PR #377). NÃO
+        // seleciona: devolve um item_lookup do nome no ESCOPO do
+        // esclarecimento, e o handler resolve de novo — os 2+
+        // homônimos viram esclarecimento outra vez, no mesmo formato
+        // e fluxo existentes, com as opções numeradas lado a lado
+        // (nome igual, fonte e preço distintos), onde só o número
+        // distingue um do outro.
+        return {
+          kind: 'item_lookup',
+          source: PLAN_SOURCES.has(seedPlan.scope) ? seedPlan.scope : 'auto',
+          nameQuery: candidates[matchIndexes[0]].name,
+          intent: 'price',
+        };
+      }
+      if (matchIndexes.length < 1) return null;
+      const candidate = candidates[matchIndexes[0]];
       return {
         kind: 'item_by_id',
         source: candidate.source,
