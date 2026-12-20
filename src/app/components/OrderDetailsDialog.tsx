@@ -3,7 +3,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, ExchangeItem, GalleryItem, UserProfile, canAccessArchivedOrders, canAccessEmails } from '../types';
+import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, ExchangeItem, GalleryItem, UserProfile, Product, canAccessArchivedOrders, canAccessEmails } from '../types';
 import { canCreateOrderGalleryItem, canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
 import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle, Sparkles } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
@@ -19,6 +19,7 @@ import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseUserService } from '../../services/firebaseUserService';
 import { firebaseStorageService } from '../../services/firebaseStorageService';
 import { firebaseGalleryService } from '../../services/firebaseGalleryService';
+import { firebaseProductService } from '../../services/firebaseProductService';
 import { orderTrackingService } from '../../services/orderTrackingService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOrders } from '../../contexts/OrdersContext';
@@ -188,11 +189,20 @@ export function computeEditPricingState({
 
   const editPricingChanged =
     structuralItemsChanged ||
-    editProducts.some((product, index) =>
-      product.quantity !== editProductsBaseline[index]?.quantity ||
-      product.unitPrice !== editProductsBaseline[index]?.unitPrice ||
-      Boolean(product.isGift) !== Boolean(editProductsBaseline[index]?.isGift)
-    );
+    editProducts.some((product, index) => {
+      const baseline = editProductsBaseline[index];
+      // O unitPrice de uma linha brinde é ignorado: brinde não entra no total
+      // (a soma abaixo já o exclui) e renomeá-lo — digitando ou pelo catálogo —
+      // é edição descritiva, não pode descartar o total autoritativo do pedido.
+      // A virada de brinde em si continua detectada pela comparação de isGift.
+      const unitPriceChanged =
+        !product.isGift && !baseline?.isGift && product.unitPrice !== baseline?.unitPrice;
+      return (
+        product.quantity !== baseline?.quantity ||
+        unitPriceChanged ||
+        Boolean(product.isGift) !== Boolean(baseline?.isGift)
+      );
+    });
 
   if (!editPricingChanged && order) {
     return {
@@ -218,6 +228,33 @@ export function computeEditPricingState({
     validProducts,
     editPricingChanged: true,
     totalPrice,
+  };
+}
+
+/**
+ * Carrega o catálogo de produtos para a edição de um pedido, com guarda de
+ * corrida no mesmo padrão da flag `active` usada neste arquivo: a função de
+ * cancelamento retornada faz respostas tardias (pedido anterior, edição já
+ * encerrada) serem ignoradas em vez de sobrescrever o catálogo atual.
+ */
+export function loadOrderEditCatalogProducts(
+  userId: string,
+  callbacks: {
+    onLoad: (products: Product[]) => void;
+    onError?: (error: unknown) => void;
+  }
+): () => void {
+  let active = true;
+  firebaseProductService
+    .getProducts(userId)
+    .then((products) => {
+      if (active) callbacks.onLoad(products);
+    })
+    .catch((error) => {
+      if (active) callbacks.onError?.(error);
+    });
+  return () => {
+    active = false;
   };
 }
 
@@ -257,6 +294,7 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   const [generatedTrackingUrl, setGeneratedTrackingUrl] = useState('');
   const [generatedTrackingExpiresAt, setGeneratedTrackingExpiresAt] = useState<string | null | undefined>(undefined);
 
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
   const [editProducts, setEditProducts] = useState<ProductItem[]>([{ name: '', quantity: '1', unitPrice: '' }]);
   const [editProductsBaseline, setEditProductsBaseline] = useState<ProductItem[]>([]);
   const [editTags, setEditTags] = useState<Tag[]>([]);
@@ -282,6 +320,22 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
     () => computeEditPricingState({ order, editProducts, editProductsBaseline }),
     [order, editProducts, editProductsBaseline]
   );
+
+  // Catálogo de produtos para o seletor de itens na edição (mesma fonte da criação).
+  // Limpa o catálogo ao iniciar cada carga para nunca mostrar o do pedido
+  // anterior, ignora respostas obsoletas (cleanup) e não preserva o catálogo
+  // anterior em caso de erro.
+  useEffect(() => {
+    if (!isEditing || !order) return;
+    setCatalogProducts([]);
+    return loadOrderEditCatalogProducts(order.userId, {
+      onLoad: setCatalogProducts,
+      onError: (error) => {
+        console.error('Erro ao carregar o catálogo de produtos para a edição do pedido:', error);
+        setCatalogProducts([]);
+      },
+    });
+  }, [isEditing, order?.id, order?.userId]);
 
   const matchedCustomer = useMemo(() => {
     if (!order) return null;
@@ -1132,6 +1186,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
               onCancel={handleCancelEdit}
               onSave={handleSaveEdit}
               isSaving={isSaving}
+              catalogProducts={catalogProducts}
               onPreviewIllustratedNote={() => setIllustratedNoteOpen(true)}
               canPreviewIllustratedNote={canPreviewEditIllustratedNote}
             />

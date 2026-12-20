@@ -6,7 +6,7 @@ import { Label } from '../ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { Checkbox } from '../ui/checkbox';
 import { Plus, Trash2, BookOpen, Gift } from 'lucide-react';
-import { ProductItem } from './OrderEditForm';
+import type { ProductItem } from './OrderEditForm';
 import { parseDecimalMoneyInput } from '../../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../../utils/formatDecimalMoneyInput';
 
@@ -114,11 +114,23 @@ export function NewOrderItemsSelect({
                                 className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-muted text-sm text-left"
                                 onClick={() => {
                                   onProductsChange((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx
-                                        ? { ...item, name: p.name, unitPrice: formatDecimalMoneyInput(p.unitPrice) }
-                                        : item
-                                    )
+                                    prev.map((item, i) => {
+                                      if (i !== idx) return item;
+                                      // Brinde não tem valor monetário: trocar o
+                                      // produto só muda o nome, nunca grava preço.
+                                      if (item.isGift) {
+                                        return { ...item, name: p.name, unitPrice: '0,00' };
+                                      }
+                                      // Reselecionar o mesmo preço preserva a
+                                      // string atual (ex.: '89.9'): trocar só o
+                                      // nome é edição descritiva, como digitar.
+                                      const currentUnitPrice = parseDecimalMoneyInput(item.unitPrice);
+                                      const unitPrice =
+                                        currentUnitPrice !== null && currentUnitPrice === p.unitPrice
+                                          ? item.unitPrice
+                                          : formatDecimalMoneyInput(p.unitPrice);
+                                      return { ...item, name: p.name, unitPrice };
+                                    })
                                   );
                                   onCatalogOpenIdxChange(null);
                                 }}
