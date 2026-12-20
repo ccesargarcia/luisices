@@ -170,13 +170,19 @@ function parseOrderQuery(message = '') {
   const labels = [];
   if (window && !statuses.length && !payments.length && !wantsBalanceRanking) {
     labels.push(window.label);
+    // Agenda sem status explícito exclui cancelados por padrão, como o
+    // daily_briefing e o dashboard: entrega de pedido cancelado não é
+    // entrega. Concluídos continuam visíveis, com o status na lista.
+    // A exclusão é opt-in do plano (excludeStatuses); o executor mantém
+    // o default 'all' para MCP/Gemini.
+    labels.push('sem cancelados');
     if (sort) labels.push(sort.label);
     return {
       kind: 'schedule',
       days: window.days,
       args: sort
-        ? { limit, sortBy: sort.sortBy, sortDirection: sort.sortDirection }
-        : { limit },
+        ? { limit, sortBy: sort.sortBy, sortDirection: sort.sortDirection, excludeStatuses: ['cancelled'] }
+        : { limit, excludeStatuses: ['cancelled'] },
       labels,
       limit,
       offset: 0,
@@ -282,6 +288,11 @@ function applyFollowUpModifier(plan, normalized) {
     next.args.offset = 0;
     next.kind = 'orders';
     if (plan.kind === 'schedule') next.windowDays = plan.days;
+    // Status explícito substitui a exclusão padrão da agenda: quem pede
+    // "só os cancelados" depois de "entregas da semana" precisa enxergar
+    // os cancelados.
+    delete next.args.excludeStatuses;
+    next.labels = next.labels.filter((label) => label !== 'sem cancelados');
     next.args.status = statusOnly[0].key === 'overdue' ? 'atrasado' : statusOnly[0].key;
     next.labels = next.labels.filter((label) => !label.startsWith('status:'));
     next.labels.push(`status: ${statusOnly[0].label}`);
@@ -341,6 +352,9 @@ function serializeOrderPlan(plan) {
     days: plan.days || null,
     windowDays: plan.windowDays || null,
     windowOffsetDays: plan.windowOffsetDays || 0,
+    excludeStatuses: plan.kind === 'schedule' && Array.isArray(plan.args?.excludeStatuses)
+      ? plan.args.excludeStatuses
+      : null,
   };
 }
 
@@ -355,6 +369,10 @@ function planFromSerialized(raw) {
   if (status && !PLAN_STATUSES.has(status)) return null;
   if (paymentStatus && !PLAN_PAYMENTS.has(paymentStatus)) return null;
   if (sortBy && !PLAN_SORTS.has(sortBy)) return null;
+  const excludeStatuses = raw.excludeStatuses == null ? null : raw.excludeStatuses;
+  if (excludeStatuses != null
+    && (!Array.isArray(excludeStatuses)
+      || excludeStatuses.some((value) => !PLAN_STATUSES.has(String(value))))) return null;
   const limit = Math.min(Math.max(Number(raw.limit) || 10, 1), 50);
   const offset = Math.min(Math.max(Number(raw.offset) || 0, 0), 5000);
   const days = raw.days == null ? null : Math.min(Math.max(Number(raw.days) || 0, 1), 31);
@@ -382,10 +400,14 @@ function planFromSerialized(raw) {
     sort = { sortBy, sortDirection, label: 'ordenação anterior' };
   }
   if (offset) args.offset = offset;
+  if (kind === 'schedule' && Array.isArray(excludeStatuses) && excludeStatuses.length) {
+    args.excludeStatuses = [...excludeStatuses];
+  }
   if (kind === 'schedule') {
     labels.unshift(windowOffsetDays > 0 && days === 7
       ? 'entregas da próxima semana (segunda a domingo)'
       : `entregas dos próximos ${days} dias`);
+    if (args.excludeStatuses) labels.push('sem cancelados');
   }
   return {
     kind, args, labels, limit, offset, sort,

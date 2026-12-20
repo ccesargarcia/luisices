@@ -923,13 +923,28 @@ class AiToolsExecutor {
     const status = args.status || 'all';
     const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
     const requestedOffset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
+    const statusAliases = { pending: 'pending', pendente: 'pending', received: 'pending', recebido: 'pending', in_contact: 'pending', 'in-progress': 'in-progress', in_progress: 'in-progress', em_producao: 'in-progress', 'em produção': 'in-progress', 'em producao': 'in-progress', 'em-andamento': 'in-progress', em_andamento: 'in-progress', producao: 'in-progress', produção: 'in-progress', completed: 'completed', concluido: 'completed', concluído: 'completed', delivered: 'completed', entregue: 'completed', pronto: 'completed', finished: 'completed', cancelled: 'cancelled', canceled: 'cancelled', cancelado: 'cancelled', cancelada: 'cancelled' };
+    // Exclusão opt-in de status: só se aplica quando o chamador pede
+    // (planner do Copiloto oculta cancelados em "entregas da semana",
+    // como o daily_briefing). Sem o argumento, o comportamento é o de
+    // sempre — o default 'all' do MCP/Gemini continua mostrando todos
+    // os status, cancelados inclusive.
+    const canonicalStatuses = new Set(['pending', 'in-progress', 'completed', 'cancelled']);
+    const excludeStatuses = Array.isArray(args.excludeStatuses)
+      ? [...new Set(args.excludeStatuses
+        .map((value) => statusAliases[String(value ?? '').toLowerCase().trim()] || String(value ?? '').toLowerCase().trim())
+        .filter((value) => canonicalStatuses.has(value)))]
+      : [];
     // A leitura avança com a paginação: buscar sempre os primeiros 100
     // tornava itens além do 100 inalcançáveis via "mostra mais". Com
     // ordenação por valor/saldo, a janela completa (teto explícito de
     // 5000, declarado em isPartial) é buscada antes de ordenar, para a
-    // sequência ser estável entre páginas.
+    // sequência ser estável entre páginas. Com exclusão de status ativa
+    // vale o mesmo: a janela completa é buscada até o teto, senão
+    // registros excluídos ocupando as primeiras leituras esconderiam
+    // entregas válidas além delas.
     const sortsByValue = args.sortBy === 'remainingAmount' || args.sortBy === 'totalPrice';
-    const queryLimit = sortsByValue
+    const queryLimit = sortsByValue || excludeStatuses.length
       ? 5000
       : Math.min(5000, Math.max(100, requestedOffset + limit + 1));
     const fetched = await this.repos.getScopedOrdersByDeliveryDate(scope, {
@@ -937,11 +952,11 @@ class AiToolsExecutor {
       endDate,
       limit: queryLimit,
     });
-    const statusAliases = { pending: 'pending', pendente: 'pending', received: 'pending', recebido: 'pending', in_contact: 'pending', 'in-progress': 'in-progress', in_progress: 'in-progress', em_producao: 'in-progress', 'em produção': 'in-progress', 'em producao': 'in-progress', 'em-andamento': 'in-progress', em_andamento: 'in-progress', producao: 'in-progress', produção: 'in-progress', completed: 'completed', concluido: 'completed', concluído: 'completed', delivered: 'completed', entregue: 'completed', pronto: 'completed', finished: 'completed', cancelled: 'cancelled', canceled: 'cancelled', cancelado: 'cancelled', cancelada: 'cancelled' };
     const authorized = filterOrdersByScope(fetched, scope)
       .filter((order) => !order.isDeleted)
       .filter((order) => String(order.deliveryDate || '').slice(0, 10) >= startDate && String(order.deliveryDate || '').slice(0, 10) <= endDate)
       .filter((order) => status === 'all' || statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] === status)
+      .filter((order) => !excludeStatuses.includes(statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] || 'unknown'))
       .sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)) || String(a.orderNumber).localeCompare(String(b.orderNumber)));
     // Chamador interno (Copiloto) já passou pelo gate estrito de
     // orders.view acima; no MCP, saldo exige escopo de pagamento.

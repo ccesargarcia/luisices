@@ -475,6 +475,132 @@ describe('Consultas indexadas MCP (createdAt duplo + deliveryDate com fallback)'
     });
   });
 
+  it('executeQueryDeliverySchedule: excludeStatuses é opt-in e o default segue mostrando cancelados', async () => {
+    const docs: FakeDoc[] = [
+      {
+        id: 'sched-cancelled',
+        data: () => ({
+          orderNumber: '#611',
+          userId: 'user-1',
+          customerName: 'Ana',
+          productName: 'Topo',
+          quantity: 1,
+          price: 90,
+          paidAmount: 0,
+          deletedAt: null,
+          deliveryDate: '2026-10-05',
+          createdAt: '2026-10-01T10:00:00.000Z',
+          status: 'cancelado',
+        }),
+      },
+      {
+        id: 'sched-completed',
+        data: () => ({
+          orderNumber: '#612',
+          userId: 'user-1',
+          customerName: 'Bia',
+          productName: 'Kit',
+          quantity: 1,
+          price: 120,
+          paidAmount: 120,
+          deletedAt: null,
+          deliveryDate: '2026-10-06',
+          createdAt: '2026-10-01T11:00:00.000Z',
+          status: 'completed',
+        }),
+      },
+    ];
+
+    const { db } = createOrdersFirestoreMock(docs);
+    const repos = new AiDataRepositories(db);
+    const executor = new AiToolsExecutor(repos);
+    const scope = {
+      ...getCallerScope('user-1', { role: 'user', active: true, permissions: { orders: { view: true } } }),
+      permissions: { orders: { view: true } },
+      mcpScopes: ['orders:read', 'payments:read'],
+    };
+    const windowArgs = { startDate: '2026-10-01', endDate: '2026-10-10' };
+
+    // Sem o argumento (MCP/Gemini): comportamento de sempre, 'all'
+    // inclui o cancelado.
+    const all = await executor.executeQueryDeliverySchedule(windowArgs, scope);
+    expect(all.totalFound).toBe(2);
+    expect(all.orders.map((o: any) => o.status)).toContain('cancelled');
+
+    // Com o opt-in do planner do Copiloto: cancelado some da agenda e
+    // do total; concluído continua, com status.
+    const filtered = await executor.executeQueryDeliverySchedule(
+      { ...windowArgs, excludeStatuses: ['cancelled'] },
+      scope,
+    );
+    expect(filtered.totalFound).toBe(1);
+    expect(filtered.orders).toHaveLength(1);
+    expect(filtered.orders[0]).toMatchObject({ orderNumber: '#612', status: 'completed' });
+  });
+
+  it('executeQueryDeliverySchedule: exclusão ativa repõe a janela de leitura até o teto (review Codex PR #376)', async () => {
+    // 100 cancelados ocupam a primeira janela de leitura (teto padrão
+    // de 100) e a única entrega válida está além deles: sem reposição,
+    // a exclusão devolveria "nenhum pedido" escondendo a entrega.
+    const docs: FakeDoc[] = Array.from({ length: 100 }, (_, i) => ({
+      id: `sched-cancelled-${i}`,
+      data: () => ({
+        orderNumber: `#7${String(i).padStart(2, '0')}`,
+        userId: 'user-1',
+        customerName: 'Ana',
+        productName: 'Topo',
+        quantity: 1,
+        price: 10,
+        paidAmount: 0,
+        deletedAt: null,
+        deliveryDate: '2026-10-05',
+        createdAt: '2026-10-01T10:00:00.000Z',
+        status: 'cancelado',
+      }),
+    }));
+    docs.push({
+      id: 'sched-pending-late',
+      data: () => ({
+        orderNumber: '#799',
+        userId: 'user-1',
+        customerName: 'Bia',
+        productName: 'Kit',
+        quantity: 1,
+        price: 120,
+        paidAmount: 0,
+        deletedAt: null,
+        deliveryDate: '2026-10-06',
+        createdAt: '2026-10-01T11:00:00.000Z',
+        status: 'pending',
+      }),
+    });
+
+    const { db } = createOrdersFirestoreMock(docs);
+    const repos = new AiDataRepositories(db);
+    const deliverySpy = vi.spyOn(repos, 'getScopedOrdersByDeliveryDate');
+    const executor = new AiToolsExecutor(repos);
+    const scope = {
+      ...getCallerScope('user-1', { role: 'user', active: true, permissions: { orders: { view: true } } }),
+      permissions: { orders: { view: true } },
+      mcpScopes: ['orders:read', 'payments:read'],
+    };
+
+    const res = await executor.executeQueryDeliverySchedule(
+      { startDate: '2026-10-01', endDate: '2026-10-10', excludeStatuses: ['cancelled'] },
+      scope,
+    );
+    // A leitura foi reposta até o teto de segurança, não parou nos 100.
+    expect(deliverySpy).toHaveBeenCalledWith(scope, {
+      startDate: '2026-10-01',
+      endDate: '2026-10-10',
+      limit: 5000,
+    });
+    expect(res.totalFound).toBe(1);
+    expect(res.orders).toHaveLength(1);
+    expect(res.orders[0]).toMatchObject({ orderNumber: '#799', status: 'pending' });
+    expect(res.isPartial).toBe(false);
+  });
+
   it('executeFinancialSummary preserva excludedMissingCreationDate para period !== "all" com createdAt null/"" sem ler outros meses', async () => {
     const docs: FakeDoc[] = [
       {

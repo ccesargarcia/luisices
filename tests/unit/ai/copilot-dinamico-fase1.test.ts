@@ -163,6 +163,58 @@ describe('Copiloto dinâmico fase 1: pedidos, agenda e lojinha sem Gemini', () =
     expect(generateContent).not.toHaveBeenCalled();
   });
 
+  it('entregas da semana excluem cancelados por padrão e mantêm concluídos com status visível', async () => {
+    // Regressão da validação logada de 2026-12-20: a rota schedule não
+    // passava status e o executor usava 'all', então pedido cancelado
+    // com entrega na janela apareceria como entrega — divergindo do
+    // daily_briefing, que exclui cancelados. Concluído continua.
+    const fixture = [
+      order({ orderNumber: '#2026-0101', status: 'cancelled', deliveryDate: '2026-12-21' }),
+      order({ orderNumber: '#2026-0102', status: 'completed', deliveryDate: '2026-12-21' }),
+      order({ orderNumber: '#2026-0103', status: 'pending', deliveryDate: '2026-12-22' }),
+    ];
+    const { deps, generateContent, toolsExecutor } = makeDeps();
+    // Mock fiel ao executor real: honra o excludeStatuses opt-in antes
+    // de totalizar/cortar, como a implementação em tools.js.
+    toolsExecutor.executeQueryDeliverySchedule.mockImplementation(async (args: any) => {
+      const excluded = new Set(args.excludeStatuses || []);
+      const visible = fixture.filter((o) => !excluded.has(o.status));
+      return { orders: visible, totalFound: visible.length, hasMore: false, isPartial: false };
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('entregas da semana'));
+    expect(result.deterministicRoute).toBe('order_query');
+    const args = toolsExecutor.executeQueryDeliverySchedule.mock.calls[0][0];
+    expect(args.excludeStatuses).toEqual(['cancelled']);
+    expect(result.reply).not.toContain('#2026-0101');
+    expect(result.reply).toContain('#2026-0102');
+    expect(result.reply).toContain('concluído');
+    expect(result.reply).toContain('#2026-0103');
+    expect(result.reply).toContain('pendente');
+    expect(result.reply).toContain('sem cancelados');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('exclusão de cancelados da agenda sobrevive à referência estruturada e aos follow-ups', () => {
+    expect(parseOrderQuery('entregas da semana')).toMatchObject({
+      kind: 'schedule', args: { excludeStatuses: ['cancelled'] },
+    });
+    const seed = planFromSerialized(serializeOrderPlan(parseOrderQuery('entregas da semana')));
+    expect(seed).toMatchObject({ kind: 'schedule', args: { excludeStatuses: ['cancelled'] } });
+    // "mostra mais" sobre a agenda mantém a exclusão.
+    expect(parseOrderFollowUp('mostra mais', [], seed)).toMatchObject({
+      kind: 'schedule', args: { excludeStatuses: ['cancelled'] }, offset: 10,
+    });
+    // Status explícito no follow-up substitui a exclusão padrão: quem
+    // pede "só os cancelados" precisa enxergar os cancelados.
+    const onlyCancelled = parseOrderFollowUp('só os cancelados', [
+      { role: 'user', text: 'entregas da semana' },
+    ]);
+    expect(onlyCancelled).toMatchObject({ kind: 'orders', args: { status: 'cancelled' } });
+    expect(onlyCancelled?.args?.excludeStatuses).toBeUndefined();
+    // Valor fora do enum na referência descarta o plano inteiro.
+    expect(planFromSerialized({ kind: 'schedule', days: 7, excludeStatuses: ['hack'] })).toBeNull();
+  });
+
   it('funcionário sem permissão de pedidos recebe negação clara sem vazar dado', async () => {
     const { deps, generateContent, toolsExecutor } = makeDeps();
     const request = {
