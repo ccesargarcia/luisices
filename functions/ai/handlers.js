@@ -75,10 +75,31 @@ const CATALOG_SOURCE_SKIPPED_LABELS = {
   store: 'a lojinha',
 };
 
+// Espelho da concessão dos executores de catálogo e lojinha
+// (requirePermission/requireStorePermission em catalogTools.js): admin
+// passa; fora isso, só concessão EXPLÍCITA (true ou {view: true}).
+// hasModuleReadPermission NÃO serve para essas duas fontes: ela concede
+// por padrão ao perfil comum sem a chave do módulo — semântica dos
+// executores de precificação (requireMcpModuleReadPermission em
+// tools.js), que insumos/modelos usam e por isso seguem com ela. Com a
+// pré-checagem genérica, a fonte era liberada aqui, o executor negava no
+// meio da consulta automática e o permission-denied abortava a busca
+// inteira sem tentar as demais fontes (regressão Codex PR #377).
+function hasExplicitCatalogViewPermission(scope, module) {
+  if (!scope?.uid || !scope.active) return false;
+  if (scope.isAdmin) return true;
+  const permission = scope.permissions?.[module];
+  return permission === true
+    || (permission && typeof permission === 'object' && permission.view === true);
+}
+
 function canReadCatalogSource(scope, source) {
   if (scope?.isAdmin) return true;
   if (source === 'store') {
-    return scope?.permissions?.store === true || hasModuleReadPermission(scope, 'storeProducts');
+    return scope?.permissions?.store === true || hasExplicitCatalogViewPermission(scope, 'storeProducts');
+  }
+  if (source === 'catalog') {
+    return hasExplicitCatalogViewPermission(scope, 'products');
   }
   const module = CATALOG_SOURCE_MODULES[source];
   return module ? hasModuleReadPermission(scope, module) : false;
@@ -86,12 +107,14 @@ function canReadCatalogSource(scope, source) {
 
 function requireCatalogSourcePermission(scope, source) {
   if (canReadCatalogSource(scope, source)) return true;
-  if (source === 'store') {
-    const err = new Error('Você não possui permissão para consultar a lojinha. Peça a um administrador para liberar a visualização do módulo.');
-    err.code = 'permission-denied';
-    throw err;
-  }
-  return requireModuleReadPermission(scope, CATALOG_SOURCE_MODULES[source], 'consultar o catálogo');
+  // A recusa sai da pré-checagem espelhada, não do require genérico:
+  // hasModuleReadPermission concederia por padrão justamente os perfis
+  // que o executor nega, rearmando o aborto no meio da consulta.
+  const err = source === 'store'
+    ? new Error('Você não possui permissão para consultar a lojinha. Peça a um administrador para liberar a visualização do módulo.')
+    : new Error('Você não possui permissão para consultar o catálogo. Peça a um administrador para liberar a visualização do módulo.');
+  err.code = 'permission-denied';
+  throw err;
 }
 
 /**
@@ -1213,8 +1236,10 @@ function createAiAgentChatHandler(deps = {}) {
     // 2b4. Consultas dinâmicas de catálogo e lojinha (fase 3A dinâmica):
     // preço/existência de item nomeado e listas da vitrine/por termo
     // sobre os executores existentes, sem Gemini. Permissão pré-checada
-    // POR FONTE espelhando o MCP (produtos, precificação, lojinha);
-    // fonte sem permissão é excluída da busca e a exclusão é declarada
+    // POR FONTE espelhando a concessão REAL de cada executor (produtos
+    // e lojinha exigem concessão explícita; insumos/modelos seguem a
+    // leitura de módulo de precificação); fonte sem permissão é
+    // excluída da busca e a exclusão é declarada
     // quando nada é encontrado — nunca vaza existência nem preço.
     // Resolução de nome em camadas com esclarecimento em ambiguidade.
     // Preço lido no ato: os executores desta rota não usam o cache de

@@ -10,6 +10,7 @@ const {
 } = require('../../../functions/ai/dynamicCatalogQueries');
 const { classifyIntent } = require('../../../functions/ai/telemetryIntent');
 const { sanitizeClientContext } = require('../../../functions/ai/conversationContext');
+const { AiToolsExecutor } = require('../../../functions/ai/tools');
 
 const adminRequest = (message: string, extra: any = {}) => ({
   auth: { uid: 'admin-1' },
@@ -20,6 +21,12 @@ const adminRequest = (message: string, extra: any = {}) => ({
 const employeeRequest = (message: string, permissions: any, extra: any = {}) => ({
   auth: { uid: 'func-1' },
   authProfile: { role: 'funcionario', active: true, permissions: { aiCopilot: true, ...permissions } },
+  data: { message, ...extra },
+});
+
+const ownerRequest = (message: string, permissions: any, extra: any = {}) => ({
+  auth: { uid: 'dono-1' },
+  authProfile: { role: 'user', active: true, permissions },
   data: { message, ...extra },
 });
 
@@ -685,5 +692,112 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
     expect(second.reply).toContain('32,00');
     expect(second.reply).not.toContain('15,90');
     expect(generateContent).not.toHaveBeenCalled();
+  });
+});
+
+// Executor REAL (AiToolsExecutor de tools.js + catalogTools.js) sobre
+// repositórios falsos: as quatro leituras da rota 3A passam pela checagem
+// de permissão de verdade dos executores. Os mocks de makeDeps não negam
+// nada, então não reproduzem divergência entre pré-checagem e executor —
+// foi assim que o Codex reproduziu o achado (thread PRRT_kwDORTbd5s7GuUL3).
+function makeRealExecutorDeps() {
+  const productDocs = catalogProducts.map((p) => ({
+    id: p.id,
+    data: () => ({ ...p, userId: 'dono-1' }),
+  }));
+  const fakeDb = {
+    collection: (name: string) => {
+      if (name !== 'products') throw new Error(`coleção inesperada: ${name}`);
+      return { limit: () => ({ get: async () => ({ docs: productDocs }) }) };
+    },
+  };
+  const realExecutor: any = new AiToolsExecutor({
+    db: fakeDb,
+    getSupplies: async () => supplies,
+    getPricingRecipes: async () => pricingModels,
+    getStoreProducts: async () => storeProducts,
+  });
+  const calls = { listProducts: 0, listStoreProducts: 0 };
+  const realListProducts = realExecutor.executeListProducts.bind(realExecutor);
+  realExecutor.executeListProducts = async (...args: any[]) => {
+    calls.listProducts += 1;
+    return realListProducts(...args);
+  };
+  const realListStoreProducts = realExecutor.executeListStoreProducts.bind(realExecutor);
+  realExecutor.executeListStoreProducts = async (...args: any[]) => {
+    calls.listStoreProducts += 1;
+    return realListStoreProducts(...args);
+  };
+  // Ferramentas fora da rota 3A: inertes, como nos mocks de makeDeps.
+  realExecutor.executeDailyBriefing = vi.fn(async () => ({}));
+  realExecutor.executeFinancialSummary = vi.fn(async () => ({}));
+  realExecutor.executeQueryOrdersView = vi.fn(async () => ({ orders: [], totalFound: 0, hasMore: false, isPartial: false }));
+  realExecutor.executeQueryDeliverySchedule = vi.fn(async () => ({ orders: [], totalFound: 0, hasMore: false, isPartial: false }));
+  realExecutor.executeQueryCustomers = vi.fn(async () => ({ customers: [], totalScoped: 0, totalFiltered: 0, hasMore: false }));
+  realExecutor.executeGetCustomerHistory = vi.fn(async () => ({ customer: {}, orders: [], totalFound: 0, hasMore: false }));
+  const generateContent = vi.fn(async () => ({
+    modelUsed: 'gemini-3.8-flash',
+    attempts: [{ model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'success', durationMs: 12 }],
+    tokens: { totalTokens: 10, cachedContentTokens: 0 },
+    data: { candidates: [{ content: { parts: [{ text: 'resposta do modelo' }] } }] },
+  }));
+  const budgetManager = {
+    reserveBudget: vi.fn(async () => ({ reservedTokens: 2000 })),
+    releaseBudget: vi.fn(async () => {}),
+    reconcileBudget: vi.fn(async () => {}),
+  };
+  const repositories = { getCatalogKnowledge: vi.fn(async () => 'catálogo') };
+  return {
+    deps: { repositories, geminiClient: { generateContent }, budgetManager, toolsExecutor: realExecutor },
+    generateContent,
+    calls,
+  };
+}
+
+describe('Copiloto dinâmico fase 3A: pré-checagem espelha o executor real (regressão Codex PR #377)', () => {
+  it('usuário sem concessão explícita de products mas com pricing.view acha o insumo, sem abortar no catálogo', async () => {
+    const { deps, generateContent, calls } = makeRealExecutorDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const result = await handler(ownerRequest('quanto custa papel kraft?', { pricing: { view: true } }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Papel Kraft 180g');
+    expect(result.reply).toContain('3,50');
+    // A fonte catálogo é PULADA pela pré-checagem — não é tentada para o
+    // executor negar no meio e abortar a consulta inteira.
+    expect(calls.listProducts).toBe(0);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('espelho lojinha: consulta explícita à lojinha sem concessão recebe a recusa da rota, sem abortar no executor', async () => {
+    const { deps, generateContent, calls } = makeRealExecutorDeps();
+    const handler = createAiAgentChatHandler(deps);
+    await expect(handler(ownerRequest('quanto custa a caneca personalizada na lojinha?', { pricing: { view: true } })))
+      .rejects.toMatchObject({ code: 'permission-denied', message: expect.stringContaining('lojinha') });
+    expect(calls.listStoreProducts).toBe(0);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('concessão explícita preservada: products.view acha o produto do catálogo pelo executor real', async () => {
+    const { deps, calls } = makeRealExecutorDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const result = await handler(ownerRequest('quanto custa a caixa kraft 15x15?', {
+      products: { view: true }, pricing: { view: true },
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Caixa Kraft 15x15');
+    expect(result.reply).toContain('12,50');
+    expect(calls.listProducts).toBe(1);
+  });
+
+  it('concessão explícita preservada: storeProducts.view acha o item da lojinha pelo executor real', async () => {
+    const { deps, calls } = makeRealExecutorDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const result = await handler(ownerRequest('quanto custa a caneca personalizada na lojinha?', {
+      storeProducts: { view: true },
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(result.reply).toContain('Caneca Personalizada');
+    expect(result.reply).toContain('32,00');
+    expect(calls.listStoreProducts).toBe(1);
   });
 });
