@@ -1310,7 +1310,14 @@ function createAiAgentChatHandler(deps = {}) {
             [{ kind: 'catalog_query', query: serializeCatalogPlan(catalogPlan), capturedAt: catalogCapturedAt }],
           );
         } else if (catalogPlan.kind === 'search_list') {
-          const wantedSources = catalogPlan.source === 'supply' ? ['supply'] : ['catalog', 'supply', 'pricing_model'];
+          // Escopo explícito do plano é honrado na execução: lista "no
+          // catálogo" lê SÓ produtos; sem honrar, insumos e modelos
+          // entravam misturados na resposta (regressão Codex PR #377).
+          const wantedSources = catalogPlan.source === 'supply'
+            ? ['supply']
+            : catalogPlan.source === 'catalog'
+              ? ['catalog']
+              : ['catalog', 'supply', 'pricing_model'];
           const allowedSources = wantedSources.filter((source) => canReadCatalogSource(scope, source));
           if (!allowedSources.length) requireCatalogSourcePermission(scope, wantedSources[0]);
           let combined = [];

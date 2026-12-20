@@ -203,6 +203,55 @@ describe('Copiloto dinâmico fase 3A: parser de catálogo/lojinha', () => {
     });
   });
 
+  it('follow-up genérico não captura pedido de lista novo (regressão Codex PR #377)', () => {
+    const seed = {
+      kind: 'item', source: 'catalog', itemId: 'prod-caixa-kraft',
+      itemName: 'Caixa Kraft 15x15', intent: 'price',
+    };
+    // "e quais os preços das caixas na lojinha?" é uma LISTA nova que
+    // se resolve sozinha: o follow-up devolve null e o parser direto
+    // produz o store_list filtrado. Sem a guarda, o ramo genérico de
+    // troca de item procurava a frase inteira como nome de item na
+    // fonte anterior e respondia "Não encontrei" — a guarda existente
+    // só contemplava planos item_lookup.
+    expect(parseCatalogFollowUp('e quais os preços das caixas na lojinha?', [], seed)).toBeNull();
+    expect(parseCatalogQuery('e quais os preços das caixas na lojinha?')).toMatchObject({
+      kind: 'store_list', source: 'store', term: 'caixas',
+    });
+    // Lista interna nova (search_list com termo) também escapa.
+    expect(parseCatalogFollowUp('e quais os preços dos papéis?', [], seed)).toBeNull();
+    expect(parseCatalogQuery('e quais os preços dos papéis?')).toMatchObject({
+      kind: 'search_list', term: 'papeis',
+    });
+    // Follow-ups referenciais verdadeiros continuam no follow-up:
+    // troca de fonte pura mantém o item; preço pronominal relê por id.
+    expect(parseCatalogFollowUp('e na lojinha?', [], seed)).toMatchObject({
+      kind: 'item_lookup', source: 'store', nameQuery: 'Caixa Kraft 15x15',
+    });
+    expect(parseCatalogFollowUp('e quanto custa ele?', [], seed)).toMatchObject({
+      kind: 'item_by_id', itemId: 'prod-caixa-kraft',
+    });
+  });
+
+  it('lista com marcador “no catálogo” preserva a fonte catalog no plano e na referência (regressão Codex PR #377)', () => {
+    // O marcador final era removido do termo, mas o plano ficava
+    // source 'auto' e a execução misturava catálogo, insumos e
+    // modelos na mesma lista.
+    expect(parseCatalogQuery('quais os preços das caixas no catálogo?')).toMatchObject({
+      kind: 'search_list', source: 'catalog', term: 'caixas',
+    });
+    // O escopo sobrevive à serialização/restauração da referência:
+    // o "mostra mais" pagina a mesma lista, só do catálogo.
+    const plan = parseCatalogQuery('quais os preços das caixas no catálogo?');
+    expect(catalogPlanFromSerialized(serializeCatalogPlan(plan))).toMatchObject({
+      kind: 'search_list', source: 'catalog', term: 'caixas',
+    });
+    // Sem o marcador, a lista continua 'auto' (fontes internas somadas).
+    expect(parseCatalogQuery('quais os preços das caixas?')).toMatchObject({
+      kind: 'search_list', source: 'auto', term: 'caixas',
+    });
+  });
+
   it('não casa manual, escrita, análise, estimativa nem outros domínios', () => {
     expect(parseCatalogQuery('Como publicar produtos em lote por fotos na lojinha?')).toBeNull();
     expect(parseCatalogQuery('Como criar pedidos e vincular minha voz pela Alexa?')).toBeNull();
@@ -769,6 +818,76 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
     expect(result.reply).toContain('Encontrei 2 produto(s) ativo(s)');
     expect(result.reply).toContain('Caneca Personalizada');
     expect(result.reply).toContain('Caixa Kraft 15x15');
+  });
+
+  it('sequência item → “e quais os preços das caixas na lojinha?” lista a lojinha filtrada (regressão Codex PR #377)', async () => {
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('Quanto custa a caixa kraft 15x15?'));
+    expect(first.deterministicRoute).toBe('catalog_query');
+    // Com a referência do item na conversa, o pedido de lista novo NÃO
+    // pode cair na troca genérica de item (que buscaria a frase inteira
+    // como nome e responderia "Não encontrei"): é o store_list do
+    // parser direto, filtrado pelo termo.
+    const second = await handler(adminRequest('e quais os preços das caixas na lojinha?', {
+      history: [
+        { role: 'user', text: 'Quanto custa a caixa kraft 15x15?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(second.reply).toContain('Caixa Kraft 15x15');
+    expect(second.reply).toContain('15,90');
+    expect(second.reply).toContain('Encontrei 1 produto(s) ativo(s)');
+    expect(second.reply).not.toContain('Não encontrei');
+    expect(second.reply).not.toContain('Caneca');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('“quais os preços das caixas no catálogo?” lista SÓ o catálogo, sem modelo nem insumo (regressão Codex PR #377)', async () => {
+    const { deps, generateContent } = makeDeps();
+    const result = await createAiAgentChatHandler(deps)(adminRequest('quais os preços das caixas no catálogo?'));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Caixa Kraft 15x15');
+    expect(result.reply).toContain('Caixa Branca 20x20');
+    // O modelo de precificação "Caixa Personalizada" NÃO entra: o
+    // marcador explícito limita a lista aos produtos do catálogo —
+    // com source 'auto' ele aparecia misturado na mesma resposta.
+    expect(result.reply).not.toContain('Caixa Personalizada');
+    expect(result.reply).not.toContain('Papel');
+    expect(generateContent).not.toHaveBeenCalled();
+    // A referência guarda o escopo para a paginação manter a fonte.
+    const ref = result.references.find((r: any) => r.kind === 'catalog_query');
+    expect(ref.query).toMatchObject({ mode: 'list', listSource: 'internal', source: 'catalog', term: 'caixas' });
+  });
+
+  it('“mostra mais” da lista “no catálogo” mantém o escopo só do catálogo (regressão Codex PR #377)', async () => {
+    const manyBoxes = Array.from({ length: 12 }, (_, i) => ({
+      id: `prod-caixa-${i}`, name: `Caixa Modelo ${String(i + 1).padStart(2, '0')}`,
+      unitPrice: 10 + i, category: 'Embalagens', leadTimeDays: 2,
+    }));
+    const { deps } = makeDeps({
+      executeListProducts: vi.fn(async () => ({ success: true, totalCount: manyBoxes.length, products: manyBoxes })),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quais os preços das caixas no catálogo?'));
+    expect(first.deterministicRoute).toBe('catalog_query');
+    expect(first.reply).toContain('Encontrei 12 item(ns); mostrando 10');
+    expect(first.reply).not.toContain('Caixa Personalizada');
+    const second = await handler(adminRequest('mostra mais', {
+      history: [
+        { role: 'user', text: 'quais os preços das caixas no catálogo?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Mostrando 11–12 de 12');
+    // A página seguinte continua só com produtos: o modelo
+    // "Caixa Personalizada" não entra em nenhuma das páginas.
+    expect(second.reply).not.toContain('Caixa Personalizada');
+    expect(second.reply).not.toContain('Papel');
   });
 });
 

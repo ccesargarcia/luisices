@@ -195,9 +195,15 @@ function parseNormalized(normalized) {
         }
         continue;
       }
+      // Marcador explícito de catálogo limita a lista à fonte pedida:
+      // remover o marcador do termo mas manter source 'auto' fazia a
+      // execução somar produtos, insumos e modelos na mesma resposta
+      // ("Caixa Kraft" do catálogo junto de item de outra fonte) —
+      // o escopo nomeado é preservado no plano, na execução e na
+      // referência serializada (regressão Codex PR #377).
       return {
         kind: 'search_list',
-        source: supplyMarker ? 'supply' : 'auto',
+        source: supplyMarker ? 'supply' : hasCatalogMarker ? 'catalog' : 'auto',
         term,
         limit: extractLimit(normalized),
         offset: 0,
@@ -392,7 +398,13 @@ function formatSearchList(items, plan, meta = {}) {
   const offset = plan.offset || 0;
   // term '' é a lista de insumos sem filtro ("quais os preços dos
   // insumos?"): o cabeçalho nomeia a fonte em vez de um termo vazio.
-  const header = plan.term ? `🏷️ **Preços — “${plan.term}”**` : '🧱 **Preços — insumos**';
+  // Lista com escopo explícito de catálogo também nomeia a fonte: a
+  // resposta é só dos produtos, não da soma das fontes internas.
+  const header = plan.term
+    ? (plan.source === 'catalog'
+      ? `🏷️ **Preços no catálogo — “${plan.term}”**`
+      : `🏷️ **Preços — “${plan.term}”**`)
+    : '🧱 **Preços — insumos**';
   if (total === 0) {
     if (meta.isPartial) {
       return plan.term
@@ -504,7 +516,14 @@ function serializeCatalogPlan(plan) {
       // diria o que listar na paginação.
       if (!term && plan.source !== 'supply') return null;
       if (term) serialized.term = term;
-      serialized.source = plan.source === 'supply' ? 'supply' : 'auto';
+      // Escopo explícito de catálogo também é preservado: sem ele, a
+      // restauração voltava 'auto' e o "mostra mais" paginaria a soma
+      // das fontes internas em vez da lista só do catálogo pedida.
+      serialized.source = plan.source === 'supply'
+        ? 'supply'
+        : plan.source === 'catalog'
+          ? 'catalog'
+          : 'auto';
     }
     return serialized;
   }
@@ -551,7 +570,9 @@ function catalogPlanFromSerialized(raw) {
     if (!term && raw.source !== 'supply') return null;
     return {
       kind: 'search_list',
-      source: raw.source === 'supply' ? 'supply' : 'auto',
+      // Espelho da serialização: 'catalog' explícito volta 'catalog'
+      // (a paginação mantém o escopo); qualquer outro valor é 'auto'.
+      source: raw.source === 'supply' ? 'supply' : raw.source === 'catalog' ? 'catalog' : 'auto',
       term: term || '',
       limit,
       offset,
@@ -597,6 +618,20 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
     const referentialName = /^(ele|ela|dele|dela|esse|essa|desse|dessa|isso)$/.test(freshName);
     const seedItemName = seedPlan?.kind === 'item' ? normalizeName(seedPlan.itemName) : null;
     if (freshName && !referentialName && freshName !== seedItemName) return null;
+  }
+
+  // Pedido de LISTA novo que se resolve sozinho também NÃO é follow-up:
+  // depois de consultar um item, "e quais os preços das caixas na
+  // lojinha?" é um store_list filtrado do parser direto. A guarda acima
+  // só contemplava item_lookup, então a mensagem caía no ramo genérico
+  // de troca de item da referência e a frase inteira virava nome de
+  // item na fonte anterior, respondendo "Não encontrei" com a lista
+  // existindo (regressão Codex PR #377). Lista com termo ou fonte
+  // explícita escapa para o parser direto; os follow-ups referenciais
+  // verdadeiros ("e na lojinha?", "e quanto custa ele?", "mostra
+  // mais") não produzem plano de lista e seguem tratados abaixo.
+  if (freshLookup && (freshLookup.kind === 'search_list' || freshLookup.kind === 'store_list')) {
+    if (freshLookup.term || freshLookup.source !== 'auto') return null;
   }
 
   if (seedPlan?.kind === 'ambiguous') {
