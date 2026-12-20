@@ -233,6 +233,38 @@ describe('Copiloto dinâmico fase 3A: parser de catálogo/lojinha', () => {
     });
   });
 
+  it('follow-up “e no catálogo?” preserva o escopo catalog na troca de fonte (regressão Codex PR #377)', () => {
+    const seed = {
+      kind: 'item', source: 'store', itemId: 'loja-caixa-kraft',
+      itemName: 'Caixa Kraft 15x15', intent: 'price',
+    };
+    // Com seed: a consulta direta "...no catálogo" produz source
+    // 'catalog', mas a troca de fonte do follow-up degradava para
+    // 'auto' — o handler somava insumos e modelos à busca.
+    expect(parseCatalogFollowUp('e no catálogo?', [], seed)).toMatchObject({
+      kind: 'item_lookup', source: 'catalog', nameQuery: 'Caixa Kraft 15x15',
+    });
+    expect(parseCatalogFollowUp('e internamente?', [], seed)).toMatchObject({
+      kind: 'item_lookup', source: 'catalog', nameQuery: 'Caixa Kraft 15x15',
+    });
+    // Sem seed (reconstrução do histórico): o mesmo escopo explícito.
+    const history = [
+      { role: 'user', text: 'quanto custa a caixa kraft 15x15 na lojinha?' },
+      { role: 'assistant', text: 'resposta anterior' },
+    ];
+    expect(parseCatalogFollowUp('e no catálogo?', history)).toMatchObject({
+      kind: 'item_lookup', source: 'catalog', nameQuery: 'caixa kraft 15x15',
+    });
+    // A troca para a lojinha já era fonte única e continua 'store'.
+    const catalogSeed = {
+      kind: 'item', source: 'catalog', itemId: 'prod-caixa-kraft',
+      itemName: 'Caixa Kraft 15x15', intent: 'price',
+    };
+    expect(parseCatalogFollowUp('e na lojinha?', [], catalogSeed)).toMatchObject({
+      kind: 'item_lookup', source: 'store',
+    });
+  });
+
   it('lista com marcador “no catálogo” preserva a fonte catalog no plano e na referência (regressão Codex PR #377)', () => {
     // O marcador final era removido do termo, mas o plano ficava
     // source 'auto' e a execução misturava catálogo, insumos e
@@ -428,6 +460,66 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
     }));
     expect(result).toMatchObject({ success: true, deterministicRoute: 'store_query' });
     expect(result.reply).toContain('15,90');
+  });
+
+  it('follow-up “e no catálogo?” após a lojinha NÃO responde o insumo homônimo (regressão Codex PR #377)', async () => {
+    // "Papel Kraft 180g" é vendido na lojinha e existe como INSUMO,
+    // mas NÃO é produto do catálogo. Com a troca de fonte degradada
+    // para 'auto', o handler somava os insumos e respondia o custo do
+    // insumo (R$ 3,50/m) como se o item estivesse no catálogo.
+    const storeWithSupplyName = [
+      ...storeProducts,
+      { id: 'loja-papel-kraft', name: 'Papel Kraft 180g', price: 6.9, category: 'Papéis', status: 'active', leadTimeDays: 2 },
+    ];
+    const { deps, generateContent } = makeDeps({
+      executeListStoreProducts: vi.fn(async (args: any) => {
+        const filtered = byTerm(storeWithSupplyName, args?.searchTerm, (p) => `${p.name} ${p.category}`);
+        const limit = Math.min(50, Math.max(1, Number(args?.limit) || 20));
+        return { success: true, totalCount: filtered.length, products: filtered.slice(0, limit) };
+      }),
+    });
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa o papel kraft 180g na lojinha?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'store_query' });
+    expect(first.reply).toContain('6,90');
+    const second = await handler(adminRequest('e no catálogo?', {
+      history: [
+        { role: 'user', text: 'quanto custa o papel kraft 180g na lojinha?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Não encontrei');
+    expect(second.reply).toContain('no catálogo');
+    expect(second.reply).not.toContain('3,50');
+    expect(second.reply).not.toContain('insumo');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('follow-up “e no catálogo?” sem referência mantém o escopo catalog (regressão Codex PR #377)', async () => {
+    const storeWithSupplyName = [
+      ...storeProducts,
+      { id: 'loja-papel-kraft', name: 'Papel Kraft 180g', price: 6.9, category: 'Papéis', status: 'active', leadTimeDays: 2 },
+    ];
+    const { deps, generateContent } = makeDeps({
+      executeListStoreProducts: vi.fn(async (args: any) => {
+        const filtered = byTerm(storeWithSupplyName, args?.searchTerm, (p) => `${p.name} ${p.category}`);
+        const limit = Math.min(50, Math.max(1, Number(args?.limit) || 20));
+        return { success: true, totalCount: filtered.length, products: filtered.slice(0, limit) };
+      }),
+    });
+    const result = await createAiAgentChatHandler(deps)(adminRequest('e no catálogo?', {
+      history: [
+        { role: 'user', text: 'quanto custa o papel kraft 180g na lojinha?' },
+        { role: 'assistant', text: 'resposta anterior' },
+      ],
+    }));
+    expect(result).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(result.reply).toContain('Não encontrei');
+    expect(result.reply).toContain('no catálogo');
+    expect(result.reply).not.toContain('3,50');
+    expect(generateContent).not.toHaveBeenCalled();
   });
 
   it('follow-up “e a caneca?” troca o item mantendo a fonte lojinha', async () => {

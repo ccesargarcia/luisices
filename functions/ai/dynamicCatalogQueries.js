@@ -664,7 +664,13 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
     }
     if (/\be no catalogo\b/.test(normalized) || /\be internamente\b/.test(normalized)) {
       if (seedPlan.source !== 'store') return null;
-      return { kind: 'item_lookup', source: 'auto', nameQuery: seedPlan.itemName, intent: 'price' };
+      // Troca EXPLÍCITA de fonte preserva o escopo pedido: "e no
+      // catálogo?" é source 'catalog', igual à consulta direta "...no
+      // catálogo". Com 'auto', o handler somava insumos e modelos e um
+      // insumo homônimo era respondido como se fosse o produto, em vez
+      // de dizer que o item não está no catálogo (regressão Codex
+      // PR #377).
+      return { kind: 'item_lookup', source: 'catalog', nameQuery: seedPlan.itemName, intent: 'price' };
     }
     // Preço referencial do item atual ("e quanto custa ele?", "e qual o
     // preço dele?") vem ANTES da troca genérica de item: sem essa ordem,
@@ -720,7 +726,9 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
     return { kind: 'item_lookup', source: 'store', nameQuery: lastLookup.nameQuery, intent: 'price' };
   }
   if (wantsCatalog && lastLookup.source === 'store') {
-    return { kind: 'item_lookup', source: 'auto', nameQuery: lastLookup.nameQuery, intent: 'price' };
+    // Mesmo escopo explícito do caminho com seed: 'catalog', nunca
+    // 'auto' (regressão Codex PR #377).
+    return { kind: 'item_lookup', source: 'catalog', nameQuery: lastLookup.nameQuery, intent: 'price' };
   }
   return null;
 }
