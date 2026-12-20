@@ -429,12 +429,16 @@ function formatSearchList(items, plan, meta = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Referência estruturada (catalog_query): modo, fonte (enum), ids
-// validados e NOMES DE ITEM saneados. Nome de produto/insumo é dado do
-// catálogo do próprio tenant (não é dado pessoal de cliente), e é ele que
-// permite os follow-ups "e na lojinha?" / "e o Y?" sem reabrir a busca
-// inteira. Nenhum preço é carregado: preço é resolvido de novo no backend
-// a cada follow-up, a partir do id validado.
+// Referência estruturada (catalog_query): modo, fonte (enum), escopo
+// pedido (enum), ids validados e NOMES DE ITEM saneados. Nome de
+// produto/insumo é dado do catálogo do próprio tenant (não é dado
+// pessoal de cliente), e é ele que permite os follow-ups "e na
+// lojinha?" / "e o Y?" sem reabrir a busca inteira. Nenhum preço é
+// carregado: preço é resolvido de novo no backend a cada follow-up, a
+// partir do id validado. Fonte (source) é a do item resolvido; escopo
+// (scope) é o da consulta que originou a referência — a distinção é o
+// que permite à troca de item reter uma fonte explicitamente pedida
+// sem estreitar uma consulta ampla.
 // ---------------------------------------------------------------------------
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -480,9 +484,25 @@ function serializeCatalogPlan(plan) {
     const name = sanitizeCatalogText(plan.itemName || plan.nameQuery);
     if (!itemId || !ID_PATTERN.test(itemId) || !name) return null;
     const source = PLAN_SOURCES.has(plan.source) && plan.source !== 'auto' ? plan.source : 'catalog';
+    // Escopo PEDIDO na consulta que originou a referência (scope),
+    // distinto da fonte do item resolvido (source): sem ele, "consulta
+    // ampla que achou um produto" e "consulta explicitamente escopada
+    // ao catálogo que achou o mesmo produto" viravam a mesma
+    // referência, e a troca de item do follow-up alargava o escopo
+    // explícito para 'auto', respondendo o custo de um insumo como se
+    // fosse o item do catálogo (regressão Codex PR #377). Sem escopo
+    // conhecido, deriva da fonte do item: item da lojinha só nasce de
+    // escopo 'store'; o resto é tratado como consulta ampla, que é o
+    // comportamento que a troca de item tinha antes do campo existir.
+    const scope = PLAN_SOURCES.has(plan.scope)
+      ? plan.scope
+      : source === 'store'
+        ? 'store'
+        : 'auto';
     return {
       mode: 'item',
       source,
+      scope,
       itemId,
       name,
       intent: PLAN_INTENTS.has(plan.intent) ? plan.intent : 'price',
@@ -493,7 +513,11 @@ function serializeCatalogPlan(plan) {
     // aqui deslocaria a numeração que o usuário viu no esclarecimento.
     const candidates = (plan.candidates || []).map(validCandidate).slice(0, 5);
     if (!candidates.some(Boolean)) return null;
-    return { mode: 'ambiguous', candidates, nameQuery: sanitizeCatalogText(plan.nameQuery) };
+    // Mesmo escopo pedido do modo item: a seleção pós-esclarecimento o
+    // herda, para a troca de item seguinte não alargar uma consulta
+    // explicitamente escopada (regressão Codex PR #377).
+    const scope = PLAN_SOURCES.has(plan.scope) ? plan.scope : 'auto';
+    return { mode: 'ambiguous', candidates, nameQuery: sanitizeCatalogText(plan.nameQuery), scope };
   }
   if (plan.kind === 'store_list' || plan.kind === 'search_list' || plan.kind === 'list') {
     const isStore = plan.kind === 'store_list' || plan.source === 'store';
@@ -538,9 +562,18 @@ function catalogPlanFromSerialized(raw) {
     const name = sanitizeCatalogText(raw.name);
     const source = String(raw.source || '');
     if (!ID_PATTERN.test(itemId) || !name || !PLAN_SOURCES.has(source) || source === 'auto') return null;
+    // Escopo pedido restaurado junto (ver serializeCatalogPlan):
+    // referência legada sem o campo deriva da fonte do item, que é o
+    // comportamento que a troca de item tinha antes dele existir.
+    const scope = PLAN_SOURCES.has(raw.scope)
+      ? raw.scope
+      : source === 'store'
+        ? 'store'
+        : 'auto';
     return {
       kind: 'item',
       source,
+      scope,
       itemId,
       itemName: name,
       intent: PLAN_INTENTS.has(raw.intent) ? raw.intent : 'price',
@@ -553,7 +586,12 @@ function catalogPlanFromSerialized(raw) {
       ? raw.candidates.map(validCandidate).slice(0, 5)
       : [];
     if (!candidates.some(Boolean)) return null;
-    return { kind: 'ambiguous', candidates, nameQuery: sanitizeCatalogText(raw.nameQuery) };
+    return {
+      kind: 'ambiguous',
+      candidates,
+      nameQuery: sanitizeCatalogText(raw.nameQuery),
+      scope: PLAN_SOURCES.has(raw.scope) ? raw.scope : 'auto',
+    };
   }
   const limit = Math.min(Math.max(Number(raw.limit) || 10, 1), 50);
   const offset = Math.min(Math.max(Number(raw.offset) || 0, 0), 5000);
@@ -654,6 +692,9 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
       itemId: candidate.id,
       itemName: candidate.name,
       intent: 'price',
+      // Escopo da consulta que gerou o esclarecimento: a referência de
+      // item que o handler gravar a partir deste plano o preserva.
+      scope: seedPlan.scope,
     };
   }
 
@@ -683,15 +724,32 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
         itemId: seedPlan.itemId,
         itemName: seedPlan.itemName,
         intent: 'price',
+        scope: seedPlan.scope,
       };
     }
     const swap = normalized.match(/^e (?:o |a )?(.+)$/);
     if (swap && !/^(quanto|qual|quem|quando|onde)\b/.test(swap[1].trim())) {
       const nameQuery = cleanItemQuery(swap[1]);
       if (nameQuery) {
+        // Troca de item retém o ESCOPO PEDIDO da consulta original,
+        // não a fonte do item resolvido: consulta explicitamente
+        // escopada ("...no catálogo", "...nos insumos") continua na
+        // fonte pedida, e consulta genuinamente ampla ('auto')
+        // continua ampla. Sem o escopo gravado na referência, todo
+        // seed não-lojinha degradava para 'auto' e "e o papel kraft?"
+        // após uma consulta escopada ao catálogo respondia o custo do
+        // insumo homônimo, que não existe como produto (regressão
+        // Codex PR #377). Seed sem escopo (legado ou montado à mão)
+        // mantém o comportamento anterior: lojinha fica lojinha e o
+        // resto é tratado como amplo.
+        const source = PLAN_SOURCES.has(seedPlan.scope)
+          ? seedPlan.scope
+          : seedPlan.source === 'store'
+            ? 'store'
+            : 'auto';
         return {
           kind: 'item_lookup',
-          source: seedPlan.source === 'store' ? 'store' : 'auto',
+          source,
           nameQuery,
           intent: 'price',
         };

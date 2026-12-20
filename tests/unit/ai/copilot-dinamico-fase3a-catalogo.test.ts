@@ -265,6 +265,62 @@ describe('Copiloto dinâmico fase 3A: parser de catálogo/lojinha', () => {
     });
   });
 
+  it('troca de item retém o escopo explícito gravado na referência (regressão Codex PR #377)', () => {
+    // A referência serializada gravava só a fonte do item RESOLVIDO:
+    // "consulta ampla que achou um produto" e "consulta explicitamente
+    // escopada ao catálogo que achou o mesmo produto" viravam a mesma
+    // referência, e a troca de item degradava qualquer seed
+    // não-lojinha para 'auto' — "e o papel kraft?" depois de "...no
+    // catálogo?" respondia o custo do INSUMO, que não existe como
+    // produto. A referência agora grava o escopo PEDIDO (scope),
+    // distinto da fonte do item.
+    const catalogSeed = catalogPlanFromSerialized(serializeCatalogPlan({
+      kind: 'item_lookup', itemId: 'prod-caixa-kraft', itemName: 'Caixa Kraft 15x15',
+      source: 'catalog', scope: 'catalog', intent: 'price',
+    }));
+    expect(catalogSeed).toMatchObject({ kind: 'item', source: 'catalog', scope: 'catalog' });
+    expect(parseCatalogFollowUp('e o papel kraft?', [], catalogSeed)).toMatchObject({
+      kind: 'item_lookup', source: 'catalog', nameQuery: 'papel kraft',
+    });
+    // Espelho: escopo explícito de insumos também é retido na troca.
+    const supplySeed = catalogPlanFromSerialized(serializeCatalogPlan({
+      kind: 'item_lookup', itemId: 'ins-papel-kraft', itemName: 'Papel Kraft 180g',
+      source: 'supply', scope: 'supply', intent: 'price',
+    }));
+    expect(parseCatalogFollowUp('e a caixa branca?', [], supplySeed)).toMatchObject({
+      kind: 'item_lookup', source: 'supply', nameQuery: 'caixa branca',
+    });
+    // Guarda: consulta genuinamente ampla continua ampla na troca — o
+    // item resolvido era do catálogo, mas o escopo pedido era 'auto'.
+    const autoSeed = catalogPlanFromSerialized(serializeCatalogPlan({
+      kind: 'item_lookup', itemId: 'prod-caixa-kraft', itemName: 'Caixa Kraft 15x15',
+      source: 'catalog', scope: 'auto', intent: 'price',
+    }));
+    expect(autoSeed).toMatchObject({ kind: 'item', source: 'catalog', scope: 'auto' });
+    expect(parseCatalogFollowUp('e o papel kraft?', [], autoSeed)).toMatchObject({
+      kind: 'item_lookup', source: 'auto', nameQuery: 'papel kraft',
+    });
+    // Referência legada (sem o campo scope) mantém o comportamento
+    // anterior na troca: lojinha fica lojinha; o resto é amplo.
+    const legacySeed = catalogPlanFromSerialized({
+      mode: 'item', source: 'catalog', itemId: 'prod-caixa-kraft', name: 'caixa kraft 15x15', intent: 'price',
+    });
+    expect(parseCatalogFollowUp('e o papel kraft?', [], legacySeed)).toMatchObject({
+      kind: 'item_lookup', source: 'auto',
+    });
+    // A seleção pós-esclarecimento herda o escopo da referência
+    // ambígua, para a troca de item seguinte não alargar a consulta.
+    const ambiguousSeed = catalogPlanFromSerialized(serializeCatalogPlan({
+      kind: 'ambiguous',
+      candidates: [{ source: 'catalog', id: 'prod-caixa-kraft', name: 'Caixa Kraft 15x15' }],
+      nameQuery: 'caixa',
+      scope: 'catalog',
+    }));
+    expect(parseCatalogFollowUp('a primeira', [], ambiguousSeed)).toMatchObject({
+      kind: 'item_by_id', itemId: 'prod-caixa-kraft', scope: 'catalog',
+    });
+  });
+
   it('lista com marcador “no catálogo” preserva a fonte catalog no plano e na referência (regressão Codex PR #377)', () => {
     // O marcador final era removido do termo, mas o plano ficava
     // source 'auto' e a execução misturava catálogo, insumos e
@@ -535,6 +591,126 @@ describe('Copiloto dinâmico fase 3A: handler', () => {
     }));
     expect(second).toMatchObject({ success: true, deterministicRoute: 'store_query' });
     expect(second.reply).toContain('32,00');
+  });
+
+  it('troca de item após consulta escopada ao catálogo NÃO responde o insumo homônimo (regressão Codex PR #377)', async () => {
+    // Caso do Codex: "quanto custa a caixa kraft no catálogo?" resolve
+    // o produto; a referência gravava só a fonte do item resolvido e a
+    // troca de item degradava o seed para 'auto' — "e o papel kraft?"
+    // somava os insumos e respondia o custo do Papel Kraft
+    // (R$ 3,50/m), que NÃO existe como produto do catálogo.
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa a caixa kraft 15x15 no catálogo?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(first.reply).toContain('12,50');
+    const ref = first.references.find((r: any) => r.kind === 'catalog_query');
+    expect(ref.query).toMatchObject({ mode: 'item', source: 'catalog', scope: 'catalog' });
+
+    const second = await handler(adminRequest('e o papel kraft?', {
+      history: [
+        { role: 'user', text: 'quanto custa a caixa kraft 15x15 no catálogo?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Não encontrei');
+    expect(second.reply).toContain('no catálogo');
+    expect(second.reply).not.toContain('3,50');
+    expect(second.reply).not.toContain('insumo');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('troca de item após consulta escopada a insumos NÃO responde o produto do catálogo (regressão Codex PR #377)', async () => {
+    // Espelho do caso do Codex: o escopo explícito de insumos também
+    // era perdido na troca de item, que voltava 'auto' e respondia o
+    // preço do produto do catálogo.
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa o insumo papel kraft 180g?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(first.reply).toContain('3,50/m');
+    const ref = first.references.find((r: any) => r.kind === 'catalog_query');
+    expect(ref.query).toMatchObject({ mode: 'item', source: 'supply', scope: 'supply' });
+
+    const second = await handler(adminRequest('e a caixa branca 20x20?', {
+      history: [
+        { role: 'user', text: 'quanto custa o insumo papel kraft 180g?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Não encontrei');
+    expect(second.reply).toContain('nos insumos');
+    expect(second.reply).not.toContain('18,00');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('troca de item após consulta ampla continua ampla (guarda da regressão Codex PR #377)', async () => {
+    // A consulta sem fonte nomeada resolveu um produto do catálogo,
+    // mas o escopo pedido era 'auto': a troca de item NÃO pode
+    // estreitar para a fonte do item resolvido — o insumo continua
+    // achável na troca.
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('Quanto custa a caixa kraft 15x15?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    const ref = first.references.find((r: any) => r.kind === 'catalog_query');
+    expect(ref.query).toMatchObject({ mode: 'item', source: 'catalog', scope: 'auto' });
+
+    const second = await handler(adminRequest('e o papel kraft 180g?', {
+      history: [
+        { role: 'user', text: 'Quanto custa a caixa kraft 15x15?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('Papel Kraft 180g');
+    expect(second.reply).toContain('3,50');
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it('escopo explícito sobrevive ao esclarecimento: seleção e troca seguinte mantêm o catálogo (regressão Codex PR #377)', async () => {
+    // A ambiguidade nasceu de consulta escopada ao catálogo: a
+    // referência ambígua grava o escopo, a seleção o herda no plano
+    // por id e a referência de item resultante mantém 'catalog' — a
+    // troca de item seguinte não alarga para os insumos.
+    const { deps, generateContent } = makeDeps();
+    const handler = createAiAgentChatHandler(deps);
+    const first = await handler(adminRequest('quanto custa caixa no catálogo?'));
+    expect(first).toMatchObject({ success: true, deterministicRoute: 'catalog_query_clarification' });
+    expect(first.reply).toContain('Caixa Kraft 15x15');
+    expect(first.reply).toContain('Caixa Branca 20x20');
+    expect(first.reply).not.toContain('Caixa Personalizada');
+
+    const second = await handler(adminRequest('a primeira', {
+      history: [
+        { role: 'user', text: 'quanto custa caixa no catálogo?' },
+        { role: 'assistant', text: first.reply },
+      ],
+      context: { screen: 'products', references: first.references },
+    }));
+    expect(second).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(second.reply).toContain('12,50');
+    const ref = second.references.find((r: any) => r.kind === 'catalog_query');
+    expect(ref.query).toMatchObject({ mode: 'item', scope: 'catalog' });
+
+    const third = await handler(adminRequest('e o papel kraft?', {
+      history: [
+        { role: 'user', text: 'quanto custa caixa no catálogo?' },
+        { role: 'assistant', text: first.reply },
+        { role: 'user', text: 'a primeira' },
+        { role: 'assistant', text: second.reply },
+      ],
+      context: { screen: 'products', references: second.references },
+    }));
+    expect(third).toMatchObject({ success: true, deterministicRoute: 'catalog_query' });
+    expect(third.reply).toContain('Não encontrei');
+    expect(third.reply).not.toContain('3,50');
+    expect(generateContent).not.toHaveBeenCalled();
   });
 
   it('match único por nome sobre amostra truncada NÃO é aceito: pede refinamento (regressão Codex)', async () => {

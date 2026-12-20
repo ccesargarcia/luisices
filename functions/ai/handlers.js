@@ -1383,6 +1383,12 @@ function createAiAgentChatHandler(deps = {}) {
                   itemId: resolvedItem.id,
                   itemName: resolvedItem.name,
                   source: resolvedItem.source,
+                  // Escopo PEDIDO (não a fonte do item resolvido): é
+                  // ele que a troca de item do follow-up retém. O
+                  // item_lookup traz o escopo no próprio source; o
+                  // item_by_id herda o escopo propagado da referência
+                  // de origem (regressão Codex PR #377).
+                  scope: catalogPlan.kind === 'item_by_id' ? catalogPlan.scope : catalogPlan.source,
                   intent: catalogPlan.intent || 'price',
                 }),
                 capturedAt: catalogCapturedAt,
@@ -1413,6 +1419,10 @@ function createAiAgentChatHandler(deps = {}) {
                     kind: 'ambiguous',
                     candidates: displayCandidates,
                     nameQuery: catalogPlan.nameQuery,
+                    // Escopo pedido da consulta que gerou a ambiguidade:
+                    // a seleção o herda e a troca de item seguinte não
+                    // alarga a consulta (regressão Codex PR #377).
+                    scope: catalogPlan.source,
                   }),
                   capturedAt: catalogCapturedAt,
                 }],
