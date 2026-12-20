@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -11,13 +11,13 @@ import {
   SelectValue,
 } from '../ui/select';
 import { Switch } from '../ui/switch';
-import { Checkbox } from '../ui/checkbox';
 import { TagInput } from '../TagInput';
-import { OrderStatus, PaymentStatus, PaymentMethod, Tag } from '../../types';
-import { Plus, Trash2, Repeat2, X, Save, Gift, Sparkles } from 'lucide-react';
+import { OrderStatus, PaymentStatus, PaymentMethod, Tag, Product } from '../../types';
+import { Plus, Trash2, Repeat2, X, Save, Sparkles } from 'lucide-react';
 import { parseDecimalMoneyInput } from '../../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../../utils/formatDecimalMoneyInput';
 import { MAX_ORDER_TAGS } from '../../utils/orderLimits';
+import { NewOrderItemsSelect } from './NewOrderItemsSelect';
 
 export interface ProductItem {
   name: string;
@@ -61,6 +61,7 @@ interface OrderEditFormProps {
   isSaving: boolean;
   onPreviewIllustratedNote?: () => void;
   canPreviewIllustratedNote?: boolean;
+  catalogProducts?: Product[];
 }
 
 export function OrderEditForm({
@@ -80,7 +81,10 @@ export function OrderEditForm({
   isSaving,
   onPreviewIllustratedNote,
   canPreviewIllustratedNote = true,
+  catalogProducts = [],
 }: OrderEditFormProps) {
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogOpenIdx, setCatalogOpenIdx] = useState<number | null>(null);
   const currentPrice = totalPrice > 0 ? totalPrice : originalPrice;
   const paidAmount = parseDecimalMoneyInput(String(editData.paidAmount ?? '')) ?? 0;
   const remainingPrice = Math.max(0, Math.round((currentPrice - paidAmount) * 100) / 100);
@@ -108,142 +112,18 @@ export function OrderEditForm({
         </div>
       </div>
 
-      {/* Produtos */}
-      <div className="space-y-2">
-        <div className="flex items-center gap-2">
-          <Label>Produtos *</Label>
-          {editProducts.length >= 10 && (
-            <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">
-              (Máximo de 10 itens)
-            </span>
-          )}
-        </div>
-        <div className="overflow-x-auto">
-          <div className="min-w-[280px]">
-            <div className="grid grid-cols-[1fr_48px_84px_32px] gap-2 px-1">
-              <span className="text-xs text-muted-foreground">Produto</span>
-              <span className="text-xs text-muted-foreground text-center">Qtd</span>
-              <span className="text-xs text-muted-foreground text-right">Valor unit.</span>
-              <span />
-            </div>
-            <div className="space-y-2">
-              {editProducts.map((item, idx) => {
-                const sub = (parseFloat(item.quantity) || 0) *
-                  (parseDecimalMoneyInput(item.unitPrice) ?? 0);
-                return (
-                  <div key={idx} className="space-y-0.5">
-                    <div className="grid grid-cols-[1fr_48px_84px_32px] gap-2 items-center">
-                      <Input
-                        placeholder={`Produto ${idx + 1}`}
-                        value={item.name}
-                        onChange={(e) =>
-                          onEditProductsChange((prev) =>
-                            prev.map((p, i) => (i === idx ? { ...p, name: e.target.value } : p))
-                          )
-                        }
-                        required={idx === 0}
-                      />
-                      <Input
-                        type="number"
-                        min="1"
-                        value={item.quantity}
-                        onChange={(e) =>
-                          onEditProductsChange((prev) =>
-                            prev.map((p, i) => (i === idx ? { ...p, quantity: e.target.value } : p))
-                          )
-                        }
-                        className="text-center px-1"
-                      />
-                      <Input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="0,00"
-                        value={item.isGift ? '0,00' : item.unitPrice}
-                        disabled={Boolean(item.isGift)}
-                        onChange={(e) => {
-                          const val = e.target.value.replace(/[^0-9.,]/g, '');
-                          onEditProductsChange((prev) =>
-                            prev.map((p, i) => (i === idx ? { ...p, unitPrice: val } : p))
-                          );
-                        }}
-                        className="text-right px-2"
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-9 text-muted-foreground hover:text-destructive"
-                        onClick={() =>
-                          onEditProductsChange((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        disabled={editProducts.length === 1}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 pl-1 pr-10">
-                      <label className="inline-flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
-                        <Checkbox
-                          checked={Boolean(item.isGift)}
-                          onCheckedChange={(checked) => {
-                            const isGift = checked === true;
-                            onEditProductsChange((prev) =>
-                              prev.map((p, i) =>
-                                i === idx
-                                  ? {
-                                      ...p,
-                                      isGift,
-                                      unitPrice: isGift ? '0,00' : p.unitPrice === '0,00' ? '' : p.unitPrice,
-                                    }
-                                  : p
-                              )
-                            );
-                          }}
-                        />
-                        <Gift className="size-3.5 text-primary" />
-                        <span>Brinde</span>
-                      </label>
-                      {item.isGift ? (
-                        <span className="text-xs font-medium text-primary">
-                          Sem valor monetário
-                        </span>
-                      ) : (
-                        sub > 0 && (
-                          <p className="text-xs text-muted-foreground text-right">
-                            subtotal: {formatCurrency(sub)}
-                          </p>
-                        )
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            {totalPrice > 0 && (
-              <div className="flex justify-end border-t pt-2">
-                <span className="text-sm font-semibold">
-                  Total: {formatCurrency(totalPrice)}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="flex justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="gap-1 min-h-11 text-xs"
-            disabled={editProducts.length >= 10}
-            title={editProducts.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
-            onClick={() =>
-              onEditProductsChange((prev) => [...prev, { name: '', quantity: '1', unitPrice: '' }])
-            }
-          >
-            <Plus className="size-3" /> Adicionar item
-          </Button>
-        </div>
-      </div>
+      {/* Produtos — mesmo seletor de catálogo da criação de pedido */}
+      <NewOrderItemsSelect
+        products={editProducts}
+        onProductsChange={onEditProductsChange}
+        catalogProducts={catalogProducts}
+        catalogSearch={catalogSearch}
+        onCatalogSearchChange={setCatalogSearch}
+        catalogOpenIdx={catalogOpenIdx}
+        onCatalogOpenIdxChange={setCatalogOpenIdx}
+        totalPrice={totalPrice}
+        formatCurrency={formatCurrency}
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-2">
