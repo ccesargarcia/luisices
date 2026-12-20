@@ -101,6 +101,9 @@ const CATALOG_SOURCE_SWAP = /^(?:e )?no catalogo$/;
 // item não há troca para insumos — como nas demais trocas, a forma é
 // ancorada: marcador solto no meio de frase nova não é troca.
 const SUPPLY_SOURCE_SWAP = /^(?:e )?(?:nos|dos|das|de) insumos?$/;
+// "Internamente" é o marcador coloquial do catálogo interno, na forma
+// pura de troca ("e internamente?") — ver detectListSourceSwap.
+const CATALOG_INTERNALLY_SWAP = /^(?:e )?internamente$/;
 
 /**
  * Fonte de uma lista (plano ou referência restaurada): a vitrine é
@@ -144,11 +147,45 @@ function swapListPlanSource(seedPlan, target) {
   return null;
 }
 
-/** Destino de uma troca explícita de fonte em mensagem de follow-up. */
+/**
+ * Frase puramente referencial de troca: consome UMA cortesia final do
+ * vocabulário fechado do módulo ("por favor"/"por gentileza"/"pfv" —
+ * o mesmo do reconhecedor de seleção, SELECTION_COURTESY_*) e devolve
+ * o restante. Cortesia em outra posição, ou repetida, não é consumida
+ * e a frase deixa de ser pura.
+ */
+function stripSwapCourtesy(normalized) {
+  const tokens = String(normalized || '').split(' ').filter(Boolean);
+  if (tokens.length >= 2
+    && SELECTION_COURTESY_SUFFIXES.some(
+      ([first, second]) => tokens[tokens.length - 2] === first
+        && tokens[tokens.length - 1] === second,
+    )) {
+    tokens.length -= 2;
+  } else if (SELECTION_COURTESY_TOKENS.has(tokens[tokens.length - 1])) {
+    tokens.length -= 1;
+  }
+  return tokens.join(' ');
+}
+
+/**
+ * Destino de uma troca explícita de fonte a partir de LISTA — só com
+ * a mensagem PURAMENTE referencial: a frase inteira é a troca
+ * (marcador ancorado, com a cortesia final opcional), o mesmo rigor
+ * da troca de item. Os testes NÃO ancorados ("e no catalogo" em
+ * qualquer ponto da frase) capturavam mensagem nova: depois de uma
+ * lista da lojinha, "e no catálogo, mostra os convites?" devolvia a
+ * lista anterior trocada e DESCARTAVA "mostra os convites" — e a
+ * guarda de consulta nova não pegava, porque o parser direto devolve
+ * null para essa redação (regressão Codex PR #379). Texto adicional
+ * que o planner não representa → null: o parser direto/Gemini decide
+ * sem descartar o pedido do usuário.
+ */
 function detectListSourceSwap(normalized) {
-  if (STORE_SOURCE_SWAP.test(normalized) || STORE_SOURCE_SWAP_IN_TEXT.test(normalized)) return 'store';
-  if (CATALOG_SOURCE_SWAP.test(normalized) || /\be no catalogo\b/.test(normalized) || /\be internamente\b/.test(normalized)) return 'catalog';
-  if (SUPPLY_SOURCE_SWAP.test(normalized)) return 'supply';
+  const pure = stripSwapCourtesy(normalized);
+  if (STORE_SOURCE_SWAP.test(pure)) return 'store';
+  if (CATALOG_SOURCE_SWAP.test(pure) || CATALOG_INTERNALLY_SWAP.test(pure)) return 'catalog';
+  if (SUPPLY_SOURCE_SWAP.test(pure)) return 'supply';
   return null;
 }
 
@@ -1098,7 +1135,9 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
     // Troca explícita de fonte a partir de LISTA: a lista equivalente
     // na fonte nova, com o termo preservado e a paginação resetada
     // (ver swapListPlanSource). Troca para a mesma fonte devolve null
-    // ali dentro — comportamento seguro, como já era.
+    // ali dentro — comportamento seguro, como já era. A detecção
+    // exige a frase puramente referencial (ver detectListSourceSwap):
+    // marcador acompanhado de texto novo não é troca de lista.
     const swapTarget = detectListSourceSwap(normalized);
     if (swapTarget) return swapListPlanSource(seedPlan, swapTarget);
     return null;
@@ -1110,9 +1149,18 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
   // acompanha qual foi o contexto mais recente (item ou lista) e a
   // troca se aplica a ele.
   if (!Array.isArray(history)) history = [];
-  const wantsStore = STORE_SOURCE_SWAP.test(normalized) || STORE_SOURCE_SWAP_IN_TEXT.test(normalized);
-  const wantsCatalog = CATALOG_SOURCE_SWAP.test(normalized) || /\be no catalogo\b/.test(normalized);
-  const wantsSupply = SUPPLY_SOURCE_SWAP.test(normalized);
+  // O gate precisa reconhecer TODO o vocabulário puro de
+  // detectListSourceSwap — inclusive a cortesia final e o marcador
+  // coloquial "internamente" — para não barrar, antes da reconstrução,
+  // trocas legítimas que o ramo de lista aceitaria com seed. As formas
+  // em texto seguem apenas como entrada legada das trocas de ITEM; se
+  // o contexto reconstruído for uma LISTA, o ramo final volta a exigir
+  // a frase puramente referencial e frases com texto novo devolvem
+  // null, sem capturar a consulta.
+  const pureSwapTarget = detectListSourceSwap(normalized);
+  const wantsStore = pureSwapTarget === 'store' || STORE_SOURCE_SWAP_IN_TEXT.test(normalized);
+  const wantsCatalog = pureSwapTarget === 'catalog' || /\be no catalogo\b/.test(normalized);
+  const wantsSupply = pureSwapTarget === 'supply';
   if (!wantsStore && !wantsCatalog && !wantsSupply) return null;
   let lastLookup = null;
   let lastList = null;
@@ -1187,9 +1235,14 @@ function parseCatalogFollowUp(message = '', history = [], seedPlan = null) {
   // O contexto mais recente manda: lista ativa troca como lista
   // (mesma fonte → null, via swapListPlanSource); senão, o caminho de
   // item de sempre. "e nos insumos?" sobre ITEM segue sem troca —
-  // insumos só é destino a partir de lista.
+  // insumos só é destino a partir de lista. Com a lista como contexto
+  // mais recente, a troca também exige a frase PURAMENTE referencial
+  // (detectListSourceSwap): marcador com texto adicional NÃO cai no
+  // caminho de item antigo — devolve null e o parser direto/Gemini
+  // decide sobre a mensagem inteira (regressão Codex PR #379).
   if (lastWasList && lastList) {
-    const target = wantsStore ? 'store' : wantsCatalog ? 'catalog' : 'supply';
+    const target = detectListSourceSwap(normalized);
+    if (!target) return null;
     return swapListPlanSource(lastList, target);
   }
   if (!lastLookup) return null;
