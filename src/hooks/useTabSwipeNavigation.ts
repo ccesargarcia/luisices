@@ -53,6 +53,19 @@ import {
  *   normalmente, porque sem engate não há supressão.
  * - **Pontas com resistência e snap:** nas extremidades o painel
  *   acompanha com resistência e sempre volta; nunca há tela vazia.
+ * - **A intenção mais recente vence:** entre a soltura do deslize e o
+ *   fim da animação de saída, a troca está apenas PENDENTE. Se nesse
+ *   intervalo a aba mudar por outro caminho — toque na faixa (que
+ *   fica fora da região do gesto e chama o mesmo estado sem passar
+ *   por este hook) ou troca programática — a navegação pendente é
+ *   cancelada e vale a seleção nova; sem isso, a conclusão do deslize
+ *   pousaria por cima do toque do usuário. Para distinguir "a aba
+ *   mudou porque o deslize pousou" de "mudou por outro caminho", o
+ *   hook marca SINCRONAMENTE a troca que ele mesmo dispara (antes de
+ *   chamar o `onValueChange`): efeitos passivos do React podem rodar
+ *   depois de um gesto seguinte já ter armado outra navegação, então
+ *   a decisão de cancelar não pode depender da ordem em que os
+ *   efeitos de cada troca executam — só da marca, gravada no ato.
  *
  * O estado do gesto vive em refs (nenhum re-render durante o arraste)
  * e o transform é escrito direto no elemento do painel ativo —
@@ -136,6 +149,15 @@ export function useTabSwipeNavigation<T extends string>(options: {
   const suppressTimerRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
   const generationRef = useRef(0);
+  // Destino da troca que o deslize já decidiu mas ainda não pousou
+  // (janela da animação de saída). Enquanto ele está de pé, uma troca
+  // de aba por outro caminho cancela a navegação pendente.
+  const pendingTargetRef = useRef<T | null>(null);
+  // Marca da última troca disparada pelo próprio hook, gravada de
+  // forma síncrona no ato do disparo (antes do `onValueChange`): é
+  // ela que o efeito de observação reconhece como "pouso do deslize",
+  // mesmo se o efeito só rodar depois de gestos seguintes.
+  const ownNavigationRef = useRef<T | null>(null);
 
   useEffect(() => {
     return () => {
@@ -228,6 +250,7 @@ export function useTabSwipeNavigation<T extends string>(options: {
    */
   const interruptSettle = () => {
     generationRef.current += 1;
+    pendingTargetRef.current = null;
     if (settleTimerRef.current) {
       window.clearTimeout(settleTimerRef.current);
       settleTimerRef.current = null;
@@ -237,6 +260,36 @@ export function useTabSwipeNavigation<T extends string>(options: {
       .forEach(clearPanelInlineStyles);
     stateRef.current = { phase: 'idle' };
   };
+
+  /**
+   * Seleção por outro caminho durante a saída cancela a navegação
+   * pendente do deslize. A faixa de abas fica FORA da região do gesto
+   * e chama o mesmo estado sem passar por este hook, então o
+   * cancelamento enxerga o toque (ou a troca programática) observando
+   * a mudança de `value` — com dois cuidados de ordem:
+   *
+   * - Se a troca é a marca do próprio hook (`ownNavigationRef`), foi
+   *   o deslize que pousou: consome a marca e não cancela nada. A
+   *   marca é gravada sincronamente no disparo, então este
+   *   reconhecimento vale mesmo quando o efeito roda tarde, depois de
+   *   um gesto seguinte já ter armado outra navegação pendente —
+   *   depender de "qual troca o efeito viu antes" cancelaria o gesto
+   *   novo por engano (regressão provada em teste sob carga).
+   * - Se a troca difere do destino pendente e não é a marca, quem
+   *   chegou por último é a intenção válida: o encaixe morre aqui (a
+   *   geração invalida a conclusão agendada). Troca para o próprio
+   *   destino pendente (toque na aba de destino) não cancela: o
+   *   deslize pousa nela de qualquer forma.
+   */
+  useEffect(() => {
+    if (ownNavigationRef.current === value) {
+      ownNavigationRef.current = null;
+      return;
+    }
+    const pendingTarget = pendingTargetRef.current;
+    if (pendingTarget === null || pendingTarget === value) return;
+    interruptSettle();
+  }, [value]);
 
   const finishGesture = (pointerId: number, clientX: number, cancelled: boolean) => {
     const state = stateRef.current;
@@ -271,11 +324,23 @@ export function useTabSwipeNavigation<T extends string>(options: {
 
     const direction = target > index ? 1 : -1;
     const exitX = direction === 1 ? -width : width;
+    // A troca está decidida, mas só pousa no fim da saída: até lá ela
+    // é pendente e uma seleção por outro caminho pode cancelá-la
+    // (ver o efeito que observa `value`).
+    pendingTargetRef.current = values[target];
     animatePanelTo(panel, exitX, reduced ? 0 : EXIT_DURATION_MS, generation, () => {
       // A troca acontece com o painel antigo ainda fora da tela: ele é
       // ocultado/desmontado já transformado, então nenhum quadro o
-      // mostra de volta ao lugar antes da limpeza do estilo.
+      // mostra de volta ao lugar antes da limpeza do estilo. A marca
+      // do próprio hook é gravada ANTES de disparar a troca e o
+      // destino deixa de ser pendente no mesmo ato: daqui em diante a
+      // navegação já pousou (a animação de entrada é só assentamento)
+      // e nenhuma seleção por outro caminho deve ser cancelada por
+      // causa dela — nem o efeito desta troca pode confundir o pouso
+      // com uma seleção externa, por mais tarde que ele rode.
+      ownNavigationRef.current = values[target];
       onValueChange(values[target]);
+      pendingTargetRef.current = null;
       clearPanelInlineStyles(panel);
       requestAnimationFrame(() => {
         if (generationRef.current !== generation) return;

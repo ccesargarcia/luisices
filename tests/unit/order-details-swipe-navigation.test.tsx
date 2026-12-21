@@ -21,6 +21,10 @@
  *    é ignorado.
  * 4) Travas de fonte: a região do gesto no diálogo envolve só os
  *    painéis, com `touch-pan-y` na região e nos 4 painéis.
+ * 5) Corrida do encaixe: com a navegação do deslize pendente (janela
+ *    da animação de saída), uma seleção por fora — toque na faixa,
+ *    que vive fora da região e chama o mesmo estado — cancela a troca
+ *    pendente e vence; sem interferência, o deslize pousa na vizinha.
  *
  * A geometria real (painel acompanhando o dedo com eventos de toque
  * de verdade, nos dois tamanhos de tela) é provada com Playwright à
@@ -347,6 +351,100 @@ describe('hook — comportamento do gesto', () => {
     await waitForTab('panel-producao');
     dragOn(activePanel().querySelector('p')!, 80, 260);
     await waitForTab('panel-resumo');
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Corrida: seleção por fora durante o encaixe do deslize              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Harness da corrida: a faixa de abas fica FORA da região do gesto e
+ * chama o mesmo `setValue` das abas sem passar pelo hook — exatamente
+ * como no diálogo real, onde a faixa é o Radix puro e só os painéis
+ * são a região do deslize.
+ */
+function SwipeRaceHarness() {
+  const [value, setValue] = useState<(typeof TAB_VALUES)[number]>('resumo');
+  const swipe = useTabSwipeNavigation({
+    values: TAB_VALUES,
+    value,
+    onValueChange: (next) => setValue(next),
+  });
+  return (
+    <div>
+      <div data-testid="strip">
+        {TAB_VALUES.map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            data-testid={`strip-${tab}`}
+            onClick={() => setValue(tab)}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+      <div ref={swipe.regionRef} {...swipe.handlers} data-testid="region">
+        {TAB_VALUES.map((tab) => (
+          <div
+            key={tab}
+            data-slot="tabs-content"
+            data-state={tab === value ? 'active' : 'inactive'}
+            data-testid={`panel-${tab}`}
+          >
+            <p>conteúdo de {tab}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function mountRaceHarness() {
+  document.body.innerHTML = '<div id="test-root"></div>';
+  root = createRoot(document.getElementById('test-root')!);
+  act(() => root!.render(<SwipeRaceHarness />));
+  document.querySelectorAll('[data-slot="tabs-content"]').forEach((panel) => {
+    Object.defineProperty(panel, 'clientWidth', { value: 360, configurable: true });
+  });
+}
+
+function clickStrip(testid: string) {
+  const button = document.querySelector(`[data-testid="${testid}"]`)!;
+  act(() => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+}
+
+describe('hook — corrida: seleção por fora durante o encaixe do deslize', () => {
+  it('toque em outra aba durante a animação de saída cancela a navegação pendente do deslize', async () => {
+    mountRaceHarness();
+    // Deslize longo de Resumo em direção a Produção; ao soltar, a
+    // navegação fica pendente pela janela de encaixe (saída de 200ms).
+    dragOn(activePanel().querySelector('p')!, 300, 150);
+    // Dentro da janela, o usuário toca em Comunicação na faixa: a
+    // intenção mais recente é a dele e tem que vencer.
+    clickStrip('strip-comunicacao');
+    expect(activePanel().dataset.testid).toBe('panel-comunicacao');
+    // Esgotada toda a janela do deslize (saída + entrada), a aba
+    // continua a do toque — a navegação pendente NÃO dispara por cima.
+    await new Promise((r) => setTimeout(r, 900));
+    expect(activePanel().dataset.testid).toBe('panel-comunicacao');
+  });
+
+  it('sem interferência, o deslize continua pousando na vizinha', async () => {
+    mountRaceHarness();
+    dragOn(activePanel().querySelector('p')!, 300, 150);
+    await waitForTab('panel-producao');
+  });
+
+  it('toque na mesma aba de destino do deslize durante o encaixe mantém o destino', async () => {
+    mountRaceHarness();
+    dragOn(activePanel().querySelector('p')!, 300, 150);
+    clickStrip('strip-producao');
+    await new Promise((r) => setTimeout(r, 900));
+    expect(activePanel().dataset.testid).toBe('panel-producao');
   });
 });
 
