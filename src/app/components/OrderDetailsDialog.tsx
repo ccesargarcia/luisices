@@ -31,7 +31,8 @@ import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
 import { reconstructOrderProducts } from '../utils/reconstructOrderProducts';
 import { secureRandomId } from '../utils/random';
 import { formatDate, formatDateShort } from '../utils/date';
-import { ORDER_DETAILS_TABS, ORDER_INFO_PART_BY_TAB, ORDER_MORE_ACTIONS, ORDER_STATUS_OPTIONS, DEFAULT_ORDER_DETAILS_TAB, getOrderHeaderDeliveryText, getOrderStatusSelectState, isOrderDetailsTabPersistent, type OrderDetailsTabValue } from '../utils/orderDetailsTabs';
+import { ORDER_DETAILS_TABS, ORDER_DETAILS_TAB_VALUES, ORDER_INFO_PART_BY_TAB, ORDER_MORE_ACTIONS, ORDER_STATUS_OPTIONS, DEFAULT_ORDER_DETAILS_TAB, getOrderHeaderDeliveryText, getOrderStatusSelectState, isOrderDetailsTabPersistent, type OrderDetailsTabValue } from '../utils/orderDetailsTabs';
+import { useTabSwipeNavigation } from '../../hooks/useTabSwipeNavigation';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection, PendingOrderOperation } from '../../services/pendingOrderOperations';
 import { OrderInfoView } from './orders/OrderInfoView';
 import { OrderWhatsAppNoticesSection } from './orders/OrderWhatsAppNoticesSection';
@@ -286,6 +287,16 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
       && (order.userId === user?.uid || order.assignedTo === user?.uid))));
   const [isEditing, setIsEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<OrderDetailsTabValue>(DEFAULT_ORDER_DETAILS_TAB);
+  // Deslize horizontal entre as seções da visualização (pager por
+  // toque): o gesto passa pelo mesmo `activeTab` da faixa de abas —
+  // clicar e arrastar nunca divergem. Só a área dos painéis é região
+  // do gesto (a faixa fica fora, com o clique puro do Radix); o modo
+  // edição não tem abas e não usa o hook. Ver `useTabSwipeNavigation`.
+  const tabSwipe = useTabSwipeNavigation({
+    values: ORDER_DETAILS_TAB_VALUES,
+    value: activeTab,
+    onValueChange: (nextTab) => setActiveTab(nextTab),
+  });
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [editOperationId, setEditOperationId] = useState<string | null>(null);
   const [hasPendingEdit, setHasPendingEdit] = useState(false);
@@ -1264,106 +1275,121 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 </TabsList>
               </div>
 
-              <TabsContent value="resumo" forceMount={isOrderDetailsTabPersistent('resumo') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar data-[state=inactive]:hidden">
-                {order.isArchived && (
-                  <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-500/10 p-3 text-sm text-amber-800 dark:border-amber-700 dark:text-amber-300">
-                    <Archive className="mt-0.5 size-4 shrink-0" />
-                    <span>
-                      Pedido arquivado{order.archivedAt ? ` em ${formatDate(order.archivedAt)}` : ''}. O status é
-                      somente leitura; para editar ou enviar avisos, desarquive pelo menu Mais ações.
-                    </span>
-                  </div>
-                )}
-                <OrderInfoView
-                  order={effectiveOrder || order}
-                  customer={matchedCustomer}
-                  onOrderUpdated={onOrderUpdated}
-                  part={ORDER_INFO_PART_BY_TAB.resumo}
-                />
-              </TabsContent>
-
-              <TabsContent value="producao-entrega" forceMount={isOrderDetailsTabPersistent('producao-entrega') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar data-[state=inactive]:hidden">
-                <div className="rounded-2xl border border-glass-border bg-card/70 shadow-sm p-4 space-y-2">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Responsável pela execução</label>
-                  {userProfile?.role === 'admin' ? (
-                    <Select
-                      value={order.assignedTo || '__none__'}
-                      onValueChange={value => handleAssign(value === '__none__' ? '' : value)}
-                      disabled={assigning}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Sem responsável" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none__">Sem responsável</SelectItem>
-                        {employees.map(employee => (
-                          <SelectItem key={employee.uid} value={employee.uid}>{employee.displayName}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{order.assignedToName || 'Sem responsável atribuído'}</p>
+              {/*
+                Região do deslize entre seções (pager por toque): envolve SÓ
+                os painéis — a faixa de abas fica fora, com o clique puro do
+                Radix. `touch-pan-y` aqui e nos painéis entrega a rolagem
+                vertical ao navegador e reserva a horizontal para o gesto;
+                o painel ativo acompanha o dedo via `useTabSwipeNavigation`,
+                que troca a seção pelo mesmo `setActiveTab` da faixa.
+              */}
+              <div
+                ref={tabSwipe.regionRef}
+                {...tabSwipe.handlers}
+                data-slot="order-details-swipe-region"
+                className="flex min-h-0 flex-1 flex-col touch-pan-y"
+              >
+                <TabsContent value="resumo" forceMount={isOrderDetailsTabPersistent('resumo') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar touch-pan-y data-[state=inactive]:hidden">
+                  {order.isArchived && (
+                    <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-500/10 p-3 text-sm text-amber-800 dark:border-amber-700 dark:text-amber-300">
+                      <Archive className="mt-0.5 size-4 shrink-0" />
+                      <span>
+                        Pedido arquivado{order.archivedAt ? ` em ${formatDate(order.archivedAt)}` : ''}. O status é
+                        somente leitura; para editar ou enviar avisos, desarquive pelo menu Mais ações.
+                      </span>
+                    </div>
                   )}
-                </div>
-
-                {/* Artes do Cliente */}
-                <OrderGallerySection
-                  customerName={order.customerName}
-                  customerId={order.customerId}
-                  orderId={order.id}
-                  userId={user?.uid}
-                  gallery={customerGallery}
-                  loading={galleryLoading}
-                  canCreate={hasPermission(p => p.gallery?.create ?? false)}
-                  onGalleryUpdated={setCustomerGallery}
-                />
-
-                {/* Logística / SuperFrete */}
-                <OrderInfoView
-                  order={effectiveOrder || order}
-                  customer={matchedCustomer}
-                  onOrderUpdated={onOrderUpdated}
-                  part={ORDER_INFO_PART_BY_TAB['producao-entrega']}
-                />
-              </TabsContent>
-
-              <TabsContent value="pagamentos" forceMount={isOrderDetailsTabPersistent('pagamentos') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar data-[state=inactive]:hidden">
-                <OrderInfoView
-                  order={effectiveOrder || order}
-                  customer={matchedCustomer}
-                  onOrderUpdated={onOrderUpdated}
-                  part={ORDER_INFO_PART_BY_TAB.pagamentos}
-                />
-              </TabsContent>
-
-              {/* forceMount nesta aba (ORDER_DETAILS_PERSISTENT_TABS): os rascunhos
-                  da seção de Avisos de WhatsApp vivem em estado local dela e não
-                  podem se perder ao trocar de aba e voltar. */}
-              <TabsContent value="comunicacao-arquivos" forceMount={isOrderDetailsTabPersistent('comunicacao-arquivos') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar data-[state=inactive]:hidden">
-                {shouldShowOrderWhatsAppNoticesFailClosed(order, convertedCatalogOrderIdsState, convertedCatalogOrderIds) && (
-                  <OrderWhatsAppNoticesSection
+                  <OrderInfoView
                     order={effectiveOrder || order}
-                    disabled={Boolean(order.isArchived)}
-                    businessName={settings?.businessName}
-                    templates={{
-                      ready: settings?.whatsappNoticeReadyTemplate,
-                      pickupReminder: settings?.whatsappNoticePickupTemplate,
-                      paymentReceived: settings?.whatsappNoticePaymentTemplate,
-                    }}
+                    customer={matchedCustomer}
+                    onOrderUpdated={onOrderUpdated}
+                    part={ORDER_INFO_PART_BY_TAB.resumo}
                   />
-                )}
+                </TabsContent>
 
-                {/* Anexos: upload/remoção são escrita do pedido, então a seção
-                    trava em pedido arquivado (mesma diretiva dos avisos/e-mail). */}
-                <OrderAttachmentsSection
-                  attachments={localAttachments}
-                  canEdit={canEditOrder && !order.isArchived}
-                  isUploading={isUploadingAttachment}
-                  uploadProgress={attachmentUploadProgress}
-                  onUploadAttachment={handleUploadAttachment}
-                  onRemoveAttachment={handleRemoveAttachment}
-                />
-              </TabsContent>
+                <TabsContent value="producao-entrega" forceMount={isOrderDetailsTabPersistent('producao-entrega') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar touch-pan-y data-[state=inactive]:hidden">
+                  <div className="rounded-2xl border border-glass-border bg-card/70 shadow-sm p-4 space-y-2">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Responsável pela execução</label>
+                    {userProfile?.role === 'admin' ? (
+                      <Select
+                        value={order.assignedTo || '__none__'}
+                        onValueChange={value => handleAssign(value === '__none__' ? '' : value)}
+                        disabled={assigning}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Sem responsável" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">Sem responsável</SelectItem>
+                          {employees.map(employee => (
+                            <SelectItem key={employee.uid} value={employee.uid}>{employee.displayName}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">{order.assignedToName || 'Sem responsável atribuído'}</p>
+                    )}
+                  </div>
+
+                  {/* Artes do Cliente */}
+                  <OrderGallerySection
+                    customerName={order.customerName}
+                    customerId={order.customerId}
+                    orderId={order.id}
+                    userId={user?.uid}
+                    gallery={customerGallery}
+                    loading={galleryLoading}
+                    canCreate={hasPermission(p => p.gallery?.create ?? false)}
+                    onGalleryUpdated={setCustomerGallery}
+                  />
+
+                  {/* Logística / SuperFrete */}
+                  <OrderInfoView
+                    order={effectiveOrder || order}
+                    customer={matchedCustomer}
+                    onOrderUpdated={onOrderUpdated}
+                    part={ORDER_INFO_PART_BY_TAB['producao-entrega']}
+                  />
+                </TabsContent>
+
+                <TabsContent value="pagamentos" forceMount={isOrderDetailsTabPersistent('pagamentos') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar touch-pan-y data-[state=inactive]:hidden">
+                  <OrderInfoView
+                    order={effectiveOrder || order}
+                    customer={matchedCustomer}
+                    onOrderUpdated={onOrderUpdated}
+                    part={ORDER_INFO_PART_BY_TAB.pagamentos}
+                  />
+                </TabsContent>
+
+                {/* forceMount nesta aba (ORDER_DETAILS_PERSISTENT_TABS): os rascunhos
+                    da seção de Avisos de WhatsApp vivem em estado local dela e não
+                    podem se perder ao trocar de aba e voltar. */}
+                <TabsContent value="comunicacao-arquivos" forceMount={isOrderDetailsTabPersistent('comunicacao-arquivos') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar touch-pan-y data-[state=inactive]:hidden">
+                  {shouldShowOrderWhatsAppNoticesFailClosed(order, convertedCatalogOrderIdsState, convertedCatalogOrderIds) && (
+                    <OrderWhatsAppNoticesSection
+                      order={effectiveOrder || order}
+                      disabled={Boolean(order.isArchived)}
+                      businessName={settings?.businessName}
+                      templates={{
+                        ready: settings?.whatsappNoticeReadyTemplate,
+                        pickupReminder: settings?.whatsappNoticePickupTemplate,
+                        paymentReceived: settings?.whatsappNoticePaymentTemplate,
+                      }}
+                    />
+                  )}
+
+                  {/* Anexos: upload/remoção são escrita do pedido, então a seção
+                      trava em pedido arquivado (mesma diretiva dos avisos/e-mail). */}
+                  <OrderAttachmentsSection
+                    attachments={localAttachments}
+                    canEdit={canEditOrder && !order.isArchived}
+                    isUploading={isUploadingAttachment}
+                    uploadProgress={attachmentUploadProgress}
+                    onUploadAttachment={handleUploadAttachment}
+                    onRemoveAttachment={handleRemoveAttachment}
+                  />
+                </TabsContent>
+              </div>
             </Tabs>
 
             <ResponsiveDialogFooter className="sticky bottom-0 z-20 bg-background border-t border-border p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 lg:p-7 flex flex-row items-center justify-between gap-2">
