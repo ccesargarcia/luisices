@@ -43,6 +43,23 @@ export interface ResponsiveDialogProps {
   onOpenChange?: (open: boolean) => void;
   shouldScaleBackground?: boolean;
   dismissible?: boolean;
+  /**
+   * Mobile apenas (vaul): repassado ao `Drawer`. O padrão do vaul é
+   * `true` — ele escuta o `visualViewport` e, com um campo focado,
+   * escreve `height`/`bottom` inline na gaveta para acomodar o teclado.
+   *
+   * Superfícies que já acomodam o teclado pelo layout (a de tela cheia
+   * do modal do pedido: `h-dvh` + meta `interactive-widget=
+   * resizes-content`, que encolhe o próprio layout viewport) devem
+   * passar `false`: o handler do vaul captura a altura da gaveta no
+   * primeiro evento de resize — no meio da animação de abertura do
+   * teclado — e a fixa em px inline, sobrescrevendo o `h-dvh` para
+   * sempre; ao fechar o teclado, a folha fica presa naquela altura
+   * parcial (defeito gravado em vídeo no dev, 2026-12-21). Sem o
+   * reposicionamento, a geometria é 100% CSS e volta sozinha.
+   * Ignorado no desktop (o Dialog do Radix não tem esse handler).
+   */
+  repositionInputs?: boolean;
 }
 
 /**
@@ -60,6 +77,7 @@ export function ResponsiveDialog({
   onOpenChange,
   shouldScaleBackground,
   dismissible = true,
+  repositionInputs,
 }: ResponsiveDialogProps) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
 
@@ -78,6 +96,7 @@ export function ResponsiveDialog({
           onOpenChange={onOpenChange}
           shouldScaleBackground={shouldScaleBackground}
           dismissible={dismissible}
+          repositionInputs={repositionInputs}
         >
           {children}
         </Drawer>
@@ -150,6 +169,21 @@ export interface ResponsiveDialogContentProps
    * os quatro recuos de uma vez. Os valores vêm das variáveis `env()` do
    * próprio sistema, sem detecção de aparelho: em aparelho sem recorte
    * valem `0` e nada muda.
+   *
+   * A variante de tela cheia também renderiza, no topo da superfície e
+   * FORA do contêiner rolável, a faixa de arraste
+   * (`data-slot="responsive-dialog-drag-strip"`): uma pill discreta —
+   * mesmo elemento visual da barra superior do Copiloto — que é a zona
+   * de onde o usuário puxa a gaveta para baixo para fechá-la. Ela
+   * precisa viver fora do rolador: o vaul recusa o arraste iniciado
+   * dentro de um ancestral rolável com `scrollTop ≠ 0` (a rolagem tem
+   * prioridade), então uma faixa dentro do fluxo só funcionaria com o
+   * conteúdo no topo. Como irmã do rolador, a faixa arrasta sempre,
+   * com o conteúdo em qualquer posição; arrastar pouco devolve a
+   * gaveta à tela cheia (snap do vaul) e arrastar além do limiar fecha
+   * pelo canal normal (`onOpenChange`), o mesmo do botão Voltar.
+   * Diálogos que usam esta variante devem passar
+   * `repositionInputs={false}` na raiz (ver a prop na raiz).
    */
   fullScreenOnMobile?: boolean;
 }
@@ -191,6 +225,15 @@ export const ResponsiveDialogContent = React.forwardRef<
       )}
       {...props}
     >
+      {fullScreenOnMobile && (
+        <div
+          aria-hidden="true"
+          data-slot="responsive-dialog-drag-strip"
+          className="flex shrink-0 justify-center py-2"
+        >
+          <div className="h-1 w-10 rounded-full bg-muted-foreground/40" />
+        </div>
+      )}
       {scrollable ? (
         <div className={cn(
           "flex-1 overflow-y-auto px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-2",
