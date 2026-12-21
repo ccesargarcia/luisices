@@ -29,6 +29,20 @@ describe('modal de detalhes do pedido — recomposição em abas (Direção A)',
     expect(DEFAULT_ORDER_DETAILS_TAB).toBe('resumo');
   });
 
+  it('cada aba tem um rótulo compacto para a faixa estreita (abaixo de lg)', () => {
+    // A faixa é sempre visível e nunca rola: abaixo de `lg` cada aba tem
+    // só ¼ da largura da tela, então os nomes longos usam a forma curta.
+    expect(ORDER_DETAILS_TABS.map((tab) => tab.shortLabel)).toEqual([
+      'Resumo',
+      'Produção',
+      'Pagamentos',
+      'Comunicação',
+    ]);
+    for (const tab of ORDER_DETAILS_TABS) {
+      expect(tab.shortLabel.length).toBeLessThanOrEqual(tab.label.length);
+    }
+  });
+
   it('mapeia cada aba para a fatia certa do OrderInfoView', () => {
     // Resumo = informações gerais; Produção e Entrega = SuperFrete;
     // Pagamentos = pagamento + custo real; Comunicação não usa o OrderInfoView
@@ -111,14 +125,15 @@ describe('modal de detalhes do pedido — recomposição em abas (Direção A)',
   });
 });
 
-// Navegação das seções (correção de 2026-12-21): a faixa de abas rolável na
-// horizontal foi aposentada — no celular era preciso varrer a faixa de lado
-// para alcançar as seções, contra a responsividade do modal. Abaixo de `lg`
-// quem navega é um menu suspenso (Select); em `lg`+ a faixa volta sem nenhum
-// contêiner rolável, em largura total. A conta que centralizava a aba ativa
-// na faixa (`getOrderDetailsTabScrollLeft`) morreu junto: sem rolagem
-// lateral, não há aba fora da vista para centralizar.
-describe('modal de detalhes do pedido — navegação das seções (menu suspenso × faixa)', () => {
+// Navegação das seções (forma final, decisão do Caio de 2026-12-21): UMA
+// faixa de abas, sempre visível, sem rolagem em nenhum tamanho. A faixa
+// rolável na horizontal foi aposentada — no celular era preciso varrer a
+// faixa de lado para alcançar as seções, contra a responsividade do modal
+// (relato em vídeo dele) — e o menu suspenso que a substituiu por um dia
+// também saiu: ele preferiu o menu sempre à vista. A conta que centralizava
+// a aba ativa na faixa (`getOrderDetailsTabScrollLeft`) morreu junto: sem
+// rolagem lateral, não há aba fora da vista para centralizar.
+describe('modal de detalhes do pedido — navegação das seções (faixa visível, sem rolagem)', () => {
   const dialogSource = readFileSync(
     new URL('../../src/app/components/OrderDetailsDialog.tsx', import.meta.url),
     'utf8',
@@ -142,33 +157,23 @@ describe('modal de detalhes do pedido — navegação das seções (menu suspens
     expect(dialogSource).not.toContain('bg-gradient-to-l');
   });
 
-  it('abaixo de lg, o menu suspenso (Select) navega pelas seções, com alvos de toque de 44px', () => {
-    // O contêiner do suspenso só existe abaixo de lg (a troca é por CSS,
-    // sem hook de viewport) e o gatilho é identificado pelo aria-label.
-    expect(dialogSource).toContain('className="lg:hidden"');
-    const triggerLine = dialogSource
-      .split('\n')
-      .find((line) => line.includes('aria-label="Seção do pedido"'));
-    expect(triggerLine).toBeDefined();
-    expect(triggerLine).toContain('SelectTrigger');
-    expect(triggerLine).toContain('min-h-11');
-    expect(triggerLine).toContain('w-full');
-    const itemLines = dialogSource
-      .split('\n')
-      .filter((line) => line.includes('<SelectItem') && line.includes('tab.value'));
-    expect(itemLines).toHaveLength(1);
-    expect(itemLines[0]).toContain('min-h-11');
+  it('não há menu suspenso de seções: a faixa é o único controle de navegação', () => {
+    // O Select de seções do desenho anterior saiu por decisão do Caio
+    // (menu sempre visível); os Selects que restam no diálogo são os de
+    // status, responsável e validade do link — nenhum mira nas seções.
+    expect(dialogSource).not.toContain('Seção do pedido');
+    const maps = dialogSource.match(/ORDER_DETAILS_TABS\.map/g) ?? [];
+    expect(maps).toHaveLength(1);
   });
 
-  it('em lg+, a faixa ocupa a largura total (sem w-max/min-w-full) e cada aba fica com ¼ dela', () => {
+  it('a faixa é sempre visível e ocupa a largura total (sem w-max/min-w-full), com cada aba em ¼ dela', () => {
     const listLine = dialogSource
       .split('\n')
       .find((line) => line.includes('<TabsList'));
     expect(listLine).toBeDefined();
-    expect(listLine).toContain('hidden');
-    expect(listLine).toContain('lg:flex');
     expect(listLine).toContain('h-11');
     expect(listLine).toContain('w-full');
+    expect(listLine).not.toContain('hidden');
     expect(listLine).not.toContain('w-max');
     expect(listLine).not.toContain('min-w-full');
     const triggerLine = dialogSource
@@ -177,12 +182,31 @@ describe('modal de detalhes do pedido — navegação das seções (menu suspens
     expect(triggerLine).toBeDefined();
     expect(triggerLine).toContain('min-h-11');
     expect(triggerLine).toContain('flex-1');
-    expect(triggerLine).toContain('whitespace-nowrap');
+    // `min-w-0` é o que faz o flex-1 valer o ¼ exato: sem ele, a largura
+    // mínima intrínseca (palavra + padding) manda e a faixa transborda
+    // em ~360px (P2 do Codex no PR #396).
+    expect(triggerLine).toContain('min-w-0');
   });
 
-  it('os dois controles (suspenso e faixa) leem valores e rótulos da mesma fonte: ORDER_DETAILS_TABS', () => {
-    const maps = dialogSource.match(/ORDER_DETAILS_TABS\.map/g) ?? [];
-    expect(maps).toHaveLength(2);
+  it('abaixo de lg o rótulo é o compacto e pode quebrar em 2 linhas; em lg+ é o completo, sem quebra', () => {
+    const triggerBlock = dialogSource.slice(dialogSource.indexOf('<TabsTrigger'));
+    // Rótulo compacto só abaixo de lg; completo só a partir de lg (troca por CSS).
+    // O compacto carrega `[overflow-wrap:anywhere]`: é palavra única
+    // ("Comunicação", "Pagamentos") e `whitespace-normal` não quebra
+    // palavra — sem isso, a quebra em 2 linhas nunca acontece (P2 #396).
+    expect(triggerBlock).toContain('<span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>');
+    expect(triggerBlock).toContain('<span className="hidden lg:inline">{tab.label}</span>');
+    const triggerLine = dialogSource
+      .split('\n')
+      .find((line) => line.includes('<TabsTrigger'));
+    expect(triggerLine).toBeDefined();
+    expect(triggerLine).toContain('whitespace-normal');
+    expect(triggerLine).toContain('lg:whitespace-nowrap');
+    expect(triggerLine).toContain('text-center');
+    expect(triggerLine).toContain('leading-tight');
+    // Padding horizontal menor no estreito (px-2) e o de sempre em lg+.
+    expect(triggerLine).toContain('px-2');
+    expect(triggerLine).toContain('lg:px-3');
   });
 
   it('as 4 áreas de conteúdo das abas usam a barra fina do modal (order-details-scrollbar), nunca a custom-scrollbar', () => {

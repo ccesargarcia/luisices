@@ -4,7 +4,6 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../src/app/components/ui/tabs';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../src/app/components/ui/select';
 import {
   ORDER_DETAILS_TABS,
   DEFAULT_ORDER_DETAILS_TAB,
@@ -26,22 +25,22 @@ for (const name of ['hasPointerCapture', 'setPointerCapture', 'releasePointerCap
 }
 
 /**
- * Regressão da navegação das seções do modal de detalhes (correção de
- * 2026-12-21): a faixa de abas rolável na horizontal foi aposentada porque,
- * no celular, era preciso varrer a faixa de lado para alcançar as seções —
- * contra a responsividade do modal (relato em vídeo do Caio). Abaixo de
- * `lg`, quem navega é um menu suspenso (Select); em `lg`+, a faixa ocupa a
- * largura total sem contêiner rolável.
+ * Regressão da navegação das seções do modal de detalhes (forma final,
+ * decisão do Caio de 2026-12-21): UMA faixa de abas, sempre visível, sem
+ * rolagem em nenhum tamanho. A faixa rolável na horizontal foi aposentada
+ * (no celular era preciso varrê-la de lado para alcançar as seções —
+ * relato em vídeo dele) e o menu suspenso que a substituiu por um dia
+ * também saiu: ele preferiu o menu sempre à vista.
  *
  * Este harness reproduz a fiação EXATA do OrderDetailsDialog: um único
- * `activeTab` controlado dirige os dois formatos (o suspenso por
- * `value`/`onValueChange`, a faixa pelo Radix Tabs), e cada `TabsContent`
- * recebe o `forceMount` de `isOrderDetailsTabPersistent` + a classe de
- * ocultação do painel inativo — a mesma que preserva o rascunho dos Avisos
- * de WhatsApp na aba Comunicação e Arquivos. O jsdom não resolve media
- * query, então os dois controles coexistem no DOM: a troca entre eles é
- * só por CSS (`lg:hidden` × `hidden lg:flex`), travada nos testes de fonte
- * de `order-details-tabs.test.ts`.
+ * `activeTab` controlado dirigido só pela faixa (Radix Tabs), cada aba
+ * com ¼ da largura, rótulo compacto abaixo de `lg` e completo em `lg`+
+ * (os dois renderizados, troca só por CSS — o jsdom não resolve media
+ * query, então os dois spans coexistem no DOM e as classes ficam travadas
+ * nos testes de fonte de `order-details-tabs.test.ts`), e cada
+ * `TabsContent` com o `forceMount` de `isOrderDetailsTabPersistent` + a
+ * classe de ocultação do painel inativo — a mesma que preserva o
+ * rascunho dos Avisos de WhatsApp na aba Comunicação e Arquivos.
  */
 
 const PANEL_CLASS =
@@ -56,27 +55,15 @@ function Harness() {
       className="flex min-h-0 flex-1 flex-col gap-0"
     >
       <div className="shrink-0 px-4 pt-3 sm:px-6 lg:px-7">
-        <div className="lg:hidden">
-          <Select
-            value={activeTab}
-            onValueChange={(value) => setActiveTab(value as OrderDetailsTabValue)}
-          >
-            <SelectTrigger className="min-h-11 w-full" aria-label="Seção do pedido">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ORDER_DETAILS_TABS.map((tab) => (
-                <SelectItem key={tab.value} value={tab.value} className="min-h-11">
-                  {tab.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <TabsList className="hidden h-11 w-full lg:flex" aria-label="Seções dos detalhes do pedido">
+        <TabsList className="h-11 w-full" aria-label="Seções dos detalhes do pedido">
           {ORDER_DETAILS_TABS.map((tab) => (
-            <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 flex-1 px-3 whitespace-nowrap">
-              {tab.label}
+            <TabsTrigger
+              key={tab.value}
+              value={tab.value}
+              className="min-h-11 min-w-0 flex-1 px-2 whitespace-normal text-center leading-tight lg:px-3 lg:whitespace-nowrap"
+            >
+              <span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>
+              <span className="hidden lg:inline">{tab.label}</span>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -118,17 +105,11 @@ const flush = async () => {
   });
 };
 
-const pev = (type: string, init: any = {}) =>
-  new (globalThis as any).PointerEvent(type, {
-    bubbles: true,
-    pointerId: 1,
-    pointerType: 'mouse',
-    button: 0,
-    ctrlKey: false,
-    ...init,
-  });
+const tabs = () => Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]'));
 
-const selectTrigger = () => document.querySelector('[aria-label="Seção do pedido"]');
+/** Aba pelo rótulo completo (o span `hidden lg:inline` de cada gatilho). */
+const tabByLabel = (label: string) =>
+  tabs().find((el) => Array.from(el.querySelectorAll('span')).some((s) => s.textContent === label));
 
 const panels = () => Array.from(document.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
 
@@ -138,27 +119,19 @@ const draftInput = () => document.querySelector<HTMLInputElement>('[data-testid=
 
 const draftPanel = () => draftInput()?.closest('[role="tabpanel"]');
 
-/** Abre o menu suspenso e escolhe a seção pelo rótulo (sequência real de ponteiro, como no uso). */
-async function chooseSection(label: string) {
-  const trigger = selectTrigger();
-  expect(trigger, 'gatilho do menu suspenso de seções').toBeTruthy();
+/** Clica numa aba da faixa (sequência real de eventos, como no uso). */
+async function clickTab(label: string) {
+  const trigger = tabByLabel(label);
+  expect(trigger, `aba "${label}" da faixa`).toBeTruthy();
   await act(async () => {
-    trigger!.dispatchEvent(pev('pointerdown'));
-  });
-  const item = Array.from(document.querySelectorAll('[data-slot="select-item"]')).find(
-    (el) => el.textContent?.trim() === label,
-  );
-  expect(item, `item "${label}" do menu suspenso`).toBeTruthy();
-  await act(async () => {
-    item!.dispatchEvent(pev('pointerdown'));
-    item!.dispatchEvent(pev('pointerup'));
-    item!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    trigger!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    trigger!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
   await flush();
 }
 
-describe('modal de detalhes — navegação das seções (menu suspenso × faixa)', () => {
-  it('ao abrir, o conteúdo da aba ativa está montado e visível, e o suspenso mostra a seção atual', () => {
+describe('modal de detalhes — navegação das seções (faixa visível, sem rolagem)', () => {
+  it('ao abrir, o conteúdo da aba ativa está montado e visível, e a faixa mostra as 4 abas', () => {
     mount();
 
     const resumo = panelWithText('dados-resumo');
@@ -173,27 +146,64 @@ describe('modal de detalhes — navegação das seções (menu suspenso × faixa
     expect(comunicacao!.getAttribute('data-state')).toBe('inactive');
     expect(comunicacao!.className).toContain('data-[state=inactive]:hidden');
 
-    // O valor exibido no menu suspenso é o nome da seção ativa.
-    expect(selectTrigger()!.textContent).toContain('Resumo');
+    // A faixa é o único controle de navegação: 4 gatilhos, nenhum menu suspenso.
+    expect(tabs()).toHaveLength(4);
+    expect(document.querySelector('[aria-label="Seção do pedido"]')).toBeNull();
+    expect(document.querySelector('[role="combobox"]')).toBeNull();
+    const list = document.querySelector('[data-slot="tabs-list"]');
+    expect(list).not.toBeNull();
+    expect(list!.className).not.toContain('overflow-x-auto');
+    expect(tabs()[0].getAttribute('data-state')).toBe('active');
   });
 
-  it('trocar a seção pelo menu suspenso muda o painel exibido', async () => {
+  it('cada aba renderiza o rótulo compacto (abaixo de lg) e o completo (lg+) da mesma fonte', () => {
     mount();
 
-    await chooseSection('Pagamentos');
+    for (const tab of ORDER_DETAILS_TABS) {
+      const trigger = tabByLabel(tab.label);
+      expect(trigger, `aba "${tab.label}"`).toBeTruthy();
+      const spans = Array.from(trigger!.querySelectorAll('span'));
+      // Seleção pela classe, não pelo texto: em Resumo/Pagamentos o rótulo
+      // compacto e o completo são o mesmo texto.
+      const shortSpan = spans.find((s) => s.className.includes('lg:hidden'));
+      const fullSpan = spans.find((s) => s.className.includes('lg:inline'));
+      expect(shortSpan, `rótulo compacto de ${tab.value}`).toBeTruthy();
+      expect(shortSpan!.textContent).toBe(tab.shortLabel);
+      expect(fullSpan, `rótulo completo de ${tab.value}`).toBeTruthy();
+      expect(fullSpan!.textContent).toBe(tab.label);
+      expect(fullSpan!.className).toContain('hidden');
+      // Cada aba ocupa ¼ da faixa e pode quebrar em 2 linhas no estreito.
+      expect(trigger!.className).toContain('flex-1');
+      expect(trigger!.className).toContain('whitespace-normal');
+      expect(trigger!.className).toContain('lg:whitespace-nowrap');
+      // Trava do P2 do Codex (#396): sem `min-w-0`, o flex-1 respeita a
+      // largura mínima intrínseca e as abas transbordam em ~360px; e o
+      // rótulo compacto é palavra única, então a quebra em 2 linhas exige
+      // `[overflow-wrap:anywhere]` — `whitespace-normal` sozinho não
+      // quebra palavra. (O layout em si é provado com renderização real
+      // via Playwright; aqui ficam travadas as classes que o sustentam.)
+      expect(trigger!.className).toContain('min-w-0');
+      expect(shortSpan!.className).toContain('[overflow-wrap:anywhere]');
+    }
+  });
+
+  it('clicar numa aba da faixa muda o painel exibido', async () => {
+    mount();
+
+    await clickTab('Pagamentos');
 
     const pagamentos = panelWithText('dados-pagamentos');
     expect(pagamentos).toBeDefined();
     expect(pagamentos!.getAttribute('data-state')).toBe('active');
     expect(pagamentos!.hasAttribute('hidden')).toBe(false);
     expect(panelWithText('dados-resumo')).toBeUndefined();
-    expect(selectTrigger()!.textContent).toContain('Pagamentos');
+    expect(tabByLabel('Pagamentos')!.getAttribute('data-state')).toBe('active');
   });
 
-  it('rascunho da Comunicação sobrevive a sair e voltar pelo menu suspenso', async () => {
+  it('rascunho da Comunicação sobrevive a sair e voltar pela faixa', async () => {
     mount();
 
-    await chooseSection('Comunicação e Arquivos');
+    await clickTab('Comunicação e Arquivos');
     const input = draftInput();
     expect(input).not.toBeNull();
     expect(draftPanel()!.getAttribute('data-state')).toBe('active');
@@ -201,33 +211,14 @@ describe('modal de detalhes — navegação das seções (menu suspenso × faixa
       input!.value = 'Sua encomenda ficou pronta!';
     });
 
-    await chooseSection('Resumo');
+    await clickTab('Resumo');
     // Painel da Comunicação continua montado, apenas inativo/oculto.
     expect(draftInput()).not.toBeNull();
     expect(draftPanel()!.getAttribute('data-state')).toBe('inactive');
     expect(draftInput()!.value).toBe('Sua encomenda ficou pronta!');
 
-    await chooseSection('Comunicação e Arquivos');
+    await clickTab('Comunicação e Arquivos');
     expect(draftPanel()!.getAttribute('data-state')).toBe('active');
     expect(draftInput()!.value).toBe('Sua encomenda ficou pronta!');
-  });
-
-  it('a faixa (lg+) dirige o MESMO estado: clicar numa aba reflete no menu suspenso', async () => {
-    mount();
-
-    const trigger = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]')).find(
-      (el) => el.textContent?.trim() === 'Produção e Entrega',
-    );
-    expect(trigger).toBeDefined();
-    await act(async () => {
-      trigger!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      trigger!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    await flush();
-
-    const producao = panelWithText('dados-producao-entrega');
-    expect(producao).toBeDefined();
-    expect(producao!.getAttribute('data-state')).toBe('active');
-    expect(selectTrigger()!.textContent).toContain('Produção e Entrega');
   });
 });
