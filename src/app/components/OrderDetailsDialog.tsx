@@ -1023,7 +1023,12 @@ Equipe ${settings?.businessName || 'Luisices'}`;
         parcial. Ver e editar um pedido é trabalho longo; a folha que
         sobe e encolhe a área útil atrapalhava (print do Caio). A
         variante é opt-in do ResponsiveDialog e só este diálogo a usa;
-        no desktop nada muda.
+        no desktop nada muda. A superfície cheia respeita as áreas
+        seguras do aparelho nos quatro lados (`env(safe-area-inset-*)`
+        no padding da própria superfície): cabeçalho abaixo do
+        notch/barra de status, rodapé acima do indicador de início e
+        conteúdo sem corte lateral em paisagem — genérico, sem detecção
+        de aparelho, e `0` (nada muda) em aparelho sem recorte.
       */}
       <ResponsiveDialogContent size="2xl" noPadding fullScreenOnMobile className="flex flex-col overflow-hidden">
         <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 sm:p-6 sm:pb-3 lg:p-7 lg:pb-3 border-b border-border">

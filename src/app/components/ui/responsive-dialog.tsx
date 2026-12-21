@@ -137,6 +137,19 @@ export interface ResponsiveDialogContentProps
    * opt-in: só o diálogo que pedir usa; os demais seguem como folha
    * parcial de até `90dvh`. Ignorado no desktop, que mantém o diálogo
    * centralizado de sempre.
+   *
+   * A superfície cheia respeita as áreas seguras do aparelho nos quatro
+   * lados (`env(safe-area-inset-*)`, via padding da própria superfície):
+   * sem o recuo do topo, o cabeçalho `sticky` ficaria sob o notch/barra
+   * de status no PWA instalado; sem o de baixo, o rodapé `sticky` ficaria
+   * sob o indicador de início; sem os laterais, o conteúdo cortaria no
+   * recorte de câmera em paisagem. Como o padding entra na altura cheia
+   * (`box-sizing: border-box`), a superfície segue medindo exatamente a
+   * viewport, o fundo dela pinta inclusive sob os recortes e cabeçalho,
+   * conteúdo e rodapé — que vivem no contêiner rolável interno — herdam
+   * os quatro recuos de uma vez. Os valores vêm das variáveis `env()` do
+   * próprio sistema, sem detecção de aparelho: em aparelho sem recorte
+   * valem `0` e nada muda.
    */
   fullScreenOnMobile?: boolean;
 }
@@ -173,7 +186,7 @@ export const ResponsiveDialogContent = React.forwardRef<
         // DrawerContent (max-h de 80vh, margem do topo e raio), que têm
         // especificidade maior que as classes planas correspondentes.
         fullScreenOnMobile &&
-          "h-dvh max-h-dvh rounded-none data-[vaul-drawer-direction=bottom]:mt-0 data-[vaul-drawer-direction=bottom]:max-h-dvh data-[vaul-drawer-direction=bottom]:rounded-t-none",
+          "h-dvh max-h-dvh rounded-none pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] data-[vaul-drawer-direction=bottom]:mt-0 data-[vaul-drawer-direction=bottom]:max-h-dvh data-[vaul-drawer-direction=bottom]:rounded-t-none",
         className
       )}
       {...props}
