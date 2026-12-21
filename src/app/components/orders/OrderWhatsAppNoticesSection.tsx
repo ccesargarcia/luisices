@@ -13,7 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select';
-import { ImageOff, Loader2, MessageCircle, PenLine } from 'lucide-react';
+import { ImageOff, Loader2, MessageCircle, PenLine, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   ORDER_NOTICE_DEFINITIONS,
@@ -21,15 +21,17 @@ import {
   OrderNoticeImageChoice,
   OrderNoticeKind,
   OrderNoticeSelection,
+  OrderNoticeUploadedImage,
   getOrderNoticeEffectiveMessage,
   getOrderNoticePhoneWarning,
   getOrderNoticeSendError,
   interpolateOrderNoticeTemplate,
-  resolveOrderNoticeImage,
+  resolveEffectiveOrderNoticeImage,
   resolveOrderNoticeSendMode,
   resolveOrderNoticeTemplate,
   suggestOrderNoticeSelection,
 } from '../../utils/whatsappNotices';
+import { firebaseStorageService } from '../../../services/firebaseStorageService';
 import {
   PreparedWhatsAppImage,
   downloadBlobFile,
@@ -78,6 +80,22 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   const [drafts, setDrafts] = useState<Partial<Record<OrderNoticeKind, string>>>({});
   const [customText, setCustomText] = useState('');
   const [customImageChoice, setCustomImageChoice] = useState<OrderNoticeImageChoice>('none');
+  // Imagem personalizada ENVIADA pela operadora (upload otimizado e
+  // deduplicado por hash no bucket). Enquanto ela existe, é a arte do
+  // Personalizado — escolher uma arte oficial no seletor a substitui
+  // (limpa este estado) e enviar outra imagem substitui a anterior.
+  const [customUploadedImage, setCustomUploadedImage] = useState<OrderNoticeUploadedImage | null>(null);
+  const [customImageUploading, setCustomImageUploading] = useState(false);
+  const [customImageError, setCustomImageError] = useState<string | null>(null);
+  const customImageInputRef = useRef<HTMLInputElement | null>(null);
+  // Pedido dono do upload em voo: se a operadora trocar de pedido com o
+  // upload em andamento, o resultado tardio não pode cair no pedido novo.
+  const customUploadOrderIdRef = useRef<string | null>(null);
+  // Geração da escolha de imagem: trocar a arte no seletor (oficial ou
+  // "Sem imagem") com um upload em voo incrementa a geração e invalida o
+  // resultado pendente — ao concluir, ele NÃO sobrescreve a escolha mais
+  // nova da operadora. Mesmo espírito da guarda de troca de pedido acima.
+  const customUploadGenerationRef = useRef(0);
   // Modo de envio: o checkbox "Enviar com o texto" nasce DESMARCADO sempre
   // (padrão = enviar só a arte) e renasce a cada pedido exibido, no mesmo
   // efeito que reseta seleção e rascunhos. Trocar de aviso dentro do mesmo
@@ -99,6 +117,11 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     setDrafts({});
     setCustomText('');
     setCustomImageChoice('none');
+    setCustomUploadedImage(null);
+    setCustomImageError(null);
+    setCustomImageUploading(false);
+    customUploadOrderIdRef.current = null;
+    customUploadGenerationRef.current += 1;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id]);
 
@@ -124,7 +147,11 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection, drafts, customText, order, businessName, templates]);
 
-  const selectedImage = resolveOrderNoticeImage(selection, customImageChoice);
+  // Arte vigente por FONTE ÚNICA: no Personalizado, a imagem personalizada
+  // enviada (quando há) é a arte; senão, a arte oficial da seleção. Com a
+  // imagem enviada, ela conta como arte para TODOS os efeitos da seção —
+  // pré-carga, prévia e os modos de envio destravados (hasImage).
+  const selectedImage = resolveEffectiveOrderNoticeImage(selection, customImageChoice, customUploadedImage);
 
   // Pré-carga da arte do aviso selecionado: a imagem é baixada quando a
   // operadora SELECIONA o aviso, não dentro do clique de enviar. Em
@@ -187,6 +214,64 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
       setDrafts((prev) => ({ ...prev, [selection]: value }));
     }
   };
+
+  // Escolher uma arte oficial no seletor SUBSTITUI a imagem personalizada
+  // enviada (fonte única da arte): a personalizada é descartada da seção.
+  // A troca também invalida um upload ainda em voo (a geração avança e o
+  // botão destrava na hora): o resultado tardio é descartado em vez de
+  // sobrescrever esta escolha mais nova.
+  const handleCustomImageChoiceChange = (value: string) => {
+    customUploadGenerationRef.current += 1;
+    setCustomImageUploading(false);
+    setCustomImageChoice(value as OrderNoticeImageChoice);
+    setCustomUploadedImage(null);
+    setCustomImageError(null);
+  };
+
+  // Upload da imagem personalizada: validação de assinatura, otimização
+  // WebP e deduplicação por hash acontecem no FirebaseStorageService.
+  // Qualquer falha (formato, compressão, rede) vira mensagem na seção e
+  // não toca no restante do estado.
+  async function handleCustomImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    // Limpa o input para permitir reenviar o mesmo arquivo depois.
+    event.target.value = '';
+    if (!file || disabled) return;
+
+    const uploadOrderId = order.id;
+    const uploadGeneration = ++customUploadGenerationRef.current;
+    customUploadOrderIdRef.current = uploadOrderId;
+    setCustomImageError(null);
+    setCustomImageUploading(true);
+    // O resultado só vale se NADA mudou desde o início do upload: nem o
+    // pedido exibido, nem a escolha de imagem no seletor.
+    const isCurrentUpload = () =>
+      customUploadOrderIdRef.current === uploadOrderId
+      && customUploadGenerationRef.current === uploadGeneration;
+    try {
+      const result = await firebaseStorageService.uploadNoticeCustomImage(file, order.userId);
+      if (!isCurrentUpload()) return;
+      // Ao ativar a imagem enviada, a escolha oficial volta para "Sem
+      // imagem": se a operadora remover a personalizada depois, a seção
+      // volta ao estado sem imagem — a arte oficial antiga NÃO ressurge.
+      setCustomImageChoice('none');
+      setCustomUploadedImage({ url: result.url, hash: result.hash });
+      if (result.deduplicated) {
+        toast.success('Essa imagem já estava salva e foi reaproveitada, sem duplicar.');
+      }
+    } catch (error) {
+      if (!isCurrentUpload()) return;
+      setCustomImageError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Não foi possível enviar a imagem. Tente novamente.',
+      );
+    } finally {
+      if (isCurrentUpload()) {
+        setCustomImageUploading(false);
+      }
+    }
+  }
 
   async function handleSend() {
     if (disabled) return;
@@ -288,7 +373,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
           Avisos de WhatsApp
         </h3>
         <p className="text-xs text-muted-foreground">
-          Envie um aviso com a arte oficial para {order.customerName || 'o cliente'}. O texto pode ser ajustado antes de enviar.
+          Envie um aviso com uma arte para {order.customerName || 'o cliente'}. O texto pode ser ajustado antes de enviar.
         </p>
         {disabled && (
           <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
@@ -356,7 +441,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         <Label htmlFor="order-notice-image" className="text-sm font-medium">Imagem do aviso personalizado</Label>
         <Select
           value={imageSelectValue}
-          onValueChange={(value) => setCustomImageChoice(value as OrderNoticeImageChoice)}
+          onValueChange={handleCustomImageChoiceChange}
           disabled={disabled || selection !== 'custom'}
         >
           <SelectTrigger id="order-notice-image" className="min-h-11">
@@ -370,6 +455,63 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
             ))}
           </SelectContent>
         </Select>
+
+        {/* Envio de imagem própria: só no Personalizado. A imagem enviada
+            vira a arte do aviso (substituindo a arte oficial do menu
+            acima); ela é otimizada e guardada uma única vez no bucket,
+            identificada pelo hash do conteúdo. */}
+        {selection === 'custom' && (
+          <div className="space-y-1.5">
+            <input
+              ref={customImageInputRef}
+              id="order-notice-custom-image-file"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={handleCustomImageUpload}
+              disabled={disabled || customImageUploading}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11"
+                onClick={() => customImageInputRef.current?.click()}
+                disabled={disabled || customImageUploading}
+              >
+                {customImageUploading ? (
+                  <Loader2 className="size-4 mr-2 animate-spin" />
+                ) : (
+                  <Upload className="size-4 mr-2" />
+                )}
+                {customUploadedImage ? 'Trocar imagem' : 'Enviar imagem'}
+              </Button>
+              {customUploadedImage && (
+                <>
+                  <span className="text-xs font-medium text-foreground">Imagem personalizada ativa</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="min-h-11"
+                    onClick={() => setCustomUploadedImage(null)}
+                    disabled={disabled || customImageUploading}
+                  >
+                    <X className="size-4 mr-1" />
+                    Remover
+                  </Button>
+                </>
+              )}
+            </div>
+            {customUploadedImage && (
+              <p className="text-xs text-muted-foreground">
+                A imagem enviada substitui a arte oficial escolhida acima. Escolher uma arte no menu a descarta.
+              </p>
+            )}
+            {customImageError && (
+              <p className="text-xs text-destructive">{customImageError}</p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="space-y-1">

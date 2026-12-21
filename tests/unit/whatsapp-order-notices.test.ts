@@ -6,6 +6,7 @@ import {
   getOrderNoticeSendError,
   interpolateOrderNoticeTemplate,
   isValidWhatsAppPhone,
+  resolveEffectiveOrderNoticeImage,
   resolveOrderNoticeImage,
   resolveOrderNoticeSendMode,
   resolveOrderNoticeTemplate,
@@ -244,6 +245,46 @@ describe('Avisos de WhatsApp do pedido (whatsapp-order-notices)', () => {
 
     it('aviso personalizado sem imagem retorna null (envio só de texto)', () => {
       expect(resolveOrderNoticeImage('custom', 'none')).toBeNull();
+    });
+  });
+
+  describe('arte efetiva com imagem personalizada enviada', () => {
+    const uploaded = {
+      url: 'https://cdn-dev.luisices.com.br/users/user-1/whatsapp-notices/abcdef0123456789.webp?alt=media&token=x',
+      hash: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+    };
+
+    it('no Personalizado, a imagem enviada é a arte — mesmo com arte oficial escolhida no seletor', () => {
+      const effective = resolveEffectiveOrderNoticeImage('custom', 'order-ready', uploaded);
+      expect(effective?.imagePath).toBe(uploaded.url);
+      expect(effective?.imageFilename).toBe('aviso-personalizado-abcdef012345.webp');
+      expect(effective?.label).toBe('Personalizado');
+    });
+
+    it('no Personalizado sem imagem enviada, vale a arte oficial (ou nenhuma)', () => {
+      expect(resolveEffectiveOrderNoticeImage('custom', 'pickup-reminder', null)?.imagePath)
+        .toBe('/images/whatsapp-avisos/lembrete-retirada.jpg');
+      expect(resolveEffectiveOrderNoticeImage('custom', 'none', null)).toBeNull();
+      expect(resolveEffectiveOrderNoticeImage('custom', 'none', undefined)).toBeNull();
+    });
+
+    it('nos avisos fixos, a imagem enviada é ignorada (pertence ao Personalizado)', () => {
+      expect(resolveEffectiveOrderNoticeImage('order-ready', 'none', uploaded)?.imagePath)
+        .toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
+      expect(resolveEffectiveOrderNoticeImage('payment-received', 'none', uploaded)?.imageFilename)
+        .toBe('pagamento-recebido.jpg');
+    });
+
+    it('com a imagem enviada, o modo de envio destrava como com uma arte oficial', () => {
+      const effective = resolveEffectiveOrderNoticeImage('custom', 'none', uploaded);
+      const mode = resolveOrderNoticeSendMode({
+        hasImage: !!effective,
+        imageLoadFailed: false,
+        sendWithTextChoice: false,
+      });
+      expect(mode.lockReason).toBeNull();
+      expect(mode.sendWithText).toBe(false);
+      expect(mode.badgeLabel).toBe('Só a arte');
     });
   });
 

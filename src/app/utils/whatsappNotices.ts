@@ -187,6 +187,49 @@ export function resolveOrderNoticeImage(
   return ORDER_NOTICE_DEFINITIONS[selection];
 }
 
+/** Imagem personalizada enviada pela operadora (upload com hash no bucket). */
+export interface OrderNoticeUploadedImage {
+  /** URL pronta para exibição e pré-carga da arte. */
+  url: string;
+  /** SHA-256 dos bytes otimizados — nome do objeto no bucket. */
+  hash: string;
+}
+
+/**
+ * Arte EFETIVA de um aviso, na forma que a seção consome (caminho/URL,
+ * nome de arquivo para o compartilhamento e rótulo). É a FONTE ÚNICA da
+ * arte do Personalizado: com uma imagem personalizada enviada, ela é a
+ * arte — substituindo a arte oficial do seletor; sem imagem enviada,
+ * vale `resolveOrderNoticeImage`. Nos avisos fixos, a imagem enviada é
+ * ignorada (ela pertence ao Personalizado).
+ */
+export interface EffectiveOrderNoticeImage {
+  imagePath: string;
+  imageFilename: string;
+  label: string;
+}
+
+export function resolveEffectiveOrderNoticeImage(
+  selection: OrderNoticeSelection,
+  customImageChoice: OrderNoticeImageChoice,
+  uploadedImage?: OrderNoticeUploadedImage | null,
+): EffectiveOrderNoticeImage | null {
+  if (selection === 'custom' && uploadedImage?.url) {
+    return {
+      imagePath: uploadedImage.url,
+      imageFilename: `aviso-personalizado-${uploadedImage.hash.slice(0, 12)}.webp`,
+      label: 'Personalizado',
+    };
+  }
+  const official = resolveOrderNoticeImage(selection, customImageChoice);
+  if (!official) return null;
+  return {
+    imagePath: official.imagePath,
+    imageFilename: official.imageFilename,
+    label: official.label,
+  };
+}
+
 /**
  * Interpola as variáveis dos modelos de aviso com os dados do pedido.
  * Variáveis suportadas: {nome}, {produto}, {valor}, {data de entrega}
