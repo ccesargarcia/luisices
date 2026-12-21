@@ -1,4 +1,4 @@
-import { openWhatsApp } from './whatsapp';
+import { openWhatsApp, openWhatsAppChat } from './whatsapp';
 import { interpolateOrderNoticeTemplate } from './whatsappNotices';
 import { Order } from '../types';
 
@@ -42,15 +42,23 @@ export function downloadBlobFile(blob: Blob, filename: string): void {
  * 2. Fallback desktop: baixa o arquivo, tenta copiar a imagem para a área de
  *    transferência e abre o WhatsApp com o texto pré-preenchido.
  * 3. Sem arquivo: abre o WhatsApp somente com o texto.
+ *
+ * O TEXTO É OPCIONAL quando há arquivo: com a mensagem vazia (ou só
+ * espaços), o compartilhamento nativo vai SÓ com o arquivo (sem o campo
+ * `text`) e o fallback abre a conversa SEM o parâmetro de texto — a
+ * operadora pode mandar só a arte do aviso.
  */
 export async function shareFileOrWhatsApp(
   options: ShareFileOrWhatsAppOptions,
 ): Promise<ShareFileOrWhatsAppResult> {
   const { phone, message, file, title, downloadFile } = options;
+  const hasText = message.trim().length > 0;
 
   if (file && typeof navigator !== 'undefined' && navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title, text: message });
+      const shareData: ShareData = { files: [file], title };
+      if (hasText) shareData.text = message;
+      await navigator.share(shareData);
       return { status: 'shared' };
     } catch (shareErr) {
       if (shareErr instanceof Error && shareErr.name === 'AbortError') {
@@ -61,7 +69,7 @@ export async function shareFileOrWhatsApp(
   }
 
   if (!file) {
-    const openedWindow = openWhatsApp(phone, message);
+    const openedWindow = hasText ? openWhatsApp(phone, message) : openWhatsAppChat(phone);
     return { status: 'text-opened', windowOpened: openedWindow != null };
   }
 
@@ -77,7 +85,7 @@ export async function shareFileOrWhatsApp(
     }
   }
 
-  const openedWindow = openWhatsApp(phone, message);
+  const openedWindow = hasText ? openWhatsApp(phone, message) : openWhatsAppChat(phone);
   return { status: 'fallback', copiedToClipboard, windowOpened: openedWindow != null };
 }
 

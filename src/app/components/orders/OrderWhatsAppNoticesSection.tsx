@@ -17,6 +17,7 @@ import {
   interpolateOrderNoticeTemplate,
   resolveOrderNoticeImage,
   resolveOrderNoticeTemplate,
+  suggestOrderNoticeSelection,
 } from '../../utils/whatsappNotices';
 import {
   PreparedWhatsAppImage,
@@ -60,12 +61,18 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   const [customImageChoice, setCustomImageChoice] = useState<OrderNoticeImageChoice>('none');
   const [sending, setSending] = useState(false);
 
-  // Ao trocar de pedido, volta ao primeiro aviso com textos recém-interpolados.
+  // Ao trocar de pedido, pré-marca o aviso sugerido pelo status do pedido
+  // (suggestOrderNoticeSelection) com textos recém-interpolados. A
+  // sugestão é calculada UMA vez por pedido exibido (efeito chaveado por
+  // order.id): a operadora pode trocar livremente depois, sem a sugestão
+  // se impor de novo a cada render. Sem regra aplicável, mantém a seleção
+  // inicial de sempre ('order-ready').
   useEffect(() => {
-    setSelection('order-ready');
+    setSelection(suggestOrderNoticeSelection(order) ?? 'order-ready');
     setDrafts({});
     setCustomText('');
     setCustomImageChoice('none');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id]);
 
   // Template salvo vazio/só espaços = "usar o texto padrão", de forma
@@ -142,7 +149,13 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     // {data de entrega} etc.) e elas nunca vão literais para o cliente. O
     // texto na caixa de edição continua como a operadora digitou.
     const messageToSend = resolveOrderNoticeSendMessage(currentMessage, order, businessName);
-    const error = getOrderNoticeSendError({ phone: order.customerPhone, message: messageToSend });
+    // Com arte selecionada, o texto é OPCIONAL (dá pra mandar só a
+    // imagem); o envio só é bloqueado sem texto E sem imagem.
+    const error = getOrderNoticeSendError({
+      phone: order.customerPhone,
+      message: messageToSend,
+      hasImage: !!selectedImage,
+    });
     if (error) {
       toast.error(error);
       return;
@@ -174,6 +187,15 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         } else {
           failedToLoadImage = true;
         }
+      }
+
+      // Texto vazio + arte que não carregou = nada para enviar: o fallback
+      // só-texto exige texto. Erro claro em vez de abrir um WhatsApp vazio.
+      if (!messageToSend.trim() && !file) {
+        toast.error(
+          'A arte do aviso não pôde ser carregada e a mensagem está vazia: nada foi enviado. Verifique a conexão ou escreva uma mensagem.',
+        );
+        return;
       }
 
       const result = await shareFileOrWhatsApp({
@@ -311,7 +333,9 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
           </div>
         )}
         <p className="text-xs text-muted-foreground">
-          Variáveis disponíveis: {'{nome}'}, {'{produto}'}, {'{valor}'} e {'{data de entrega}'}. Os textos padrão dos avisos fixos podem ser editados em Configurações &gt; Template de Mensagens do WhatsApp.
+          Variáveis disponíveis: {'{nome}'}, {'{produto}'}, {'{valor}'} e {'{data de entrega}'}.{' '}
+          {selectedImage && 'Com a arte selecionada, o texto é opcional: apague tudo para enviar só a imagem. '}
+          Os textos padrão dos avisos fixos podem ser editados em Configurações &gt; Template de Mensagens do WhatsApp.
         </p>
       </div>
 

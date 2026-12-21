@@ -9,6 +9,7 @@ import {
   resolveOrderNoticeTemplate,
   shouldShowOrderWhatsAppNotices,
   shouldShowOrderWhatsAppNoticesFailClosed,
+  suggestOrderNoticeSelection,
 } from '../../src/app/utils/whatsappNotices';
 import {
   loadAllConvertedCatalogOrderIds,
@@ -678,6 +679,185 @@ describe('Correções do Codex no PR #387 — achado 1: janela bloqueada não vi
     const feedback = resolveShareFeedback(res);
     expect(feedback?.tone).toBe('error');
     expect(feedback?.message).toContain('cole na conversa');
+  });
+});
+
+// Refinamentos pedidos pelo Caio em 2026-12-21 (branch feat/whatsapp-avisos-ajustes).
+describe('Refinamento 1 — texto OPCIONAL no envio quando há arte', () => {
+  describe('validação (getOrderNoticeSendError com hasImage)', () => {
+    it('texto vazio/só espaços + arte selecionada → envio LIBERADO (só a imagem)', () => {
+      expect(getOrderNoticeSendError({ phone: '11999998888', message: '', hasImage: true })).toBeNull();
+      expect(getOrderNoticeSendError({ phone: '11999998888', message: '   \n  ', hasImage: true })).toBeNull();
+    });
+
+    it('texto vazio + SEM arte → bloqueado (personalizado sem imagem e sem texto)', () => {
+      expect(getOrderNoticeSendError({ phone: '11999998888', message: '', hasImage: false }))
+        .toBe('Escreva a mensagem do aviso antes de enviar.');
+      // hasImage omitido se comporta como false (caminho só-texto de sempre)
+      expect(getOrderNoticeSendError({ phone: '11999998888', message: '' }))
+        .toBe('Escreva a mensagem do aviso antes de enviar.');
+    });
+
+    it('telefone inválido continua bloqueando mesmo com arte e texto vazio', () => {
+      expect(getOrderNoticeSendError({ phone: '123', message: '', hasImage: true })).toContain('telefone válido');
+      expect(getOrderNoticeSendError({ phone: '', message: '', hasImage: true })).toContain('telefone válido');
+    });
+
+    it('texto preenchido segue liberado com ou sem arte', () => {
+      expect(getOrderNoticeSendError({ phone: '11999998888', message: 'Oi', hasImage: true })).toBeNull();
+      expect(getOrderNoticeSendError({ phone: '11999998888', message: 'Oi', hasImage: false })).toBeNull();
+    });
+  });
+
+  describe('shareFileOrWhatsApp com mensagem vazia', () => {
+    const navBackup = globalThis.navigator;
+    function setNavigator(value: any) {
+      Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true });
+    }
+    beforeEach(() => { vi.restoreAllMocks(); });
+    afterEach(() => { setNavigator(navBackup); });
+
+    const file = new File(['x'], 'pedido-pronto.jpg', { type: 'image/jpeg' });
+
+    it('compartilhamento nativo com arte e SEM texto: share recebe SÓ o arquivo (sem o campo text)', async () => {
+      const share = vi.fn().mockResolvedValue(undefined);
+      setNavigator({ canShare: () => true, share, userAgent: 'test' });
+      const res = await shareFileOrWhatsApp({ phone: '11999998888', message: '   ', file });
+      expect(res.status).toBe('shared');
+      expect(share).toHaveBeenCalledTimes(1);
+      const shareData = share.mock.calls[0][0];
+      expect(shareData).not.toHaveProperty('text');
+      expect(shareData.files).toEqual([file]);
+    });
+
+    it('compartilhamento nativo com arte e texto: share recebe o texto (comportamento de sempre)', async () => {
+      const share = vi.fn().mockResolvedValue(undefined);
+      setNavigator({ canShare: () => true, share, userAgent: 'test' });
+      const res = await shareFileOrWhatsApp({ phone: '11999998888', message: 'Seu pedido está pronto!', file });
+      expect(res.status).toBe('shared');
+      expect(share.mock.calls[0][0].text).toBe('Seu pedido está pronto!');
+    });
+
+    it('fallback desktop com arte e SEM texto: abre a conversa SEM o parâmetro text', async () => {
+      const downloadFile = vi.fn();
+      const openSpy = vi.fn().mockReturnValue({});
+      (globalThis as any).window = { open: openSpy };
+      setNavigator({ canShare: () => false, share: vi.fn(), userAgent: 'desktop', clipboard: undefined });
+      const res = await shareFileOrWhatsApp({ phone: '11999998888', message: '', file, downloadFile });
+      expect(res.status).toBe('fallback');
+      if (res.status === 'fallback') expect(res.windowOpened).toBe(true);
+      expect(downloadFile).toHaveBeenCalledTimes(1);
+      const url = String(openSpy.mock.calls[0][0]);
+      expect(url).toContain('5511999998888');
+      expect(url).not.toContain('text=');
+    });
+
+    it('fallback desktop com arte e texto: abre o WhatsApp COM o texto (comportamento de sempre)', async () => {
+      const openSpy = vi.fn().mockReturnValue({});
+      (globalThis as any).window = { open: openSpy };
+      setNavigator({ canShare: () => false, share: vi.fn(), userAgent: 'desktop', clipboard: undefined });
+      const res = await shareFileOrWhatsApp({ phone: '11999998888', message: 'Oi', file, downloadFile: vi.fn() });
+      expect(res.status).toBe('fallback');
+      const url = String(openSpy.mock.calls[0][0]);
+      expect(url).toContain(`text=${encodeURIComponent('Oi')}`);
+    });
+
+    it('sem arte e sem texto: abre só a conversa, sem parâmetro text (caminho defensivo)', async () => {
+      const openSpy = vi.fn().mockReturnValue({});
+      (globalThis as any).window = { open: openSpy };
+      setNavigator({ userAgent: 'desktop' });
+      const res = await shareFileOrWhatsApp({ phone: '11999998888', message: '', file: null });
+      expect(res.status).toBe('text-opened');
+      const url = String(openSpy.mock.calls[0][0]);
+      expect(url).toContain('5511999998888');
+      expect(url).not.toContain('text=');
+    });
+  });
+});
+
+describe('Refinamento 2 — aviso pré-marcado automático pelo status do pedido (suggestOrderNoticeSelection)', () => {
+  // "Agora" fixo: segunda, 2026-12-21 15:00 UTC.
+  const NOW = new Date('2026-12-21T15:00:00.000Z');
+  const sug = (partial: any = {}) => suggestOrderNoticeSelection({ deliveryDate: '2026-12-31', ...partial }, NOW);
+  const paid = { payment: { status: 'paid' } };
+  const readyAt = (iso: string) => ({
+    status: 'completed',
+    productionWorkflow: { steps: { packaging: { completed: true, completedAt: iso } } },
+  });
+
+  it('regra 1 isolada: pronto recente (pela conclusão da embalagem) → Pedido pronto', () => {
+    expect(sug(readyAt('2026-12-21T10:00:00.000Z'))).toBe('order-ready'); // pronto há 5h
+  });
+
+  it('regra 1 via updatedAt quando não há workflow de produção', () => {
+    expect(sug({ status: 'completed', updatedAt: '2026-12-20T16:00:00.000Z' })).toBe('order-ready'); // 23h
+  });
+
+  it('regra 2 por TEMPO: pronto há mais de 2 dias → Lembrete de retirada (mesmo com data de entrega futura)', () => {
+    expect(sug(readyAt('2026-12-18T14:00:00.000Z'))).toBe('pickup-reminder'); // 3 dias e 1h
+  });
+
+  it('regra 2 por DATA VENCIDA: pronto recente mas entrega/retirada já passou → Lembrete de retirada', () => {
+    expect(sug({ ...readyAt('2026-12-21T10:00:00.000Z'), deliveryDate: '2026-12-20' })).toBe('pickup-reminder');
+  });
+
+  it('fronteira: pronto há EXATAMENTE 2 dias ainda é Pedido pronto; 2 dias + 1s já é Lembrete', () => {
+    expect(sug(readyAt('2026-12-19T15:00:00.000Z'))).toBe('order-ready');
+    expect(sug(readyAt('2026-12-19T14:59:59.000Z'))).toBe('pickup-reminder');
+  });
+
+  it('data de entrega de HOJE não é vencida → Pedido pronto', () => {
+    expect(sug({ ...readyAt('2026-12-21T10:00:00.000Z'), deliveryDate: '2026-12-21' })).toBe('order-ready');
+  });
+
+  it('sinal de "pronto desde quando": packaging.completedAt tem prioridade sobre updatedAt', () => {
+    // embalagem recente + updatedAt antigo → manda a embalagem (recente)
+    expect(sug({ ...readyAt('2026-12-21T10:00:00.000Z'), updatedAt: '2026-12-15T10:00:00.000Z' })).toBe('order-ready');
+    // embalagem antiga + updatedAt recente → manda a embalagem (antiga)
+    expect(sug({ ...readyAt('2026-12-17T10:00:00.000Z'), updatedAt: '2026-12-21T10:00:00.000Z' })).toBe('pickup-reminder');
+  });
+
+  it('conflito de prioridade: pronto + pago + data vencida → Lembrete (não Pagamento recebido)', () => {
+    expect(sug({ ...readyAt('2026-12-21T10:00:00.000Z'), ...paid, deliveryDate: '2026-12-19' })).toBe('pickup-reminder');
+  });
+
+  it('conflito de prioridade: pronto + pago + recente → Pedido pronto (não Pagamento recebido)', () => {
+    expect(sug({ ...readyAt('2026-12-21T10:00:00.000Z'), ...paid })).toBe('order-ready');
+  });
+
+  it('regra 3 isolada: pago e ainda NÃO pronto (pending ou in-progress) → Pagamento recebido', () => {
+    expect(sug({ status: 'pending', ...paid })).toBe('payment-received');
+    expect(sug({ status: 'in-progress', ...paid })).toBe('payment-received');
+  });
+
+  it('em produção/pendente SEM pagamento quitado → nenhuma sugestão', () => {
+    expect(sug({ status: 'in-progress' })).toBeNull();
+    expect(sug({ status: 'pending' })).toBeNull();
+    expect(sug({ status: 'in-progress', payment: { status: 'partial' } })).toBeNull();
+    expect(sug({ status: 'pending', payment: { status: 'pending' } })).toBeNull();
+    expect(sug({ status: 'pending', payment: null })).toBeNull();
+  });
+
+  it('entregue (shippingStatus delivered) → nenhuma sugestão, mesmo pronto e vencido', () => {
+    expect(sug({ ...readyAt('2026-12-17T10:00:00.000Z'), shippingStatus: 'delivered', deliveryDate: '2026-12-19' })).toBeNull();
+  });
+
+  it('arquivado → nenhuma sugestão (ciclo encerrado)', () => {
+    expect(sug({ ...readyAt('2026-12-21T10:00:00.000Z'), isArchived: true })).toBeNull();
+  });
+
+  it('cancelado → nenhuma sugestão, mesmo pago', () => {
+    expect(sug({ status: 'cancelled', ...paid })).toBeNull();
+  });
+
+  it('pronto sem NENHUM sinal de data (sem workflow, sem updatedAt, sem deliveryDate) → Pedido pronto', () => {
+    expect(sug({ status: 'completed', deliveryDate: '' })).toBe('order-ready');
+  });
+
+  it('entrada vazia ou sem status conhecido → nenhuma sugestão, sem quebrar', () => {
+    expect(suggestOrderNoticeSelection(null as any, NOW)).toBeNull();
+    expect(suggestOrderNoticeSelection({}, NOW)).toBeNull();
+    expect(sug({ status: 'desconhecido' })).toBeNull();
   });
 });
 

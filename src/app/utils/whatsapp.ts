@@ -200,9 +200,13 @@ export function buildWhatsAppChatUrl(phone: string): string {
     : `https://web.whatsapp.com/send?phone=${formattedPhone}`;
 }
 
-/** Abrir a conversa do WhatsApp sem texto pré-preenchido. */
-export function openWhatsAppChat(phone: string): void {
-  window.open(buildWhatsAppChatUrl(phone), '_blank');
+/**
+ * Abrir a conversa do WhatsApp sem texto pré-preenchido.
+ * Retorna a janela aberta (ou null quando o navegador bloqueia o pop-up),
+ * para quem chama poder dar feedback honesto em vez de presumir sucesso.
+ */
+export function openWhatsAppChat(phone: string): Window | null {
+  return window.open(buildWhatsAppChatUrl(phone), '_blank');
 }
 
 /**

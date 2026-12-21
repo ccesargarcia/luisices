@@ -157,3 +157,36 @@ export const ORDER_MORE_ACTIONS: readonly OrderMoreAction[] = [
   { id: 'archive', label: 'Arquivar pedido' },
   { id: 'delete', label: 'Excluir Pedido' },
 ] as const;
+
+export interface OrderDetailsTabScrollMetrics {
+  /** Posição atual de rolagem horizontal do contêiner da faixa de abas. */
+  scrollLeft: number;
+  /** Largura visível do contêiner. */
+  clientWidth: number;
+  /** Largura total do conteúdo rolável do contêiner. */
+  scrollWidth: number;
+  /**
+   * Distância da borda esquerda do gatilho ativo até a borda esquerda da
+   * área visível do contêiner (retângulos de `getBoundingClientRect`).
+   */
+  triggerOffsetLeft: number;
+  /** Largura do gatilho ativo. */
+  triggerWidth: number;
+}
+
+/**
+ * Posição de rolagem que CENTRALIZA a aba ativa na faixa de abas.
+ *
+ * A faixa esconde a barra de rolagem nativa (utility `scrollbar-none`) e
+ * rola por toque/arrastar; sem a barra, é esta conta que garante que a aba
+ * selecionada nunca fique cortada fora da vista no mobile. Retorna `null`
+ * quando a faixa não transborda (nada a rolar); o resultado é limitado ao
+ * intervalo rolável `[0, scrollWidth - clientWidth]`.
+ */
+export function getOrderDetailsTabScrollLeft(metrics: OrderDetailsTabScrollMetrics): number | null {
+  if (metrics.scrollWidth <= metrics.clientWidth) return null;
+  const maxScrollLeft = metrics.scrollWidth - metrics.clientWidth;
+  const centered =
+    metrics.scrollLeft + metrics.triggerOffsetLeft - (metrics.clientWidth - metrics.triggerWidth) / 2;
+  return Math.min(Math.max(centered, 0), maxScrollLeft);
+}
