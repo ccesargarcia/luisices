@@ -1,6 +1,6 @@
 # Arquitetura e dependências
 
-Revisão estrutural inicial: **10/10/2026**. Fluxos de pedidos e publicação atualizados em **25/10/2026**; inicialização das Functions em **26/10/2026**, na `develop`. Visão de infraestrutura, ambientes, fluxos operacionais e estratégia de segredos atualizada em **20/12/2026**. Este mapa descreve relações verificáveis no repositório; não substitui inventário de serviços configurados na nuvem.
+Revisão estrutural inicial: **10/10/2026**. Fluxos de pedidos e publicação atualizados em **25/10/2026**; inicialização das Functions em **26/10/2026**, na `develop`. Visão de infraestrutura, ambientes, fluxos operacionais e estratégia de segredos atualizada em **20/12/2026**; integração de consulta de CEP (ViaCEP) registrada em **20/12/2026**. Este mapa descreve relações verificáveis no repositório; não substitui inventário de serviços configurados na nuvem.
 
 > **Como manter este documento:** atualize-o sempre que mudarem domínios de Functions, Workers da Cloudflare, fluxos operacionais (e-mail, WhatsApp, Copiloto, MCP), ambientes ou a estratégia de segredos. A revisão documental faz parte de qualquer mudança nesses temas — ver a skill `luisices-documentation` em `.agents/skills/`.
 
@@ -33,7 +33,7 @@ Revisão estrutural inicial: **10/10/2026**. Fluxos de pedidos e publicação at
                               │                               │
         ┌─────────────────────▼───────────────────────────────▼──────────────────────┐
         │                        INTEGRAÇÕES EXTERNAS                                 │
-        │  Resend (e-mail)   Gemini (Copiloto)   SuperFrete (frete)   Sentry (erros)   │
+        │  Resend (e-mail)   Gemini (Copiloto)   SuperFrete   Sentry (erros)   ViaCEP  │
         └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -75,7 +75,7 @@ flowchart TD
   ALEXA["Alexa Skill"] --> FN
 ```
 
-O navegador também utiliza serviços de observabilidade, consulta de CEP e URLs de mídia. O CDN de mídia é uma integração externa; não inferir configuração de cache, permissões do bucket ou disponibilidade apenas pelo domínio.
+O navegador também utiliza serviços de observabilidade, a consulta de CEP do ViaCEP (ver "Consulta de CEP (ViaCEP)") e URLs de mídia. O CDN de mídia é uma integração externa; não inferir configuração de cache, permissões do bucket ou disponibilidade apenas pelo domínio.
 
 A vitrine pública usa `src/app/utils/publicCatalogApi.ts` para buscar produtos e configurações visuais em uma única resposta HTTP do catálogo; a resposta pode incluir `storefrontSettings` restrito a campos públicos. A callable `getPublicCatalogProducts` mantém seu resultado `{ products }`. A página carrega Firebase como fallback/checkout sob demanda; a autenticação administrativa também é isolada da entrada da loja.
 
@@ -90,6 +90,7 @@ A vitrine pública usa `src/app/utils/publicCatalogApi.ts` para buscar produtos 
 | Backend | firebase-admin, firebase-functions | Operações administrativas, callables e eventos |
 | E-mail | Resend, Firebase Storage, IndexedDB/Web Crypto no navegador | Envio/webhook Resend; corpos recebidos grandes em objetos privados carregados sob demanda e, após leitura, cache local criptografado por usuário com TTL/limites; leitura web direta exige CORS restrito aos domínios DEV/Beta em `storage.cors.dev.json` |
 | WhatsApp | Evolution API via HTTP | Envio, histórico e webhook |
+| Endereços | ViaCEP via HTTP (frontend) | Preenchimento automático de endereço a partir do CEP |
 | IA | Gemini via HTTP | Chat com ferramentas e análise de imagens |
 | Voz | ASK SDK e verificação de requisições | Integração Alexa |
 | Exportação | xlsx, jspdf, jspdf-autotable | Excel e PDF sob demanda |
@@ -157,6 +158,27 @@ O cache é em memória e não é compartilhado por todas as instâncias. O orça
 
 ## Fluxos operacionais principais
 
+### Tabela de integrações externas
+
+Visão consolidada de tudo que o Luisices consome ou expõe para fora; os fluxos com mais detalhe têm subseção própria na sequência.
+
+| Integração | Funcionalidade | Onde é utilizada | Observações |
+|---|---|---|---|
+| Resend (`api.resend.com`) | Envio e recebimento de e-mails; caixa de entrada do app | `functions/email` (`sendCustomEmail`, `resendReceivingWebhook`) e painel de e-mails | Chave `RESEND_API_KEY` no Secret Manager; webhook com `RESEND_WEBHOOK_SECRET` pareado (ver "E-mail recebido (Resend)"); DEV e Produção |
+| ViaCEP (`viacep.com.br`) | Preenchimento de endereço a partir do CEP | Frontend: `src/app/utils/cepLookup.ts`; `CustomerFormDialog`, `BusinessInfoSection`, `SuperfreteGenerateLabelDialog` | API pública, sem chave e sem custo; chamada direta do navegador; falha não bloqueia o formulário (ver "Consulta de CEP (ViaCEP)") |
+| Google Gemini (`generativelanguage.googleapis.com`) | Copiloto (chat com ferramentas) e enriquecimento de galeria/loja | `functions/ai` (`aiAgentChat`, `enrichGalleryItemWithAi`, `enrichStoreProductWithAi`); `api/ai-chat.ts` (DEV/Beta) | Chave `GEMINI_API_KEY` no Secret Manager; orçamento de uso próprio do módulo de IA |
+| SuperFrete (`sandbox.superfrete.com`) | Cotação de frete e geração de etiquetas | `functions/orders/superfrete.js` e diálogos de envio do app | Somente DEV (sandbox); token `SUPERFRETE_SANDBOX_TOKEN`; as Functions nem são expostas em Produção |
+| Evolution API (`wa.luisices.com.br`) | Gateway de WhatsApp: envio, recebimento e sincronização de conversas | `functions/whatsapp` (`evolutionWhatsAppWebhook`, `sendWhatsAppDirectMessage`, sincronização de conversas) | Instância própria (servidor do Caio); chave `EVOLUTION_API_KEY` no Secret Manager |
+| Amazon Alexa | Skill de voz: pareamento, rascunhos de pedido e gestão do vínculo | `functions/alexa` (`alexaWebhook` e gestão); `api/alexa.ts` (DEV/Beta) | Verificação das requisições da skill e HMAC de identidade (`ALEXA_IDENTITY_HMAC_KEY`) |
+| Sentry | Monitoramento de erros | Frontend e Functions (`functions/common/sentry.js`) | DSN por ambiente (`SENTRY_DSN`) |
+| Cloudflare | DNS, Workers de borda (`api-worker`, `cdn-worker`, `frontend-worker`) e cache | Todos os ambientes; frontend de Produção via `frontend-worker` | Injeta o token de origem (`x-cf-origin-token`) que as Functions exigem |
+| Vercel | Hospedagem do app e das rotas serverless `api/*.ts` | Somente DEV/Beta (projetos `luisices-dev` e `luisices`) | Produção não usa Vercel: o frontend sai pelo `frontend-worker` da Cloudflare |
+| Firebase / Google Cloud | Firestore, Storage, Auth, Cloud Functions e Secret Manager | Plataforma base de todo o sistema | Dois projetos isolados: `luisices-dev` (DEV) e `papelaria-dashboard` (Produção) |
+| Home Assistant (`ha.luisices.com.br`) | Encaminha eventos de WhatsApp para a caixa de entrada do Luisices | Integração de entrada, via Worker da Cloudflare | Sistema do próprio Caio; não é serviço de terceiros |
+| Clientes MCP (Claude/ChatGPT) | Consomem o endpoint MCP do Luisices (superfície de integração) | `functions/mcp`; `api/mcp-server.ts` (DEV/Beta) | OAuth com registro dinâmico, escopos por chave e auditoria (ver "MCP (ChatGPT/Claude)") |
+
+Links de saída exibidos no app (como `wa.me` e Instagram) são apenas links, não integrações de API, e não entram nesta tabela.
+
 ### E-mail recebido (Resend)
 
 ```
@@ -182,6 +204,10 @@ A UI chama `aiAgentChat` (`functions/ai`). Planners determinísticos (pedidos, c
 ### MCP (ChatGPT/Claude)
 
 O endpoint MCP é exposto pelas Functions (`functions/mcp`) atrás do Worker de API. O acesso usa OAuth com registro dinâmico de cliente, chaves com escopos por chave e logs de auditoria das chamadas. Contrato e escopos em [Integração ChatGPT/MCP](INTEGRACAO_CHATGPT_MCP.md). Esta seção não altera comportamento do MCP; apenas o referencia.
+
+### Consulta de CEP (ViaCEP)
+
+O frontend consulta o ViaCEP (`https://viacep.com.br/ws/{cep}/json/`) diretamente do navegador para preencher o endereço (logradouro, bairro, cidade e UF) a partir do CEP digitado. A consulta central está em `src/app/utils/cepLookup.ts` (`fetchAddressByCep`, com `normalizeCepDigits` e `formatCepInput`), usada pelo diálogo de etiqueta do SuperFrete (`SuperfreteGenerateLabelDialog`); o formulário de cliente (`CustomerFormDialog`) e as informações do negócio (`BusinessInfoSection`) fazem a mesma consulta com chamada direta própria. É uma API pública: sem chave, sem segredo e sem custo, e nenhuma parte passa pelo backend. CEP inexistente (campo `erro` na resposta) ou falha na consulta só exibe um aviso no formulário ("Não foi possível consultar o CEP. Preencha o endereço manualmente."); o preenchimento manual continua disponível — a consulta é conveniência, não dependência.
 
 ## Publicação e configuração
 
