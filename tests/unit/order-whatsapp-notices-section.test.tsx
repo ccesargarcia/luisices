@@ -5,6 +5,13 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderWhatsAppNoticesSection } from '../../src/app/components/orders/OrderWhatsAppNoticesSection';
 
+const storageServiceMocks = vi.hoisted(() => ({
+  uploadNoticeCustomImage: vi.fn(),
+}));
+vi.mock('../../src/services/firebaseStorageService', () => ({
+  firebaseStorageService: storageServiceMocks,
+}));
+
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as any).ResizeObserver =
   (globalThis as any).ResizeObserver ||
@@ -32,6 +39,7 @@ const failFetch = () => vi.fn().mockResolvedValue({ ok: false, blob: async () =>
 
 const baseOrder: any = {
   id: 'ord-1',
+  userId: 'user-1',
   orderNumber: '2026-0001',
   customerName: 'Mariana Silva',
   customerPhone: '11999998888',
@@ -108,6 +116,24 @@ const suggestionHint = () =>
   Array.from(document.querySelectorAll('p')).find(
     (p) => p.textContent?.trim() === 'Sugerido pelo status do pedido',
   );
+const buttonByText = (text: string) =>
+  Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes(text));
+const slotImg = () => document.querySelector('section img') as HTMLImageElement | null;
+
+/** Seleciona um arquivo no input (oculto) da imagem personalizada. */
+async function pickCustomImageFile(file: File) {
+  const input = document.querySelector('#order-notice-custom-image-file') as HTMLInputElement | null;
+  expect(input, 'input de arquivo da imagem personalizada').toBeTruthy();
+  Object.defineProperty(input!, 'files', { value: [file], configurable: true });
+  await act(async () => {
+    input!.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await flush();
+}
+
+const UPLOADED_URL =
+  'https://firebasestorage.googleapis.com/v0/b/bucket/o/users%2Fuser-1%2Fwhatsapp-notices%2Fabc.webp?alt=media&token=t';
+const UPLOAD_RESULT = { url: UPLOADED_URL, hash: 'a'.repeat(64), deduplicated: false, storagePath: 'users/user-1/whatsapp-notices/abc.webp' };
 const checkbox = () => document.querySelector('#order-notice-send-with-text')!;
 const textarea = () => document.querySelector('#order-notice-message') as HTMLTextAreaElement;
 const kindTrigger = () => document.querySelector('#order-notice-kind')!;
@@ -314,5 +340,140 @@ describe('Seção Avisos de WhatsApp — nova UX (menu suspenso + checkbox de mo
     } finally {
       (window as any).open = originalOpen;
     }
+  });
+});
+
+describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload com hash)', () => {
+  it('o controle de envio só existe no Personalizado; sem imagem, a trava "Somente texto" continua', async () => {
+    await mount(baseOrder);
+    expect(document.querySelector('#order-notice-custom-image-file')).toBeNull();
+    expect(buttonByText('Enviar imagem')).toBeUndefined();
+
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    expect(document.querySelector('#order-notice-custom-image-file')).toBeTruthy();
+    expect(buttonByText('Enviar imagem')).toBeTruthy();
+    expect(checkbox().getAttribute('data-state')).toBe('checked');
+    expect(checkbox().hasAttribute('disabled')).toBe(true);
+    expect(badgeTexts()).toContain('Somente texto');
+  });
+
+  it('enviar uma imagem destrava os modos (padrão só-arte) e a prévia mostra a imagem enviada', async () => {
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+
+    const file = new File(['png'], 'minha-arte.png', { type: 'image/png' });
+    await pickCustomImageFile(file);
+
+    // O serviço é chamado com o arquivo e o userId dono do pedido.
+    expect(storageServiceMocks.uploadNoticeCustomImage).toHaveBeenCalledTimes(1);
+    expect(storageServiceMocks.uploadNoticeCustomImage).toHaveBeenCalledWith(file, 'user-1');
+
+    // A imagem enviada vira a arte: prévia no slot e modos destravados.
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+    expect(bodyText()).toContain('Imagem personalizada ativa');
+    expect(checkbox().getAttribute('data-state')).toBe('unchecked');
+    expect(checkbox().hasAttribute('disabled')).toBe(false);
+    expect(badgeTexts()).toContain('Só a arte');
+    expect(textarea().disabled).toBe(true);
+  });
+
+  it('a imagem enviada SUBSTITUI a arte oficial; trocar a arte no seletor descarta a personalizada', async () => {
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-image', 'Pedido pronto');
+    expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
+
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+    expect(bodyText()).toContain('Imagem personalizada ativa');
+
+    // Trocar a arte oficial no seletor limpa a personalizada (fonte única).
+    await chooseSelectItem('#order-notice-image', 'Lembrete de retirada');
+    expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/lembrete-retirada.jpg');
+    expect(bodyText()).not.toContain('Imagem personalizada ativa');
+    expect(badgeTexts()).toContain('Só a arte');
+  });
+
+  it('remover a imagem personalizada volta para a trava sem imagem', async () => {
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    expect(badgeTexts()).toContain('Só a arte');
+
+    await clickEl(buttonByText('Remover')!);
+    await flush();
+    expect(bodyText()).not.toContain('Imagem personalizada ativa');
+    expect(slotImg()).toBeNull();
+    expect(checkbox().getAttribute('data-state')).toBe('checked');
+    expect(checkbox().hasAttribute('disabled')).toBe(true);
+    expect(badgeTexts()).toContain('Somente texto');
+  });
+
+  it('falha no upload mostra o erro na seção e não destrava nem quebra o restante', async () => {
+    storageServiceMocks.uploadNoticeCustomImage.mockRejectedValue(
+      new Error('Formato não suportado. Envie JPEG, PNG, WebP, GIF ou PDF.'),
+    );
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await pickCustomImageFile(new File(['txt'], 'nota.png', { type: 'image/png' }));
+
+    expect(bodyText()).toContain('Formato não suportado. Envie JPEG, PNG, WebP, GIF ou PDF.');
+    expect(bodyText()).not.toContain('Imagem personalizada ativa');
+    expect(checkbox().getAttribute('data-state')).toBe('checked');
+    expect(checkbox().hasAttribute('disabled')).toBe(true);
+    expect(badgeTexts()).toContain('Somente texto');
+    // O restante da seção segue utilizável: dá para escrever o texto do aviso.
+    expect(textarea().disabled).toBe(false);
+  });
+
+  it('upload em voo de outro pedido não cai no pedido novo nem deixa o botão travado girando', async () => {
+    const pending = deferred<any>();
+    storageServiceMocks.uploadNoticeCustomImage.mockReturnValue(pending.promise);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+
+    const input = document.querySelector('#order-notice-custom-image-file') as HTMLInputElement;
+    const file = new File(['png'], 'arte.png', { type: 'image/png' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // Troca de pedido com o upload ainda em andamento.
+    await act(async () => {
+      root!.render(<OrderWhatsAppNoticesSection order={{ ...baseOrder, id: 'ord-2' }} />);
+    });
+    await flush();
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    const uploadButton = buttonByText('Enviar imagem') as HTMLButtonElement | undefined;
+    expect(uploadButton).toBeTruthy();
+    expect(uploadButton!.disabled).toBe(false);
+
+    // O upload tardio do pedido anterior resolve: nada é ativado aqui.
+    await act(async () => {
+      pending.resolve(UPLOAD_RESULT);
+    });
+    await flush();
+    expect(bodyText()).not.toContain('Imagem personalizada ativa');
+    expect(badgeTexts()).toContain('Somente texto');
+  });
+
+  it('trocar de pedido descarta a imagem personalizada do pedido anterior', async () => {
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    expect(bodyText()).toContain('Imagem personalizada ativa');
+
+    // Remonta com outro pedido: o estado da seção renasce sem a imagem.
+    if (root) act(() => root!.unmount());
+    root = undefined;
+    await mount({ ...baseOrder, id: 'ord-2' });
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    expect(bodyText()).not.toContain('Imagem personalizada ativa');
+    expect(badgeTexts()).toContain('Somente texto');
   });
 });

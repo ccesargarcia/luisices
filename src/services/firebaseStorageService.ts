@@ -31,6 +31,25 @@ export interface FileSignatureValidationResult {
   error?: string;
 }
 
+export interface NoticeCustomImageUploadResult {
+  /** URL pronta para exibição e pré-carga (CDN própria quando configurada). */
+  url: string;
+  /** SHA-256 (hex) dos bytes otimizados — é o nome do objeto no bucket. */
+  hash: string;
+  /** true quando o objeto do hash já existia e nada foi enviado de novo. */
+  deduplicated: boolean;
+  /** Caminho completo do objeto no Storage. */
+  storagePath: string;
+}
+
+/** SHA-256 (hex minúsculo) dos bytes de um Blob, via WebCrypto. */
+async function computeSha256Hex(blob: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 const MAX_IMAGE_PIXELS = 40_000_000;
 
 async function decodeRasterImage(file: File | Blob): Promise<boolean> {
@@ -339,6 +358,55 @@ export class FirebaseStorageService {
     }, ['image/jpeg', 'image/png', 'image/webp']);
     // A galeria é privada: persistimos somente o caminho, nunca uma URL/token.
     return storageRef.fullPath;
+  }
+
+  /**
+   * Upload da imagem personalizada dos avisos de WhatsApp do pedido
+   * (otimizada em WebP, máx 1200px, com deduplicação por conteúdo).
+   *
+   * O objeto é nomeado pelo SHA-256 dos bytes JÁ otimizados
+   * (`users/{userId}/whatsapp-notices/{sha256}.webp`): antes de subir,
+   * confere se esse hash já existe no bucket e, se existir, reaproveita a
+   * URL sem enviar nada — a mesma imagem nunca é duplicada, mesmo quando
+   * enviada de novo (neste ou em outro pedido).
+   */
+  async uploadNoticeCustomImage(file: File, userId: string): Promise<NoticeCustomImageUploadResult> {
+    if (!userId) {
+      throw new Error('Não foi possível identificar o usuário para salvar a imagem.');
+    }
+    const validation = await validateFileSignature(file, ['image/jpeg', 'image/png', 'image/webp']);
+    if (!validation.valid) throw new Error(validation.error || 'Arquivo deve ser uma imagem válida (JPEG, PNG ou WebP).');
+
+    // Mesmo teto de otimização das fotos de cliente: 1200px é mais que
+    // suficiente para a arte de um aviso de WhatsApp.
+    const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1200, quality: 0.85, fallbackOnError: false });
+    if (optimizedFile.size > 5 * 1024 * 1024) throw new Error('Imagem muito grande. Máximo: 5MB');
+
+    const hash = await computeSha256Hex(optimizedFile);
+    const storagePath = `users/${userId}/whatsapp-notices/${hash}.webp`;
+    const storageRef = ref(storage, storagePath);
+
+    // Deduplicação por construção: o nome do objeto É o hash do conteúdo.
+    // Se o download já resolve, o objeto existe — reaproveita sem upload.
+    try {
+      const existingUrl = await getDownloadURL(storageRef);
+      return { url: toCdnUrl(existingUrl), hash, deduplicated: true, storagePath };
+    } catch (error) {
+      if ((error as { code?: string })?.code !== 'storage/object-not-found') {
+        throw error;
+      }
+      // Objeto ainda não existe: segue para o upload abaixo.
+    }
+
+    await this.uploadValidatedBytes(storageRef, optimizedFile, {
+      customMetadata: {
+        uploadedAt: new Date().toISOString(),
+        sha256: hash,
+        userId,
+      },
+    }, ['image/webp']);
+    const url = toCdnUrl(await getDownloadURL(storageRef));
+    return { url, hash, deduplicated: false, storagePath };
   }
 
   /**
