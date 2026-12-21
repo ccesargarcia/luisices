@@ -1,11 +1,13 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogBody, DialogFooter } from './ui/dialog';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from './ui/alert-dialog';
+import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogHeader, ResponsiveDialogTitle, ResponsiveDialogDescription, ResponsiveDialogFooter } from './ui/responsive-dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, ExchangeItem, GalleryItem, UserProfile, Product, canAccessArchivedOrders, canAccessEmails } from '../types';
 import { canCreateOrderGalleryItem, canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
-import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, MoreHorizontal, AlertTriangle, Sparkles } from 'lucide-react';
+import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, ChevronDown, AlertTriangle, Sparkles, Clock, Hammer, CheckCircle2, Ban } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { derivePaymentStatus } from '../utils/financialMath';
@@ -14,7 +16,7 @@ import { canArchiveOrder, getArchiveIneligibleReason } from '../utils/orderArchi
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
 import { SendEmailDialog } from './emails/SendEmailDialog';
-import { useState, useMemo, useEffect } from 'react';
+import { Fragment, useState, useMemo, useEffect } from 'react';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseUserService } from '../../services/firebaseUserService';
 import { firebaseStorageService } from '../../services/firebaseStorageService';
@@ -28,7 +30,8 @@ import { parseDecimalMoneyInput } from '../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
 import { reconstructOrderProducts } from '../utils/reconstructOrderProducts';
 import { secureRandomId } from '../utils/random';
-import { formatDateShort } from '../utils/date';
+import { formatDate, formatDateShort } from '../utils/date';
+import { ORDER_DETAILS_TABS, ORDER_INFO_PART_BY_TAB, ORDER_MORE_ACTIONS, ORDER_STATUS_OPTIONS, DEFAULT_ORDER_DETAILS_TAB, getOrderHeaderDeliveryText, getOrderStatusSelectState, type OrderDetailsTabValue } from '../utils/orderDetailsTabs';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection, PendingOrderOperation } from '../../services/pendingOrderOperations';
 import { OrderInfoView } from './orders/OrderInfoView';
 import { OrderWhatsAppNoticesSection } from './orders/OrderWhatsAppNoticesSection';
@@ -70,6 +73,13 @@ const statusLabels = {
   'in-progress': 'Em Produção',
   completed: 'Concluído',
   cancelled: 'Cancelado',
+};
+
+const statusIcons = {
+  pending: Clock,
+  'in-progress': Hammer,
+  completed: CheckCircle2,
+  cancelled: Ban,
 };
 
 export interface BuildDraftEditOrderForNoteParams {
@@ -270,10 +280,13 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   const canUnarchive = isAdmin || canAccessArchivedOrders(userProfile?.permissions, 'edit');
   const canEditOrder = canEditOrderRecord(userProfile?.role, userProfile?.permissions, order, user?.uid);
   const canDeleteOrder = canDeleteOrderRecord(userProfile?.role, userProfile?.permissions, order, user?.uid);
+  const statusSelectState = getOrderStatusSelectState(canEditOrder, order?.isArchived);
   const canShareTracking = Boolean(order && !order.isArchived && ['pending', 'in-progress'].includes(order.status)
     && (isAdmin || (hasPermission(p => p.orders?.view ?? false)
       && (order.userId === user?.uid || order.assignedTo === user?.uid))));
   const [isEditing, setIsEditing] = useState(false);
+  const [activeTab, setActiveTab] = useState<OrderDetailsTabValue>(DEFAULT_ORDER_DETAILS_TAB);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [editOperationId, setEditOperationId] = useState<string | null>(null);
   const [hasPendingEdit, setHasPendingEdit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -457,6 +470,8 @@ Equipe ${settings?.businessName || 'Luisices'}`;
   // Resetar estado de edição sempre que o pedido aberto mudar
   useEffect(() => {
     setIsEditing(false);
+    setActiveTab(DEFAULT_ORDER_DETAILS_TAB);
+    setDeleteDialogOpen(false);
     setEditOperationId(null);
     setHasPendingEdit(Boolean(user && order && loadPendingOrderOperation(user.uid, `edit:${order.id}`)));
     setGeneratedTrackingUrl('');
@@ -984,158 +999,62 @@ Equipe ${settings?.businessName || 'Luisices'}`;
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="2xl" noPadding className="max-h-[90dvh] flex flex-col overflow-hidden">
-        <DialogHeader className="p-4 sm:p-6 pb-3 border-b border-border">
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
+      <ResponsiveDialogContent size="2xl" noPadding scrollable={false} className="max-h-[90dvh] flex flex-col overflow-hidden">
+        <ResponsiveDialogHeader className="p-4 pb-3 sm:p-6 sm:pb-3 lg:p-7 lg:pb-3 border-b border-border">
           <div className="flex flex-col gap-2">
-            <DialogTitle className="text-base sm:text-lg">
+            <ResponsiveDialogTitle className="text-base sm:text-lg">
               {isEditing ? 'Editar Pedido' : `Detalhes do Pedido ${order.orderNumber || '#' + order.id}`}
-            </DialogTitle>
+            </ResponsiveDialogTitle>
+            {!isEditing && (
+              <p className="text-sm text-muted-foreground truncate">
+                {order.customerName} · Entrega: {getOrderHeaderDeliveryText(order.deliveryDate, formatDate)}
+              </p>
+            )}
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {!isEditing && (
                 <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => exportOrderPDF(effectiveOrder || order, settings?.businessName)}
-                    className="hidden shrink-0 gap-2 sm:inline-flex"
-                  >
-                    <Download className="size-4" />
-                    PDF
-                  </Button>
-                  {!(effectiveOrder || order).isExchange && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setIllustratedNoteOpen(true)}
-                      className="hidden shrink-0 gap-2 sm:inline-flex"
-                    >
-                      <Sparkles className="size-4 text-primary" />
-                      Nota Ilustrada
-                    </Button>
-                  )}
-                  {hasPermission(p => canAccessEmails(p, 'create')) && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setEmailDialogOpen(true)}
-                      className="hidden shrink-0 gap-2 sm:inline-flex"
-                      title="Enviar detalhes por e-mail"
-                    >
-                      <Mail className="size-4 text-primary" />
-                      E-mail
-                    </Button>
-                  )}
-                  {canShareTracking && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setTrackingDialogOpen(true)}
-                      className="shrink-0 gap-2"
-                      title="Compartilhar uma página segura de acompanhamento com o cliente"
-                    >
-                      <Link2 className="size-4" />
-                      {trackingLinkActive ? 'Gerenciar link' : 'Link do cliente'}
-                    </Button>
-                  )}
-                  {hasPermission(p => p.orders?.create ?? false) && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleDuplicate}
-                      disabled={isDuplicating}
-                      className="hidden shrink-0 gap-2 sm:inline-flex"
-                    >
-                      <Copy className="size-4" />
-                      {isDuplicating ? 'Duplicando...' : 'Duplicar'}
-                    </Button>
-                  )}
+{(() => {
+                    const StatusIcon = statusIcons[order.status];
+                    return statusSelectState.editable ? (
+                      <Select
+                        value={order.status}
+                        onValueChange={(value: OrderStatus) => onUpdateStatus(order.id, value)}
+                      >
+                        <SelectTrigger
+                          className={`h-11 w-auto shrink-0 gap-2 rounded-full px-3 font-medium ${statusColors[order.status]}`}
+                          aria-label="Atualizar status do pedido"
+                        >
+                          <StatusIcon className="size-4" />
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {ORDER_STATUS_OPTIONS.map((option) => (
+                            <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Badge className={`shrink-0 gap-1.5 px-3 py-1.5 ${statusColors[order.status]}`}>
+                        <StatusIcon className="size-4" />
+                        {statusLabels[order.status]}
+                      </Badge>
+                    );
+                  })()}
                   {canEditOrder && (
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={handleEditClick}
-                      className="shrink-0 gap-2"
+                      disabled={Boolean(order.isArchived)}
+                      title={order.isArchived ? 'Desarquive o pedido para editar' : undefined}
+                      className="min-h-11 shrink-0 gap-2 sm:min-h-9"
                     >
                       <Edit className="size-4" />
                       Editar
                     </Button>
                   )}
-                  {((order.isArchived && canUnarchive) || (!order.isArchived && canArchive)) && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleToggleArchive}
-                      disabled={isArchiving || (!order.isArchived && !canArchiveOrder(order))}
-                      className="hidden shrink-0 gap-1.5 sm:inline-flex"
-                      title={
-                        order.isArchived
-                          ? 'Desarquivar este pedido'
-                          : (getArchiveIneligibleReason(order) || 'Arquivar este pedido')
-                      }
-                    >
-                      {order.isArchived ? (
-                        <>
-                          <ArchiveRestore className="size-4 text-emerald-600 dark:text-emerald-400" />
-                          Desarquivar
-                        </>
-                      ) : (
-                        <>
-                          <Archive className="size-4 text-muted-foreground" />
-                          Arquivar
-                        </>
-                      )}
-                    </Button>
-                  )}
                 </>
-              )}
-              {!isEditing && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="shrink-0 sm:hidden"
-                      aria-label="Mais ações do pedido"
-                      title="Mais ações do pedido"
-                    >
-                      <MoreHorizontal className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
-                    <DropdownMenuItem onSelect={() => exportOrderPDF(effectiveOrder || order, settings?.businessName)}>
-                      <Download className="size-4" /> Exportar PDF
-                    </DropdownMenuItem>
-                    {!(effectiveOrder || order).isExchange && (
-                      <DropdownMenuItem onSelect={() => setIllustratedNoteOpen(true)}>
-                        <Sparkles className="size-4 text-primary" /> Nota Ilustrada
-                      </DropdownMenuItem>
-                    )}
-                    {hasPermission(p => canAccessEmails(p, 'create')) && (
-                      <DropdownMenuItem onSelect={() => setEmailDialogOpen(true)}>
-                        <Mail className="size-4" /> Enviar por e-mail
-                      </DropdownMenuItem>
-                    )}
-                    {hasPermission(p => p.orders?.create ?? false) && (
-                      <DropdownMenuItem disabled={isDuplicating} onSelect={handleDuplicate}>
-                        <Copy className="size-4" /> {isDuplicating ? 'Duplicando...' : 'Duplicar pedido'}
-                      </DropdownMenuItem>
-                    )}
-                    {((order.isArchived && canUnarchive) || (!order.isArchived && canArchive)) && (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          disabled={isArchiving || (!order.isArchived && !canArchiveOrder(order))}
-                          onSelect={handleToggleArchive}
-                        >
-                          {order.isArchived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
-                          {isArchiving ? 'Atualizando...' : order.isArchived ? 'Desarquivar pedido' : 'Arquivar pedido'}
-                        </DropdownMenuItem>
-                      </>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
               )}
               {order.isArchived && (
                 <Badge variant="outline" className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-700 flex items-center gap-1 font-medium">
@@ -1143,15 +1062,15 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                   Arquivado
                 </Badge>
               )}
-              <Badge className={`shrink-0 ${statusColors[order.status]}`}>
-                {statusLabels[order.status]}
-              </Badge>
             </div>
+            {!isEditing && statusSelectState.hint && (
+              <p className="text-xs text-muted-foreground">{statusSelectState.hint}</p>
+            )}
           </div>
-          <DialogDescription className="sr-only">
+          <ResponsiveDialogDescription className="sr-only">
             {isEditing ? 'Formulário para edição dos dados do pedido' : 'Informações detalhadas do pedido'}
-          </DialogDescription>
-        </DialogHeader>
+          </ResponsiveDialogDescription>
+        </ResponsiveDialogHeader>
 
         {isEditing ? (
           /* Modo de Edição */
@@ -1195,134 +1114,236 @@ Equipe ${settings?.businessName || 'Luisices'}`;
             )}
           </DialogBody>
         ) : (
-          /* Modo de Visualização */
+          /* Modo de Visualização — Direção A: corpo em 4 abas, só a aba rola */
           <>
-            <DialogBody className="p-4 sm:p-6 space-y-6">
-              <OrderInfoView
-                order={effectiveOrder || order}
-                customer={matchedCustomer}
-                onOrderUpdated={onOrderUpdated}
-              />
+            <Tabs
+              value={activeTab}
+              onValueChange={(value) => setActiveTab(value as OrderDetailsTabValue)}
+              className="flex min-h-0 flex-1 flex-col gap-0"
+            >
+              <div className="relative shrink-0">
+                <div className="overflow-x-auto px-4 pt-3 sm:px-6 lg:px-7">
+                  <TabsList className="h-11 w-max min-w-full" aria-label="Seções dos detalhes do pedido">
+                    {ORDER_DETAILS_TABS.map((tab) => (
+                      <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 flex-1 px-3 whitespace-nowrap">
+                        {tab.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </div>
+                <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background to-transparent sm:hidden" />
+              </div>
 
-              {shouldShowOrderWhatsAppNoticesFailClosed(order, convertedCatalogOrderIdsState, convertedCatalogOrderIds) && (
-                <OrderWhatsAppNoticesSection
+              <TabsContent value="resumo" className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar">
+                {order.isArchived && (
+                  <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-500/10 p-3 text-sm text-amber-800 dark:border-amber-700 dark:text-amber-300">
+                    <Archive className="mt-0.5 size-4 shrink-0" />
+                    <span>
+                      Pedido arquivado{order.archivedAt ? ` em ${formatDate(order.archivedAt)}` : ''}. O status é
+                      somente leitura; para editar ou enviar avisos, desarquive pelo menu Mais ações.
+                    </span>
+                  </div>
+                )}
+                <OrderInfoView
                   order={effectiveOrder || order}
-                  businessName={settings?.businessName}
-                  templates={{
-                    ready: settings?.whatsappNoticeReadyTemplate,
-                    pickupReminder: settings?.whatsappNoticePickupTemplate,
-                    paymentReceived: settings?.whatsappNoticePaymentTemplate,
-                  }}
+                  customer={matchedCustomer}
+                  onOrderUpdated={onOrderUpdated}
+                  part={ORDER_INFO_PART_BY_TAB.resumo}
                 />
-              )}
+              </TabsContent>
 
-              <div className="rounded-lg border p-4 space-y-2">
-                <label className="text-sm font-medium">Responsável pela execução</label>
-                {userProfile?.role === 'admin' ? (
-                  <Select
-                    value={order.assignedTo || '__none__'}
-                    onValueChange={value => handleAssign(value === '__none__' ? '' : value)}
-                    disabled={assigning}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Sem responsável" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__none__">Sem responsável</SelectItem>
-                      {employees.map(employee => (
-                        <SelectItem key={employee.uid} value={employee.uid}>{employee.displayName}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <p className="text-sm text-muted-foreground">{order.assignedToName || 'Sem responsável atribuído'}</p>
+              <TabsContent value="producao-entrega" className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar">
+                <div className="rounded-2xl border border-glass-border bg-card/70 backdrop-blur-md shadow-sm p-4 space-y-2">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Responsável pela execução</label>
+                  {userProfile?.role === 'admin' ? (
+                    <Select
+                      value={order.assignedTo || '__none__'}
+                      onValueChange={value => handleAssign(value === '__none__' ? '' : value)}
+                      disabled={assigning}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Sem responsável" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">Sem responsável</SelectItem>
+                        {employees.map(employee => (
+                          <SelectItem key={employee.uid} value={employee.uid}>{employee.displayName}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">{order.assignedToName || 'Sem responsável atribuído'}</p>
+                  )}
+                </div>
+
+                {/* Artes do Cliente */}
+                <OrderGallerySection
+                  customerName={order.customerName}
+                  customerId={order.customerId}
+                  orderId={order.id}
+                  userId={user?.uid}
+                  gallery={customerGallery}
+                  loading={galleryLoading}
+                  canCreate={hasPermission(p => p.gallery?.create ?? false)}
+                  onGalleryUpdated={setCustomerGallery}
+                />
+
+                {/* Logística / SuperFrete */}
+                <OrderInfoView
+                  order={effectiveOrder || order}
+                  customer={matchedCustomer}
+                  onOrderUpdated={onOrderUpdated}
+                  part={ORDER_INFO_PART_BY_TAB['producao-entrega']}
+                />
+              </TabsContent>
+
+              <TabsContent value="pagamentos" className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar">
+                <OrderInfoView
+                  order={effectiveOrder || order}
+                  customer={matchedCustomer}
+                  onOrderUpdated={onOrderUpdated}
+                  part={ORDER_INFO_PART_BY_TAB.pagamentos}
+                />
+              </TabsContent>
+
+              <TabsContent value="comunicacao-arquivos" className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar">
+                {shouldShowOrderWhatsAppNoticesFailClosed(order, convertedCatalogOrderIdsState, convertedCatalogOrderIds) && (
+                  <OrderWhatsAppNoticesSection
+                    order={effectiveOrder || order}
+                    disabled={Boolean(order.isArchived)}
+                    businessName={settings?.businessName}
+                    templates={{
+                      ready: settings?.whatsappNoticeReadyTemplate,
+                      pickupReminder: settings?.whatsappNoticePickupTemplate,
+                      paymentReceived: settings?.whatsappNoticePaymentTemplate,
+                    }}
+                  />
                 )}
-              </div>
 
-              {/* Artes do Cliente */}
-              <OrderGallerySection
-                customerName={order.customerName}
-                customerId={order.customerId}
-                orderId={order.id}
-                userId={user?.uid}
-                gallery={customerGallery}
-                loading={galleryLoading}
-                canCreate={hasPermission(p => p.gallery?.create ?? false)}
-                onGalleryUpdated={setCustomerGallery}
-              />
+                {/* Anexos: upload/remoção são escrita do pedido, então a seção
+                    trava em pedido arquivado (mesma diretiva dos avisos/e-mail). */}
+                <OrderAttachmentsSection
+                  attachments={localAttachments}
+                  canEdit={canEditOrder && !order.isArchived}
+                  isUploading={isUploadingAttachment}
+                  uploadProgress={attachmentUploadProgress}
+                  onUploadAttachment={handleUploadAttachment}
+                  onRemoveAttachment={handleRemoveAttachment}
+                />
+              </TabsContent>
+            </Tabs>
 
-              {/* Anexos */}
-              <OrderAttachmentsSection
-                attachments={localAttachments}
-                canEdit={canEditOrder}
-                isUploading={isUploadingAttachment}
-                uploadProgress={attachmentUploadProgress}
-                onUploadAttachment={handleUploadAttachment}
-                onRemoveAttachment={handleRemoveAttachment}
-              />
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Atualizar Status</label>
-                <Select
-                  value={order.status}
-                  onValueChange={(value: OrderStatus) => onUpdateStatus(order.id, value)}
-                  disabled={!canEditOrder}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="pending">Pendente</SelectItem>
-                    <SelectItem value="in-progress">Em Produção</SelectItem>
-                    <SelectItem value="completed">Concluído</SelectItem>
-                    <SelectItem value="cancelled">Cancelado</SelectItem>
-                  </SelectContent>
-                </Select>
-                {!canEditOrder && (
-                  <p className="text-xs text-muted-foreground">
-                    Você não tem permissão de edição para alterar o status deste pedido.
-                  </p>
-                )}
-              </div>
-            </DialogBody>
-
-            <DialogFooter className="p-4 sm:p-6 pt-3 border-t border-border flex items-center justify-between">
-              {onDeleteOrder && canDeleteOrder ? (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button variant="outline" className="gap-2 text-destructive border-destructive hover:bg-destructive hover:text-destructive-foreground">
-                      <Trash2 className="size-4" />
-                      Excluir Pedido
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Excluir pedido?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        Esta ação não pode ser desfeita. O pedido{' '}
-                        <strong>{order.orderNumber || '#' + order.id}</strong> será
-                        removido permanentemente.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                      <AlertDialogAction
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                        onClick={() => onDeleteOrder(order.id)}
-                      >
-                        Excluir
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              ) : <div />}
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <ResponsiveDialogFooter className="border-t border-border p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 lg:p-7 flex flex-row items-center justify-between gap-2">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" className="min-h-12 shrink-0 gap-2" aria-label="Mais ações do pedido">
+                    Mais ações
+                    <ChevronDown className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-60">
+                  {ORDER_MORE_ACTIONS.map((action) => {
+                    switch (action.id) {
+                      case 'pdf':
+                        return (
+                          <DropdownMenuItem key={action.id} onSelect={() => exportOrderPDF(effectiveOrder || order, settings?.businessName)}>
+                            <Download className="size-4" /> {action.label}
+                          </DropdownMenuItem>
+                        );
+                      case 'illustrated-note':
+                        return (effectiveOrder || order).isExchange ? null : (
+                          <DropdownMenuItem key={action.id} onSelect={() => setIllustratedNoteOpen(true)}>
+                            <Sparkles className="size-4 text-primary" /> {action.label}
+                          </DropdownMenuItem>
+                        );
+                      case 'email':
+                        // Trava de arquivado mantida de propósito: envio é escrita/
+                        // comunicação do pedido, mesma diretiva dos avisos de WhatsApp.
+                        return hasPermission(p => canAccessEmails(p, 'create')) ? (
+                          <DropdownMenuItem key={action.id} disabled={Boolean(order.isArchived)} onSelect={() => setEmailDialogOpen(true)}>
+                            <Mail className="size-4" /> {action.label}
+                          </DropdownMenuItem>
+                        ) : null;
+                      case 'tracking-link':
+                        return canShareTracking ? (
+                          <DropdownMenuItem key={action.id} onSelect={() => setTrackingDialogOpen(true)}>
+                            <Link2 className="size-4" /> {trackingLinkActive ? 'Gerenciar link' : action.label}
+                          </DropdownMenuItem>
+                        ) : null;
+                      case 'duplicate':
+                        return hasPermission(p => p.orders?.create ?? false) ? (
+                          <DropdownMenuItem key={action.id} disabled={isDuplicating} onSelect={handleDuplicate}>
+                            <Copy className="size-4" /> {isDuplicating ? 'Duplicando...' : action.label}
+                          </DropdownMenuItem>
+                        ) : null;
+                      case 'archive': {
+                        if (!((order.isArchived && canUnarchive) || (!order.isArchived && canArchive))) return null;
+                        // Motivo de inelegibilidade VISÍVEL no menu (sem depender de
+                        // hover/tooltip): item desabilitado + linha com o porquê.
+                        const archiveIneligibleReason = order.isArchived ? null : getArchiveIneligibleReason(order);
+                        return (
+                          <Fragment key={action.id}>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              disabled={isArchiving || Boolean(archiveIneligibleReason)}
+                              onSelect={handleToggleArchive}
+                            >
+                              {order.isArchived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+                              {isArchiving ? 'Atualizando...' : order.isArchived ? 'Desarquivar pedido' : action.label}
+                            </DropdownMenuItem>
+                            {archiveIneligibleReason && (
+                              <p className="px-2 py-1.5 text-xs text-muted-foreground">{archiveIneligibleReason}</p>
+                            )}
+                          </Fragment>
+                        );
+                      }
+                      case 'delete':
+                        return onDeleteOrder && canDeleteOrder ? (
+                          <Fragment key={action.id}>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              className="text-destructive focus:text-destructive"
+                              onSelect={() => setDeleteDialogOpen(true)}
+                            >
+                              <Trash2 className="size-4" /> {action.label}
+                            </DropdownMenuItem>
+                          </Fragment>
+                        ) : null;
+                      default:
+                        return null;
+                    }
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Button variant="outline" className="min-h-12" onClick={() => onOpenChange(false)}>
                 Fechar
               </Button>
-            </DialogFooter>
+            </ResponsiveDialogFooter>
+
+            <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Excluir pedido?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Esta ação não pode ser desfeita. O pedido{' '}
+                    <strong>{order.orderNumber || '#' + order.id}</strong> será
+                    removido permanentemente.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                  <AlertDialogAction
+                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    onClick={() => onDeleteOrder?.(order.id)}
+                  >
+                    Excluir
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </>
         )}
-      </DialogContent>
+      </ResponsiveDialogContent>
 
       {order && (
         <SendEmailDialog
@@ -1402,6 +1423,6 @@ Equipe ${settings?.businessName || 'Luisices'}`;
         open={illustratedNoteOpen}
         onOpenChange={setIllustratedNoteOpen}
       />
-    </Dialog>
+    </ResponsiveDialog>
   );
 }

@@ -37,6 +37,13 @@ interface OrderWhatsAppNoticesSectionProps {
   order: Order;
   businessName?: string;
   templates?: OrderWhatsAppNoticeTemplates;
+  /**
+   * Trava de envio (ex.: pedido arquivado): a seção continua visível, mas
+   * inerte — seleção, texto e botão de enviar desabilitados, com o motivo
+   * exibido. Não confundir com o gate de origem (`shouldShowOrderWhatsAppNotices`),
+   * que decide se a seção existe.
+   */
+  disabled?: boolean;
 }
 
 const SELECTION_LABELS: Record<OrderNoticeSelection, string> = {
@@ -46,7 +53,7 @@ const SELECTION_LABELS: Record<OrderNoticeSelection, string> = {
   custom: 'Personalizado',
 };
 
-export function OrderWhatsAppNoticesSection({ order, businessName, templates }: OrderWhatsAppNoticesSectionProps) {
+export function OrderWhatsAppNoticesSection({ order, businessName, templates, disabled = false }: OrderWhatsAppNoticesSectionProps) {
   const [selection, setSelection] = useState<OrderNoticeSelection>('order-ready');
   const [drafts, setDrafts] = useState<Partial<Record<OrderNoticeKind, string>>>({});
   const [customText, setCustomText] = useState('');
@@ -129,6 +136,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
   };
 
   async function handleSend() {
+    if (disabled) return;
     // A mensagem ENVIADA é interpolada na hora do envio: o rascunho editado
     // dos avisos fixos pode conter variáveis digitadas à mão ({empresa},
     // {data de entrega} etc.) e elas nunca vão literais para o cliente. O
@@ -196,7 +204,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
   const phoneWarning = getOrderNoticePhoneWarning(order.customerPhone);
 
   return (
-    <section aria-label="Avisos de WhatsApp do pedido" className="rounded-lg border border-glass-border bg-card/70 backdrop-blur-md p-4 space-y-4">
+    <section aria-label="Avisos de WhatsApp do pedido" className="rounded-2xl border border-glass-border bg-card/70 backdrop-blur-md shadow-sm p-4 space-y-4">
       <div className="space-y-1">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <MessageCircle className="size-4 text-emerald-600" />
@@ -205,6 +213,11 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
         <p className="text-xs text-muted-foreground">
           Envie um aviso com a arte oficial para {order.customerName || 'o cliente'}. O texto pode ser ajustado antes de enviar.
         </p>
+        {disabled && (
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+            Pedido arquivado: desarquive pelo menu Mais ações para enviar avisos.
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Tipo de aviso">
@@ -218,8 +231,9 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
               type="button"
               role="radio"
               aria-checked={active}
+              disabled={disabled}
               onClick={() => setSelection(kind)}
-              className={`rounded-xl border p-2 text-left transition-all ${
+              className={`rounded-xl border p-2 text-left transition-all disabled:opacity-60 ${
                 active
                   ? 'border-primary bg-primary/10 ring-1 ring-primary/30'
                   : 'border-glass-border bg-card/60 hover:bg-card'
@@ -229,15 +243,15 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
                 <img
                   src={definition.imagePath}
                   alt={`Arte do aviso ${definition.label}`}
-                  className="mb-2 aspect-[3/4] w-full rounded-lg object-cover"
+                  className="mb-2 h-[120px] w-full rounded-lg object-cover"
                   loading="lazy"
                 />
               ) : (
-                <span className="mb-2 flex aspect-[3/4] w-full items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <span className="mb-2 flex h-[120px] w-full items-center justify-center rounded-lg bg-muted text-muted-foreground">
                   <PenLine className="size-6" />
                 </span>
               )}
-              <span className="block text-xs font-medium text-foreground">{SELECTION_LABELS[kind]}</span>
+              <span className="block text-xs font-bold text-foreground">{SELECTION_LABELS[kind]}</span>
             </button>
           );
         })}
@@ -256,6 +270,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
                 className="min-h-9"
                 role="radio"
                 aria-checked={customImageChoice === choice}
+                disabled={disabled}
                 onClick={() => setCustomImageChoice(choice)}
               >
                 {choice === 'none' ? 'Sem imagem' : ORDER_NOTICE_DEFINITIONS[choice].label}
@@ -280,6 +295,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
           id="order-notice-message"
           value={selection === 'custom' ? customText : currentMessage}
           onChange={(event) => handleMessageChange(event.target.value)}
+          disabled={disabled}
           rows={6}
           placeholder={
             selection === 'custom'
@@ -306,8 +322,8 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
       <Button
         type="button"
         onClick={handleSend}
-        disabled={sending}
-        className="min-h-[44px] w-full bg-emerald-600 text-white hover:bg-emerald-700 sm:w-auto"
+        disabled={sending || disabled}
+        className="min-h-12 w-full bg-emerald-600 text-white hover:bg-emerald-700 sm:w-auto"
       >
         {sending ? <Loader2 className="size-4 mr-2 animate-spin" /> : <MessageCircle className="size-4 mr-2" />}
         Enviar aviso no WhatsApp

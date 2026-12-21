@@ -113,12 +113,19 @@ export interface ResponsiveDialogContentProps
   hideClose?: boolean;
   size?: DialogSize;
   noPadding?: boolean;
+  /**
+   * Mobile apenas: quando `true` (padrão), todo o conteúdo rola junto.
+   * Com `false`, os filhos são renderizados numa coluna flex sem rolagem
+   * própria, para composições com cabeçalho/rodapé fixos em que só uma
+   * área interna rola (ex.: modal com abas).
+   */
+  scrollable?: boolean;
 }
 
 export const ResponsiveDialogContent = React.forwardRef<
   HTMLDivElement,
   ResponsiveDialogContentProps
->(({ className, children, size, hideClose, noPadding = false, ...props }, ref) => {
+>(({ className, children, size, hideClose, noPadding = false, scrollable = true, ...props }, ref) => {
   const { isDesktop } = useResponsiveDialog();
 
   if (isDesktop) {
@@ -145,12 +152,21 @@ export const ResponsiveDialogContent = React.forwardRef<
       )}
       {...props}
     >
-      <div className={cn(
-        "flex-1 overflow-y-auto px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-2",
-        noPadding && "p-0 pb-[env(safe-area-inset-bottom)]"
-      )}>
-        {children}
-      </div>
+      {scrollable ? (
+        <div className={cn(
+          "flex-1 overflow-y-auto px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-2",
+          noPadding && "p-0 pb-[env(safe-area-inset-bottom)]"
+        )}>
+          {children}
+        </div>
+      ) : (
+        <div className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2",
+          noPadding && "p-0 pb-[env(safe-area-inset-bottom)]"
+        )}>
+          {children}
+        </div>
+      )}
     </DrawerContent>
   );
 });
