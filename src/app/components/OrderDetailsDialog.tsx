@@ -31,7 +31,7 @@ import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
 import { reconstructOrderProducts } from '../utils/reconstructOrderProducts';
 import { secureRandomId } from '../utils/random';
 import { formatDate, formatDateShort } from '../utils/date';
-import { ORDER_DETAILS_TABS, ORDER_INFO_PART_BY_TAB, ORDER_MORE_ACTIONS, ORDER_STATUS_OPTIONS, DEFAULT_ORDER_DETAILS_TAB, getOrderHeaderDeliveryText, getOrderStatusSelectState, type OrderDetailsTabValue } from '../utils/orderDetailsTabs';
+import { ORDER_DETAILS_TABS, ORDER_INFO_PART_BY_TAB, ORDER_MORE_ACTIONS, ORDER_STATUS_OPTIONS, DEFAULT_ORDER_DETAILS_TAB, getOrderHeaderDeliveryText, getOrderStatusSelectState, isOrderDetailsTabPersistent, type OrderDetailsTabValue } from '../utils/orderDetailsTabs';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection, PendingOrderOperation } from '../../services/pendingOrderOperations';
 import { OrderInfoView } from './orders/OrderInfoView';
 import { OrderWhatsAppNoticesSection } from './orders/OrderWhatsAppNoticesSection';
@@ -1134,7 +1134,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background to-transparent sm:hidden" />
               </div>
 
-              <TabsContent value="resumo" className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar">
+              <TabsContent value="resumo" forceMount={isOrderDetailsTabPersistent('resumo') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar data-[state=inactive]:hidden">
                 {order.isArchived && (
                   <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-500/10 p-3 text-sm text-amber-800 dark:border-amber-700 dark:text-amber-300">
                     <Archive className="mt-0.5 size-4 shrink-0" />
@@ -1152,7 +1152,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 />
               </TabsContent>
 
-              <TabsContent value="producao-entrega" className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar">
+              <TabsContent value="producao-entrega" forceMount={isOrderDetailsTabPersistent('producao-entrega') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar data-[state=inactive]:hidden">
                 <div className="rounded-2xl border border-glass-border bg-card/70 backdrop-blur-md shadow-sm p-4 space-y-2">
                   <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Responsável pela execução</label>
                   {userProfile?.role === 'admin' ? (
@@ -1197,7 +1197,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 />
               </TabsContent>
 
-              <TabsContent value="pagamentos" className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar">
+              <TabsContent value="pagamentos" forceMount={isOrderDetailsTabPersistent('pagamentos') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar data-[state=inactive]:hidden">
                 <OrderInfoView
                   order={effectiveOrder || order}
                   customer={matchedCustomer}
@@ -1206,7 +1206,10 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 />
               </TabsContent>
 
-              <TabsContent value="comunicacao-arquivos" className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar">
+              {/* forceMount nesta aba (ORDER_DETAILS_PERSISTENT_TABS): os rascunhos
+                  da seção de Avisos de WhatsApp vivem em estado local dela e não
+                  podem se perder ao trocar de aba e voltar. */}
+              <TabsContent value="comunicacao-arquivos" forceMount={isOrderDetailsTabPersistent('comunicacao-arquivos') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 custom-scrollbar data-[state=inactive]:hidden">
                 {shouldShowOrderWhatsAppNoticesFailClosed(order, convertedCatalogOrderIdsState, convertedCatalogOrderIds) && (
                   <OrderWhatsAppNoticesSection
                     order={effectiveOrder || order}

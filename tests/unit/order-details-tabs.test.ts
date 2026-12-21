@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_ORDER_DETAILS_TAB,
   ORDER_DETAILS_TABS,
+  ORDER_DETAILS_PERSISTENT_TABS,
   ORDER_INFO_PART_BY_TAB,
   ORDER_MORE_ACTIONS,
   ORDER_STATUS_OPTIONS,
   getOrderHeaderDeliveryText,
   getOrderStatusSelectState,
+  isOrderDetailsTabPersistent,
 } from '@/app/utils/orderDetailsTabs';
 
 describe('modal de detalhes do pedido — recomposição em abas (Direção A)', () => {
@@ -76,6 +78,23 @@ describe('modal de detalhes do pedido — recomposição em abas (Direção A)',
     expect(getOrderHeaderDeliveryText('', format)).toBe('A combinar');
     expect(getOrderHeaderDeliveryText(undefined, format)).toBe('A combinar');
     expect(getOrderHeaderDeliveryText(null, format)).toBe('A combinar');
+  });
+
+  it('montagem persistente: só a aba Comunicação e Arquivos permanece montada', () => {
+    // A seção de Avisos de WhatsApp guarda rascunho/seleção/imagem em estado
+    // local; sem forceMount, trocar de aba e voltar descartava a mensagem.
+    expect(ORDER_DETAILS_PERSISTENT_TABS).toEqual(['comunicacao-arquivos']);
+    expect(isOrderDetailsTabPersistent('comunicacao-arquivos')).toBe(true);
+    expect(isOrderDetailsTabPersistent('resumo')).toBe(false);
+    expect(isOrderDetailsTabPersistent('producao-entrega')).toBe(false);
+    expect(isOrderDetailsTabPersistent('pagamentos')).toBe(false);
+  });
+
+  it('montagem persistente: toda aba persistente é uma aba válida do modal', () => {
+    const values = ORDER_DETAILS_TABS.map((tab) => tab.value);
+    for (const value of ORDER_DETAILS_PERSISTENT_TABS) {
+      expect(values).toContain(value);
+    }
   });
 
   it('menu "Mais ações" reúne todas as ações que existiam no cabeçalho/rodapé', () => {

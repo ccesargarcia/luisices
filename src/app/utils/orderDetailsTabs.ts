@@ -56,6 +56,29 @@ export const ORDER_INFO_PART_BY_TAB: {
   'comunicacao-arquivos': null,
 };
 
+/**
+ * Abas cujo conteúdo permanece montado mesmo quando inativas (`forceMount`
+ * do Radix Tabs + ocultação por `data-[state=inactive]:hidden`, o mesmo
+ * padrão da tela de ApiDocs). O componente passa o retorno de
+ * `isOrderDetailsTabPersistent` ao `forceMount` de cada `TabsContent`,
+ * então mudar esta lista muda a tela.
+ *
+ * Só a Comunicação e Arquivos: a seção de Avisos de WhatsApp guarda
+ * rascunho editado, seleção do aviso e imagem personalizada em estado
+ * local, e antes da recomposição em abas ela ficava montada o tempo todo.
+ * Sem a montagem persistente, trocar de aba e voltar descartava a
+ * mensagem digitada sem nenhum aviso. As demais abas são visões derivadas
+ * das props do pedido e remontam sem perda.
+ */
+export const ORDER_DETAILS_PERSISTENT_TABS: readonly OrderDetailsTabValue[] = [
+  'comunicacao-arquivos',
+] as const;
+
+/** `true` quando o conteúdo da aba deve permanecer montado mesmo inativo. */
+export function isOrderDetailsTabPersistent(value: OrderDetailsTabValue): boolean {
+  return ORDER_DETAILS_PERSISTENT_TABS.includes(value);
+}
+
 /** Estados do seletor de status do cabeçalho (mesmos 4 estados de sempre). */
 export const ORDER_STATUS_OPTIONS: readonly { value: OrderStatus; label: string }[] = [
   { value: 'pending', label: 'Pendente' },

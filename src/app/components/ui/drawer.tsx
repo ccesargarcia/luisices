@@ -4,11 +4,42 @@ import * as React from "react";
 import { Drawer as DrawerPrimitive } from "vaul";
 
 import { cn } from "./utils";
+import { useModalHistory } from "../../utils/modalHistory";
 
 function Drawer({
+  open: controlledOpen,
+  defaultOpen,
+  onOpenChange: controlledOnOpenChange,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  return <DrawerPrimitive.Root data-slot="drawer" {...props} />;
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (!isControlled) {
+        setUncontrolledOpen(nextOpen);
+      }
+      controlledOnOpenChange?.(nextOpen);
+    },
+    [isControlled, controlledOnOpenChange]
+  );
+
+  // Mesmo registro de histórico do Dialog/AlertDialog/Sheet: no caminho
+  // mobile (vaul), o botão Voltar do celular fecha a gaveta em vez de sair
+  // da página. O ResponsiveDialog renderiza Dialog (desktop) OU Drawer
+  // (mobile), nunca os dois ao mesmo tempo — sem registro em dobro.
+  useModalHistory(Boolean(open), () => handleOpenChange(false));
+
+  return (
+    <DrawerPrimitive.Root
+      data-slot="drawer"
+      open={open}
+      onOpenChange={handleOpenChange}
+      {...props}
+    />
+  );
 }
 
 function DrawerTrigger({
