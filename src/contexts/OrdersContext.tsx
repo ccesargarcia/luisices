@@ -8,10 +8,15 @@
  */
 
 import { createContext, useContext, useEffect, useState, useMemo, useCallback, ReactNode } from 'react';
-import { collection, query, where, orderBy, onSnapshot, QuerySnapshot, DocumentData, limit } from 'firebase/firestore';
+import { collection, query, where, orderBy, onSnapshot, QuerySnapshot, DocumentData, QueryDocumentSnapshot, limit, getDocs, startAfter } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from './AuthContext';
 import { Order, UserProfile } from '../app/types';
+import {
+  CONVERTED_CATALOG_ORDER_IDS_PAGE_SIZE,
+  loadAllConvertedCatalogOrderIds,
+  ConvertedCatalogOrderIdsLoadState,
+} from '../app/utils/convertedCatalogOrderIds';
 import { normalizeOrderItems } from '../app/utils/normalizeOrderItems';
 import { toast } from 'sonner';
 
@@ -43,7 +48,23 @@ export interface OrdersContextValue {
   selectedFilterLabel: string;
   activePartnerId: string | null;
   matchesSelectedUser: (userId?: string | null) => boolean;
+  /** Ids de pedidos de produção já convertidos a partir da lojinha
+   *  (`catalogOrders.convertedOrderId`), carregados uma única vez e
+   *  cacheados aqui — vínculo reverso usado pelo gate dos avisos de
+   *  WhatsApp no modal do pedido. Somente leitura. Só é um conjunto
+   *  COMPLETO (paginado até esgotar) quando
+   *  `convertedCatalogOrderIdsState === 'ready'`; nos demais estados
+   *  está vazio e não deve ser tratado como conjunto válido. */
+  convertedCatalogOrderIds: ReadonlySet<string>;
+  /** Estado da carga do vínculo reverso: `loading` (ainda carregando),
+   *  `denied` (sem permissão de leitura da lojinha), `ready` (conjunto
+   *  completo carregado, possivelmente vazio) ou `error` (falha em
+   *  alguma página da carga). O gate dos avisos é fail-closed: a seção
+   *  só aparece com `ready`. */
+  convertedCatalogOrderIdsState: ConvertedCatalogOrderIdsLoadState;
 }
+
+const EMPTY_CONVERTED_IDS: ReadonlySet<string> = new Set<string>();
 
 const STORAGE_KEY = 'luisices_admin_selected_users';
 
@@ -78,6 +99,8 @@ const OrdersContext = createContext<OrdersContextValue>({
   selectedFilterLabel: 'Todos (Tudo)',
   activePartnerId: null,
   matchesSelectedUser: () => true,
+  convertedCatalogOrderIds: EMPTY_CONVERTED_IDS,
+  convertedCatalogOrderIdsState: 'loading',
 });
 
 export function OrdersProvider({ children }: { children: ReactNode }) {
@@ -86,6 +109,8 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
+  const [convertedCatalogOrderIds, setConvertedCatalogOrderIds] = useState<ReadonlySet<string>>(EMPTY_CONVERTED_IDS);
+  const [convertedCatalogOrderIdsState, setConvertedCatalogOrderIdsState] = useState<ConvertedCatalogOrderIdsLoadState>('loading');
   const [selectedUserIds, setSelectedUserIdsState] = useState<string[]>(getInitialSelectedUsers);
   const [reloadToken, setReloadToken] = useState(0);
 
@@ -111,6 +136,66 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', handleResume);
     };
   }, [user]);
+
+  // Vínculo reverso da lojinha: consulta somente leitura a
+  // `catalogOrders` (status 'converted'), PAGINADA até esgotar os
+  // resultados, cacheada neste contexto e refeita apenas quando o
+  // usuário muda ou refreshOrders() é chamado — nunca por abertura de
+  // modal. O estado da carga é explícito e fail-closed: `ready` só
+  // quando TODAS as páginas carregaram (conjunto completo); falha em
+  // qualquer página vira `error` (nunca `ready` parcial) e
+  // permission-denied vira `denied`, distinguível de um `ready` com
+  // conjunto legitimamente vazio. Quem não tem permissão de leitura da
+  // lojinha (regras exigem canManageCatalogOrders) fica em `denied` —
+  // e, pelo gate fail-closed, sem a seção de avisos nem em pedidos
+  // manuais (trade-off aceito pelo dono do produto em 2026-12-21).
+  useEffect(() => {
+    if (!user || !userProfile || authLoading) {
+      setConvertedCatalogOrderIds(EMPTY_CONVERTED_IDS);
+      setConvertedCatalogOrderIdsState('loading');
+      return;
+    }
+    let cancelled = false;
+    setConvertedCatalogOrderIds(EMPTY_CONVERTED_IDS);
+    setConvertedCatalogOrderIdsState('loading');
+    (async () => {
+      const result = await loadAllConvertedCatalogOrderIds(async (cursor) => {
+        const catalogRef = collection(db, 'catalogOrders');
+        const pageQuery = cursor
+          ? query(
+              catalogRef,
+              where('status', '==', 'converted'),
+              startAfter(cursor as QueryDocumentSnapshot<DocumentData>),
+              limit(CONVERTED_CATALOG_ORDER_IDS_PAGE_SIZE),
+            )
+          : query(
+              catalogRef,
+              where('status', '==', 'converted'),
+              limit(CONVERTED_CATALOG_ORDER_IDS_PAGE_SIZE),
+            );
+        const snap = await getDocs(pageQuery);
+        const pageIds: string[] = [];
+        snap.docs.forEach((d) => {
+          const convertedId = d.data()?.convertedOrderId;
+          if (typeof convertedId === 'string' && convertedId) pageIds.push(convertedId);
+        });
+        return {
+          convertedOrderIds: pageIds,
+          // Página cheia pode ter continuação; página parcial encerra.
+          nextCursor: snap.docs.length === CONVERTED_CATALOG_ORDER_IDS_PAGE_SIZE
+            ? snap.docs[snap.docs.length - 1]
+            : null,
+        };
+      });
+      if (cancelled) return;
+      if (result.state === 'error') {
+        console.warn('OrdersContext: falha ao carregar vínculos da lojinha; avisos de WhatsApp ocultos (fail-closed).');
+      }
+      setConvertedCatalogOrderIds(result.ids);
+      setConvertedCatalogOrderIdsState(result.state);
+    })();
+    return () => { cancelled = true; };
+  }, [user?.uid, userProfile?.role, authLoading, reloadToken]);
 
   // Carregar perfis em tempo real quando for admin ou funcionário
   useEffect(() => {
@@ -221,6 +306,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         cardColor: data.cardColor,
         userId: data.userId,
         source: data.source,
+        catalogOrderId: data.catalogOrderId ?? null,
         idempotencyKey: data.idempotencyKey,
         requiresFinancialApproval: Boolean(data.requiresFinancialApproval),
         financialWarning: data.financialWarning || null,
@@ -624,6 +710,8 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         selectedFilterLabel,
         activePartnerId,
         matchesSelectedUser,
+        convertedCatalogOrderIds,
+        convertedCatalogOrderIdsState,
       }}
     >
       {children}

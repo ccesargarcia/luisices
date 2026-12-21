@@ -16,6 +16,12 @@ interface WhatsAppTemplateSectionProps {
   onWhatsappOrderTemplateChange: (template: string) => void;
   whatsappOrderAction: 'message' | 'illustrated_note';
   onWhatsappOrderActionChange: (action: 'message' | 'illustrated_note') => void;
+  whatsappNoticeReadyTemplate: string;
+  onWhatsappNoticeReadyTemplateChange: (template: string) => void;
+  whatsappNoticePickupTemplate: string;
+  onWhatsappNoticePickupTemplateChange: (template: string) => void;
+  whatsappNoticePaymentTemplate: string;
+  onWhatsappNoticePaymentTemplateChange: (template: string) => void;
   pixKey: string;
   onPixKeyChange: (pixKey: string) => void;
   onSave: () => Promise<void>;
@@ -31,6 +37,12 @@ export function WhatsAppTemplateSection({
   onWhatsappOrderTemplateChange,
   whatsappOrderAction,
   onWhatsappOrderActionChange,
+  whatsappNoticeReadyTemplate,
+  onWhatsappNoticeReadyTemplateChange,
+  whatsappNoticePickupTemplate,
+  onWhatsappNoticePickupTemplateChange,
+  whatsappNoticePaymentTemplate,
+  onWhatsappNoticePaymentTemplateChange,
   pixKey,
   onPixKeyChange,
   onSave,
@@ -267,6 +279,45 @@ export function WhatsAppTemplateSection({
             <p className="whitespace-pre-wrap text-sm text-foreground">{orderPreview}</p>
           </div>
           <p className="text-xs text-muted-foreground">Se apagar um campo opcional, como {'{pagamento}'}, ele ficará vazio quando não houver essa informação no pedido. Os campos desconhecidos permanecem no texto para facilitar a correção.</p>
+        </div>
+
+        <div className="space-y-4 border-t border-glass-border pt-5">
+          <div className="space-y-1">
+            <h3 className="font-semibold text-foreground">Avisos de WhatsApp no pedido</h3>
+            <p className="text-sm text-muted-foreground">
+              Textos padrão dos avisos com arte oficial exibidos no modal de detalhes de pedidos criados manualmente pela equipe (pedidos da lojinha não mostram os avisos). Use {'{nome}'}, {'{produto}'}, {'{valor}'} e {'{data de entrega}'}; o texto ainda pode ser ajustado na hora do envio.
+            </p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="whatsapp-notice-ready-template">Pedido pronto</Label>
+            <Textarea
+              id="whatsapp-notice-ready-template"
+              value={whatsappNoticeReadyTemplate}
+              onChange={(event) => onWhatsappNoticeReadyTemplateChange(event.target.value)}
+              rows={4}
+              className="font-mono text-xs sm:text-sm"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="whatsapp-notice-pickup-template">Lembrete de retirada</Label>
+            <Textarea
+              id="whatsapp-notice-pickup-template"
+              value={whatsappNoticePickupTemplate}
+              onChange={(event) => onWhatsappNoticePickupTemplateChange(event.target.value)}
+              rows={4}
+              className="font-mono text-xs sm:text-sm"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="whatsapp-notice-payment-template">Pagamento recebido</Label>
+            <Textarea
+              id="whatsapp-notice-payment-template"
+              value={whatsappNoticePaymentTemplate}
+              onChange={(event) => onWhatsappNoticePaymentTemplateChange(event.target.value)}
+              rows={4}
+              className="font-mono text-xs sm:text-sm"
+            />
+          </div>
         </div>
 
         <div className="flex items-center gap-3 pt-2">
