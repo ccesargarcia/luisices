@@ -51,6 +51,7 @@ function sanitizeChipId(value) {
 const ROUTE_INTENT = Object.freeze({
   alexa_help: { intentDomain: 'ajuda', intentKind: 'ajuda', routeTaken: 'faq' },
   store_help: { intentDomain: 'lojinha', intentKind: 'ajuda', routeTaken: 'faq' },
+  team_help: { intentDomain: 'equipe', intentKind: 'ajuda', routeTaken: 'faq' },
   daily_briefing: { intentDomain: 'agenda', intentKind: 'consulta', routeTaken: 'planner' },
   get_financial_summary: { intentDomain: 'financeiro', intentKind: 'consulta', routeTaken: 'planner' },
   financial_analysis: { intentDomain: 'financeiro', intentKind: 'analise', routeTaken: 'planner' },
@@ -64,6 +65,7 @@ const ROUTE_INTENT = Object.freeze({
     intentDomain: 'clientes', intentKind: 'consulta', routeTaken: 'esclarecimento', fallbackReason: 'ambiguo',
   },
   catalog_query: { intentDomain: 'catalogo', intentKind: 'consulta', routeTaken: 'planner' },
+  team_query: { intentDomain: 'equipe', intentKind: 'lista', routeTaken: 'planner' },
   catalog_query_clarification: {
     intentDomain: 'catalogo', intentKind: 'consulta', routeTaken: 'esclarecimento', fallbackReason: 'ambiguo',
   },

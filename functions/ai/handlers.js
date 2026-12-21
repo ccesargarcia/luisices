@@ -14,6 +14,7 @@ const { INPUT_LIMITS, TIMEOUTS, MODEL_CONFIG, TOOL_LIMITS, BUSINESS_TIMEZONE } =
 const { matchDeterministicRoute, normalizeMessage } = require('./deterministicRoutes');
 const { matchAlexaHelp, isAlexaInformationalQuestion } = require('./alexaHelp');
 const { matchStoreHelp, isStoreInformationalQuestion } = require('./storeHelp');
+const { matchTeamHelp, isTeamInformationalQuestion } = require('./teamHelp');
 const { parseOrderQuery, parseOrderFollowUp, formatOrderList, serializeOrderPlan, planFromSerialized } = require('./dynamicOrderQueries');
 const {
   parseCustomerQuery,
@@ -40,6 +41,13 @@ const {
   catalogPlanFromSerialized,
   serializableCatalogCandidates,
 } = require('./dynamicCatalogQueries');
+const {
+  parseTeamQuery,
+  parseTeamFollowUp,
+  formatTeamList,
+  serializeTeamPlan,
+  teamPlanFromSerialized,
+} = require('./dynamicTeamQueries');
 const {
   isFinancialAnalysisIntent,
   planFinancialAnalysis,
@@ -857,6 +865,34 @@ function createAiAgentChatHandler(deps = {}) {
         references: [],
       };
     }
+    // 2a2. FAQ de equipe/usuários/permissões (fase 3B): pergunta de
+    // manual inequívoca sobre convidar, permissões e desativar responde
+    // do fluxo validado da página Usuários, sem Gemini. Dado de pessoa
+    // concreta e ação retornam null no matcher e seguem o fluxo normal.
+    const teamHelp = !(image && image.base64) && !alexaHelp && !storeHelp ? matchTeamHelp(cleanMessage) : null;
+    if (teamHelp) {
+      logCopilotTelemetry({
+        route: 'deterministic',
+        deterministicRoute: 'team_help',
+        startedAt: handlerStartedAt,
+        telemetry: telemetryBase,
+      });
+      return {
+        success: true,
+        reply: teamHelp.reply,
+        orderDraft: null,
+        whatsappDraft: null,
+        pricingEstimate: null,
+        galleryItems: null,
+        modelUsed: null,
+        cachedContentTokens: 0,
+        catalogLoaded: false,
+        deterministicRoute: 'team_help',
+        synthesisUsed: false,
+        contextApplied: false,
+        references: [],
+      };
+    }
 
     // 2b. Contexto estruturado (PR 2): tela por allowlist, entidade em foco e
     // referências recentes validadas no backend contra tenant/papel/
@@ -978,7 +1014,12 @@ function createAiAgentChatHandler(deps = {}) {
     // precedência, o bloco de pedidos (que roda primeiro) roubava o
     // follow-up dos devedores. Consulta fresca do outro domínio continua
     // casando pelo parser direto.
-    const plannerKinds = ['order_query', 'customer_query', 'catalog_query'];
+    // Os QUATRO planners dinâmicos entram na seleção: sem team_query
+    // aqui, a referência de equipe era ignorada e um "mostra mais"
+    // após listar a equipe paginava o planner antigo (regressão Codex
+    // PR #382). Cada bloco abaixo compara latestPlannerKind com o
+    // próprio kind — a precedência é sempre pelo capturedAt.
+    const plannerKinds = ['order_query', 'customer_query', 'catalog_query', 'team_query'];
     let latestPlannerKind = null;
     let latestPlannerAt = '';
     for (const reference of resolvedContext?.references || []) {
@@ -1480,6 +1521,94 @@ function createAiAgentChatHandler(deps = {}) {
         }
         throw catalogError;
       }
+    }
+
+    // 2b5. Consultas dinâmicas de equipe (fase 3B dinâmica): lista de
+    // colaboradores (papel/status) sobre o executor existente
+    // get_user_summary sem identificador, sem Gemini. A pré-checagem
+    // espelha EXATAMENTE o gate do executor: somente administradores —
+    // sem ele, a rota nem executa (nada de nome/papel vaza para perfil
+    // sem acesso). Escala/folga NÃO têm dado no sistema (userProfiles
+    // não guarda jornada): o parser retorna null para essas perguntas e
+    // elas seguem no fluxo normal — nunca responde com o cadastro como
+    // se fosse escala. A referência guarda só filtro/papel/paginação.
+    const seedTeamReference = resolvedContext?.references?.find((reference) => reference.kind === 'team_query');
+    const seedTeamPlan = seedTeamReference ? teamPlanFromSerialized(seedTeamReference.query) : null;
+    const teamPlan = !hasImageInput
+      ? (latestPlannerKind && latestPlannerKind !== 'team_query'
+        ? parseTeamQuery(cleanMessage)
+        : (parseTeamFollowUp(cleanMessage, history, seedTeamPlan) || parseTeamQuery(cleanMessage)))
+      : null;
+    const canRunTeamPlan = teamPlan && toolsExecutor
+      && typeof toolsExecutor.executeUserSummary === 'function';
+    if (canRunTeamPlan) {
+      if (!scope.isAdmin) {
+        const err = new Error('Acesso restrito a administradores.');
+        err.code = 'permission-denied';
+        logCopilotTelemetry({
+          route: 'deterministic',
+          deterministicRoute: 'team_query',
+          startedAt: handlerStartedAt,
+          status: 'error',
+          errorCode: err.code,
+          telemetry: telemetryBase,
+        });
+        throw err;
+      }
+      const teamSummary = await toolsExecutor.executeUserSummary({}, scope);
+      if (!teamSummary?.authorized) {
+        const err = new Error('Acesso restrito a administradores.');
+        err.code = 'permission-denied';
+        logCopilotTelemetry({
+          route: 'deterministic',
+          deterministicRoute: 'team_query',
+          startedAt: handlerStartedAt,
+          status: 'error',
+          errorCode: err.code,
+          telemetry: telemetryBase,
+        });
+        throw err;
+      }
+      const allMembers = Array.isArray(teamSummary.members) ? teamSummary.members : [];
+      // O repositório lê userProfiles com teto interno (5000): bater no
+      // teto é declarado como parcialidade, nunca como total fechado.
+      const isPartial = allMembers.length >= 5000;
+      const filtered = allMembers
+        .filter((member) => {
+          if (teamPlan.filter === 'active' && member.active === false) return false;
+          if (teamPlan.filter === 'inactive' && member.active !== false) return false;
+          if (teamPlan.role && member.role !== teamPlan.role) return false;
+          return true;
+        })
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
+      const teamOffset = teamPlan.offset || 0;
+      const teamSlice = filtered.slice(teamOffset, teamOffset + teamPlan.limit);
+      logCopilotTelemetry({ route: 'deterministic', deterministicRoute: 'team_query', startedAt: handlerStartedAt, telemetry: telemetryBase });
+      return {
+        success: true,
+        reply: formatTeamList(teamSlice, teamPlan, {
+          total: filtered.length,
+          hasMore: filtered.length > teamOffset + teamPlan.limit,
+          isPartial,
+        }),
+        orderDraft: null,
+        whatsappDraft: null,
+        pricingEstimate: null,
+        galleryItems: null,
+        modelUsed: null,
+        cachedContentTokens: 0,
+        catalogLoaded: false,
+        deterministicRoute: 'team_query',
+        synthesisUsed: false,
+        contextApplied: hasClientContext,
+        references: [
+          {
+            kind: 'team_query',
+            query: serializeTeamPlan(teamPlan),
+            capturedAt: new Date().toISOString(),
+          },
+        ].slice(0, 8),
+      };
     }
 
     // 2c. Análise financeira comparável: perguntas como "por que o
