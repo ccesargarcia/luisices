@@ -537,3 +537,113 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
     expect(badgeTexts()).toContain('Somente texto');
   });
 });
+
+describe('Seção Avisos de WhatsApp — prévia completa da arte (lightbox)', () => {
+  const enlargeButton = () =>
+    document.querySelector('button[aria-label^="Ampliar imagem do aviso"]') as HTMLButtonElement | null;
+  const lightbox = () =>
+    Array.from(document.querySelectorAll('[data-slot="dialog-content"]')).find((el) =>
+      el.querySelector('img'),
+    ) as HTMLElement | undefined;
+  const lightboxImg = () => lightbox()?.querySelector('img') as HTMLImageElement | null;
+
+  it('a miniatura carregada é um botão de verdade, com o rótulo de ampliar', async () => {
+    await mount(baseOrder);
+
+    const button = enlargeButton();
+    expect(button).toBeTruthy();
+    expect(button!.getAttribute('aria-label')).toBe('Ampliar imagem do aviso Pedido pronto');
+    // A miniatura continua cortada no slot (object-cover); quem mostra a
+    // imagem inteira é a prévia ampliada.
+    const thumb = button!.querySelector('img');
+    expect(thumb?.getAttribute('src')).toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
+    expect(thumb?.className).toContain('object-cover');
+    expect(lightbox()).toBeUndefined();
+  });
+
+  it('clicar na miniatura abre a prévia com a imagem INTEIRA (object-contain), sobre o modal', async () => {
+    await mount(baseOrder);
+    await clickEl(enlargeButton()!);
+    await flush();
+
+    const box = lightbox();
+    expect(box).toBeDefined();
+    const img = lightboxImg();
+    expect(img?.getAttribute('src')).toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
+    expect(img?.className).toContain('object-contain');
+    expect(img?.className).not.toContain('object-cover');
+    // A seção continua montada por baixo (o modal do pedido não fechou).
+    expect(document.querySelector('section[aria-label="Avisos de WhatsApp do pedido"]')).toBeTruthy();
+  });
+
+  it('fechar pelo botão X devolve à seção com o estado preservado (seleção e modo)', async () => {
+    await mount(baseOrder);
+    // Estado que precisa sobreviver ao abre/fecha da prévia.
+    await clickEl(checkbox());
+    expect(checkbox().getAttribute('data-state')).toBe('checked');
+    await chooseSelectItem('#order-notice-kind', 'Lembrete de retirada');
+    expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/lembrete-retirada.jpg');
+
+    await clickEl(enlargeButton()!);
+    await flush();
+    expect(lightbox()).toBeDefined();
+    expect(lightboxImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/lembrete-retirada.jpg');
+
+    const close = lightbox()!.querySelector('[data-slot="dialog-close"]') as HTMLElement;
+    expect(close).toBeTruthy();
+    await clickEl(close);
+    await flush();
+
+    expect(lightbox()).toBeUndefined();
+    // Nada da seção se perdeu: seleção, arte e modo seguem os mesmos.
+    expect(kindTrigger().textContent).toContain('Lembrete de retirada');
+    expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/lembrete-retirada.jpg');
+    expect(checkbox().getAttribute('data-state')).toBe('checked');
+    expect(enlargeButton()).toBeTruthy();
+  });
+
+  it('Esc fecha só a prévia (a seção continua montada)', async () => {
+    await mount(baseOrder);
+    await clickEl(enlargeButton()!);
+    await flush();
+    expect(lightbox()).toBeDefined();
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(lightbox()).toBeUndefined();
+    expect(document.querySelector('section[aria-label="Avisos de WhatsApp do pedido"]')).toBeTruthy();
+  });
+
+  it('sem arte carregada não há botão de ampliar (falha de carga e slot vazio)', async () => {
+    globalThis.fetch = failFetch() as any;
+    await mount({ ...baseOrder, id: 'ord-falha-2', status: 'completed', updatedAt: new Date().toISOString() });
+    expect(bodyText()).toContain('A arte não carregou');
+    expect(enlargeButton()).toBeNull();
+
+    // Personalizado sem imagem: slot vazio (ícone), sem botão.
+    globalThis.fetch = okFetch() as any;
+    if (root) act(() => root!.unmount());
+    root = undefined;
+    await mount({ ...baseOrder, id: 'ord-custom' });
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    expect(enlargeButton()).toBeNull();
+  });
+
+  it('a prévia também vale para a imagem PERSONALIZADA enviada', async () => {
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    expect(bodyText()).toContain('Imagem personalizada ativa');
+
+    const button = enlargeButton();
+    expect(button).toBeTruthy();
+    await clickEl(button!);
+    await flush();
+    expect(lightboxImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+    expect(lightboxImg()?.className).toContain('object-contain');
+  });
+});

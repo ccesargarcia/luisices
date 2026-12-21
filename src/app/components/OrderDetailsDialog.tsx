@@ -1258,16 +1258,32 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 (provado com renderização real em 360px e 390px — a
                 11px o rótulo mais longo, "Comunicação", passava 4px da
                 célula de ¼ em 360px; a 10px cabe inteiro, com folga).
-                Em `lg`+ voltam o tamanho e o padding de sempre.
                 O `min-w-0` nos gatilhos continua valendo (achado P2 do
                 #396): sem ele, o `flex-1` respeita a largura mínima
                 intrínseca (palavra + padding) e a soma das 4 abas passa
                 da faixa em ~360px.
+                No DESKTOP a mesma regra morde do outro lado (fotos do
+                Caio no dev, 2026-12-21 ~18:00): o diálogo é limitado a
+                `max-w-2xl` (672px) em qualquer viewport, então a célula
+                de ¼ da faixa mede ~151px — e o rótulo completo mais
+                longo, "Comunicação e Arquivos", a 14px (`lg:text-sm`)
+                mede 164px na Manrope real: vazava ~6px para cada lado
+                da pílula ativa (a palavra começava antes da pílula e
+                terminava depois dela, com cara de cortada) e encostava
+                na borda direita da faixa. Medido com renderização real
+                (Playwright, 1440×900 e 1920×1080, com e sem a variante
+                beta): a CAIXA do diálogo está sempre centrada (delta 0)
+                — o defeito era só o rótulo maior que a célula. Por isso
+                em `lg` a faixa usa 12px (`lg:text-xs`) com tracking
+                apertado: o rótulo mais longo cai para ~139px e volta a
+                caber INTEIRO dentro da célula, com ~12px de folga;
+                13px foi medido antes e ainda vazava (152,9px > 151px).
+                O padding de `lg` (`lg:px-3`) fica como estava.
               */}
               <div className="shrink-0 px-4 pt-3 sm:px-6 lg:px-7">
                 <TabsList className="h-11 w-full" aria-label="Seções dos detalhes do pedido">
                   {ORDER_DETAILS_TABS.map((tab) => (
-                    <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-sm lg:tracking-normal">
+                    <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-xs lg:tracking-tight">
                       <span className="lg:hidden">{tab.shortLabel}</span>
                       <span className="hidden lg:inline">{tab.label}</span>
                     </TabsTrigger>

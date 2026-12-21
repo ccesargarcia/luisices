@@ -191,7 +191,7 @@ function ViewHarness() {
                 <TabsTrigger
                   key={tab.value}
                   value={tab.value}
-                  className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-sm lg:tracking-normal"
+                  className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-xs lg:tracking-tight"
                 >
                   <span className="lg:hidden">{tab.shortLabel}</span>
                   <span className="hidden lg:inline">{tab.label}</span>

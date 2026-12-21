@@ -214,14 +214,25 @@ describe('modal de detalhes do pedido — navegação das seções (faixa visív
     expect(triggerLine).toContain('text-center');
     // Quem faz a palavra única ("Comunicação") caber na célula de ¼ no
     // estreito é a tipografia reduzida: 10px, tracking apertado e
-    // padding mínimo abaixo de lg; em lg+ voltam tamanho/padding de
-    // sempre. (Provado com renderização real via Playwright: a 11px o
-    // rótulo passava 4px da célula em 360px; a 10px cabe com folga.)
+    // padding mínimo abaixo de lg. (Provado com renderização real via
+    // Playwright: a 11px o rótulo passava 4px da célula em 360px; a
+    // 10px cabe com folga.)
     expect(triggerLine).toContain('text-[10px]');
     expect(triggerLine).toContain('tracking-tight');
     expect(triggerLine).toContain('px-1');
-    expect(triggerLine).toContain('lg:text-sm');
-    expect(triggerLine).toContain('lg:tracking-normal');
+    // No DESKTOP o rótulo completo também precisa caber na célula: o
+    // diálogo é limitado a max-w-2xl (672px) em qualquer viewport, a
+    // célula mede ~151px e "Comunicação e Arquivos" a 14px media
+    // 164px — vazava dos dois lados da pílula (fotos do Caio no dev,
+    // 2026-12-21). Em lg a faixa usa 12px com tracking apertado: o
+    // rótulo cai para ~139px e cabe inteiro, com ~12px de folga
+    // (13px foi medido e ainda vazava: 152,9px > 151px). O padding
+    // de lg (px-3) fica. Provado com renderização real (1440×900 e
+    // 1920×1080, com e sem a variante beta).
+    expect(triggerLine).toContain('lg:text-xs');
+    expect(triggerLine).toContain('lg:tracking-tight');
+    expect(triggerLine).not.toContain('lg:text-sm');
+    expect(triggerLine).not.toContain('lg:tracking-normal');
     expect(triggerLine).toContain('lg:px-3');
   });
 
