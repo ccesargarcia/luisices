@@ -281,7 +281,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   const phoneWarning = getOrderNoticePhoneWarning(order.customerPhone);
 
   return (
-    <section aria-label="Avisos de WhatsApp do pedido" className="rounded-2xl border border-glass-border bg-card/70 backdrop-blur-md shadow-sm p-4 space-y-4">
+    <section aria-label="Avisos de WhatsApp do pedido" className="rounded-2xl border border-glass-border bg-card/70 shadow-sm p-4 space-y-4">
       <div className="space-y-1">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <MessageCircle className="size-4 text-emerald-600" />

@@ -1200,7 +1200,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
               </TabsContent>
 
               <TabsContent value="producao-entrega" forceMount={isOrderDetailsTabPersistent('producao-entrega') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar data-[state=inactive]:hidden">
-                <div className="rounded-2xl border border-glass-border bg-card/70 backdrop-blur-md shadow-sm p-4 space-y-2">
+                <div className="rounded-2xl border border-glass-border bg-card/70 shadow-sm p-4 space-y-2">
                   <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Responsável pela execução</label>
                   {userProfile?.role === 'admin' ? (
                     <Select
