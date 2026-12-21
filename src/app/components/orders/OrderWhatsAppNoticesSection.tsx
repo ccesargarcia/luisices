@@ -171,7 +171,24 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // continuam utilizáveis e só os modelos somem da lista (com um aviso
   // discreto) — diferente do gate de origem, que é fail-closed, aqui um
   // erro de leitura NÃO pode quebrar os avisos que já existiam.
-  const [savedTemplates, setSavedTemplates] = useState<SavedOrderNoticeTemplate[]>([]);
+  // A lista vive num INSTANTÂNEO ETIQUETADO COM O DONO dela (achado do
+  // Codex no PR #402): trocar de tenant NÃO pode deixar os modelos do
+  // dono anterior em cena enquanto a leitura do novo dono está pendente
+  // — nessa janela o menu os oferecia, a seleção os resolvia (dava para
+  // ENVIAR a arte/texto de um tenant ao cliente de outro) e a exclusão
+  // chamava o serviço com o dono NOVO e o ID de um modelo do ANTIGO
+  // (como o ID é determinístico pelo nome, um homônimo do dono novo era
+  // excluído). Por isso NENHUM consumidor lê o instantâneo direto: a
+  // lista e o estado de carga exibidos são DERIVADOS abaixo, e só valem
+  // quando a etiqueta do instantâneo é o dono do pedido em tela. Na
+  // troca de dono, a derivação devolve lista vazia + "carregando" já na
+  // primeira renderização do pedido novo, antes de qualquer efeito; na
+  // recarga do MESMO dono, a etiqueta continua casando e a lista segue
+  // visível, sem flicker.
+  const [savedTemplatesSnapshot, setSavedTemplatesSnapshot] = useState<{
+    ownerId: string | null;
+    templates: SavedOrderNoticeTemplate[];
+  }>({ ownerId: null, templates: [] });
   const [savedTemplatesLoadState, setSavedTemplatesLoadState] = useState<SavedTemplatesLoadState>('loading');
   // Dono dono da carga em voo: trocar de pedido (outro tenant) no meio da
   // leitura não pode deixar a lista de um dono cair na seção de outro.
@@ -192,6 +209,20 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // salvamento dispara reivindica o ref de carga para o dono dela, então
   // só este ref diz se a tela ainda está naquele dono quando ela volta.
   const displayedSavedTemplatesOwnerRef = useRef<string | null>(null);
+  // Lista e estado de carga EXIBIDOS: os do instantâneo, mas só quando
+  // ele é do dono do pedido em tela (ver savedTemplatesSnapshot). Fora
+  // disso — troca de dono com a leitura do novo pendente —, a seção se
+  // comporta como se não houvesse modelo nenhum: o menu não oferece os
+  // do dono anterior, uma seleção `saved:<id>` dele resolve como
+  // inexistente (mensagem vazia, sem arte — nunca o conteúdo dele nem a
+  // arte oficial, o comportamento de seleção pendurada já provado) e
+  // nenhum caminho de exclusão o alcança. TODOS os consumidores da
+  // lista (menu, seleção, rascunhos, salvamento, exclusão) leem ESTAS
+  // derivações, nunca o instantâneo.
+  const savedTemplates =
+    savedTemplatesSnapshot.ownerId === order.userId ? savedTemplatesSnapshot.templates : [];
+  const displayedSavedTemplatesLoadState: SavedTemplatesLoadState =
+    savedTemplatesSnapshot.ownerId === order.userId ? savedTemplatesLoadState : 'loading';
   // Rascunhos de ENVIO por modelo salvo: editar o texto com um modelo
   // selecionado vale só para aquele envio (como os rascunhos dos fixos) —
   // o modelo salvo NUNCA é alterado pela caixa de texto.
@@ -260,14 +291,14 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     try {
       const list = await firebaseNoticeTemplateService.listTemplates(ownerId);
       if (!isLatestLoad()) return false;
-      setSavedTemplates(list);
+      setSavedTemplatesSnapshot({ ownerId, templates: list });
       setSavedTemplatesLoadState('ready');
       return true;
     } catch {
       if (!isLatestLoad()) return false;
       // Degradação registrada: sem a lista, a seção segue com os avisos
       // fixos e o editor; os modelos apenas não aparecem.
-      setSavedTemplates([]);
+      setSavedTemplatesSnapshot({ ownerId, templates: [] });
       setSavedTemplatesLoadState('error');
       return false;
     }
@@ -277,6 +308,20 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     displayedSavedTemplatesOwnerRef.current = order.userId;
     void loadSavedTemplates(order.userId);
   }, [order.userId, loadSavedTemplates]);
+
+  // Troca de DONO (tenant), mesmo com o mesmo pedido em tela: os
+  // rascunhos de envio são chaveados pelo ID do modelo — e o ID é
+  // determinístico pelo nome, IGUAL entre tenants para nomes iguais —
+  // então um rascunho digitado sobre o "Natal" de um tenant vazaria
+  // para o "Natal" homônimo do outro quando a lista dele carregasse.
+  // Rascunho é do dono, como a lista: troca de dono zera os rascunhos e
+  // fecha uma confirmação de exclusão aberta (o modelo dela é do dono
+  // anterior; com a lista segregada, a seleção já não o resolve, e a
+  // confirmação não pode ficar de pé sobre um modelo fora de cena).
+  useEffect(() => {
+    setSavedDrafts({});
+    setDeleteTemplateDialogOpen(false);
+  }, [order.userId]);
 
   // Derivações da seleção: qual modelo salvo está selecionado (se algum),
   // se a seleção é o editor e qual aviso fixo está selecionado (se algum).
@@ -293,11 +338,11 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // excluído em outra sessão), a seleção volta ao aviso sugerido/fixo —
   // nunca fica pendurada num modelo fantasma.
   useEffect(() => {
-    if (savedTemplatesLoadState !== 'ready') return;
+    if (displayedSavedTemplatesLoadState !== 'ready') return;
     if (savedTemplateId && !selectedSavedTemplate) {
       setSelection(suggestedSelection ?? 'order-ready');
     }
-  }, [savedTemplatesLoadState, savedTemplateId, selectedSavedTemplate, suggestedSelection]);
+  }, [displayedSavedTemplatesLoadState, savedTemplateId, selectedSavedTemplate, suggestedSelection]);
 
   // Opções do menu "Tipo de aviso": os 3 fixos, cada modelo salvo PELO
   // NOME e, ao final, o editor de modelo novo.
@@ -626,8 +671,17 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
       // não pode receber o modelo alheio na lista).
       const keepCreatedLocally = (list: SavedOrderNoticeTemplate[]) =>
         sortSavedOrderNoticeTemplates([...list.filter((template) => template.id !== created.id), created]);
+      // A inclusão grava no instantâneo ETIQUETADO com o dono do
+      // salvamento, partindo da lista DELE (se o instantâneo ainda é de
+      // outro dono — a carga deste está pendente —, a base é vazia:
+      // modelo de um dono nunca se mistura à lista de outro).
+      const includeCreatedLocally = () =>
+        setSavedTemplatesSnapshot((prev) => ({
+          ownerId: saveOwnerId,
+          templates: keepCreatedLocally(prev.ownerId === saveOwnerId ? prev.templates : []),
+        }));
       if (displayedSavedTemplatesOwnerRef.current === saveOwnerId) {
-        setSavedTemplates((prev) => keepCreatedLocally(prev));
+        includeCreatedLocally();
       }
       if (isCurrentSave() && displayedSavedTemplatesOwnerRef.current === saveOwnerId) {
         const reloaded = await loadSavedTemplates(saveOwnerId);
@@ -644,7 +698,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
           if (!reloaded) {
             // A recarga falhou e esvaziou a lista: o modelo criado volta ao
             // estado, para seguir selecionado com a arte e o texto DELE.
-            setSavedTemplates((prev) => keepCreatedLocally(prev));
+            includeCreatedLocally();
           }
           // O editor renasce limpo e a seleção cai no modelo recém-salvo: o
           // texto/imagem que a operadora vê passam a vir do modelo.
@@ -880,7 +934,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         {/* Falha ao carregar os modelos salvos: a seção degrada para os
             avisos fixos + editor (que seguem funcionando) e avisa aqui,
             discretamente, por que os modelos não apareceram. */}
-        {savedTemplatesLoadState === 'error' && (
+        {displayedSavedTemplatesLoadState === 'error' && (
           <p className="text-xs text-muted-foreground">
             Não foi possível carregar seus modelos salvos; os avisos fixos continuam disponíveis.
           </p>

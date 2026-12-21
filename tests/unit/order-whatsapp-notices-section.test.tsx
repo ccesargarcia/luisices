@@ -1612,3 +1612,190 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     expect(textarea().value).toContain('Feliz Natal, Mariana Silva!');
   });
 });
+
+describe('Seção Avisos de WhatsApp — segregação da lista de modelos por dono (troca de tenant)', () => {
+  const NATAL_A = {
+    id: 'natal',
+    name: 'Natal',
+    text: 'Feliz Natal do tenant A, {nome}!',
+    image: null,
+    createdAt: '2026-12-01T10:00:00.000Z',
+  };
+  const MAES_A = {
+    id: 'tpl-maes',
+    name: 'Dia das Mães',
+    text: 'Olá do tenant A, {nome}!',
+    image: { url: UPLOADED_URL, path: 'users/user-1/whatsapp-notices/templates/tpl-maes.webp' },
+    createdAt: '2026-12-02T10:00:00.000Z',
+  };
+  const NATAL_B = {
+    id: 'natal',
+    name: 'Natal',
+    text: 'Feliz Natal do tenant B, {nome}!',
+    image: null,
+    createdAt: '2026-12-03T10:00:00.000Z',
+  };
+
+  /** Re-renderiza a MESMA seção com outro pedido/dono (a troca dentro do modal aberto). */
+  const rerenderOrder = async (order: any) => {
+    await act(async () => {
+      root!.render(<OrderWhatsAppNoticesSection order={order} />);
+    });
+    await flush();
+  };
+
+  /** Abre o menu do tipo de aviso e devolve os textos dos itens, na ordem. */
+  async function listKindMenuItems(): Promise<string[]> {
+    await act(async () => {
+      kindTrigger().dispatchEvent(pev('pointerdown'));
+    });
+    await flush();
+    const items = Array.from(document.querySelectorAll('[data-slot="select-item"]')).map(
+      (el) => el.textContent?.trim() ?? '',
+    );
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await flush();
+    return items;
+  }
+
+  it('REGRESSÃO (Codex #402): trocar de TENANT com a leitura do novo dono PENDENTE — nenhum modelo do dono anterior fica em cena (menu, seleção, arte e texto)', async () => {
+    // No código anterior, a troca de dono mantinha `savedTemplates` com
+    // a lista do tenant A enquanto a leitura de B estava pendente: o
+    // menu continuava habilitado com os modelos de A e a seleção os
+    // resolvia — dava para selecionar e ENVIAR a arte/texto de A ao
+    // cliente de B.
+    const pendingB = deferred<any[]>();
+    templateServiceMocks.listTemplates.mockImplementation(async (ownerId: string) => {
+      if (ownerId === 'user-2') return pendingB.promise;
+      return [NATAL_A, MAES_A];
+    });
+
+    // Tenant A: seleciona o modelo COM imagem de A — arte e texto dele em cena.
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Dia das Mães');
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+    expect(textarea().value).toContain('Olá do tenant A, Mariana Silva!');
+
+    // MESMO pedido, outro tenant (userId muda, o id do pedido não), com
+    // a leitura de B PENDENTE: a lista de A sai de cena imediatamente.
+    await rerenderOrder({ ...baseOrder, userId: 'user-2' });
+
+    // (1) O menu não oferece nenhum modelo de A.
+    expect(await listKindMenuItems(), 'o menu não oferece modelo do tenant anterior').toEqual([
+      'Pedido pronto',
+      'Lembrete de retirada',
+      'Pagamento recebido',
+      'Novo personalizado…',
+    ]);
+    // (2) A seleção que apontava para o modelo de A resolve como
+    // inexistente: sem a arte dele, sem o texto dele — e sem cair na
+    // arte oficial.
+    expect(slotImg(), 'a arte do tenant anterior sai do slot').toBeNull();
+    expect(textarea().value, 'o texto do tenant anterior sai da caixa').toBe('');
+    expect(bodyText()).not.toContain('Olá do tenant A');
+    expect(bodyText()).not.toContain('Feliz Natal do tenant A');
+    // (3) Sem modelo resolvido, não há bloco de exclusão em cena.
+    expect(buttonByText('Excluir modelo')).toBeFalsy();
+
+    // Quando a leitura de B conclui (sem modelos), a seleção pendurada
+    // é corrigida para o aviso sugerido/fixo — nunca para conteúdo de A.
+    await act(async () => {
+      pendingB.resolve([]);
+    });
+    await flush();
+    expect(kindTrigger().textContent).toContain('Pedido pronto');
+    expect(await listKindMenuItems()).toEqual([
+      'Pedido pronto',
+      'Lembrete de retirada',
+      'Pagamento recebido',
+      'Novo personalizado…',
+    ]);
+  });
+
+  it('REGRESSÃO (Codex #402): na janela da troca de tenant, NENHUM caminho de exclusão alcança o modelo homônimo do novo dono', async () => {
+    // No código anterior: com a lista de A ainda em cena na janela, a
+    // operadora selecionava o "Natal" de A, abria a confirmação e
+    // confirmava já sob o tenant B — handleDeleteTemplate chamava
+    // deleteTemplate com o dono B e o ID 'natal' (determinístico pelo
+    // nome), excluindo o "Natal" DE B.
+    const pendingB = deferred<any[]>();
+    templateServiceMocks.listTemplates.mockImplementation(async (ownerId: string) => {
+      if (ownerId === 'user-2') return pendingB.promise;
+      return [NATAL_A];
+    });
+
+    // Tenant A: seleciona o "Natal" de A e abre a confirmação de exclusão.
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+    await clickEl(buttonByText('Excluir modelo')!);
+    await flush();
+    expect(document.querySelector('[role="alertdialog"]')).toBeTruthy();
+    expect(bodyText()).toContain('Excluir o modelo “Natal”?');
+
+    // Troca de tenant (mesmo pedido) com a leitura de B pendente: a
+    // confirmação do modelo de A não fica de pé e nada é excluído.
+    await rerenderOrder({ ...baseOrder, userId: 'user-2' });
+    expect(document.querySelector('[role="alertdialog"]'), 'a confirmação de exclusão do dono anterior fecha').toBeNull();
+    expect(templateServiceMocks.deleteTemplate).not.toHaveBeenCalled();
+
+    // A leitura de B conclui: o "Natal" DE B está intacto e selecionável,
+    // com o texto DELE — a exclusão de A nunca o alcançou.
+    await act(async () => {
+      pendingB.resolve([NATAL_B]);
+    });
+    await flush();
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+    expect(textarea().value).toContain('Feliz Natal do tenant B, Mariana Silva!');
+    expect(templateServiceMocks.deleteTemplate).not.toHaveBeenCalled();
+  });
+
+  it('REGRESSÃO (Codex #402): recarga do MESMO dono mantém a lista visível durante a recarga (sem flicker)', async () => {
+    // A segregação por dono não pode virar "limpa a lista a cada
+    // carga": na recarga disparada pelo salvamento (mesmo dono), os
+    // modelos que já estavam em cena seguem no menu enquanto a leitura
+    // está pendente.
+    let loadCount = 0;
+    const pendingReload = deferred<any[]>();
+    templateServiceMocks.listTemplates.mockImplementation(async () => {
+      loadCount += 1;
+      return loadCount === 1 ? [NATAL_A] : pendingReload.promise;
+    });
+    const created = { id: 'tpl-ano-novo', name: 'Ano Novo', text: 'Feliz ano novo, {nome}!', image: null, createdAt: null };
+    templateServiceMocks.createTemplate.mockResolvedValue(created);
+
+    await mount(baseOrder);
+    expect(await listKindMenuItems()).toContain('Natal');
+
+    // Salva um modelo novo: a criação conclui e a RECARGA do mesmo dono
+    // fica pendente — a lista em cena (com o "Natal") continua visível.
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    const nameInput = document.querySelector('#order-notice-template-name') as HTMLInputElement;
+    const nameSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      nameSetter.call(nameInput, 'Ano Novo');
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const textSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      textSetter.call(textarea(), 'Feliz ano novo, {nome}!');
+      textarea().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await flush();
+    await clickEl(buttonByText('Salvar modelo')!);
+    await flush();
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledTimes(1);
+    expect(loadCount).toBe(2);
+    expect(await listKindMenuItems(), 'a lista do mesmo dono segue visível durante a recarga').toContain('Natal');
+
+    // A recarga conclui com os dois modelos.
+    await act(async () => {
+      pendingReload.resolve([NATAL_A, created]);
+    });
+    await flush();
+    const items = await listKindMenuItems();
+    expect(items).toContain('Natal');
+    expect(items).toContain('Ano Novo');
+  });
+});
