@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Order } from '../../types';
 import { Button } from '../ui/button';
 import { Label } from '../ui/label';
@@ -18,7 +18,14 @@ import {
   resolveOrderNoticeImage,
   resolveOrderNoticeTemplate,
 } from '../../utils/whatsappNotices';
-import { downloadBlobFile, shareFileOrWhatsApp } from '../../utils/whatsappShare';
+import {
+  PreparedWhatsAppImage,
+  downloadBlobFile,
+  fetchWhatsAppImageFile,
+  resolveOrderNoticeSendMessage,
+  resolveShareFeedback,
+  shareFileOrWhatsApp,
+} from '../../utils/whatsappShare';
 
 export interface OrderWhatsAppNoticeTemplates {
   ready?: string;
@@ -78,6 +85,41 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
 
   const selectedImage = resolveOrderNoticeImage(selection, customImageChoice);
 
+  // Pré-carga da arte do aviso selecionado: a imagem é baixada quando a
+  // operadora SELECIONA o aviso, não dentro do clique de enviar. Em
+  // conexão lenta, buscar a imagem no clique pode estourar a ativação
+  // transitória do usuário — o navigator.share rejeitaria com
+  // NotAllowedError e o window.open do fallback seria bloqueado.
+  const [preparedImage, setPreparedImage] = useState<(PreparedWhatsAppImage & { imagePath: string }) | null>(null);
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  const preloadPromiseRef = useRef<{ imagePath: string; promise: Promise<PreparedWhatsAppImage | null> } | null>(null);
+  const selectedImagePath = selectedImage?.imagePath ?? null;
+
+  useEffect(() => {
+    setPreparedImage(null);
+    setImageLoadFailed(false);
+    preloadPromiseRef.current = null;
+    if (!selectedImage) return;
+
+    let cancelled = false;
+    const promise = fetchWhatsAppImageFile(selectedImage.imagePath, selectedImage.imageFilename);
+    preloadPromiseRef.current = { imagePath: selectedImage.imagePath, promise };
+    promise.then((prepared) => {
+      if (cancelled) return;
+      if (prepared) {
+        setPreparedImage({ ...prepared, imagePath: selectedImage.imagePath });
+      } else {
+        // A arte não carregou: o envio segue só com a mensagem (fallback
+        // só-texto), e o feedback do envio avisa que foi sem a arte.
+        setImageLoadFailed(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedImagePath]);
+
   const handleMessageChange = (value: string) => {
     if (selection === 'custom') {
       setCustomText(value);
@@ -87,7 +129,12 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
   };
 
   async function handleSend() {
-    const error = getOrderNoticeSendError({ phone: order.customerPhone, message: currentMessage });
+    // A mensagem ENVIADA é interpolada na hora do envio: o rascunho editado
+    // dos avisos fixos pode conter variáveis digitadas à mão ({empresa},
+    // {data de entrega} etc.) e elas nunca vão literais para o cliente. O
+    // texto na caixa de edição continua como a operadora digitou.
+    const messageToSend = resolveOrderNoticeSendMessage(currentMessage, order, businessName);
+    const error = getOrderNoticeSendError({ phone: order.customerPhone, message: messageToSend });
     if (error) {
       toast.error(error);
       return;
@@ -95,27 +142,35 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
 
     setSending(true);
     try {
+      // Usa a arte PRÉ-CARREGADA na seleção do aviso (sem fetch dentro do
+      // clique, para não perder a ativação transitória do usuário). Se a
+      // pré-carga ainda estiver em andamento, aguarda a mesma promessa já
+      // em voo; se ela falhou, o envio segue só com a mensagem.
       let file: File | null = null;
       let blob: Blob | null = null;
-      let imageLoadFailed = false;
+      let failedToLoadImage = imageLoadFailed;
       if (selectedImage) {
-        try {
-          const response = await fetch(selectedImage.imagePath);
-          if (!response.ok) throw new Error('image-fetch-failed');
-          blob = await response.blob();
-          file = new File([blob], selectedImage.imageFilename, { type: blob.type || 'image/jpeg' });
-        } catch {
-          // Fallback só-texto: se a arte não carregar, o aviso ainda é
-          // enviado (somente a mensagem), em vez de bloquear o envio.
-          imageLoadFailed = true;
-          file = null;
-          blob = null;
+        if (preparedImage && preparedImage.imagePath === selectedImage.imagePath) {
+          file = preparedImage.file;
+          blob = preparedImage.blob;
+          failedToLoadImage = false;
+        } else if (preloadPromiseRef.current && preloadPromiseRef.current.imagePath === selectedImage.imagePath) {
+          const prepared = await preloadPromiseRef.current.promise;
+          if (prepared) {
+            file = prepared.file;
+            blob = prepared.blob;
+            failedToLoadImage = false;
+          } else {
+            failedToLoadImage = true;
+          }
+        } else {
+          failedToLoadImage = true;
         }
       }
 
       const result = await shareFileOrWhatsApp({
         phone: order.customerPhone,
-        message: currentMessage,
+        message: messageToSend,
         file,
         title: `Aviso do pedido ${order.orderNumber || ''}`.trim(),
         downloadFile: () => {
@@ -123,20 +178,15 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates }: 
         },
       });
 
-      if (result.status === 'shared' || result.status === 'cancelled') return;
-      if (result.status === 'text-opened') {
-        toast.success(
-          imageLoadFailed
-            ? 'WhatsApp aberto só com a mensagem: a arte do aviso não pôde ser carregada.'
-            : 'WhatsApp aberto com a mensagem do aviso!',
-        );
-      } else if (result.copiedToClipboard) {
-        toast.success('WhatsApp aberto! Imagem copiada e baixada para colar na conversa.');
-      } else {
-        toast.success('WhatsApp aberto! Imagem baixada para anexar na conversa.');
+      // Feedback honesto: sucesso só quando o compartilhamento/abertura
+      // realmente aconteceu; janela bloqueada vira erro com orientação.
+      const feedback = resolveShareFeedback(result, { imageLoadFailed: failedToLoadImage });
+      if (feedback) {
+        if (feedback.tone === 'success') toast.success(feedback.message);
+        else toast.error(feedback.message);
       }
     } catch {
-      toast.error('Não foi possível preparar a imagem do aviso. Tente novamente.');
+      toast.error('Não foi possível concluir o envio do aviso. Tente novamente.');
     } finally {
       setSending(false);
     }

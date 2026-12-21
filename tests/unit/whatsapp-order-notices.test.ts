@@ -14,7 +14,12 @@ import {
   loadAllConvertedCatalogOrderIds,
   FetchConvertedCatalogOrderIdsPage,
 } from '../../src/app/utils/convertedCatalogOrderIds';
-import { shareFileOrWhatsApp } from '../../src/app/utils/whatsappShare';
+import {
+  fetchWhatsAppImageFile,
+  resolveOrderNoticeSendMessage,
+  resolveShareFeedback,
+  shareFileOrWhatsApp,
+} from '../../src/app/utils/whatsappShare';
 
 const baseOrder = {
   customerName: 'Mariana Silva',
@@ -183,7 +188,7 @@ describe('Avisos de WhatsApp do pedido (whatsapp-order-notices)', () => {
       );
       expect(message).toContain('Mariana Silva');
       expect(message).toContain('Agenda Personalizada 2026');
-      expect(message).toContain('R$ 135,00');
+      expect(message).toContain('R$\u00A0135,00');
       expect(message).toContain('20 de dezembro de 2026');
       expect(message).not.toContain('{nome}');
       expect(message).not.toContain('{data de entrega}');
@@ -532,5 +537,172 @@ describe('Vínculo reverso — paginação fail-closed (loadAllConvertedCatalogO
     expect(result.state).toBe('ready');
     expect(seen).toEqual([null, 'cur-1', 'cur-2']);
     expect([...result.ids].sort()).toEqual(['a', 'b', 'c']);
+  });
+});
+
+// Correções dos achados do Codex no PR #387 (os dois P2 são do componente
+// de avisos; as células abaixo cobrem as costuras puras do envio).
+describe('Correções do Codex no PR #387 — achado 2: rascunho editado dos avisos fixos é interpolado no envio', () => {
+  it('variáveis digitadas à mão no rascunho editado ({empresa}, {data de entrega}) NÃO vão literais para o cliente', () => {
+    const editedDraft =
+      'Olá, {nome}! A {empresa} confirma: seu pedido de {produto} no valor de {valor} fica pronto em {data de entrega}.';
+    const sent = resolveOrderNoticeSendMessage(editedDraft, baseOrder, 'Luisices');
+    expect(sent).toContain('Mariana Silva');
+    expect(sent).toContain('Luisices');
+    expect(sent).toContain('Agenda Personalizada 2026');
+    expect(sent).toContain('R$\u00A0135,00');
+    expect(sent).toContain('20 de dezembro de 2026');
+    expect(sent).not.toContain('{empresa}');
+    expect(sent).not.toContain('{data de entrega}');
+    expect(sent).not.toContain('{nome}');
+  });
+
+  it('edição sobre o texto já interpolado + variável nova ao final também interpola', () => {
+    // A operadora edita o texto exibido (já interpolado) e acrescenta {empresa}:
+    const edited = 'Olá, Mariana Silva! Seu pedido está pronto! — {empresa}';
+    const sent = resolveOrderNoticeSendMessage(edited, baseOrder, 'Luisices');
+    expect(sent).toBe('Olá, Mariana Silva! Seu pedido está pronto! — Luisices');
+  });
+
+  it('é idempotente para texto já interpolado (personalizado e fixo sem edição)', () => {
+    const alreadyInterpolated = 'Olá, Mariana Silva! Seu pedido de Agenda Personalizada 2026 está pronto!';
+    expect(resolveOrderNoticeSendMessage(alreadyInterpolated, baseOrder, 'Luisices')).toBe(alreadyInterpolated);
+  });
+
+  it('variável desconhecida digitada no rascunho é preservada (não some nem quebra)', () => {
+    expect(resolveOrderNoticeSendMessage('Código do pedido: {codigo}', baseOrder, 'Luisices'))
+      .toBe('Código do pedido: {codigo}');
+  });
+
+  it('{empresa} sem nome da empresa vira vazio, como nas demais variáveis ausentes', () => {
+    expect(resolveOrderNoticeSendMessage('Até logo! {empresa}', baseOrder, undefined)).toBe('Até logo!');
+  });
+});
+
+describe('Correções do Codex no PR #387 — achado 1: arte pré-carregada antes do clique (fetchWhatsAppImageFile)', () => {
+  const fetchBackup = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = fetchBackup;
+    vi.restoreAllMocks();
+  });
+
+  it('baixa a arte e devolve blob + File prontos, com nome e tipo da arte oficial', async () => {
+    const blob = new Blob(['jpeg-bytes'], { type: 'image/jpeg' });
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, blob: async () => blob }) as any;
+    const prepared = await fetchWhatsAppImageFile('/images/whatsapp-avisos/pedido-pronto.jpg', 'pedido-pronto.jpg');
+    expect(prepared).not.toBeNull();
+    expect(prepared!.blob).toBe(blob);
+    expect(prepared!.file).toBeInstanceOf(File);
+    expect(prepared!.file.name).toBe('pedido-pronto.jpg');
+    expect(prepared!.file.type).toBe('image/jpeg');
+    expect(globalThis.fetch).toHaveBeenCalledWith('/images/whatsapp-avisos/pedido-pronto.jpg');
+  });
+
+  it('resposta não-ok devolve null (quem chama mantém o fallback só-texto)', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, blob: async () => new Blob([]) }) as any;
+    expect(await fetchWhatsAppImageFile('/images/whatsapp-avisos/pedido-pronto.jpg', 'pedido-pronto.jpg')).toBeNull();
+  });
+
+  it('fetch rejeitado (rede lenta/caída) devolve null, sem lançar', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('network')) as any;
+    expect(await fetchWhatsAppImageFile('/images/whatsapp-avisos/pedido-pronto.jpg', 'pedido-pronto.jpg')).toBeNull();
+  });
+});
+
+describe('Correções do Codex no PR #387 — achado 1: janela bloqueada não vira sucesso', () => {
+  const navBackup = globalThis.navigator;
+  function setNavigator(value: any) {
+    Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true });
+  }
+  beforeEach(() => { vi.restoreAllMocks(); });
+  afterEach(() => { setNavigator(navBackup); });
+
+  const file = new File(['x'], 'pedido-pronto.jpg', { type: 'image/jpeg' });
+
+  it('só texto + window.open bloqueado (null) => text-opened com windowOpened=false e feedback de ERRO', async () => {
+    (globalThis as any).window = { open: vi.fn().mockReturnValue(null) };
+    setNavigator({ userAgent: 'desktop' });
+    const res = await shareFileOrWhatsApp({ phone: '11999998888', message: 'oi', file: null });
+    expect(res.status).toBe('text-opened');
+    if (res.status === 'text-opened') expect(res.windowOpened).toBe(false);
+    const feedback = resolveShareFeedback(res);
+    expect(feedback?.tone).toBe('error');
+    expect(feedback?.message).toContain('bloqueou');
+  });
+
+  it('só texto + window.open ok => windowOpened=true e feedback de sucesso', async () => {
+    (globalThis as any).window = { open: vi.fn().mockReturnValue({}) };
+    setNavigator({ userAgent: 'desktop' });
+    const res = await shareFileOrWhatsApp({ phone: '11999998888', message: 'oi', file: null });
+    expect(res.status).toBe('text-opened');
+    if (res.status === 'text-opened') expect(res.windowOpened).toBe(true);
+    expect(resolveShareFeedback(res)?.tone).toBe('success');
+  });
+
+  it('share rejeita com NotAllowedError (ativação expirada) + janela bloqueada => fallback windowOpened=false e feedback de ERRO (cenário do achado)', async () => {
+    const err = new Error('not allowed'); err.name = 'NotAllowedError';
+    (globalThis as any).window = { open: vi.fn().mockReturnValue(null) };
+    setNavigator({ canShare: () => true, share: vi.fn().mockRejectedValue(err), userAgent: 'desktop', clipboard: undefined });
+    const res = await shareFileOrWhatsApp({ phone: '11999998888', message: 'oi', file, downloadFile: vi.fn() });
+    expect(res.status).toBe('fallback');
+    if (res.status === 'fallback') expect(res.windowOpened).toBe(false);
+    const feedback = resolveShareFeedback(res);
+    expect(feedback?.tone).toBe('error');
+    expect(feedback?.message).toContain('bloqueou');
+  });
+
+  it('share rejeita + janela abre no fallback => windowOpened=true e feedback de sucesso (a abertura foi real)', async () => {
+    const err = new Error('not allowed'); err.name = 'NotAllowedError';
+    (globalThis as any).window = { open: vi.fn().mockReturnValue({}) };
+    setNavigator({ canShare: () => true, share: vi.fn().mockRejectedValue(err), userAgent: 'desktop', clipboard: undefined });
+    const res = await shareFileOrWhatsApp({ phone: '11999998888', message: 'oi', file, downloadFile: vi.fn() });
+    expect(res.status).toBe('fallback');
+    if (res.status === 'fallback') expect(res.windowOpened).toBe(true);
+    expect(resolveShareFeedback(res)?.tone).toBe('success');
+  });
+
+  it('fallback com imagem copiada + janela bloqueada => erro orientando colar manualmente (não sucesso)', async () => {
+    (globalThis as any).window = { open: vi.fn().mockReturnValue(null) };
+    (globalThis as any).ClipboardItem = class { constructor(public data: any) {} };
+    setNavigator({
+      canShare: () => false,
+      userAgent: 'desktop',
+      clipboard: { write: vi.fn().mockResolvedValue(undefined) },
+    });
+    const res = await shareFileOrWhatsApp({ phone: '11999998888', message: 'oi', file, downloadFile: vi.fn() });
+    expect(res.status).toBe('fallback');
+    if (res.status === 'fallback') {
+      expect(res.copiedToClipboard).toBe(true);
+      expect(res.windowOpened).toBe(false);
+    }
+    const feedback = resolveShareFeedback(res);
+    expect(feedback?.tone).toBe('error');
+    expect(feedback?.message).toContain('cole na conversa');
+  });
+});
+
+describe('Correções do Codex no PR #387 — resolveShareFeedback (matriz de honestidade)', () => {
+  it('shared/cancelled não geram toast', () => {
+    expect(resolveShareFeedback({ status: 'shared' })).toBeNull();
+    expect(resolveShareFeedback({ status: 'cancelled' })).toBeNull();
+  });
+
+  it('text-opened com abertura real e arte carregada => sucesso padrão', () => {
+    const fb = resolveShareFeedback({ status: 'text-opened', windowOpened: true });
+    expect(fb?.tone).toBe('success');
+    expect(fb?.message).toContain('WhatsApp aberto com a mensagem');
+  });
+
+  it('text-opened com abertura real mas arte falhou => sucesso avisando que foi só a mensagem', () => {
+    const fb = resolveShareFeedback({ status: 'text-opened', windowOpened: true }, { imageLoadFailed: true });
+    expect(fb?.tone).toBe('success');
+    expect(fb?.message).toContain('só com a mensagem');
+  });
+
+  it('fallback aberto com cópia => sucesso "copiada e baixada"; sem cópia => sucesso "baixada"', () => {
+    expect(resolveShareFeedback({ status: 'fallback', copiedToClipboard: true, windowOpened: true })?.message)
+      .toContain('copiada e baixada');
+    expect(resolveShareFeedback({ status: 'fallback', copiedToClipboard: false, windowOpened: true })?.message)
+      .toContain('baixada para anexar');
   });
 });

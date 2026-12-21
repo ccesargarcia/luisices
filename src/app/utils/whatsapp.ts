@@ -171,7 +171,7 @@ export function generateOrderMessage(
 /**
  * Abrir WhatsApp com mensagem pré-formatada
  */
-export function openWhatsApp(phone: string, message: string): void {
+export function openWhatsApp(phone: string, message: string): Window | null {
   const formattedPhone = formatPhoneForWhatsApp(phone);
   const encodedMessage = encodeURIComponent(message);
 
@@ -181,7 +181,9 @@ export function openWhatsApp(phone: string, message: string): void {
     ? `whatsapp://send?phone=${formattedPhone}&text=${encodedMessage}`
     : `https://web.whatsapp.com/send?phone=${formattedPhone}&text=${encodedMessage}`;
 
-  window.open(whatsappUrl, '_blank');
+  // Retorna a janela aberta (ou null quando o navegador bloqueia o pop-up),
+  // para quem chama poder dar feedback honesto em vez de presumir sucesso.
+  return window.open(whatsappUrl, '_blank');
 }
 
 /**
