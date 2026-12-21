@@ -193,7 +193,7 @@ export function GalleryUploadDialog({
               <>
                 <img
                   src={sanitizeImagePreviewUrl(preview) ?? undefined}
-                  alt="preview"
+                  alt="Pré-visualização"
                   className="w-full max-h-48 sm:max-h-56 object-contain rounded"
                   loading="lazy"
                 />

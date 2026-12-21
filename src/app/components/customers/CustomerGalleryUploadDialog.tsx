@@ -138,7 +138,7 @@ export function CustomerGalleryUploadDialog({
               <>
                 <img
                   src={sanitizeImagePreviewUrl(preview) ?? undefined}
-                  alt="preview"
+                  alt="Pré-visualização"
                   className="w-full max-h-56 object-contain rounded"
                 />
                 <button
