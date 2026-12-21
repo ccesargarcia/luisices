@@ -88,9 +88,10 @@ body {
 }
 
 /* Barra fina e discreta, colorida com tokens do tema, das áreas de
-   rolagem do modal de detalhes do pedido (conteúdo das abas, no diálogo
-   desktop e na gaveta mobile). Escopada a este modal: o restante do app
-   segue com a .custom-scrollbar de sempre. */
+   rolagem do modal de detalhes do pedido (conteúdo das abas e corpo do
+   formulário de edição, no diálogo desktop e na gaveta mobile).
+   Escopada a este modal: o restante do app segue com a
+   .custom-scrollbar de sempre. */
 .order-details-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;
