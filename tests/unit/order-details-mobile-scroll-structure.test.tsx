@@ -14,6 +14,7 @@ import {
   ResponsiveDialogFooter,
 } from '../../src/app/components/ui/responsive-dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../src/app/components/ui/tabs';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../src/app/components/ui/select';
 import { DialogBody } from '../../src/app/components/ui/dialog';
 import {
   ORDER_DETAILS_TABS,
@@ -118,16 +119,31 @@ function ViewHarness() {
           onValueChange={(value) => setActiveTab(value as OrderDetailsTabValue)}
           className="flex min-h-0 flex-1 flex-col gap-0"
         >
-          <div className="relative shrink-0">
-            <div className="scrollbar-none overflow-x-auto px-4 pt-3 sm:px-6 lg:px-7">
-              <TabsList className="h-11 w-max min-w-full" aria-label="Seções dos detalhes do pedido">
-                {ORDER_DETAILS_TABS.map((tab) => (
-                  <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 flex-1 px-3 whitespace-nowrap">
-                    {tab.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
+          <div className="shrink-0 px-4 pt-3 sm:px-6 lg:px-7">
+            <div className="lg:hidden">
+              <Select
+                value={activeTab}
+                onValueChange={(value) => setActiveTab(value as OrderDetailsTabValue)}
+              >
+                <SelectTrigger className="min-h-11 w-full" aria-label="Seção do pedido">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ORDER_DETAILS_TABS.map((tab) => (
+                    <SelectItem key={tab.value} value={tab.value} className="min-h-11">
+                      {tab.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
+            <TabsList className="hidden h-11 w-full lg:flex" aria-label="Seções dos detalhes do pedido">
+              {ORDER_DETAILS_TABS.map((tab) => (
+                <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 flex-1 px-3 whitespace-nowrap">
+                  {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
           </div>
           <TabsContent value="resumo" forceMount={isOrderDetailsTabPersistent('resumo') ? true : undefined} className={PANEL_CLASS}>
             <p>dados-resumo-cliente</p>
