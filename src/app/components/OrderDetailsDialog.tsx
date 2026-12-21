@@ -1099,7 +1099,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
 
         {isEditing ? (
           /* Modo de Edição */
-          <DialogBody className="p-4 sm:p-6">
+          <DialogBody className="p-4 sm:p-6" scrollbarClassName="order-details-scrollbar">
             {hasPendingEdit ? (
               <div className="space-y-4">
                 <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg p-3 text-sm text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
