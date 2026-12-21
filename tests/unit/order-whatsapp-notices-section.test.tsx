@@ -49,6 +49,17 @@ const flush = async () => {
   });
 };
 
+/** Promessa resolvida manualmente pelo teste (controla o timing da pré-carga). */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 async function mount(order: any) {
   document.body.innerHTML = '<div id="test-root"></div>';
   root = createRoot(document.getElementById('test-root')!);
@@ -93,6 +104,10 @@ async function chooseSelectItem(triggerSelector: string, itemText: string) {
   await flush();
 }
 
+const suggestionHint = () =>
+  Array.from(document.querySelectorAll('p')).find(
+    (p) => p.textContent?.trim() === 'Sugerido pelo status do pedido',
+  );
 const checkbox = () => document.querySelector('#order-notice-send-with-text')!;
 const textarea = () => document.querySelector('#order-notice-message') as HTMLTextAreaElement;
 const kindTrigger = () => document.querySelector('#order-notice-kind')!;
@@ -203,20 +218,29 @@ describe('Seção Avisos de WhatsApp — nova UX (menu suspenso + checkbox de mo
     expect(textarea().disabled).toBe(false);
   });
 
-  it('SUGESTÃO pelo status: microcópia aparece enquanto a seleção é a sugerida e SOME na troca manual', async () => {
+  it('SUGESTÃO pelo status: microcópia visível enquanto a seleção é a sugerida; na troca manual, fica invisível mas MONTADA (espaço reservado)', async () => {
     // Pago e ainda não pronto → sugestão "Pagamento recebido".
     await mount({ ...baseOrder, id: 'ord-pago', payment: { status: 'paid', notes: null } });
     expect(kindTrigger().textContent).toContain('Pagamento recebido');
-    expect(bodyText()).toContain('Sugerido pelo status do pedido');
+    const hintBefore = suggestionHint();
+    expect(hintBefore, 'indicação de sugestão montada').toBeTruthy();
+    expect(hintBefore!.className).not.toContain('invisible');
+    expect(hintBefore!.getAttribute('aria-hidden')).not.toBe('true');
 
     await chooseSelectItem('#order-notice-kind', 'Pedido pronto');
     expect(kindTrigger().textContent).toContain('Pedido pronto');
-    expect(bodyText()).not.toContain('Sugerido pelo status do pedido');
+    // Zero deslocamento: a indicação NÃO sai do fluxo — continua montada,
+    // só invisível, reservando a mesma altura de antes da troca.
+    const hintAfter = suggestionHint();
+    expect(hintAfter, 'indicação continua montada após a troca').toBeTruthy();
+    expect(hintAfter!.className).toContain('invisible');
+    expect(hintAfter!.getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('sem sugestão aplicável, a microcópia NÃO aparece (seleção inicial de sempre, sem selo de sugestão)', async () => {
+  it('sem sugestão aplicável, a microcópia NÃO é montada (nenhum espaço vazio reservado)', async () => {
     await mount(baseOrder); // pending sem pagamento → nenhuma sugestão
     expect(kindTrigger().textContent).toContain('Pedido pronto');
+    expect(suggestionHint()).toBeUndefined();
     expect(bodyText()).not.toContain('Sugerido pelo status do pedido');
   });
 
@@ -250,6 +274,43 @@ describe('Seção Avisos de WhatsApp — nova UX (menu suspenso + checkbox de mo
       const urlWithText = String(openSpy.mock.calls[1][0]);
       expect(urlWithText).toContain('text=');
       expect(urlWithText).toContain(encodeURIComponent('Mariana Silva'));
+    } finally {
+      (window as any).open = originalOpen;
+    }
+  });
+
+  it('REGRESSÃO (Codex #391): envio clicado com a pré-carga pendente que depois FALHA sai só com o texto, sem erro de "mensagem vazia"', async () => {
+    const pendingFetch = deferred<any>();
+    globalThis.fetch = vi.fn(() => pendingFetch.promise) as any;
+    const openSpy = vi.fn().mockReturnValue({});
+    const originalOpen = window.open;
+    (window as any).open = openSpy;
+    setNavigator({ canShare: () => false, userAgent: 'desktop-test', clipboard: undefined });
+    try {
+      // Modo padrão (só a arte, checkbox desmarcado) e pré-carga em voo:
+      // no clique, a mensagem efetiva ainda seria vazia e a falha da arte
+      // ainda não era conhecida.
+      await mount(baseOrder);
+      const sendButton = Array.from(document.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Enviar aviso no WhatsApp'),
+      )!;
+      expect(sendButton).toBeTruthy();
+      await clickEl(sendButton);
+
+      // A pré-carga falha DURANTE a espera do handler de envio.
+      await act(async () => {
+        pendingFetch.resolve({ ok: false, blob: async () => new Blob([]) });
+      });
+      await flush();
+
+      // O modo efetivo é resolvido após a falha: o envio cai para o
+      // fallback só-texto com a mensagem do rascunho interpolada — a
+      // conversa abre COM text=, em vez de bloquear com "mensagem vazia".
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      const url = String(openSpy.mock.calls[0][0]);
+      expect(url).toContain('5511999998888');
+      expect(url).toContain('text=');
+      expect(url).toContain(encodeURIComponent('Mariana Silva'));
     } finally {
       (window as any).open = originalOpen;
     }

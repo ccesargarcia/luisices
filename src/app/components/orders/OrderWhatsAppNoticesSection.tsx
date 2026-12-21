@@ -195,21 +195,6 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     // {data de entrega} etc.) e elas nunca vão literais para o cliente. O
     // texto na caixa de edição continua como a operadora digitou.
     const interpolatedMessage = resolveOrderNoticeSendMessage(currentMessage, order, businessName);
-    // Modo de envio: com o checkbox desmarcado, a mensagem efetiva é VAZIA
-    // e o aviso sai só com a arte — o texto continua guardado na caixa, sem
-    // apagar. Com o checkbox marcado (ou travado), vai a mensagem.
-    const messageToSend = getOrderNoticeEffectiveMessage(interpolatedMessage, sendMode.sendWithText);
-    // Com arte selecionada, o texto é OPCIONAL (dá pra mandar só a
-    // imagem); o envio só é bloqueado sem texto E sem imagem.
-    const error = getOrderNoticeSendError({
-      phone: order.customerPhone,
-      message: messageToSend,
-      hasImage: !!selectedImage,
-    });
-    if (error) {
-      toast.error(error);
-      return;
-    }
 
     setSending(true);
     try {
@@ -239,12 +224,32 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         }
       }
 
-      // Texto vazio + arte que não carregou = nada para enviar: o fallback
-      // só-texto exige texto. Erro claro em vez de abrir um WhatsApp vazio.
-      if (!messageToSend.trim() && !file) {
-        toast.error(
-          'A arte do aviso não pôde ser carregada e a mensagem está vazia: nada foi enviado. Verifique a conexão ou escreva uma mensagem.',
-        );
+      // Modo de envio EFETIVO resolvido só DEPOIS do resultado da
+      // pré-carga: se a arte falhou — inclusive uma falha que só se
+      // revelou durante a espera acima, com o clique feito no modo padrão
+      // (só a arte) — o modo é travado em "com texto" e quem sai é a
+      // mensagem do rascunho, nunca o erro de "mensagem vazia" com texto
+      // na caixa. Com o checkbox desmarcado e a arte ok, a mensagem
+      // efetiva é VAZIA e o aviso sai só com a arte — o texto continua
+      // guardado na caixa, sem apagar.
+      const effectiveSendMode = resolveOrderNoticeSendMode({
+        hasImage: !!selectedImage,
+        imageLoadFailed: failedToLoadImage,
+        sendWithTextChoice,
+      });
+      const messageToSend = getOrderNoticeEffectiveMessage(interpolatedMessage, effectiveSendMode.sendWithText);
+
+      // Validação com a mensagem e o modo EFETIVOS: o envio só é
+      // bloqueado sem texto E sem imagem (a arte carregada conta como
+      // conteúdo). Texto vazio + arte que não carregou = nada para
+      // enviar: erro claro em vez de abrir um WhatsApp vazio.
+      const error = getOrderNoticeSendError({
+        phone: order.customerPhone,
+        message: messageToSend,
+        hasImage: !!file,
+      });
+      if (error) {
+        toast.error(error);
         return;
       }
 
@@ -310,8 +315,17 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
             ))}
           </SelectContent>
         </Select>
-        {isSuggestionActive && (
-          <p className="text-xs text-muted-foreground">Sugerido pelo status do pedido</p>
+        {/* Havendo sugestão para o pedido, o parágrafo fica SEMPRE
+            montado: só a visibilidade muda quando a operadora troca a
+            seleção, para a seção nunca deslocar (zero layout shift).
+            Sem sugestão, nada é renderizado — sem espaço vazio. */}
+        {suggestedSelection !== null && (
+          <p
+            className={`text-xs text-muted-foreground ${isSuggestionActive ? '' : 'invisible'}`}
+            aria-hidden={!isSuggestionActive}
+          >
+            Sugerido pelo status do pedido
+          </p>
         )}
       </div>
 
