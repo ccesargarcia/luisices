@@ -29,6 +29,8 @@
     "cloudflare:deploy:prod": "npm run cloudflare:deploy:cdn:prod && npm run cloudflare:deploy:api:prod",
     "cloudflare:status": "node scripts/audit-cloudflare.mjs",
     "cloudflare:fix": "node scripts/fix-cloudflare-config.mjs",
+    "cloudflare:zone:plan": "node scripts/cloudflare-zone.mjs plan",
+    "cloudflare:zone:apply": "node scripts/cloudflare-zone.mjs apply",
     "test": "vitest run",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
