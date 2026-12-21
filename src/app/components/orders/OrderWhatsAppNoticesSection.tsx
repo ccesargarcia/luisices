@@ -35,6 +35,7 @@ import {
   OrderNoticeUploadedImage,
   SAVED_ORDER_NOTICE_NAME_MAX_LENGTH,
   SavedOrderNoticeTemplate,
+  SavedOrderNoticeTemplateImage,
   getOrderNoticeEffectiveMessage,
   getOrderNoticePhoneWarning,
   getOrderNoticeSendError,
@@ -47,6 +48,7 @@ import {
   resolveOrderNoticeTemplate,
   resolveSavedOrderNoticeImage,
   savedOrderNoticeSelectionValue,
+  savedOrderNoticeTemplateIdForName,
   sortSavedOrderNoticeTemplates,
   suggestOrderNoticeSelection,
   validateSavedOrderNoticeTemplateInput,
@@ -117,6 +119,27 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // resultado pendente — ao concluir, ele NÃO sobrescreve a escolha mais
   // nova da operadora. Mesmo espírito da guarda de troca de pedido acima.
   const customUploadGenerationRef = useRef(0);
+  // Arquivo da imagem personalizada montada, RETIDO no editor: é dele
+  // que nasce a CÓPIA PRÓPRIA do modelo no salvamento. O resultado do
+  // upload avulso ({url, hash}) aponta para o objeto COMPARTILHADO e
+  // deduplicado por hash — o modelo salvo não pode referenciá-lo (a
+  // cópia dele vive num caminho exclusivo, que só ele usa e que a
+  // exclusão dele apaga). Sem o arquivo retido até o salvamento
+  // concluir, não haveria bytes para criar essa cópia: trocar ou
+  // remover a imagem no editor atualiza/limpa este ref junto.
+  const customImageFileRef = useRef<File | null>(null);
+  // Dono (pedido) e geração do SALVAMENTO em voo (achado do revisor
+  // interno no PR #402): handleSaveTemplate não tinha a guarda que o
+  // upload e a carga da lista já têm — trocar de pedido com o Salvar em
+  // voo fazia a conclusão tardia cair sobre a seção do pedido NOVO
+  // (selecionava o modelo nele e apagava o que a operadora estivesse
+  // digitando lá). Espelha o padrão do upload: o efeito de troca de
+  // pedido anula o dono e avança a geração, e a conclusão só aplica
+  // seleção/resets se o salvamento ainda for o vigente. O modelo entra
+  // na lista de qualquer forma (ele é do dono, não do pedido) e o toast
+  // de sucesso continua valendo.
+  const saveTemplateOrderIdRef = useRef<string | null>(null);
+  const saveTemplateGenerationRef = useRef(0);
   // Modo de envio: o checkbox "Enviar com o texto" nasce DESMARCADO sempre
   // (padrão = enviar só a arte) e renasce a cada pedido exibido, no mesmo
   // efeito que reseta seleção e rascunhos. Trocar de aviso dentro do mesmo
@@ -177,6 +200,9 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     setDeletingTemplate(false);
     customUploadOrderIdRef.current = null;
     customUploadGenerationRef.current += 1;
+    customImageFileRef.current = null;
+    saveTemplateOrderIdRef.current = null;
+    saveTemplateGenerationRef.current += 1;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id]);
 
@@ -373,6 +399,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     setCustomImageUploading(false);
     setCustomImageChoice(value as OrderNoticeImageChoice);
     setCustomUploadedImage(null);
+    customImageFileRef.current = null;
     setCustomImageError(null);
   };
 
@@ -384,7 +411,13 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     const file = event.target.files?.[0];
     // Limpa o input para permitir reenviar o mesmo arquivo depois.
     event.target.value = '';
-    if (!file || disabled) return;
+    // Com o salvamento do modelo EM VOO, trocar a imagem é bloqueado
+    // (achado do Codex no PR #402, o inverso da guarda do Salvar): o
+    // upload novo seria descartado pelo incremento de geração quando o
+    // salvamento termina, e o modelo persistiria com a imagem anterior
+    // (ou nenhuma). Os controles já ficam desabilitados nesse estado; a
+    // guarda aqui cobre qualquer outro caminho.
+    if (!file || disabled || savingTemplate) return;
 
     const uploadOrderId = order.id;
     const uploadGeneration = ++customUploadGenerationRef.current;
@@ -404,6 +437,10 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
       // volta ao estado sem imagem — a arte oficial antiga NÃO ressurge.
       setCustomImageChoice('none');
       setCustomUploadedImage({ url: result.url, hash: result.hash });
+      // O arquivo fica RETIDO junto da imagem montada: é ele que o
+      // salvamento usa para criar a cópia própria do modelo (ver
+      // customImageFileRef e handleSaveTemplate).
+      customImageFileRef.current = file;
       if (result.deduplicated) {
         toast.success('Essa imagem já estava salva e foi reaproveitada, sem duplicar.');
       }
@@ -452,53 +489,169 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     }
     setSaveTemplateError(null);
     setSavingTemplate(true);
+    // Guarda de dono/geração do salvamento (achado do revisor interno no
+    // PR #402): pedido e geração capturados AGORA; se a operadora trocar
+    // de pedido com o salvamento em voo, o efeito de troca anula o dono
+    // e avança a geração, e a conclusão tardia NÃO aplica seleção nem
+    // resets na seção do pedido novo — o modelo entra na lista de
+    // qualquer forma e o toast continua valendo.
+    const saveOwnerId = order.userId;
+    const saveOrderId = order.id;
+    const saveGeneration = saveTemplateGenerationRef.current;
+    saveTemplateOrderIdRef.current = saveOrderId;
+    const isCurrentSave = () =>
+      saveTemplateOrderIdRef.current === saveOrderId
+      && saveTemplateGenerationRef.current === saveGeneration;
     try {
-      const created = await firebaseNoticeTemplateService.createTemplate(order.userId, {
+      // A imagem do modelo é a CÓPIA PRÓPRIA dele, criada AGORA, neste
+      // salvamento: o arquivo retido no editor sobe para o caminho
+      // exclusivo do modelo (derivado do ID determinístico do nome) e o
+      // documento guarda a URL + esse caminho. O objeto compartilhado
+      // do upload avulso NÃO é referenciado pelo modelo, e excluir um
+      // modelo de OUTRO nome nunca atinge esta cópia. Sem o arquivo
+      // retido (defensivo: a imagem montada sempre vem de um upload
+      // desta sessão, que o retém), não há bytes para a cópia — o
+      // salvamento pede o reenvio em vez de gravar um modelo sem a
+      // imagem que a operadora está vendo. O arquivo é capturado numa
+      // variável local: é ele (e não o ref, que a troca de pedido
+      // limpa) que alimenta o reparo pós-criação mais abaixo.
+      let imageToSave: SavedOrderNoticeTemplateImage | null = null;
+      let imageFile: File | null = null;
+      let templateId: string | null = null;
+      if (customUploadedImage) {
+        imageFile = customImageFileRef.current;
+        if (!imageFile) {
+          throw new Error('A imagem deste modelo não está mais disponível. Envie a imagem de novo para salvar o modelo.');
+        }
+        templateId = savedOrderNoticeTemplateIdForName(name);
+        const uploaded = await firebaseStorageService.uploadNoticeTemplateImage(
+          imageFile,
+          saveOwnerId,
+          templateId,
+        );
+        imageToSave = { url: uploaded.url, path: uploaded.path };
+      }
+      let created = await firebaseNoticeTemplateService.createTemplate(saveOwnerId, {
         name,
         text: customText,
-        image: customUploadedImage,
+        image: imageToSave,
       });
+      // REVALIDAÇÃO PÓS-CRIAÇÃO da cópia (achado do revisor interno no
+      // PR #402): na RECRIAÇÃO com o mesmo nome, o modelo anterior
+      // tinha o MESMO ID e o MESMO caminho — se a exclusão dele (outra
+      // aba) fechou entre o upload da cópia acima e a transação que
+      // gravou o documento, ela apagou o objeto que o modelo novo
+      // referencia, e ele nasceria quebrado (se for só-imagem, sem
+      // conserto, porque modelo salvo não se edita). A janela é
+      // fechada aqui: criado o modelo, confere se o objeto ainda
+      // existe; se sumiu, reenvia a cópia a partir do arquivo retido.
+      // Uma exclusão que feche DEPOIS deste reparo apaga documento e
+      // objeto juntos — ela é posterior e manda, sem quebrar nada. Se
+      // o reparo for impossível (arquivo perdido ou reenvio falhando),
+      // o modelo recém-criado é removido (melhor esforço) e o
+      // salvamento falha com um erro acionável: nunca um modelo
+      // apontando para o vazio em silêncio.
+      if (imageToSave && templateId) {
+        let objectMissing = false;
+        try {
+          objectMissing = !(await firebaseStorageService.noticeTemplateImageExists(imageToSave.path));
+        } catch {
+          // Conferência indeterminada (rede): presumir que está tudo
+          // bem reabriria a janela em silêncio. O reenvio da cópia é
+          // idempotente (mesmos bytes, mesmo caminho exclusivo), então
+          // é o reparo abaixo que decide.
+          objectMissing = true;
+        }
+        if (objectMissing) {
+          let repairedImage: SavedOrderNoticeTemplateImage | null = null;
+          if (imageFile) {
+            try {
+              const repaired = await firebaseStorageService.uploadNoticeTemplateImage(
+                imageFile,
+                saveOwnerId,
+                templateId,
+              );
+              repairedImage = { url: repaired.url, path: repaired.path };
+            } catch {
+              repairedImage = null;
+            }
+          }
+          if (!repairedImage) {
+            try {
+              await firebaseNoticeTemplateService.deleteTemplate(saveOwnerId, created.id);
+            } catch {
+              // Melhor esforço: o erro acionável abaixo é o que a
+              // operadora precisa ver; a limpeza não pode mascará-lo.
+            }
+            throw new Error(
+              `Não foi possível concluir o salvamento da imagem do modelo "${name}". Envie a imagem de novo e salve o modelo novamente.`,
+            );
+          }
+          // O estado local passa a usar a URL do reenvio (o documento
+          // guarda a do primeiro upload — as duas endereçam o mesmo
+          // caminho determinístico, que é o que o reparo restaurou).
+          created = { ...created, image: repairedImage };
+        }
+      }
       // O modelo recém-criado entra no estado local ANTES de ser
       // selecionado e ANTES da recarga (achado do Codex no PR #402): se
       // a leitura seguinte falhar, a degradação da carga esvazia a lista
       // — sem esta inclusão, a seleção ficaria pendurada num modelo fora
       // da lista, com mensagem vazia e a arte podendo cair no aviso fixo.
+      // A inclusão só vale enquanto a lista exibida é a do DONO do
+      // salvamento (troca para um pedido de outro dono no meio do voo
+      // não pode receber o modelo alheio na lista).
       const keepCreatedLocally = (list: SavedOrderNoticeTemplate[]) =>
         sortSavedOrderNoticeTemplates([...list.filter((template) => template.id !== created.id), created]);
-      setSavedTemplates((prev) => keepCreatedLocally(prev));
-      const reloaded = await loadSavedTemplates(order.userId);
-      if (!reloaded) {
-        // A recarga falhou e esvaziou a lista: o modelo criado volta ao
-        // estado, para seguir selecionado com a arte e o texto DELE.
+      if (savedTemplatesOwnerRef.current === saveOwnerId) {
         setSavedTemplates((prev) => keepCreatedLocally(prev));
       }
-      // O editor renasce limpo e a seleção cai no modelo recém-salvo: o
-      // texto/imagem que a operadora vê passam a vir do modelo.
-      customUploadGenerationRef.current += 1;
-      setCustomText('');
-      setCustomImageChoice('none');
-      setCustomUploadedImage(null);
-      setCustomImageError(null);
-      setCustomImageUploading(false);
-      setNewTemplateName('');
-      setSelection(savedOrderNoticeSelectionValue(created.id));
+      if (isCurrentSave()) {
+        const reloaded = await loadSavedTemplates(saveOwnerId);
+        if (!reloaded) {
+          // A recarga falhou e esvaziou a lista: o modelo criado volta ao
+          // estado, para seguir selecionado com a arte e o texto DELE.
+          setSavedTemplates((prev) => keepCreatedLocally(prev));
+        }
+        // O editor renasce limpo e a seleção cai no modelo recém-salvo: o
+        // texto/imagem que a operadora vê passam a vir do modelo.
+        customUploadGenerationRef.current += 1;
+        customImageFileRef.current = null;
+        setCustomText('');
+        setCustomImageChoice('none');
+        setCustomUploadedImage(null);
+        setCustomImageError(null);
+        setCustomImageUploading(false);
+        setNewTemplateName('');
+        setSelection(savedOrderNoticeSelectionValue(created.id));
+      }
       toast.success(`Modelo "${name}" salvo.`);
     } catch (error) {
-      setSaveTemplateError(
-        error instanceof Error && error.message
-          ? error.message
-          : 'Não foi possível salvar o modelo. Tente novamente.',
-      );
+      // Erro tardio de um salvamento cujo pedido já saiu da tela também
+      // não contamina a seção nova: o efeito de troca já limpou o erro
+      // dela, e escrever aqui o reabriria no pedido errado.
+      if (isCurrentSave()) {
+        setSaveTemplateError(
+          error instanceof Error && error.message
+            ? error.message
+            : 'Não foi possível salvar o modelo. Tente novamente.',
+        );
+      }
     } finally {
-      setSavingTemplate(false);
+      // Idem para o destrave: com a troca de pedido, o efeito já zerou o
+      // estado; um finally tardio não pode destravar o salvamento NOVO
+      // que a operadora possa ter começado no pedido exibido.
+      if (isCurrentSave()) {
+        setSavingTemplate(false);
+      }
     }
   }
 
   // Excluir o modelo selecionado (após a confirmação): ele some da lista
-  // e a seleção volta ao aviso sugerido/fixo. A imagem dele no bucket é
-  // apagada JUNTO — mas só se nenhum outro modelo do dono usar o mesmo
-  // hash (a guarda de referência e a semântica de falha moram no serviço
-  // de modelos; decisão do Caio de 2026-12-21).
+  // e a seleção volta ao aviso sugerido/fixo. A cópia da imagem dele no
+  // bucket é apagada JUNTO (o caminho é exclusivo do modelo, então a
+  // exclusão não consulta nem atinge nenhum outro; a semântica de
+  // falha mora no serviço de modelos; decisão do Caio de 2026-12-21).
   async function handleDeleteTemplate() {
     if (!selectedSavedTemplate || deletingTemplate) return;
     const template = selectedSavedTemplate;
@@ -805,7 +958,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
               accept="image/jpeg,image/png,image/webp"
               className="hidden"
               onChange={handleCustomImageUpload}
-              disabled={disabled || customImageUploading}
+              disabled={disabled || customImageUploading || savingTemplate}
             />
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -813,7 +966,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
                 variant="outline"
                 className="min-h-11"
                 onClick={() => customImageInputRef.current?.click()}
-                disabled={disabled || customImageUploading}
+                disabled={disabled || customImageUploading || savingTemplate}
               >
                 {customImageUploading ? (
                   <Loader2 className="size-4 mr-2 animate-spin" />
@@ -829,8 +982,11 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
                     type="button"
                     variant="ghost"
                     className="min-h-11"
-                    onClick={() => setCustomUploadedImage(null)}
-                    disabled={disabled || customImageUploading}
+                    onClick={() => {
+                      setCustomUploadedImage(null);
+                      customImageFileRef.current = null;
+                    }}
+                    disabled={disabled || customImageUploading || savingTemplate}
                   >
                     <X className="size-4 mr-1" />
                     Remover
@@ -961,9 +1117,9 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
       </Button>
 
       {/* Confirmação de exclusão do modelo salvo: mesma pilha de diálogos
-          do restante do modal. Excluir apaga o modelo e, se nenhum outro
-          modelo usar a mesma imagem, também o objeto dela no bucket; não
-          afeta envios já feitos. */}
+          do restante do modal. Excluir apaga o modelo e a cópia da imagem
+          dele no bucket (caminho exclusivo do modelo); não afeta envios
+          já feitos. */}
       <AlertDialog open={deleteTemplateDialogOpen} onOpenChange={setDeleteTemplateDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

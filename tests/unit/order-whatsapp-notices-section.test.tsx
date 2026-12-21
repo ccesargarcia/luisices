@@ -7,6 +7,8 @@ import { OrderWhatsAppNoticesSection } from '../../src/app/components/orders/Ord
 
 const storageServiceMocks = vi.hoisted(() => ({
   uploadNoticeCustomImage: vi.fn(),
+  uploadNoticeTemplateImage: vi.fn(),
+  noticeTemplateImageExists: vi.fn(),
 }));
 vi.mock('../../src/services/firebaseStorageService', () => ({
   firebaseStorageService: storageServiceMocks,
@@ -157,6 +159,18 @@ beforeEach(() => {
   // Padrão: nenhum modelo salvo — os testes de modelos configuram a lista.
   templateServiceMocks.listTemplates.mockResolvedValue([]);
   templateServiceMocks.deleteTemplate.mockResolvedValue(undefined);
+  // Padrão do upload da cópia do modelo: o caminho exclusivo sai do ID
+  // determinístico que o componente derivou do nome, como no serviço
+  // real de Storage.
+  storageServiceMocks.uploadNoticeTemplateImage.mockImplementation(
+    async (_file: File, userId: string, templateId: string) => ({
+      url: UPLOADED_URL,
+      path: `users/${userId}/whatsapp-notices/templates/${templateId}.webp`,
+    }),
+  );
+  // Padrão da revalidação pós-criação: o objeto da cópia existe — os
+  // testes da corrida do A1 ligam esta sonda ao bucket falso deles.
+  storageServiceMocks.noticeTemplateImageExists.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -672,7 +686,7 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     id: 'tpl-maes',
     name: 'Dia das Mães',
     text: 'Olá, {nome}! Seu pedido está pronto.',
-    image: { url: UPLOADED_URL, hash: 'a'.repeat(64) },
+    image: { url: UPLOADED_URL, path: 'users/user-1/whatsapp-notices/templates/tpl-maes.webp' },
     createdAt: '2026-12-02T10:00:00.000Z',
   };
 
@@ -829,10 +843,21 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     await clickEl(saveModelButton()!);
     await flush();
 
+    // A imagem gravada no modelo é a CÓPIA PRÓPRIA dele: o salvamento
+    // subiu o arquivo retido para o caminho exclusivo derivado do ID
+    // determinístico do nome ('Aniversário' → anivers_c3_a1rio).
+    expect(storageServiceMocks.uploadNoticeTemplateImage).toHaveBeenCalledWith(
+      expect.any(File),
+      'user-1',
+      'anivers_c3_a1rio',
+    );
     expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
       name: 'Aniversário',
       text: '',
-      image: { url: UPLOADED_URL, hash: 'a'.repeat(64) },
+      image: {
+        url: UPLOADED_URL,
+        path: 'users/user-1/whatsapp-notices/templates/anivers_c3_a1rio.webp',
+      },
     });
     // Selecionado ao salvar: a arte do modelo aparece no slot.
     expect(kindTrigger().textContent).toContain('Aniversário');
@@ -868,8 +893,86 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
       name: 'Natal',
       text: 'Feliz Natal, {nome}!',
-      image: { url: UPLOADED_URL, hash: 'a'.repeat(64) },
+      image: {
+        url: UPLOADED_URL,
+        path: 'users/user-1/whatsapp-notices/templates/natal.webp',
+      },
     });
+  });
+
+  it('REGRESSÃO (Codex #402): com o SALVAMENTO do modelo EM ANDAMENTO, alterar a imagem é bloqueado — o upload novo seria descartado ao fim do salvamento', async () => {
+    // Loja mutável como a do serviço real: o modelo criado entra na
+    // lista que a recarga pós-salvamento lê.
+    let stored: any[] = [];
+    templateServiceMocks.listTemplates.mockImplementation(async () => [...stored]);
+    const saving = deferred<null>();
+    templateServiceMocks.createTemplate.mockImplementation((_userId: string, input: any) => {
+      const created = {
+        id: 'tpl-natal',
+        name: input.name,
+        text: input.text,
+        image: input.image ?? null,
+        createdAt: null,
+      };
+      return saving.promise.then(() => {
+        stored = [...stored, created];
+        return created;
+      });
+    });
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+
+    // Imagem enviada ANTES de salvar: os controles viram Trocar/Remover.
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    expect(storageServiceMocks.uploadNoticeCustomImage).toHaveBeenCalledTimes(1);
+    expect(bodyText()).toContain('Imagem personalizada ativa');
+    await typeInto(nameInput()!, 'Natal');
+
+    // Salvar entra em voo e fica pendurado na promessa do serviço.
+    await clickEl(saveModelButton()!);
+    await flush();
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledTimes(1);
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
+      name: 'Natal',
+      text: '',
+      image: {
+        url: UPLOADED_URL,
+        path: 'users/user-1/whatsapp-notices/templates/natal.webp',
+      },
+    });
+
+    // Durante o salvamento, TODOS os controles de alteração da imagem
+    // estão desabilitados (é o inverso da guarda do upload em voo)…
+    const swapButton = buttonByText('Trocar imagem') as HTMLButtonElement | undefined;
+    const removeButton = buttonByText('Remover') as HTMLButtonElement | undefined;
+    const fileInput = document.querySelector('#order-notice-custom-image-file') as HTMLInputElement;
+    expect(swapButton!.hasAttribute('disabled')).toBe(true);
+    expect(removeButton!.hasAttribute('disabled')).toBe(true);
+    expect(fileInput.hasAttribute('disabled')).toBe(true);
+    // …e mesmo um change disparado direto no input é ignorado pela
+    // guarda do handler: nenhum upload novo começa (ele seria descartado
+    // pelo incremento de geração ao fim do salvamento, e o modelo
+    // persistiria com a imagem anterior). O upload AVULSO continua em 1
+    // (o do envio inicial): o upload que o salvamento faz é o da CÓPIA
+    // do modelo, outro método (uploadNoticeTemplateImage) — e o change
+    // bloqueado não anda nenhum dos dois contadores.
+    await pickCustomImageFile(new File(['png'], 'outra.png', { type: 'image/png' }));
+    expect(storageServiceMocks.uploadNoticeCustomImage).toHaveBeenCalledTimes(1);
+
+    // Salvamento conclui: a seleção cai no modelo criado, com a imagem.
+    await act(async () => {
+      saving.resolve(null);
+    });
+    await flush();
+    expect(kindTrigger().textContent).toContain('Natal');
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+
+    // De volta ao editor, alterar a imagem volta a funcionar.
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    expect((buttonByText('Enviar imagem') as HTMLButtonElement).hasAttribute('disabled')).toBe(false);
+    await pickCustomImageFile(new File(['png'], 'nova.png', { type: 'image/png' }));
+    expect(storageServiceMocks.uploadNoticeCustomImage).toHaveBeenCalledTimes(2);
   });
 
   it('REGRESSÃO (Codex #402): se a RECARGA da lista falhar logo após salvar, o modelo criado continua selecionado com a arte e o texto DELE — nunca a arte oficial', async () => {
@@ -877,7 +980,10 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
       id: 'tpl-criado',
       name: 'Natal',
       text: 'Feliz Natal, {nome}!',
-      image: { url: UPLOADED_URL, hash: 'a'.repeat(64) },
+      image: {
+        url: UPLOADED_URL,
+        path: 'users/user-1/whatsapp-notices/templates/natal.webp',
+      },
       createdAt: null,
     };
     // A carga da montagem funciona; TODA leitura depois disso falha —
@@ -998,5 +1104,208 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     expect(nameInput()).toBeTruthy();
     expect(textarea().disabled).toBe(false);
+  });
+
+  it('REGRESSÃO (revisor interno #402): salvamento EM VOO × troca de pedido — a conclusão tardia NÃO cai sobre o pedido novo', async () => {
+    // Porte do teste do revisor interno: o salvamento não tinha a
+    // guarda de dono/geração que o upload e a carga da lista já têm.
+    const pending = deferred<any>();
+    templateServiceMocks.createTemplate.mockImplementation(() => pending.promise);
+    const otherOrder = {
+      ...baseOrder,
+      id: 'ord-2',
+      orderNumber: '2026-0002',
+      customerName: 'Outra Cliente',
+    };
+    /** Re-renderiza a MESMA seção com outro pedido (a troca dentro do modal aberto). */
+    const rerenderOrder = async (order: any) => {
+      await act(async () => {
+        root!.render(<OrderWhatsAppNoticesSection order={order} />);
+      });
+      await flush();
+    };
+
+    // Pedido 1: abre o editor, escreve texto e nome e clica em Salvar
+    // (a criação fica EM VOO, pendente no serviço).
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await typeInto(textarea(), 'Texto do aviso do pedido 1');
+    await typeInto(nameInput()!, 'Natal');
+    await clickEl(saveModelButton()!);
+    await flush();
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledTimes(1);
+
+    // A operadora TROCA de pedido com o salvamento em voo e começa a
+    // compor outro aviso no pedido 2.
+    await rerenderOrder(otherOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await typeInto(textarea(), 'Rascunho do pedido 2');
+    await typeInto(nameInput()!, 'Páscoa');
+
+    // SÓ AGORA a criação do pedido 1 conclui.
+    const created = { id: 'tpl-natal', name: 'Natal', text: 'Texto do aviso do pedido 1', image: null, createdAt: null };
+    templateServiceMocks.listTemplates.mockResolvedValue([created]);
+    await act(async () => {
+      pending.resolve(created);
+    });
+    await flush();
+
+    // Contrato: o pedido 2 não pode ser contaminado pela conclusão
+    // tardia — nem a seleção, nem o que a operadora digitou nele. (O
+    // modelo entra na lista do dono de qualquer forma: ele é do dono,
+    // não do pedido.)
+    expect(kindTrigger().textContent, 'a seleção do pedido 2 continua no editor').toContain('Novo personalizado');
+    expect(textarea().value, 'o texto digitado no pedido 2 sobrevive').toBe('Rascunho do pedido 2');
+    expect(nameInput()?.value, 'o nome digitado no pedido 2 sobrevive').toBe('Páscoa');
+  });
+
+  it('REGRESSÃO (desenho simplificado #402): cada salvamento sobe a CÓPIA PRÓPRIA do modelo para o caminho exclusivo dele — e salvar DEPOIS de excluir o modelo anterior, da mesma imagem-fonte, funciona normalmente', async () => {
+    // No desenho anterior, o modelo referenciava o objeto COMPARTILHADO
+    // por hash do upload avulso, e a exclusão de outro modelo podia
+    // apagar esse objeto entre montar e salvar (o achado A1 do revisor
+    // interno). No desenho simplificado, a imagem do modelo só nasce
+    // NO salvamento, do arquivo retido no editor, num caminho que é só
+    // daquele modelo — a corrida some por construção, e é isso que este
+    // teste trava: caminho exclusivo por modelo, derivado do nome.
+    const getStored = mockTemplateStore([]);
+    const arte = new File(['png'], 'arte.png', { type: 'image/png' });
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await pickCustomImageFile(arte);
+    await typeInto(nameInput()!, 'Natal');
+    await clickEl(saveModelButton()!);
+    await flush();
+
+    expect(storageServiceMocks.uploadNoticeTemplateImage).toHaveBeenCalledWith(arte, 'user-1', 'natal');
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
+      name: 'Natal',
+      text: '',
+      image: { url: UPLOADED_URL, path: 'users/user-1/whatsapp-notices/templates/natal.webp' },
+    });
+    expect(kindTrigger().textContent).toContain('Natal');
+    const natalId = getStored()[0].id;
+
+    // A operadora EXCLUI esse modelo (a exclusão apaga a cópia dele —
+    // semântica provada na suíte do serviço)…
+    await clickEl(buttonByText('Excluir modelo')!);
+    await flush();
+    const dialog = document.querySelector('[role="alertdialog"]');
+    const confirm = Array.from(dialog!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Excluir',
+    )!;
+    await clickEl(confirm);
+    await flush();
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', natalId);
+    expect(getStored()).toHaveLength(0);
+
+    // …e salva OUTRO modelo a partir da MESMA imagem-fonte: funciona
+    // normalmente, e a cópia do novo modelo vai para o caminho
+    // exclusivo DELE — o caminho do modelo excluído não é reaproveitado
+    // nem faz falta.
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await pickCustomImageFile(arte);
+    await typeInto(nameInput()!, 'Páscoa');
+    await clickEl(saveModelButton()!);
+    await flush();
+
+    expect(storageServiceMocks.uploadNoticeTemplateImage).toHaveBeenCalledWith(arte, 'user-1', 'p_c3_a1scoa');
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
+      name: 'Páscoa',
+      text: '',
+      image: { url: UPLOADED_URL, path: 'users/user-1/whatsapp-notices/templates/p_c3_a1scoa.webp' },
+    });
+    expect(kindTrigger().textContent).toContain('Páscoa');
+  });
+
+  it('REGRESSÃO (revisor interno #402, A1): recriar o mesmo nome com a exclusão do anterior fechando ENTRE o upload da cópia e a criação — o reparo pós-criação reenvia a cópia e o modelo NÃO nasce apontando para objeto apagado', async () => {
+    // Bucket falso compartilhado pelos mocks de Storage: o upload da
+    // cópia escreve os bytes no caminho determinístico e a sonda de
+    // existência lê esse mesmo mapa — é o efeito observável do bucket
+    // real, como no teste do revisor (que provou a falha no serviço).
+    const bucket = new Map<string, string>();
+    const templatePath = 'users/user-1/whatsapp-notices/templates/natal.webp';
+    storageServiceMocks.uploadNoticeTemplateImage.mockImplementation(
+      async (file: File, userId: string, templateId: string) => {
+        const path = `users/${userId}/whatsapp-notices/templates/${templateId}.webp`;
+        bucket.set(path, file.name);
+        return { url: UPLOADED_URL, path };
+      },
+    );
+    storageServiceMocks.noticeTemplateImageExists.mockImplementation(
+      async (path: string) => bucket.has(path),
+    );
+    // O modelo "Natal" ANTERIOR existe de verdade no bucket (objeto no
+    // caminho determinístico), mas a lista DESTA aba está desatualizada
+    // e não o mostra — a operadora não vê duplicado e salva por cima.
+    bucket.set(templatePath, 'bytes-do-modelo-anterior');
+    let stored: any[] = [];
+    templateServiceMocks.listTemplates.mockImplementation(async () => [...stored]);
+    templateServiceMocks.createTemplate.mockImplementation(async (_userId: string, input: any) => {
+      // A EXCLUSÃO do modelo anterior (outra aba) fecha EXATAMENTE
+      // aqui, no meio do salvamento: apaga o documento anterior e o
+      // objeto do caminho — que o upload desta aba acabou de escrever
+      // por cima, porque o caminho é determinístico pelo nome. Só
+      // depois a transação desta criação grava o documento novo.
+      bucket.delete(templatePath);
+      const created = {
+        id: 'natal',
+        name: input.name,
+        text: input.text,
+        image: input.image ?? null,
+        createdAt: null,
+      };
+      stored = [created];
+      return created;
+    });
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    await typeInto(nameInput()!, 'Natal');
+    await clickEl(saveModelButton()!);
+    await flush();
+
+    // Sem o reparo pós-criação, o objeto teria sumido no meio do
+    // salvamento e o modelo recém-criado apontaria para o vazio. Com
+    // ele: a cópia é reenviada do arquivo retido (2 uploads no total)
+    // e o objeto do caminho EXISTE ao fim, com o modelo selecionado.
+    expect(storageServiceMocks.uploadNoticeTemplateImage).toHaveBeenCalledTimes(2);
+    expect(bucket.has(templatePath)).toBe(true);
+    expect(kindTrigger().textContent).toContain('Natal');
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+  });
+
+  it('REGRESSÃO (revisor interno #402, A1): se o reparo pós-criação for impossível, o modelo recém-criado é removido e a operadora recebe um erro acionável — nunca um modelo quebrado em silêncio', async () => {
+    const getStored = mockTemplateStore([]);
+    const templatePath = 'users/user-1/whatsapp-notices/templates/natal.webp';
+    // A cópia some no meio do salvamento (a exclusão do modelo
+    // anterior de mesmo nome fechou entre o upload e a criação)…
+    storageServiceMocks.noticeTemplateImageExists.mockResolvedValue(false);
+    // …e o REENVIO do reparo também falha (a rede caiu no meio): o
+    // primeiro upload (o da cópia) passa; o do reparo, não.
+    storageServiceMocks.uploadNoticeTemplateImage
+      .mockResolvedValueOnce({ url: UPLOADED_URL, path: templatePath })
+      .mockRejectedValue(new Error('rede indisponível'));
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    await typeInto(nameInput()!, 'Natal');
+    await clickEl(saveModelButton()!);
+    await flush();
+
+    // O salvamento removeu o modelo que ele mesmo tinha acabado de
+    // criar (ele apontaria para um objeto inexistente)…
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledTimes(1);
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', 'tpl-1-Natal');
+    expect(getStored()).toHaveLength(0);
+    // …e a operadora ficou no editor, com um erro que diz o que fazer
+    // — em vez de um "salvo" sobre um modelo quebrado.
+    expect(kindTrigger().textContent).toContain('Novo personalizado');
+    expect(bodyText()).toContain('Envie a imagem de novo e salve o modelo novamente');
   });
 });

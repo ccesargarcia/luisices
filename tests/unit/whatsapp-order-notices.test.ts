@@ -1055,13 +1055,19 @@ describe('Modelos salvos de avisos (whatsappNotices)', () => {
       expect(resolveSavedOrderNoticeImage(tpl({ image: null }))).toBeNull();
     });
 
-    it('com imagem, a arte usa a URL do modelo, o nome dele como rótulo e o hash no nome do arquivo', () => {
+    it('com imagem, a arte usa a URL do modelo, o nome dele como rótulo e o nome do objeto dele como nome do arquivo', () => {
       const image = resolveSavedOrderNoticeImage(
-        tpl({ name: 'Dia das Mães', image: { url: 'https://cdn.example/arte.webp', hash: 'abcdef0123456789' } }),
+        tpl({
+          name: 'Dia das Mães',
+          image: {
+            url: 'https://cdn.example/arte.webp',
+            path: 'users/user-1/whatsapp-notices/templates/dia_20das_20m_c3_a3es.webp',
+          },
+        }),
       );
       expect(image).toEqual({
         imagePath: 'https://cdn.example/arte.webp',
-        imageFilename: 'aviso-personalizado-abcdef012345.webp',
+        imageFilename: 'dia_20das_20m_c3_a3es.webp',
         label: 'Dia das Mães',
       });
     });
@@ -1115,6 +1121,18 @@ describe('Modelos salvos de avisos (whatsappNotices)', () => {
         .toBe('Já existe um modelo chamado "Natal". Escolha outro nome.');
       expect(getSavedOrderNoticeDuplicateNameError(existing, 'Páscoa')).toBeNull();
     });
+
+    it('REGRESSÃO (revisor interno #402): nome visualmente idêntico em NFC × NFD é o MESMO nome (duplicado)', () => {
+      const nfc = 'P\u00e1scoa'; // á composto (U+00E1) — Windows/Android
+      const nfd = 'Pa\u0301scoa'; // a + acento combinante (U+0301) — macOS/iOS, colagens
+      expect(nfc).not.toBe(nfd); // bytes diferentes, glifos idênticos
+      const withNfc = [tpl({ id: savedOrderNoticeTemplateIdForName(nfc), name: nfc })];
+      // A busca de duplicado enxerga o NFD como o mesmo nome…
+      expect(findSavedOrderNoticeTemplateByName(withNfc, nfd)?.id).toBe(withNfc[0].id);
+      expect(getSavedOrderNoticeDuplicateNameError(withNfc, nfd)).not.toBeNull();
+      // …e a normalização entrega a forma composta nos dois casos.
+      expect(normalizeSavedOrderNoticeName(nfd)).toBe(nfc);
+    });
   });
 
   describe('ID determinístico do modelo (unicidade atômica do nome — Codex #402)', () => {
@@ -1133,6 +1151,31 @@ describe('Modelos salvos de avisos (whatsappNotices)', () => {
       expect(savedOrderNoticeTemplateIdForName('A B')).not.toBe(savedOrderNoticeTemplateIdForName('A-B'));
       expect(savedOrderNoticeTemplateIdForName('a_b')).not.toBe(savedOrderNoticeTemplateIdForName('a b'));
       expect(savedOrderNoticeTemplateIdForName('Aniversário!')).not.toBe(savedOrderNoticeTemplateIdForName('Aniversário'));
+    });
+
+    it('REGRESSÃO (revisor interno #402): a codificação é injetiva nos pares traiçoeiros (espaço×literal, sublinhado×escape, acento×sem acento)', () => {
+      const pairs: Array<[string, string]> = [
+        ['a b', 'a_20b'],
+        ['a_b', 'a_5f'],
+        ['_', '_5f'],
+        ['São Paulo', 'Sao Paulo'],
+        ['A!', 'A_21'],
+        ['Natal 🎄', 'Natal'],
+      ];
+      for (const [left, right] of pairs) {
+        expect(
+          savedOrderNoticeTemplateIdForName(left),
+          `"${left}" × "${right}" não podem colidir`,
+        ).not.toBe(savedOrderNoticeTemplateIdForName(right));
+      }
+      // E a identidade É a chave sem caixa: caixa/espaços das pontas colidem de propósito.
+      expect(savedOrderNoticeTemplateIdForName('Natal')).toBe(savedOrderNoticeTemplateIdForName(' NATAL '));
+    });
+
+    it('REGRESSÃO (revisor interno #402): o ID de um nome em NFD é o MESMO do nome em NFC', () => {
+      const nfc = 'P\u00e1scoa';
+      const nfd = 'Pa\u0301scoa';
+      expect(savedOrderNoticeTemplateIdForName(nfd)).toBe(savedOrderNoticeTemplateIdForName(nfc));
     });
 
     it('o resultado usa só o alfabeto [a-z0-9_] exigido pelas regras, mesmo com emoji e acento', () => {

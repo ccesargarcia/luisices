@@ -594,19 +594,25 @@ service cloud.firestore {
     }
 
     // Modelo salvo de aviso de WhatsApp (nome + texto + imagem opcional).
-    // A imagem, quando presente, é a URL do objeto WebP já otimizado e
-    // deduplicado por hash em users/{userId}/whatsapp-notices — o hash de
-    // 64 caracteres acompanha para nomear o arquivo no envio. Sem imagem,
-    // o texto é obrigatório: a mesma regra do envio do aviso.
-    function isValidSavedNoticeTemplate(data) {
-      return data.keys().hasOnly(['name', 'text', 'imageUrl', 'imageHash', 'createdAt'])
-        && data.keys().hasAll(['name', 'text', 'imageUrl', 'imageHash', 'createdAt'])
+    // A imagem, quando presente, é a CÓPIA PRÓPRIA do modelo: a URL do
+    // objeto WebP em users/{userId}/whatsapp-notices/templates/
+    // {templateId}.webp e o caminho exato dele — amarrado ao dono e ao
+    // ID do documento, para um modelo nunca apontar para o objeto de
+    // outro (nem para o objeto compartilhado do upload avulso). Sem
+    // imagem, o texto é obrigatório: a mesma regra do envio do aviso.
+    function isValidSavedNoticeTemplate(data, userId, templateId) {
+      return data.keys().hasOnly(['name', 'text', 'imageUrl', 'imagePath', 'createdAt'])
+        && data.keys().hasAll(['name', 'text', 'imageUrl', 'imagePath', 'createdAt'])
         && data.name is string && data.name.size() > 0 && data.name.size() <= 60
         && data.text is string && data.text.size() <= 4000
-        && (data.imageUrl == null
-          || (data.imageUrl is string && data.imageUrl.size() > 0 && data.imageUrl.size() <= 2048))
-        && (data.imageHash == null
-          || (data.imageHash is string && data.imageHash.size() == 64))
+        // imageUrl e imagePath formam um PAR: completos ou nenhum dos
+        // dois (aperto do revisor interno no PR #402, C27). Validados
+        // soltos, um documento com URL sem caminho (ou o inverso)
+        // passaria — e o cliente monta a imagem do modelo só com os
+        // dois, então o órfão de um campo só é modelo quebrado.
+        && ((data.imageUrl == null && data.imagePath == null)
+          || (data.imageUrl is string && data.imageUrl.size() > 0 && data.imageUrl.size() <= 2048
+            && data.imagePath == 'users/' + userId + '/whatsapp-notices/templates/' + templateId + '.webp'))
         && (data.imageUrl != null || data.text.size() > 0)
         && data.createdAt is timestamp;
     }
@@ -981,7 +987,7 @@ service cloud.firestore {
           || isAdmin()
           || employeeHasTenantPerm(userId, 'orders', 'create'))
         && templateId.matches('^[a-z0-9_]+$')
-        && isValidSavedNoticeTemplate(request.resource.data);
+        && isValidSavedNoticeTemplate(request.resource.data, userId, templateId);
       allow update: if false;
       allow delete: if (resource != null && isOwner(userId) && userHasPerm('orders', 'delete'))
         || isAdmin()

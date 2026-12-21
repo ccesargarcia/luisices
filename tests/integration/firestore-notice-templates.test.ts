@@ -24,7 +24,10 @@ import {
  * permissão — e negam update (modelo não é editado no lugar). Desde a
  * correção do Codex no PR #402, o ID do documento é determinístico
  * (derivado do nome, só [a-z0-9_]) e a criação exige esse alfabeto: é a
- * metade das regras da unicidade atômica do nome.
+ * metade das regras da unicidade atômica do nome. A imagem do modelo é
+ * a CÓPIA PRÓPRIA dele — o validador amarra o caminho guardado ao dono
+ * e ao ID do documento
+ * (`users/{userId}/whatsapp-notices/templates/{templateId}.webp`).
  *
  * Execução: `npm run test:integration` (Emulador). Neste ambiente de
  * desenvolvimento não há Java, então a suíte é escrita no padrão das
@@ -35,13 +38,13 @@ let env: RulesTestEnvironment;
 
 const COLLECTION_PATH = 'users/owner/whatsappNoticeTemplates';
 const DOC_PATH = `${COLLECTION_PATH}/natal`;
-const HASH = 'a'.repeat(64);
+const IMAGE_PATH = 'users/owner/whatsapp-notices/templates/natal.webp';
 
 const validTemplate = (overrides: Record<string, unknown> = {}) => ({
   name: 'Natal',
   text: 'Feliz Natal, {nome}!',
   imageUrl: null,
-  imageHash: null,
+  imagePath: null,
   createdAt: new Date(),
   ...overrides,
 });
@@ -117,13 +120,13 @@ describe('Firestore: modelos salvos de avisos (users/{userId}/whatsappNoticeTemp
     await assertSucceeds(deleteDoc(doc(db as any, DOC_PATH)));
   });
 
-  it('o dono cria modelo só com imagem (texto vazio) quando há URL + hash de 64', async () => {
+  it('o dono cria modelo só com imagem (texto vazio) quando há URL + o caminho da cópia própria dele', async () => {
     const db = env.authenticatedContext('owner').firestore();
 
     await assertSucceeds(setDoc(doc(db as any, DOC_PATH), validTemplate({
       text: '',
-      imageUrl: 'https://cdn.example/users/owner/whatsapp-notices/arte.webp',
-      imageHash: HASH,
+      imageUrl: 'https://cdn.example/users/owner/whatsapp-notices/templates/natal.webp',
+      imagePath: IMAGE_PATH,
     })));
   });
 
@@ -236,11 +239,32 @@ describe('Firestore: modelos salvos de avisos (users/{userId}/whatsappNoticeTemp
     await assertFails(create(validTemplate({ name: 'a'.repeat(61) })));
     // Texto vazio sem imagem (a arte oficial do menu não entra no modelo).
     await assertFails(create(validTemplate({ text: '' })));
-    // Hash fora do formato (a imagem é endereçada por SHA-256 de 64 hex).
+    // Caminho da imagem FORA do caminho exclusivo do próprio modelo:
+    // o objeto compartilhado do upload avulso (endereçado por hash) e a
+    // cópia de OUTRO modelo são negados — o documento só pode apontar
+    // para o objeto que é dele.
     await assertFails(create(validTemplate({
       text: '',
       imageUrl: 'https://cdn.example/arte.webp',
-      imageHash: 'curto',
+      imagePath: `users/owner/whatsapp-notices/${'a'.repeat(64)}.webp`,
+    })));
+    await assertFails(create(validTemplate({
+      text: '',
+      imageUrl: 'https://cdn.example/arte.webp',
+      imagePath: 'users/owner/whatsapp-notices/templates/pascoa.webp',
+    })));
+    // imageUrl e imagePath formam um PAR (aperto do revisor interno no
+    // PR #402, C27): um sem o outro é modelo quebrado — o cliente monta
+    // a imagem só com os dois — e o validador nega os dois órfãos.
+    await assertFails(create(validTemplate({
+      text: '',
+      imageUrl: 'https://cdn.example/arte.webp',
+      imagePath: null,
+    })));
+    await assertFails(create(validTemplate({
+      text: '',
+      imageUrl: null,
+      imagePath: IMAGE_PATH,
     })));
     // Campo fora do contrato e campo obrigatório ausente.
     await assertFails(create(validTemplate({ extra: true })));
@@ -248,3 +272,4 @@ describe('Firestore: modelos salvos de avisos (users/{userId}/whatsappNoticeTemp
     await assertFails(create(semCarimbo));
   });
 });
+

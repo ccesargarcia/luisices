@@ -4,16 +4,39 @@
  * Modelos salvos de avisos de WhatsApp do pedido (nome + texto + imagem
  * opcional), por dono de tenant. Vivem na subcoleção
  * `users/{userId}/whatsappNoticeTemplates` — o mesmo padrão de escopo
- * por usuário de `users/{userId}/settings/profile` e da pasta de imagens
- * dos avisos no Storage (`users/{userId}/whatsapp-notices/{sha256}.webp`,
- * de onde a imagem do modelo vem: é sempre a imagem ENVIADA pelo upload
- * do Personalizado, nunca a arte oficial do menu).
+ * por usuário de `users/{userId}/settings/profile`.
  *
  * As regras do Firestore dessa subcoleção espelham o modelo de
- * permissões da pasta de imagens (módulo `orders`): dono com a permissão
- * granular, admin ou funcionário do tenant com a permissão. Modelo NÃO é
- * editado no lugar (update negado nas regras por decisão de produto):
- * cria-se outro ou exclui e recria.
+ * permissões da pasta de imagens dos avisos no Storage (módulo
+ * `orders`): dono com a permissão granular, admin ou funcionário do
+ * tenant com a permissão. Modelo NÃO é editado no lugar (update negado
+ * nas regras por decisão de produto): cria-se outro ou exclui e recria.
+ *
+ * A imagem do modelo é a CÓPIA PRÓPRIA dele: no salvamento, o editor
+ * envia o arquivo que a operadora escolheu para o caminho exclusivo
+ * `users/{userId}/whatsapp-notices/templates/{templateId}.webp`
+ * (`uploadNoticeTemplateImage` no serviço de Storage) e o documento
+ * guarda a URL e esse caminho. Nenhum OUTRO modelo usa esse caminho —
+ * excluir o modelo apaga o documento e o objeto dele, sem consultar
+ * mais ninguém. (Até 2026-12-21 os modelos compartilhavam o objeto
+ * deduplicado por hash do upload avulso, o que exigia um registro
+ * transacional de referências para coordenar a limpeza; o Caio achou a
+ * máquina desproporcional e aprovou a simplificação: cópia própria por
+ * modelo.)
+ *
+ * Entre montar a imagem no editor e o salvamento, nada pode apagá-la:
+ * ela só nasce no salvamento. Resta UMA janela, na RECRIAÇÃO com o
+ * mesmo nome (achado do revisor interno no PR #402): o salvamento sobe
+ * a cópia para o caminho determinístico ANTES da transação de criação,
+ * e a exclusão do modelo anterior de mesmo nome — mesmo ID, mesmo
+ * caminho — fechando nesse meio apaga documento e objeto; a transação
+ * então grava o modelo novo apontando para o objeto removido. Quem
+ * fecha a janela é o componente, com a REVALIDAÇÃO PÓS-CRIAÇÃO: criado
+ * o modelo com imagem, ele confere se o objeto ainda existe e, se
+ * sumiu, reenvia a cópia a partir do arquivo retido no editor; se o
+ * reparo for impossível, remove o modelo recém-criado e mostra um erro
+ * acionável — nunca deixa um modelo apontando para o vazio em silêncio
+ * (ver handleSaveTemplate na seção de avisos).
  */
 
 import {
@@ -29,18 +52,23 @@ import { db } from '../lib/firebase';
 import { firebaseStorageService } from './firebaseStorageService';
 import {
   SavedOrderNoticeTemplate,
+  SavedOrderNoticeTemplateImage,
   getSavedOrderNoticeDuplicateNameError,
   normalizeSavedOrderNoticeName,
   savedOrderNoticeTemplateIdForName,
   sortSavedOrderNoticeTemplates,
   validateSavedOrderNoticeTemplateInput,
-  type OrderNoticeUploadedImage,
 } from '../app/utils/whatsappNotices';
 
 export interface CreateSavedOrderNoticeTemplateInput {
   name: string;
   text: string;
-  image?: OrderNoticeUploadedImage | null;
+  /**
+   * A cópia própria da imagem do modelo, JÁ enviada pelo chamador ao
+   * caminho exclusivo do modelo (URL + caminho do objeto). Sem imagem,
+   * null — o texto é obrigatório nesse caso (regra do envio).
+   */
+  image?: SavedOrderNoticeTemplateImage | null;
 }
 
 function templatesCollection(userId: string) {
@@ -49,13 +77,13 @@ function templatesCollection(userId: string) {
 
 function mapTemplateDoc(id: string, data: Record<string, unknown> | undefined): SavedOrderNoticeTemplate {
   const imageUrl = typeof data?.imageUrl === 'string' && data.imageUrl ? data.imageUrl : null;
-  const imageHash = typeof data?.imageHash === 'string' && data.imageHash ? data.imageHash : null;
+  const imagePath = typeof data?.imagePath === 'string' && data.imagePath ? data.imagePath : null;
   const createdAtRaw = data?.createdAt as { toDate?: () => Date } | string | null | undefined;
   return {
     id,
     name: typeof data?.name === 'string' ? data.name : '',
     text: typeof data?.text === 'string' ? data.text : '',
-    image: imageUrl && imageHash ? { url: imageUrl, hash: imageHash } : null,
+    image: imageUrl && imagePath ? { url: imageUrl, path: imagePath } : null,
     createdAt:
       createdAtRaw && typeof createdAtRaw === 'object' && typeof createdAtRaw.toDate === 'function'
         ? createdAtRaw.toDate().toISOString()
@@ -78,19 +106,20 @@ export class FirebaseNoticeTemplateService {
 
   /**
    * Cria um modelo salvo. Valida nome/texto/imagem e rejeita nome
-   * duplicado (comparação sem caixa) contra a lista ATUAL do dono — a
-   * mesma checagem que o componente faz para feedback imediato, repetida
-   * aqui para nenhum outro caminho gravar duplicado.
+   * duplicado (comparação sem caixa, com a normalização NFC da
+   * identidade) contra a lista ATUAL do dono — a mesma checagem que o
+   * componente faz para feedback imediato, repetida aqui para nenhum
+   * outro caminho gravar duplicado.
    *
-   * A unicidade é ATÔMICA (correção do Codex no PR #402): listar-e-checar
-   * sozinho tem corrida — duas abas salvando o mesmo nome ao mesmo tempo
-   * passariam as duas pela lista. Por isso o documento nasce com o ID
-   * DETERMINÍSTICO derivado do nome (`savedOrderNoticeTemplateIdForName`)
-   * e a gravação é uma transação que lê esse ID e só grava se ele ainda
-   * não existir: a segunda criação simultânea enxerga o documento da
-   * primeira e falha com a MESMA mensagem de duplicado. (Nas regras, o
-   * `update` negado reforça o desenho: nem um `setDoc` direto sobre o ID
-   * existente passa.)
+   * A unicidade é ATÔMICA: listar-e-checar sozinho tem corrida — duas
+   * abas salvando o mesmo nome ao mesmo tempo passariam as duas pela
+   * lista. Por isso o documento nasce com o ID DETERMINÍSTICO derivado
+   * do nome (`savedOrderNoticeTemplateIdForName`) e a gravação é uma
+   * transação que lê esse ID e só grava se ele ainda não existir: a
+   * segunda criação simultânea enxerga o documento da primeira e falha
+   * com a MESMA mensagem de duplicado. (Nas regras, o `update` negado
+   * reforça o desenho: nem um `setDoc` direto sobre o ID existente
+   * passa.)
    */
   async createTemplate(
     userId: string,
@@ -101,7 +130,7 @@ export class FirebaseNoticeTemplateService {
     }
     const name = normalizeSavedOrderNoticeName(input.name);
     const text = typeof input.text === 'string' ? input.text : '';
-    const image = input.image?.url && input.image?.hash ? input.image : null;
+    const image = input.image?.url && input.image?.path ? input.image : null;
 
     const validationError = validateSavedOrderNoticeTemplateInput({
       name,
@@ -120,7 +149,7 @@ export class FirebaseNoticeTemplateService {
       name,
       text,
       imageUrl: image?.url ?? null,
-      imageHash: image?.hash ?? null,
+      imagePath: image?.path ?? null,
       createdAt: serverTimestamp(),
     };
     await runTransaction(db, async (transaction) => {
@@ -144,50 +173,41 @@ export class FirebaseNoticeTemplateService {
   }
 
   /**
-   * Exclui o modelo salvo E a imagem dele no bucket — com a guarda de
-   * referência que o endereçamento por hash exige (decisão do Caio,
-   * 2026-12-21, que substitui a regra antiga de nunca apagar o objeto):
-   * como o objeto é nomeado pelo SHA-256 do conteúdo, OUTRO modelo do
-   * mesmo dono pode apontar para o mesmo hash; o objeto só é apagado
-   * quando nenhum modelo restante o usa.
+   * Exclui o modelo salvo E a cópia da imagem dele no bucket (decisão
+   * do Caio, 2026-12-21). Como o caminho do objeto é exclusivo do
+   * modelo (`.../whatsapp-notices/templates/{templateId}.webp`, guardado
+   * no próprio documento), apagar não consulta nenhum outro modelo e
+   * não pode atingir a imagem de mais ninguém — outro modelo criado a
+   * partir da mesma imagem-fonte tem a cópia dele, intacta.
    *
-   * Semântica de falha: a exclusão do MODELO é a fonte da verdade. Se a
-   * limpeza do bucket não puder ser provada ou falhar (lista ilegível,
-   * erro do Storage), o modelo continua excluído e o problema fica só
-   * registrado em log — um objeto órfão é inofensivo (pode até ser
-   * reaproveitado por um upload futuro da mesma imagem), enquanto
-   * ressuscitar o modelo por causa do bucket surpreenderia a operadora.
+   * Semântica de falha: a exclusão do MODELO é a fonte da verdade. O
+   * documento é apagado primeiro; se a remoção do objeto falhar, ela
+   * fica só registrada em log e a exclusão NÃO é desfeita (ressuscitar
+   * o modelo por causa do bucket surpreenderia a operadora; um objeto
+   * órfão num caminho que ninguém mais referencia é inofensivo).
+   * Excluir um modelo que já não existe resolve sem fazer nada —
+   * duas abas excluindo o mesmo modelo ao mesmo tempo terminam as
+   * duas bem.
    */
   async deleteTemplate(userId: string, templateId: string): Promise<void> {
     if (!userId || !templateId) {
       throw new Error('Não foi possível identificar o modelo para excluir.');
     }
     const docRef = doc(db, 'users', userId, 'whatsappNoticeTemplates', templateId);
-    // Lê ANTES de apagar: o hash da imagem a limpar sai do documento.
     const snapshot = await getDoc(docRef);
-    const imageHash = snapshot.exists()
-      ? mapTemplateDoc(templateId, snapshot.data() as Record<string, unknown>).image?.hash ?? null
-      : null;
+    if (!snapshot.exists()) return;
+    const imagePath = mapTemplateDoc(
+      templateId,
+      snapshot.data() as Record<string, unknown>,
+    ).image?.path ?? null;
 
     await deleteDoc(docRef);
-    if (!imageHash) return;
 
-    let stillReferenced = true;
+    if (!imagePath) return;
     try {
-      const remaining = await this.listTemplates(userId);
-      stillReferenced = remaining.some((template) => template.image?.hash === imageHash);
+      await firebaseStorageService.deleteNoticeTemplateImage(imagePath);
     } catch (error) {
-      // Sem a lista, não dá para PROVAR que o objeto ficou órfão: ele é
-      // mantido (a guarda falha para o lado seguro) e o caso é registrado.
-      console.warn('Modelo excluído, mas não foi possível conferir se a imagem dele ainda é usada por outro modelo; o objeto foi mantido no bucket.', error);
-      return;
-    }
-    if (stillReferenced) return;
-
-    try {
-      await firebaseStorageService.deleteNoticeCustomImage(userId, imageHash);
-    } catch (error) {
-      console.warn('Modelo excluído, mas não foi possível apagar a imagem dele do bucket; o objeto ficou órfão e pode ser reaproveitado por um envio futuro da mesma imagem.', error);
+      console.warn('Modelo excluído, mas não foi possível apagar a imagem dele do bucket; o objeto ficou órfão no caminho exclusivo do modelo.', error);
     }
   }
 }

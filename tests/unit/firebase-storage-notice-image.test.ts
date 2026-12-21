@@ -140,3 +140,54 @@ describe('FirebaseStorageService.uploadNoticeCustomImage', () => {
     expect(storageMocks.uploadBytes).not.toHaveBeenCalled();
   });
 });
+
+describe('FirebaseStorageService.noticeTemplateImageExists', () => {
+  // A sonda da REVALIDAÇÃO PÓS-CRIAÇÃO dos modelos salvos (PR #402):
+  // depois que o documento do modelo nasce apontando para a cópia dele,
+  // o salvamento confere se o objeto ainda está no bucket.
+  let objectExists: boolean;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    objectExists = false;
+    storageMocks.getDownloadURL.mockImplementation(async () => {
+      if (!objectExists) {
+        throw Object.assign(new Error('object not found'), { code: 'storage/object-not-found' });
+      }
+      return DOWNLOAD_URL;
+    });
+  });
+
+  it('devolve true quando o objeto existe no caminho', async () => {
+    objectExists = true;
+
+    await expect(
+      firebaseStorageService.noticeTemplateImageExists('users/user-1/whatsapp-notices/templates/natal.webp'),
+    ).resolves.toBe(true);
+    expect(storageMocks.ref).toHaveBeenCalledWith(
+      expect.anything(),
+      'users/user-1/whatsapp-notices/templates/natal.webp',
+    );
+  });
+
+  it('devolve false quando o objeto não existe (storage/object-not-found)', async () => {
+    await expect(
+      firebaseStorageService.noticeTemplateImageExists('users/user-1/whatsapp-notices/templates/natal.webp'),
+    ).resolves.toBe(false);
+  });
+
+  it('propaga erros diferentes de "objeto não encontrado" — "não deu para conferir" não é "não existe"', async () => {
+    storageMocks.getDownloadURL.mockRejectedValue(
+      Object.assign(new Error('unauthorized'), { code: 'storage/unauthorized' }),
+    );
+
+    await expect(
+      firebaseStorageService.noticeTemplateImageExists('users/user-1/whatsapp-notices/templates/natal.webp'),
+    ).rejects.toThrow('unauthorized');
+  });
+
+  it('caminho vazio devolve false sem consultar o Storage', async () => {
+    await expect(firebaseStorageService.noticeTemplateImageExists('')).resolves.toBe(false);
+    expect(storageMocks.getDownloadURL).not.toHaveBeenCalled();
+  });
+});

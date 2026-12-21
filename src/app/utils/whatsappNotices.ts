@@ -231,20 +231,34 @@ export function resolveEffectiveOrderNoticeImage(
 }
 
 /**
+ * Imagem de um modelo salvo: a CÓPIA PRÓPRIA daquele modelo no bucket,
+ * em `users/{userId}/whatsapp-notices/templates/{templateId}.webp`.
+ * `url` é a URL pronta para exibição/envio; `path` é o caminho exato do
+ * objeto, guardado para a exclusão do modelo apagar precisamente ele —
+ * e nenhum outro (desenho simplificado aprovado pelo Caio em
+ * 2026-12-21: nada de objeto compartilhado por hash entre modelos).
+ */
+export interface SavedOrderNoticeTemplateImage {
+  url: string;
+  path: string;
+}
+
+/**
  * Modelo de aviso personalizado SALVO pelo dono do tenant (pedido do
  * Caio, 2026-12-21: "o personalizado precisa ficar salvo e eu poder
  * escolher o nome na seleção, para épocas sazonais"). Persistido na
  * subcoleção `users/{userId}/whatsappNoticeTemplates` pelo
  * `firebaseNoticeTemplateService`, com nome, texto (com as mesmas
- * variáveis dos avisos fixos) e imagem OPCIONAL — a imagem é sempre a
- * enviada pelo upload do Personalizado (WebP otimizado, deduplicado por
- * SHA-256 no bucket); a arte oficial do menu NÃO entra no modelo.
+ * variáveis dos avisos fixos) e imagem OPCIONAL — quando há imagem, ela
+ * é a cópia própria do modelo, enviada no ato do salvamento a partir do
+ * arquivo que a operadora escolheu no editor (WebP otimizado); a arte
+ * oficial do menu NÃO entra no modelo.
  */
 export interface SavedOrderNoticeTemplate {
   id: string;
   name: string;
   text: string;
-  image: OrderNoticeUploadedImage | null;
+  image: SavedOrderNoticeTemplateImage | null;
   /** ISO da criação (null quando o carimbo do servidor ainda não resolveu). */
   createdAt: string | null;
 }
@@ -282,14 +296,30 @@ export function resolveSavedOrderNoticeImage(
   if (!template.image?.url) return null;
   return {
     imagePath: template.image.url,
-    imageFilename: `aviso-personalizado-${template.image.hash.slice(0, 12)}.webp`,
+    // O nome do arquivo no envio é o do próprio objeto do modelo
+    // (`{templateId}.webp`, o último segmento do caminho guardado).
+    imageFilename: template.image.path.split('/').pop() || 'aviso-personalizado.webp',
     label: template.name,
   };
 }
 
-/** Nome do modelo normalizado: sem espaços das pontas e sem espaços duplicados. */
+/**
+ * Nome do modelo normalizado: sem espaços das pontas, sem espaços
+ * duplicados e em **NFC** (forma canônica composta). A normalização
+ * Unicode é parte da identidade do nome (achado do revisor interno no
+ * PR #402): "Páscoa" digitado no Windows/Android chega em NFC (o "á" é
+ * um code point só, U+00E1), mas o mesmo nome vindo do macOS/iOS — ou
+ * colado de outra fonte — pode chegar em NFD ("a" + acento combinante,
+ * U+0301): visualmente idênticos, bytes diferentes. Sem o NFC, a chave
+ * sem caixa e o ID determinístico derivados abaixo tratariam os dois
+ * como nomes DIFERENTES e a unicidade falharia justamente no caso que
+ * ela existe para impedir. Como a chave, a busca de duplicado e o ID
+ * passam todos por esta função (e o serviço a aplica de novo ao nome
+ * recebido), normalizar aqui cobre componente, serviço, chave e ID de
+ * uma vez.
+ */
 export function normalizeSavedOrderNoticeName(name: string): string {
-  return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+  return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').normalize('NFC') : '';
 }
 
 function savedNoticeNameKey(name: string): string {

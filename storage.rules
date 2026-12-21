@@ -185,6 +185,28 @@ service firebase.storage {
         && (ownerHasPerm(userId, 'orders', 'delete') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'delete'));
     }
 
+    // Cópias de imagem dos MODELOS SALVOS de avisos: cada modelo tem a
+    // SUA cópia, em templates/{templateId}.webp (o templateId é o ID
+    // determinístico do documento do modelo) — ninguém mais usa esse
+    // caminho, então excluir o modelo apaga o objeto dele sem tocar em
+    // nenhum outro. O match de segmento único acima NÃO cobre este
+    // subcaminho (dois segmentos abaixo de whatsapp-notices), por isso
+    // o bloco próprio, com o MESMO modelo de permissões e limites.
+    match /users/{userId}/whatsapp-notices/templates/{fileName} {
+      allow read: if isActiveUser()
+        && (ownerHasPerm(userId, 'orders', 'view') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'view'));
+      allow create: if isActiveUser() && resource == null
+        && (ownerHasPerm(userId, 'orders', 'create') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'create'))
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'image/webp';
+      allow update: if isActiveUser() && resource != null
+        && (ownerHasPerm(userId, 'orders', 'edit') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'edit'))
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'image/webp';
+      allow delete: if isActiveUser()
+        && (ownerHasPerm(userId, 'orders', 'delete') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'delete'));
+    }
+
     // Imagens de perfil, logo e banner do usuário: leitura pública apenas para ativos de vitrine/perfil; customers exige autenticação
     match /users/{userId}/{folder}/{fileName} {
       allow read: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']

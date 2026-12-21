@@ -413,24 +413,99 @@ export class FirebaseStorageService {
   }
 
   /**
-   * Apaga a imagem personalizada dos avisos pelo hash do conteúdo
-   * (`users/{userId}/whatsapp-notices/{sha256}.webp`) — o caminho inverso
-   * do upload deduplicado acima. Quem chama é a exclusão de um modelo
-   * salvo de aviso, DEPOIS de conferir que nenhum outro modelo do mesmo
-   * dono usa o mesmo hash (a guarda de referência mora no serviço de
-   * modelos, porque é ele quem conhece os demais modelos).
+   * Upload da imagem de um MODELO SALVO de aviso: cada modelo tem a SUA
+   * PRÓPRIA cópia, em
+   * `users/{userId}/whatsapp-notices/templates/{templateId}.webp`
+   * (templateId = o ID determinístico do documento do modelo). É o
+   * desenho que substitui o compartilhamento por hash entre modelos
+   * (simplificação aprovada pelo Caio em 2026-12-21): o caminho é
+   * exclusivo daquele ID — nenhum OUTRO modelo escreve nem apaga ali —
+   * e a imagem nasce neste upload, no ato do salvamento, a partir do
+   * arquivo que o editor reteve da escolha da operadora, e morre com a
+   * exclusão do modelo.
+   *
+   * A exceção honesta ao "caminho exclusivo": na RECRIAÇÃO com o mesmo
+   * nome, o modelo anterior tinha o MESMO ID e o MESMO caminho — se a
+   * exclusão dele fechar entre este upload e a transação que grava o
+   * documento novo, ela apaga o objeto que o modelo novo vai
+   * referenciar. Quem fecha essa janela é o salvamento no componente,
+   * com a revalidação pós-criação (`noticeTemplateImageExists` +
+   * reenvio da cópia), não este upload.
+   *
+   * O pipeline é o mesmo do upload deduplicado acima (validação de
+   * assinatura, WebP otimizado de até 1200px, teto de 5MB) — o que muda
+   * é só o destino: sem deduplicação, porque a cópia é do modelo.
+   */
+  async uploadNoticeTemplateImage(
+    file: File,
+    userId: string,
+    templateId: string,
+  ): Promise<{ url: string; path: string }> {
+    if (!userId || !templateId) {
+      throw new Error('Não foi possível identificar o modelo para salvar a imagem.');
+    }
+    const validation = await validateFileSignature(file, ['image/jpeg', 'image/png', 'image/webp']);
+    if (!validation.valid) throw new Error(validation.error || 'Arquivo deve ser uma imagem válida (JPEG, PNG ou WebP).');
+
+    const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1200, quality: 0.85, fallbackOnError: false, forceResize: true });
+    if (optimizedFile.size > 5 * 1024 * 1024) throw new Error('Imagem muito grande. Máximo: 5MB');
+
+    const storagePath = `users/${userId}/whatsapp-notices/templates/${templateId}.webp`;
+    const storageRef = ref(storage, storagePath);
+    await this.uploadValidatedBytes(storageRef, optimizedFile, {
+      customMetadata: {
+        uploadedAt: new Date().toISOString(),
+        userId,
+        templateId,
+      },
+    }, ['image/webp']);
+    const url = toCdnUrl(await getDownloadURL(storageRef));
+    return { url, path: storagePath };
+  }
+
+  /**
+   * Apaga a cópia de imagem de um modelo salvo, pelo CAMINHO EXATO
+   * guardado no documento do modelo. Quem chama é a exclusão do modelo
+   * (serviço de modelos), depois de o documento ser apagado: como o
+   * caminho é exclusivo daquele modelo, apagar não pode atingir a
+   * imagem de nenhum outro.
    *
    * Objeto já inexistente conta como removido (idempotente); qualquer
-   * outra falha PROPAGA — a decisão de não desfazer a exclusão do modelo
-   * por causa do bucket é de quem chama, não daqui.
+   * outra falha PROPAGA — a decisão de não desfazer a exclusão do
+   * modelo por causa do bucket é de quem chama, não daqui.
    */
-  async deleteNoticeCustomImage(userId: string, hash: string): Promise<void> {
-    if (!userId || !hash) return;
-    const storageRef = ref(storage, `users/${userId}/whatsapp-notices/${hash}.webp`);
+  async deleteNoticeTemplateImage(storagePath: string): Promise<void> {
+    if (!storagePath) return;
+    const storageRef = ref(storage, storagePath);
     try {
       await deleteObject(storageRef);
     } catch (error) {
       if ((error as { code?: string })?.code === 'storage/object-not-found') return;
+      throw error;
+    }
+  }
+
+  /**
+   * Confere se o objeto de um caminho EXISTE no bucket — a mesma sonda
+   * do upload deduplicado (`getDownloadURL` resolve ⇒ existe;
+   * `storage/object-not-found` ⇒ não existe; qualquer outro erro
+   * PROPAGA, porque "não deu para conferir" não é "não existe").
+   *
+   * Quem usa é a REVALIDAÇÃO PÓS-CRIAÇÃO dos modelos salvos de aviso:
+   * criado o documento do modelo, o salvamento confere se a cópia que
+   * ele referencia ainda está no bucket — na recriação com o mesmo
+   * nome, a exclusão do modelo anterior pode ter fechado entre o
+   * upload da cópia e a criação, apagando o objeto (ver
+   * `uploadNoticeTemplateImage` e o handleSaveTemplate da seção).
+   */
+  async noticeTemplateImageExists(storagePath: string): Promise<boolean> {
+    if (!storagePath) return false;
+    const storageRef = ref(storage, storagePath);
+    try {
+      await getDownloadURL(storageRef);
+      return true;
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'storage/object-not-found') return false;
       throw error;
     }
   }
