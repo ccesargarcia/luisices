@@ -231,8 +231,10 @@ export function resolveEffectiveOrderNoticeImage(
 }
 
 /**
- * Imagem de um modelo salvo: a CÓPIA PRÓPRIA daquele modelo no bucket,
- * em `users/{userId}/whatsapp-notices/templates/{templateId}.webp`.
+ * Imagem de um modelo salvo: a CÓPIA PRÓPRIA da tentativa que criou
+ * aquele modelo no bucket, em
+ * `users/{userId}/whatsapp-notices/templates/{templateId}-{sufixo}.webp`
+ * (sufixo único por tentativa de criação).
  * `url` é a URL pronta para exibição/envio; `path` é o caminho exato do
  * objeto, guardado para a exclusão do modelo apagar precisamente ele —
  * e nenhum outro (desenho simplificado aprovado pelo Caio em

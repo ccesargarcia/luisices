@@ -27,7 +27,8 @@ import {
  * metade das regras da unicidade atômica do nome. A imagem do modelo é
  * a CÓPIA PRÓPRIA dele — o validador amarra o caminho guardado ao dono
  * e ao ID do documento
- * (`users/{userId}/whatsapp-notices/templates/{templateId}.webp`).
+ * (`users/{userId}/whatsapp-notices/templates/{templateId}-{sufixo}.webp`,
+ * sufixo único de 32 hex por tentativa de criação).
  *
  * Execução: `npm run test:integration` (Emulador). Neste ambiente de
  * desenvolvimento não há Java, então a suíte é escrita no padrão das
@@ -38,7 +39,7 @@ let env: RulesTestEnvironment;
 
 const COLLECTION_PATH = 'users/owner/whatsappNoticeTemplates';
 const DOC_PATH = `${COLLECTION_PATH}/natal`;
-const IMAGE_PATH = 'users/owner/whatsapp-notices/templates/natal.webp';
+const IMAGE_PATH = 'users/owner/whatsapp-notices/templates/natal-' + 'a'.repeat(32) + '.webp';
 
 const validTemplate = (overrides: Record<string, unknown> = {}) => ({
   name: 'Natal',
@@ -125,7 +126,7 @@ describe('Firestore: modelos salvos de avisos (users/{userId}/whatsappNoticeTemp
 
     await assertSucceeds(setDoc(doc(db as any, DOC_PATH), validTemplate({
       text: '',
-      imageUrl: 'https://cdn.example/users/owner/whatsapp-notices/templates/natal.webp',
+      imageUrl: 'https://cdn.example/users/owner/whatsapp-notices/templates/natal-' + 'a'.repeat(32) + '.webp',
       imagePath: IMAGE_PATH,
     })));
   });
@@ -239,10 +240,11 @@ describe('Firestore: modelos salvos de avisos (users/{userId}/whatsappNoticeTemp
     await assertFails(create(validTemplate({ name: 'a'.repeat(61) })));
     // Texto vazio sem imagem (a arte oficial do menu não entra no modelo).
     await assertFails(create(validTemplate({ text: '' })));
-    // Caminho da imagem FORA do caminho exclusivo do próprio modelo:
-    // o objeto compartilhado do upload avulso (endereçado por hash) e a
-    // cópia de OUTRO modelo são negados — o documento só pode apontar
-    // para o objeto que é dele.
+    // Caminho da imagem FORA do padrão da cópia da própria tentativa:
+    // o objeto compartilhado do upload avulso (endereçado por hash), o
+    // caminho determinístico antigo (sem o sufixo único) e a cópia de
+    // OUTRO modelo são negados — o documento só pode apontar para um
+    // objeto no padrão dele, com o sufixo da tentativa.
     await assertFails(create(validTemplate({
       text: '',
       imageUrl: 'https://cdn.example/arte.webp',
@@ -251,7 +253,12 @@ describe('Firestore: modelos salvos de avisos (users/{userId}/whatsappNoticeTemp
     await assertFails(create(validTemplate({
       text: '',
       imageUrl: 'https://cdn.example/arte.webp',
-      imagePath: 'users/owner/whatsapp-notices/templates/pascoa.webp',
+      imagePath: 'users/owner/whatsapp-notices/templates/natal.webp',
+    })));
+    await assertFails(create(validTemplate({
+      text: '',
+      imageUrl: 'https://cdn.example/arte.webp',
+      imagePath: 'users/owner/whatsapp-notices/templates/pascoa-' + 'b'.repeat(32) + '.webp',
     })));
     // imageUrl e imagePath formam um PAR (aperto do revisor interno no
     // PR #402, C27): um sem o outro é modelo quebrado — o cliente monta

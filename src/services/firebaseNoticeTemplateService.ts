@@ -12,31 +12,28 @@
  * tenant com a permissão. Modelo NÃO é editado no lugar (update negado
  * nas regras por decisão de produto): cria-se outro ou exclui e recria.
  *
- * A imagem do modelo é a CÓPIA PRÓPRIA dele: no salvamento, o editor
- * envia o arquivo que a operadora escolheu para o caminho exclusivo
- * `users/{userId}/whatsapp-notices/templates/{templateId}.webp`
- * (`uploadNoticeTemplateImage` no serviço de Storage) e o documento
- * guarda a URL e esse caminho. Nenhum OUTRO modelo usa esse caminho —
- * excluir o modelo apaga o documento e o objeto dele, sem consultar
- * mais ninguém. (Até 2026-12-21 os modelos compartilhavam o objeto
+ * A imagem do modelo é a CÓPIA PRÓPRIA da tentativa que o criou: no
+ * salvamento, o editor envia o arquivo que a operadora escolheu para
+ * um caminho único por tentativa,
+ * `users/{userId}/whatsapp-notices/templates/{templateId}-{sufixo}.webp`
+ * (`uploadNoticeTemplateImage` no serviço de Storage), e o documento
+ * guarda a URL e esse caminho. Nenhuma outra operação referencia esse
+ * caminho — excluir o modelo apaga o documento e o objeto guardado
+ * nele, sem consultar mais ninguém, e uma exclusão antiga pausada no
+ * meio do caminho não alcança a cópia de uma recriação posterior do
+ * mesmo nome. (Até 2026-12-21 os modelos compartilhavam o objeto
  * deduplicado por hash do upload avulso, o que exigia um registro
  * transacional de referências para coordenar a limpeza; o Caio achou a
  * máquina desproporcional e aprovou a simplificação: cópia própria por
- * modelo.)
+ * modelo. A rodada seguinte trocou o caminho determinístico por nome
+ * pelo caminho único por tentativa e removeu a sonda/reparo
+ * pós-criação que o caminho determinístico exigia.)
  *
- * Entre montar a imagem no editor e o salvamento, nada pode apagá-la:
- * ela só nasce no salvamento. Resta UMA janela, na RECRIAÇÃO com o
- * mesmo nome (achado do revisor interno no PR #402): o salvamento sobe
- * a cópia para o caminho determinístico ANTES da transação de criação,
- * e a exclusão do modelo anterior de mesmo nome — mesmo ID, mesmo
- * caminho — fechando nesse meio apaga documento e objeto; a transação
- * então grava o modelo novo apontando para o objeto removido. Quem
- * fecha a janela é o componente, com a REVALIDAÇÃO PÓS-CRIAÇÃO: criado
- * o modelo com imagem, ele confere se o objeto ainda existe e, se
- * sumiu, reenvia a cópia a partir do arquivo retido no editor; se o
- * reparo for impossível, remove o modelo recém-criado e mostra um erro
- * acionável — nunca deixa um modelo apontando para o vazio em silêncio
- * (ver handleSaveTemplate na seção de avisos).
+ * Se a transação de criação rejeitar a tentativa depois do upload
+ * (duplicado ou falha), quem chamou apaga a cópia recém-subida em
+ * melhor esforço — o caminho é só dela e nenhum documento o
+ * referencia; se essa limpeza falhar, o objeto fica órfão e
+ * inofensivo (ver handleSaveTemplate na seção de avisos).
  */
 
 import {
@@ -174,11 +171,13 @@ export class FirebaseNoticeTemplateService {
 
   /**
    * Exclui o modelo salvo E a cópia da imagem dele no bucket (decisão
-   * do Caio, 2026-12-21). Como o caminho do objeto é exclusivo do
-   * modelo (`.../whatsapp-notices/templates/{templateId}.webp`, guardado
-   * no próprio documento), apagar não consulta nenhum outro modelo e
-   * não pode atingir a imagem de mais ninguém — outro modelo criado a
-   * partir da mesma imagem-fonte tem a cópia dele, intacta.
+   * do Caio, 2026-12-21). Como o caminho do objeto é único da tentativa
+   * que criou o modelo
+   * (`.../whatsapp-notices/templates/{templateId}-{sufixo}.webp`,
+   * guardado no próprio documento), apagar não consulta nenhum outro
+   * modelo e não pode atingir a imagem de mais ninguém — outro modelo
+   * criado a partir da mesma imagem-fonte tem a cópia dele, intacta,
+   * em outro caminho.
    *
    * Semântica de falha: a exclusão do MODELO é a fonte da verdade. O
    * documento é apagado primeiro; se a remoção do objeto falhar, ela

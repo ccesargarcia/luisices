@@ -17,6 +17,7 @@ import { auth, storage } from '../lib/firebase';
 import type { OrderAttachment } from '../app/types';
 import { optimizeImageToWebP } from '../app/utils/imageOptimizer';
 import { toCdnUrl, toPublicCdnUrl } from '../app/utils/cdnUtils';
+import { secureRandomId } from '../app/utils/random';
 
 export type AllowedStorageMime =
   | 'image/jpeg'
@@ -413,28 +414,23 @@ export class FirebaseStorageService {
   }
 
   /**
-   * Upload da imagem de um MODELO SALVO de aviso: cada modelo tem a SUA
-   * PRÓPRIA cópia, em
-   * `users/{userId}/whatsapp-notices/templates/{templateId}.webp`
-   * (templateId = o ID determinístico do documento do modelo). É o
-   * desenho que substitui o compartilhamento por hash entre modelos
-   * (simplificação aprovada pelo Caio em 2026-12-21): o caminho é
-   * exclusivo daquele ID — nenhum OUTRO modelo escreve nem apaga ali —
-   * e a imagem nasce neste upload, no ato do salvamento, a partir do
-   * arquivo que o editor reteve da escolha da operadora, e morre com a
-   * exclusão do modelo.
-   *
-   * A exceção honesta ao "caminho exclusivo": na RECRIAÇÃO com o mesmo
-   * nome, o modelo anterior tinha o MESMO ID e o MESMO caminho — se a
-   * exclusão dele fechar entre este upload e a transação que grava o
-   * documento novo, ela apaga o objeto que o modelo novo vai
-   * referenciar. Quem fecha essa janela é o salvamento no componente,
-   * com a revalidação pós-criação (`noticeTemplateImageExists` +
-   * reenvio da cópia), não este upload.
+   * Upload da imagem de um MODELO SALVO de aviso: cada TENTATIVA de
+   * criação sobe a SUA PRÓPRIA cópia, em
+   * `users/{userId}/whatsapp-notices/templates/{templateId}-{sufixo}.webp`
+   * (templateId = o ID determinístico do documento do modelo; sufixo =
+   * 32 hex aleatórios gerados neste upload). É o desenho que substitui
+   * o compartilhamento por hash entre modelos (simplificação aprovada
+   * pelo Caio em 2026-12-21) e o caminho determinístico por nome da
+   * rodada seguinte: como nenhuma outra operação referencia o caminho
+   * de uma tentativa, uma exclusão antiga — mesmo pausada entre apagar
+   * o documento e apagar o objeto dele — só alcança o objeto guardado
+   * NAQUELE documento, nunca a cópia de uma recriação posterior do
+   * mesmo nome. A janela criar×excluir some por construção, sem sonda
+   * nem reparo pós-criação.
    *
    * O pipeline é o mesmo do upload deduplicado acima (validação de
    * assinatura, WebP otimizado de até 1200px, teto de 5MB) — o que muda
-   * é só o destino: sem deduplicação, porque a cópia é do modelo.
+   * é só o destino: sem deduplicação, porque a cópia é da tentativa.
    */
   async uploadNoticeTemplateImage(
     file: File,
@@ -450,13 +446,15 @@ export class FirebaseStorageService {
     const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1200, quality: 0.85, fallbackOnError: false, forceResize: true });
     if (optimizedFile.size > 5 * 1024 * 1024) throw new Error('Imagem muito grande. Máximo: 5MB');
 
-    const storagePath = `users/${userId}/whatsapp-notices/templates/${templateId}.webp`;
+    const attemptSuffix = secureRandomId(32);
+    const storagePath = `users/${userId}/whatsapp-notices/templates/${templateId}-${attemptSuffix}.webp`;
     const storageRef = ref(storage, storagePath);
     await this.uploadValidatedBytes(storageRef, optimizedFile, {
       customMetadata: {
         uploadedAt: new Date().toISOString(),
         userId,
         templateId,
+        attemptSuffix,
       },
     }, ['image/webp']);
     const url = toCdnUrl(await getDownloadURL(storageRef));
@@ -481,31 +479,6 @@ export class FirebaseStorageService {
       await deleteObject(storageRef);
     } catch (error) {
       if ((error as { code?: string })?.code === 'storage/object-not-found') return;
-      throw error;
-    }
-  }
-
-  /**
-   * Confere se o objeto de um caminho EXISTE no bucket — a mesma sonda
-   * do upload deduplicado (`getDownloadURL` resolve ⇒ existe;
-   * `storage/object-not-found` ⇒ não existe; qualquer outro erro
-   * PROPAGA, porque "não deu para conferir" não é "não existe").
-   *
-   * Quem usa é a REVALIDAÇÃO PÓS-CRIAÇÃO dos modelos salvos de aviso:
-   * criado o documento do modelo, o salvamento confere se a cópia que
-   * ele referencia ainda está no bucket — na recriação com o mesmo
-   * nome, a exclusão do modelo anterior pode ter fechado entre o
-   * upload da cópia e a criação, apagando o objeto (ver
-   * `uploadNoticeTemplateImage` e o handleSaveTemplate da seção).
-   */
-  async noticeTemplateImageExists(storagePath: string): Promise<boolean> {
-    if (!storagePath) return false;
-    const storageRef = ref(storage, storagePath);
-    try {
-      await getDownloadURL(storageRef);
-      return true;
-    } catch (error) {
-      if ((error as { code?: string })?.code === 'storage/object-not-found') return false;
       throw error;
     }
   }

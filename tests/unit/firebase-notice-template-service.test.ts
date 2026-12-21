@@ -84,10 +84,10 @@ vi.mock('../../src/services/firebaseStorageService', () => ({
  * observável do bucket real, como nos testes do revisor interno. */
 const bucket = new Map<string, string>();
 
-// A imagem de um modelo é a CÓPIA PRÓPRIA dele: URL + caminho exclusivo
-// derivado do ID do documento (`natal`, de "Natal").
-const IMAGE_PATH = 'users/user-1/whatsapp-notices/templates/natal.webp';
-const IMAGE = { url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/natal.webp', path: IMAGE_PATH };
+// A imagem de um modelo é a CÓPIA PRÓPRIA da tentativa que o criou:
+// URL + caminho único por tentativa (`natal-<sufixo>`, de "Natal").
+const IMAGE_PATH = 'users/user-1/whatsapp-notices/templates/natal-' + 'a'.repeat(32) + '.webp';
+const IMAGE = { url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/natal-' + 'a'.repeat(32) + '.webp', path: IMAGE_PATH };
 const COLLECTION_PATH = 'users/user-1/whatsappNoticeTemplates';
 
 function storedDoc(partial: Record<string, unknown> = {}) {
@@ -175,14 +175,14 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
       name: 'Aniversário',
       text: '',
       image: {
-        url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/anivers_c3_a1rio.webp',
-        path: 'users/user-1/whatsapp-notices/templates/anivers_c3_a1rio.webp',
+        url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/anivers_c3_a1rio-' + 'b'.repeat(32) + '.webp',
+        path: 'users/user-1/whatsapp-notices/templates/anivers_c3_a1rio-' + 'b'.repeat(32) + '.webp',
       },
     });
 
     const data = store.get(`${COLLECTION_PATH}/${savedOrderNoticeTemplateIdForName('Aniversário')}`);
-    expect(data?.imageUrl).toBe('https://cdn.example/users/user-1/whatsapp-notices/templates/anivers_c3_a1rio.webp');
-    expect(data?.imagePath).toBe('users/user-1/whatsapp-notices/templates/anivers_c3_a1rio.webp');
+    expect(data?.imageUrl).toBe('https://cdn.example/users/user-1/whatsapp-notices/templates/anivers_c3_a1rio-' + 'b'.repeat(32) + '.webp');
+    expect(data?.imagePath).toBe('users/user-1/whatsapp-notices/templates/anivers_c3_a1rio-' + 'b'.repeat(32) + '.webp');
     expect(data?.text).toBe('');
   });
 
@@ -239,16 +239,22 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
     expect(store.size).toBe(1);
   });
 
-  it('REGRESSÃO (revisor interno #402): corrida criar×criar do mesmo nome com imagens diferentes — uma criação vence, a outra recebe o duplicado, e o objeto do caminho EXISTE ao fim', async () => {
-    // Porte do teste do revisor interno: as duas abas sobem a cópia
-    // ANTES da transação (a ordem do componente) — a última escrita
-    // fica com os bytes do caminho determinístico.
-    bucket.set(IMAGE_PATH, 'BYTES-ABA-A');
-    bucket.set(IMAGE_PATH, 'BYTES-ABA-B');
+  it('REGRESSÃO (revisor interno #402): corrida criar×criar do mesmo nome — uma criação vence, a outra recebe o duplicado, e o objeto DO CAMINHO DA VENCEDORA existe ao fim', async () => {
+    // Porte do teste do revisor interno, no desenho de caminho único
+    // por tentativa: as duas abas sobem a cópia ANTES da transação (a
+    // ordem do componente), cada uma para o SEU caminho — nenhuma
+    // escrita toca o objeto da outra.
+    const imageA = IMAGE;
+    const imageB = {
+      url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/natal-' + 'e'.repeat(32) + '.webp',
+      path: 'users/user-1/whatsapp-notices/templates/natal-' + 'e'.repeat(32) + '.webp',
+    };
+    bucket.set(imageA.path, 'BYTES-ABA-A');
+    bucket.set(imageB.path, 'BYTES-ABA-B');
 
     const results = await Promise.allSettled([
-      firebaseNoticeTemplateService.createTemplate('user-1', { name: 'Natal', text: 'A', image: IMAGE }),
-      firebaseNoticeTemplateService.createTemplate('user-1', { name: 'Natal', text: 'B', image: IMAGE }),
+      firebaseNoticeTemplateService.createTemplate('user-1', { name: 'Natal', text: 'A', image: imageA }),
+      firebaseNoticeTemplateService.createTemplate('user-1', { name: 'Natal', text: 'B', image: imageB }),
     ]);
 
     const fulfilled = results.filter((r) => r.status === 'fulfilled');
@@ -257,28 +263,83 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
     expect(rejected).toHaveLength(1);
     expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(Error);
     expect((rejected[0] as PromiseRejectedResult).reason.message).toMatch(/Já existe um modelo chamado/);
-    // O modelo vencedor aponta para o caminho — e o objeto EXISTE.
-    expect(store.has(`${COLLECTION_PATH}/natal`)).toBe(true);
-    expect(bucket.has(IMAGE_PATH)).toBe(true);
+    // O modelo vencedor aponta para o caminho DELE — e o objeto existe.
+    // (O objeto da tentativa rejeitada é apagado pelo componente em
+    // melhor esforço; essa limpeza é provada na suíte da seção.)
+    const winnerPath = store.get(`${COLLECTION_PATH}/natal`)?.imagePath as string;
+    expect([imageA.path, imageB.path]).toContain(winnerPath);
+    expect(bucket.has(winnerPath)).toBe(true);
   });
 
-  it('REGRESSÃO (revisor interno #402): salvar por cima de modelo EXISTENTE é rejeitado e o objeto continua existindo', async () => {
+  it('REGRESSÃO (revisor interno #402): salvar por cima de modelo EXISTENTE é rejeitado e o objeto do modelo continua existindo', async () => {
     // Porte do teste do revisor interno (variante da lista
     // desatualizada): o modelo e o objeto dele já existem; a aba que
-    // não o viu sobe a cópia (sobrescreve os bytes do caminho) e só
-    // então a criação é rejeitada como duplicado.
+    // não o viu sobe a cópia da tentativa dela — para o caminho DELA,
+    // sem tocar o objeto do modelo — e a criação é rejeitada como
+    // duplicado.
     seed('natal', storedDoc({ imageUrl: IMAGE.url, imagePath: IMAGE.path }));
-    bucket.set(IMAGE_PATH, 'BYTES-X');
-    bucket.set(IMAGE_PATH, 'BYTES-NOVOS');
+    bucket.set(IMAGE_PATH, 'BYTES-DO-MODELO');
+    const attemptPath = 'users/user-1/whatsapp-notices/templates/natal-' + 'f'.repeat(32) + '.webp';
+    bucket.set(attemptPath, 'BYTES-DA-TENTATIVA');
 
     await expect(
-      firebaseNoticeTemplateService.createTemplate('user-1', { name: 'Natal', text: 'outro', image: IMAGE }),
+      firebaseNoticeTemplateService.createTemplate('user-1', {
+        name: 'Natal',
+        text: 'outro',
+        image: { url: `https://cdn.example/${attemptPath}`, path: attemptPath },
+      }),
     ).rejects.toThrow(/Já existe um modelo chamado/);
 
-    // O documento original está intacto e o objeto do caminho existe
-    // (os bytes podem ser os da tentativa rejeitada — corrida declarada).
+    // O documento original está intacto e o objeto dele também — a
+    // tentativa rejeitada não escreveu nada no caminho do modelo.
     expect(store.get(`${COLLECTION_PATH}/natal`)?.text).toBe('Feliz Natal, {nome}!');
-    expect(bucket.has(IMAGE_PATH)).toBe(true);
+    expect(bucket.get(IMAGE_PATH)).toBe('BYTES-DO-MODELO');
+  });
+
+  it('REGRESSÃO (Codex #402): exclusão ANTIGA pausada entre apagar o documento e apagar o objeto × recriação completa do mesmo nome — ao terminar, o objeto do modelo NOVO está intacto no caminho dele', async () => {
+    // A exclusão do modelo anterior apaga o documento e PAUSA antes de
+    // apagar o objeto (a remoção no Storage fica pendente). Nesse meio,
+    // outra aba recria o modelo com o mesmo nome: sobe a cópia para o
+    // caminho único DA TENTATIVA dela e a transação grava o documento
+    // novo. Quando a exclusão antiga finalmente apaga o objeto, ela
+    // mira o caminho guardado no documento DELA — o objeto do modelo
+    // novo, em outro caminho, nem é tocado. No desenho anterior
+    // (caminho determinístico por nome), os dois caminhos eram o mesmo
+    // e o modelo novo nascia quebrado.
+    seed('natal', storedDoc({ imageUrl: IMAGE.url, imagePath: IMAGE.path }));
+    bucket.set(IMAGE_PATH, 'BYTES-DO-MODELO-ANTIGO');
+
+    let releaseObjectDelete!: () => void;
+    const objectDeleteGate = new Promise<void>((resolve) => {
+      releaseObjectDelete = resolve;
+    });
+    storageMocks.deleteNoticeTemplateImage.mockImplementation(async (path: string) => {
+      await objectDeleteGate;
+      bucket.delete(path);
+    });
+
+    const deletion = firebaseNoticeTemplateService.deleteTemplate('user-1', 'natal');
+    // A pausa é DEPOIS de o documento sumir: a recriação já pode gravar.
+    await vi.waitFor(() => {
+      expect(store.has(`${COLLECTION_PATH}/natal`)).toBe(false);
+      expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledWith(IMAGE_PATH);
+    });
+
+    const newPath = 'users/user-1/whatsapp-notices/templates/natal-' + '9'.repeat(32) + '.webp';
+    bucket.set(newPath, 'BYTES-DO-MODELO-NOVO');
+    const created = await firebaseNoticeTemplateService.createTemplate('user-1', {
+      name: 'Natal',
+      text: 'Modelo recriado',
+      image: { url: `https://cdn.example/${newPath}`, path: newPath },
+    });
+    expect(created.image?.path).toBe(newPath);
+
+    releaseObjectDelete();
+    await deletion;
+
+    expect(bucket.has(IMAGE_PATH)).toBe(false);
+    expect(bucket.get(newPath)).toBe('BYTES-DO-MODELO-NOVO');
+    expect(store.get(`${COLLECTION_PATH}/natal`)?.imagePath).toBe(newPath);
   });
 
   it('validações: nome vazio, texto vazio sem imagem e nome gigante são rejeitados sem gravar', async () => {
@@ -350,12 +411,12 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
       // caminho. No desenho anterior (objeto compartilhado por hash),
       // apagar a imagem de um exigia provar que o outro não a usava;
       // aqui, a exclusão de um não consulta nem toca o outro.
-      const pascoaPath = 'users/user-1/whatsapp-notices/templates/p_c3_a1scoa.webp';
+      const pascoaPath = 'users/user-1/whatsapp-notices/templates/p_c3_a1scoa-' + 'c'.repeat(32) + '.webp';
       await firebaseNoticeTemplateService.createTemplate('user-1', { name: 'Natal', text: '', image: IMAGE });
       await firebaseNoticeTemplateService.createTemplate('user-1', {
         name: 'Páscoa',
         text: '',
-        image: { url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/p_c3_a1scoa.webp', path: pascoaPath },
+        image: { url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/p_c3_a1scoa-' + 'c'.repeat(32) + '.webp', path: pascoaPath },
       });
 
       await firebaseNoticeTemplateService.deleteTemplate('user-1', savedOrderNoticeTemplateIdForName('Natal'));
@@ -367,7 +428,7 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
       expect(survivor).toHaveLength(1);
       expect(survivor[0].name).toBe('Páscoa');
       expect(survivor[0].image).toEqual({
-        url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/p_c3_a1scoa.webp',
+        url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/p_c3_a1scoa-' + 'c'.repeat(32) + '.webp',
         path: pascoaPath,
       });
     });
@@ -381,13 +442,13 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
         name: 'Ano Novo',
         text: '',
         image: {
-          url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/ano_20novo.webp',
-          path: 'users/user-1/whatsapp-notices/templates/ano_20novo.webp',
+          url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/ano_20novo-' + 'd'.repeat(32) + '.webp',
+          path: 'users/user-1/whatsapp-notices/templates/ano_20novo-' + 'd'.repeat(32) + '.webp',
         },
       });
 
       expect(store.get(`${COLLECTION_PATH}/${created.id}`)?.imagePath)
-        .toBe('users/user-1/whatsapp-notices/templates/ano_20novo.webp');
+        .toBe('users/user-1/whatsapp-notices/templates/ano_20novo-' + 'd'.repeat(32) + '.webp');
       const list = await firebaseNoticeTemplateService.listTemplates('user-1');
       expect(list.map((t) => t.name)).toEqual(['Ano Novo']);
     });

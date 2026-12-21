@@ -141,53 +141,45 @@ describe('FirebaseStorageService.uploadNoticeCustomImage', () => {
   });
 });
 
-describe('FirebaseStorageService.noticeTemplateImageExists', () => {
-  // A sonda da REVALIDAÇÃO PÓS-CRIAÇÃO dos modelos salvos (PR #402):
-  // depois que o documento do modelo nasce apontando para a cópia dele,
-  // o salvamento confere se o objeto ainda está no bucket.
-  let objectExists: boolean;
-
+describe('FirebaseStorageService.uploadNoticeTemplateImage', () => {
+  // A cópia do modelo salvo nasce num caminho ÚNICO POR TENTATIVA de
+  // criação (`templates/{templateId}-{sufixo}.webp`): nenhuma outra
+  // operação referencia esse caminho, então uma exclusão antiga não
+  // alcança a cópia de uma recriação posterior do mesmo nome — a
+  // janela criar×excluir some por construção, sem sonda nem reparo.
   beforeEach(() => {
     vi.clearAllMocks();
-    objectExists = false;
-    storageMocks.getDownloadURL.mockImplementation(async () => {
-      if (!objectExists) {
-        throw Object.assign(new Error('object not found'), { code: 'storage/object-not-found' });
-      }
-      return DOWNLOAD_URL;
-    });
+    optimizerMocks.optimizeImageToWebP.mockImplementation(async () => makeWebPFile());
+    storageMocks.getDownloadURL.mockResolvedValue(DOWNLOAD_URL);
+    storageMocks.uploadBytes.mockResolvedValue(undefined);
+    storageMocks.deleteObject.mockResolvedValue(undefined);
   });
 
-  it('devolve true quando o objeto existe no caminho', async () => {
-    objectExists = true;
+  it('cada tentativa sobe para um caminho NOVO com o sufixo único, mesmo para o mesmo modelo', async () => {
+    const first = await firebaseStorageService.uploadNoticeTemplateImage(makePngFile(), 'user-1', 'natal');
+    const second = await firebaseStorageService.uploadNoticeTemplateImage(makePngFile(), 'user-1', 'natal');
 
-    await expect(
-      firebaseStorageService.noticeTemplateImageExists('users/user-1/whatsapp-notices/templates/natal.webp'),
-    ).resolves.toBe(true);
-    expect(storageMocks.ref).toHaveBeenCalledWith(
-      expect.anything(),
-      'users/user-1/whatsapp-notices/templates/natal.webp',
+    const pattern = /^users\/user-1\/whatsapp-notices\/templates\/natal-[0-9a-f]{32}\.webp$/;
+    expect(first.path).toMatch(pattern);
+    expect(second.path).toMatch(pattern);
+    expect(second.path).not.toBe(first.path);
+    expect(storageMocks.uploadBytes).toHaveBeenCalledTimes(2);
+    const uploadedPaths = storageMocks.uploadBytes.mock.calls.map(
+      (call) => (call[0] as { fullPath: string }).fullPath,
     );
+    expect(uploadedPaths).toEqual([first.path, second.path]);
   });
 
-  it('devolve false quando o objeto não existe (storage/object-not-found)', async () => {
-    await expect(
-      firebaseStorageService.noticeTemplateImageExists('users/user-1/whatsapp-notices/templates/natal.webp'),
-    ).resolves.toBe(false);
-  });
+  it('deleteNoticeTemplateImage apaga exatamente o caminho guardado e tolera objeto já inexistente', async () => {
+    const path = `users/user-1/whatsapp-notices/templates/natal-${'a'.repeat(32)}.webp`;
 
-  it('propaga erros diferentes de "objeto não encontrado" — "não deu para conferir" não é "não existe"', async () => {
-    storageMocks.getDownloadURL.mockRejectedValue(
-      Object.assign(new Error('unauthorized'), { code: 'storage/unauthorized' }),
+    await firebaseStorageService.deleteNoticeTemplateImage(path);
+    expect(storageMocks.ref).toHaveBeenCalledWith(expect.anything(), path);
+    expect(storageMocks.deleteObject).toHaveBeenCalledTimes(1);
+
+    storageMocks.deleteObject.mockRejectedValue(
+      Object.assign(new Error('object not found'), { code: 'storage/object-not-found' }),
     );
-
-    await expect(
-      firebaseStorageService.noticeTemplateImageExists('users/user-1/whatsapp-notices/templates/natal.webp'),
-    ).rejects.toThrow('unauthorized');
-  });
-
-  it('caminho vazio devolve false sem consultar o Storage', async () => {
-    await expect(firebaseStorageService.noticeTemplateImageExists('')).resolves.toBe(false);
-    expect(storageMocks.getDownloadURL).not.toHaveBeenCalled();
+    await expect(firebaseStorageService.deleteNoticeTemplateImage(path)).resolves.toBeUndefined();
   });
 });

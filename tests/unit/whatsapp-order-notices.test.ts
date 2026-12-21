@@ -1061,13 +1061,13 @@ describe('Modelos salvos de avisos (whatsappNotices)', () => {
           name: 'Dia das Mães',
           image: {
             url: 'https://cdn.example/arte.webp',
-            path: 'users/user-1/whatsapp-notices/templates/dia_20das_20m_c3_a3es.webp',
+            path: 'users/user-1/whatsapp-notices/templates/dia_20das_20m_c3_a3es-' + 'a'.repeat(32) + '.webp',
           },
         }),
       );
       expect(image).toEqual({
         imagePath: 'https://cdn.example/arte.webp',
-        imageFilename: 'dia_20das_20m_c3_a3es.webp',
+        imageFilename: 'dia_20das_20m_c3_a3es-' + 'a'.repeat(32) + '.webp',
         label: 'Dia das Mães',
       });
     });

@@ -185,9 +185,11 @@ service firebase.storage {
         && (ownerHasPerm(userId, 'orders', 'delete') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'delete'));
     }
 
-    // Cópias de imagem dos MODELOS SALVOS de avisos: cada modelo tem a
-    // SUA cópia, em templates/{templateId}.webp (o templateId é o ID
-    // determinístico do documento do modelo) — ninguém mais usa esse
+    // Cópias de imagem dos MODELOS SALVOS de avisos: cada tentativa de
+    // criação sobe a SUA cópia, em
+    // templates/{templateId}-{sufixo}.webp (o templateId é o ID
+    // determinístico do documento do modelo; o sufixo, de 32 hex, é
+    // único por tentativa) — nenhuma outra operação referencia esse
     // caminho, então excluir o modelo apaga o objeto dele sem tocar em
     // nenhum outro. O match de segmento único acima NÃO cobre este
     // subcaminho (dois segmentos abaixo de whatsapp-notices), por isso
@@ -196,10 +198,12 @@ service firebase.storage {
       allow read: if isActiveUser()
         && (ownerHasPerm(userId, 'orders', 'view') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'view'));
       allow create: if isActiveUser() && resource == null
+        && fileName.matches('^[a-z0-9_]+-[0-9a-f]{32}\\.webp$')
         && (ownerHasPerm(userId, 'orders', 'create') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'create'))
         && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType == 'image/webp';
       allow update: if isActiveUser() && resource != null
+        && fileName.matches('^[a-z0-9_]+-[0-9a-f]{32}\\.webp$')
         && (ownerHasPerm(userId, 'orders', 'edit') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'edit'))
         && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType == 'image/webp';

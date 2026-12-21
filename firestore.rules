@@ -594,12 +594,15 @@ service cloud.firestore {
     }
 
     // Modelo salvo de aviso de WhatsApp (nome + texto + imagem opcional).
-    // A imagem, quando presente, é a CÓPIA PRÓPRIA do modelo: a URL do
-    // objeto WebP em users/{userId}/whatsapp-notices/templates/
-    // {templateId}.webp e o caminho exato dele — amarrado ao dono e ao
-    // ID do documento, para um modelo nunca apontar para o objeto de
-    // outro (nem para o objeto compartilhado do upload avulso). Sem
-    // imagem, o texto é obrigatório: a mesma regra do envio do aviso.
+    // A imagem, quando presente, é a CÓPIA PRÓPRIA da tentativa que
+    // criou o modelo: a URL do objeto WebP em
+    // users/{userId}/whatsapp-notices/templates/{templateId}-{sufixo}.webp
+    // (sufixo único de 32 hex por tentativa) e o caminho exato dele —
+    // amarrado ao dono e ao ID do documento, para um modelo nunca
+    // apontar para o objeto de outro (nem para o objeto compartilhado
+    // do upload avulso, nem para a cópia de outra tentativa do mesmo
+    // nome). Sem imagem, o texto é obrigatório: a mesma regra do envio
+    // do aviso.
     function isValidSavedNoticeTemplate(data, userId, templateId) {
       return data.keys().hasOnly(['name', 'text', 'imageUrl', 'imagePath', 'createdAt'])
         && data.keys().hasAll(['name', 'text', 'imageUrl', 'imagePath', 'createdAt'])
@@ -612,7 +615,7 @@ service cloud.firestore {
         // dois, então o órfão de um campo só é modelo quebrado.
         && ((data.imageUrl == null && data.imagePath == null)
           || (data.imageUrl is string && data.imageUrl.size() > 0 && data.imageUrl.size() <= 2048
-            && data.imagePath == 'users/' + userId + '/whatsapp-notices/templates/' + templateId + '.webp'))
+            && data.imagePath.matches('^users/' + userId + '/whatsapp-notices/templates/' + templateId + '-[0-9a-f]{32}\\.webp$')))
         && (data.imageUrl != null || data.text.size() > 0)
         && data.createdAt is timestamp;
     }
