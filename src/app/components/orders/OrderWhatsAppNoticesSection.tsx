@@ -1,11 +1,22 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Order } from '../../types';
 import { Button } from '../ui/button';
+import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
 import { Badge } from '../ui/badge';
 import { Checkbox } from '../ui/checkbox';
 import { Skeleton } from '../ui/skeleton';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../ui/alert-dialog';
 import {
   Select,
   SelectContent,
@@ -14,25 +25,33 @@ import {
   SelectValue,
 } from '../ui/select';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
-import { ImageOff, Loader2, MessageCircle, PenLine, Upload, X, ZoomIn } from 'lucide-react';
+import { ImageOff, Loader2, MessageCircle, PenLine, Save, Trash2, Upload, X, ZoomIn } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   ORDER_NOTICE_DEFINITIONS,
   ORDER_NOTICE_KINDS,
   OrderNoticeImageChoice,
   OrderNoticeKind,
-  OrderNoticeSelection,
   OrderNoticeUploadedImage,
+  SAVED_ORDER_NOTICE_NAME_MAX_LENGTH,
+  SavedOrderNoticeTemplate,
   getOrderNoticeEffectiveMessage,
   getOrderNoticePhoneWarning,
   getOrderNoticeSendError,
+  getSavedOrderNoticeDuplicateNameError,
   interpolateOrderNoticeTemplate,
+  normalizeSavedOrderNoticeName,
+  parseSavedOrderNoticeSelection,
   resolveEffectiveOrderNoticeImage,
   resolveOrderNoticeSendMode,
   resolveOrderNoticeTemplate,
+  resolveSavedOrderNoticeImage,
+  savedOrderNoticeSelectionValue,
   suggestOrderNoticeSelection,
+  validateSavedOrderNoticeTemplateInput,
 } from '../../utils/whatsappNotices';
 import { firebaseStorageService } from '../../../services/firebaseStorageService';
+import { firebaseNoticeTemplateService } from '../../../services/firebaseNoticeTemplateService';
 import {
   PreparedWhatsAppImage,
   downloadBlobFile,
@@ -61,22 +80,22 @@ interface OrderWhatsAppNoticesSectionProps {
   disabled?: boolean;
 }
 
-const SELECTION_LABELS: Record<OrderNoticeSelection, string> = {
-  'order-ready': ORDER_NOTICE_DEFINITIONS['order-ready'].label,
-  'pickup-reminder': ORDER_NOTICE_DEFINITIONS['pickup-reminder'].label,
-  'payment-received': ORDER_NOTICE_DEFINITIONS['payment-received'].label,
-  custom: 'Personalizado',
-};
+/**
+ * Rótulo do editor no menu "Tipo de aviso": o antigo "Personalizado" virou
+ * "Novo personalizado…" — é onde se compõe um aviso novo (texto + imagem
+ * enviada) e, se quiser, ele é SALVO como modelo nomeado. Os modelos
+ * salvos entram no menu pelo próprio nome, entre os fixos e o editor.
+ */
+const NEW_CUSTOM_LABEL = 'Novo personalizado…';
 
-const SELECTION_OPTIONS: OrderNoticeSelection[] = [
-  'order-ready',
-  'pickup-reminder',
-  'payment-received',
-  'custom',
-];
+/** Estado da carga dos modelos salvos do dono (ver loadSavedTemplates). */
+type SavedTemplatesLoadState = 'loading' | 'ready' | 'error';
 
 export function OrderWhatsAppNoticesSection({ order, businessName, templates, disabled = false }: OrderWhatsAppNoticesSectionProps) {
-  const [selection, setSelection] = useState<OrderNoticeSelection>('order-ready');
+  // Seleção do menu "Tipo de aviso": um aviso fixo (OrderNoticeKind), o
+  // editor ('custom') ou um modelo salvo (`saved:<id>`, ver
+  // parseSavedOrderNoticeSelection) — por isso o estado é string.
+  const [selection, setSelection] = useState<string>('order-ready');
   const [suggestedSelection, setSuggestedSelection] = useState<OrderNoticeKind | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<OrderNoticeKind, string>>>({});
   const [customText, setCustomText] = useState('');
@@ -108,6 +127,29 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // (object-contain) num diálogo sobre o modal do pedido.
   const [imagePreviewOpen, setImagePreviewOpen] = useState(false);
 
+  // Modelos salvos do dono do tenant (subcoleção whatsappNoticeTemplates):
+  // a lista carrega junto da seção, por dono do pedido. A carga é
+  // DEGRADÁVEL de propósito: se ela falhar, os avisos fixos e o editor
+  // continuam utilizáveis e só os modelos somem da lista (com um aviso
+  // discreto) — diferente do gate de origem, que é fail-closed, aqui um
+  // erro de leitura NÃO pode quebrar os avisos que já existiam.
+  const [savedTemplates, setSavedTemplates] = useState<SavedOrderNoticeTemplate[]>([]);
+  const [savedTemplatesLoadState, setSavedTemplatesLoadState] = useState<SavedTemplatesLoadState>('loading');
+  // Dono dono da carga em voo: trocar de pedido (outro tenant) no meio da
+  // leitura não pode deixar a lista de um dono cair na seção de outro.
+  const savedTemplatesOwnerRef = useRef<string | null>(null);
+  // Rascunhos de ENVIO por modelo salvo: editar o texto com um modelo
+  // selecionado vale só para aquele envio (como os rascunhos dos fixos) —
+  // o modelo salvo NUNCA é alterado pela caixa de texto.
+  const [savedDrafts, setSavedDrafts] = useState<Record<string, string>>({});
+  // Editor de modelo novo: nome digitado, salvamento em voo e erro inline.
+  const [newTemplateName, setNewTemplateName] = useState('');
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [saveTemplateError, setSaveTemplateError] = useState<string | null>(null);
+  // Exclusão do modelo selecionado (com confirmação).
+  const [deleteTemplateDialogOpen, setDeleteTemplateDialogOpen] = useState(false);
+  const [deletingTemplate, setDeletingTemplate] = useState(false);
+
   // Ao trocar de pedido, pré-marca o aviso sugerido pelo status do pedido
   // (suggestOrderNoticeSelection) com textos recém-interpolados. A
   // sugestão é calculada UMA vez por pedido exibido (efeito chaveado por
@@ -126,10 +168,79 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     setCustomImageError(null);
     setCustomImageUploading(false);
     setImagePreviewOpen(false);
+    setSavedDrafts({});
+    setNewTemplateName('');
+    setSaveTemplateError(null);
+    setSavingTemplate(false);
+    setDeleteTemplateDialogOpen(false);
+    setDeletingTemplate(false);
     customUploadOrderIdRef.current = null;
     customUploadGenerationRef.current += 1;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id]);
+
+  // Carga dos modelos salvos do dono do pedido. Recarrega quando o DONO
+  // muda (não a cada pedido do mesmo dono) e após salvar/excluir. O
+  // resultado tardio de um dono anterior é descartado pela guarda de dono.
+  const loadSavedTemplates = useCallback(async (ownerId: string) => {
+    if (!ownerId) return;
+    savedTemplatesOwnerRef.current = ownerId;
+    setSavedTemplatesLoadState('loading');
+    try {
+      const list = await firebaseNoticeTemplateService.listTemplates(ownerId);
+      if (savedTemplatesOwnerRef.current !== ownerId) return;
+      setSavedTemplates(list);
+      setSavedTemplatesLoadState('ready');
+    } catch {
+      if (savedTemplatesOwnerRef.current !== ownerId) return;
+      // Degradação registrada: sem a lista, a seção segue com os avisos
+      // fixos e o editor; os modelos apenas não aparecem.
+      setSavedTemplates([]);
+      setSavedTemplatesLoadState('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSavedTemplates(order.userId);
+  }, [order.userId, loadSavedTemplates]);
+
+  // Derivações da seleção: qual modelo salvo está selecionado (se algum),
+  // se a seleção é o editor e qual aviso fixo está selecionado (se algum).
+  const savedTemplateId = parseSavedOrderNoticeSelection(selection);
+  const selectedSavedTemplate = savedTemplateId
+    ? (savedTemplates.find((template) => template.id === savedTemplateId) ?? null)
+    : null;
+  const isCustomEditor = selection === 'custom';
+  const officialKind: OrderNoticeKind | null = (ORDER_NOTICE_KINDS as string[]).includes(selection)
+    ? (selection as OrderNoticeKind)
+    : null;
+
+  // Se a lista (re)carregou e o modelo selecionado não existe mais (foi
+  // excluído em outra sessão), a seleção volta ao aviso sugerido/fixo —
+  // nunca fica pendurada num modelo fantasma.
+  useEffect(() => {
+    if (savedTemplatesLoadState !== 'ready') return;
+    if (savedTemplateId && !selectedSavedTemplate) {
+      setSelection(suggestedSelection ?? 'order-ready');
+    }
+  }, [savedTemplatesLoadState, savedTemplateId, selectedSavedTemplate, suggestedSelection]);
+
+  // Opções do menu "Tipo de aviso": os 3 fixos, cada modelo salvo PELO
+  // NOME e, ao final, o editor de modelo novo.
+  const selectionOptions = useMemo(
+    () => [
+      ...ORDER_NOTICE_KINDS.map((kind) => ({
+        value: kind as string,
+        label: ORDER_NOTICE_DEFINITIONS[kind].label,
+      })),
+      ...savedTemplates.map((template) => ({
+        value: savedOrderNoticeSelectionValue(template.id),
+        label: template.name,
+      })),
+      { value: 'custom', label: NEW_CUSTOM_LABEL },
+    ],
+    [savedTemplates],
+  );
 
   // Template salvo vazio/só espaços = "usar o texto padrão", de forma
   // explícita via resolveOrderNoticeTemplate (nunca aviso em branco).
@@ -144,20 +255,34 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   };
 
   const currentMessage = useMemo(() => {
-    if (selection === 'custom') {
+    if (isCustomEditor) {
       return interpolateOrderNoticeTemplate(customText, order, businessName);
     }
-    const draft = drafts[selection];
+    if (selectedSavedTemplate) {
+      // Modelo salvo: o rascunho de envio (se houver) manda; sem rascunho,
+      // o texto do modelo interpolado. O modelo em si nunca é editado aqui.
+      const draft = savedDrafts[selectedSavedTemplate.id];
+      if (draft !== undefined) return draft;
+      return interpolateOrderNoticeTemplate(selectedSavedTemplate.text, order, businessName);
+    }
+    if (!officialKind) return '';
+    const draft = drafts[officialKind];
     if (draft !== undefined) return draft;
-    return interpolateOrderNoticeTemplate(templateFor(selection), order, businessName);
+    return interpolateOrderNoticeTemplate(templateFor(officialKind), order, businessName);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection, drafts, customText, order, businessName, templates]);
+  }, [isCustomEditor, selectedSavedTemplate, savedDrafts, officialKind, drafts, customText, order, businessName, templates]);
 
   // Arte vigente por FONTE ÚNICA: no Personalizado, a imagem personalizada
   // enviada (quando há) é a arte; senão, a arte oficial da seleção. Com a
   // imagem enviada, ela conta como arte para TODOS os efeitos da seção —
   // pré-carga, prévia e os modos de envio destravados (hasImage).
-  const selectedImage = resolveEffectiveOrderNoticeImage(selection, customImageChoice, customUploadedImage);
+  const selectedImage = selectedSavedTemplate
+    ? resolveSavedOrderNoticeImage(selectedSavedTemplate)
+    : resolveEffectiveOrderNoticeImage(
+        isCustomEditor ? 'custom' : (officialKind ?? 'order-ready'),
+        customImageChoice,
+        customUploadedImage,
+      );
 
   // Pré-carga da arte do aviso selecionado: a imagem é baixada quando a
   // operadora SELECIONA o aviso, não dentro do clique de enviar. Em
@@ -211,13 +336,18 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
 
   // Valor do menu da arte: nos avisos fixos, ele exibe (desabilitado) a
   // própria arte oficial; no Personalizado, reflete a escolha da operadora.
-  const imageSelectValue: OrderNoticeImageChoice = selection === 'custom' ? customImageChoice : selection;
+  const imageSelectValue: OrderNoticeImageChoice = isCustomEditor
+    ? customImageChoice
+    : (officialKind ?? 'none');
 
   const handleMessageChange = (value: string) => {
-    if (selection === 'custom') {
+    if (isCustomEditor) {
       setCustomText(value);
-    } else {
-      setDrafts((prev) => ({ ...prev, [selection]: value }));
+    } else if (selectedSavedTemplate) {
+      // Só o rascunho DESTE envio muda; o modelo salvo fica intacto.
+      setSavedDrafts((prev) => ({ ...prev, [selectedSavedTemplate.id]: value }));
+    } else if (officialKind) {
+      setDrafts((prev) => ({ ...prev, [officialKind]: value }));
     }
   };
 
@@ -276,6 +406,86 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
       if (isCurrentUpload()) {
         setCustomImageUploading(false);
       }
+    }
+  }
+
+  // Salvar o aviso do editor como MODELO nomeado: guarda o texto como
+  // digitado (com as variáveis) e a imagem ENVIADA (a arte oficial do menu
+  // não entra no modelo). Salvo, ele entra na lista já selecionado e o
+  // editor renasce limpo para o próximo.
+  async function handleSaveTemplate() {
+    if (disabled || savingTemplate) return;
+    const name = normalizeSavedOrderNoticeName(newTemplateName);
+    const validationError = validateSavedOrderNoticeTemplateInput({
+      name,
+      text: customText,
+      hasImage: !!customUploadedImage,
+    });
+    if (validationError) {
+      setSaveTemplateError(validationError);
+      return;
+    }
+    // Nome duplicado é bloqueado aqui para feedback imediato; o serviço
+    // confere de novo contra a lista atual antes de gravar.
+    const duplicateError = getSavedOrderNoticeDuplicateNameError(savedTemplates, name);
+    if (duplicateError) {
+      setSaveTemplateError(duplicateError);
+      return;
+    }
+    setSaveTemplateError(null);
+    setSavingTemplate(true);
+    try {
+      const created = await firebaseNoticeTemplateService.createTemplate(order.userId, {
+        name,
+        text: customText,
+        image: customUploadedImage,
+      });
+      await loadSavedTemplates(order.userId);
+      // O editor renasce limpo e a seleção cai no modelo recém-salvo: o
+      // texto/imagem que a operadora vê passam a vir do modelo.
+      customUploadGenerationRef.current += 1;
+      setCustomText('');
+      setCustomImageChoice('none');
+      setCustomUploadedImage(null);
+      setCustomImageError(null);
+      setCustomImageUploading(false);
+      setNewTemplateName('');
+      setSelection(savedOrderNoticeSelectionValue(created.id));
+      toast.success(`Modelo "${name}" salvo.`);
+    } catch (error) {
+      setSaveTemplateError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Não foi possível salvar o modelo. Tente novamente.',
+      );
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
+
+  // Excluir o modelo selecionado (após a confirmação): ele some da lista
+  // e a seleção volta ao aviso sugerido/fixo. A imagem dele no bucket NÃO
+  // é apagada — ela é endereçada por hash e pode estar em uso por outro
+  // modelo ou envio.
+  async function handleDeleteTemplate() {
+    if (!selectedSavedTemplate || deletingTemplate) return;
+    const template = selectedSavedTemplate;
+    setDeletingTemplate(true);
+    try {
+      await firebaseNoticeTemplateService.deleteTemplate(order.userId, template.id);
+      setSavedDrafts((prev) => {
+        const next = { ...prev };
+        delete next[template.id];
+        return next;
+      });
+      setSelection(suggestedSelection ?? 'order-ready');
+      setDeleteTemplateDialogOpen(false);
+      await loadSavedTemplates(order.userId);
+      toast.success(`Modelo "${template.name}" excluído.`);
+    } catch {
+      toast.error('Não foi possível excluir o modelo. Tente novamente.');
+    } finally {
+      setDeletingTemplate(false);
     }
   }
 
@@ -392,16 +602,16 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         <Label htmlFor="order-notice-kind" className="text-sm font-medium">Tipo de aviso</Label>
         <Select
           value={selection}
-          onValueChange={(value) => setSelection(value as OrderNoticeSelection)}
+          onValueChange={(value) => setSelection(value)}
           disabled={disabled}
         >
           <SelectTrigger id="order-notice-kind" className="min-h-11">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {SELECTION_OPTIONS.map((kind) => (
-              <SelectItem key={kind} value={kind} className="min-h-11">
-                {SELECTION_LABELS[kind]}
+            {selectionOptions.map((option) => (
+              <SelectItem key={option.value} value={option.value} className="min-h-11">
+                {option.label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -417,6 +627,34 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
           >
             Sugerido pelo status do pedido
           </p>
+        )}
+        {/* Falha ao carregar os modelos salvos: a seção degrada para os
+            avisos fixos + editor (que seguem funcionando) e avisa aqui,
+            discretamente, por que os modelos não apareceram. */}
+        {savedTemplatesLoadState === 'error' && (
+          <p className="text-xs text-muted-foreground">
+            Não foi possível carregar seus modelos salvos; os avisos fixos continuam disponíveis.
+          </p>
+        )}
+        {/* Modelo salvo selecionado: o texto editado vale só para este
+            envio (o modelo não muda) e a exclusão é uma ação discreta,
+            com confirmação. */}
+        {selectedSavedTemplate && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              Modelo salvo — editar o texto vale só para este envio e não altera o modelo.
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-11 text-destructive hover:text-destructive"
+              onClick={() => setDeleteTemplateDialogOpen(true)}
+              disabled={disabled || deletingTemplate}
+            >
+              <Trash2 className="size-4 mr-1" />
+              Excluir modelo
+            </Button>
+          </div>
         )}
       </div>
 
@@ -499,12 +737,16 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         </Dialog>
       )}
 
+      {/* Escolha da arte e envio de imagem só existem no editor e nos
+          fixos: com um MODELO SALVO selecionado, a arte é a do próprio
+          modelo (ou nenhuma) e este bloco inteiro some. */}
+      {!selectedSavedTemplate && (
       <div className="space-y-2">
         <Label htmlFor="order-notice-image" className="text-sm font-medium">Imagem do aviso personalizado</Label>
         <Select
           value={imageSelectValue}
           onValueChange={handleCustomImageChoiceChange}
-          disabled={disabled || selection !== 'custom'}
+          disabled={disabled || !isCustomEditor}
         >
           <SelectTrigger id="order-notice-image" className="min-h-11">
             <SelectValue />
@@ -522,7 +764,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
             vira a arte do aviso (substituindo a arte oficial do menu
             acima); ela é otimizada e guardada uma única vez no bucket,
             identificada pelo hash do conteúdo. */}
-        {selection === 'custom' && (
+        {isCustomEditor && (
           <div className="space-y-1.5">
             <input
               ref={customImageInputRef}
@@ -575,6 +817,50 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
           </div>
         )}
       </div>
+      )}
+
+      {/* Salvar como modelo: só no editor ("Novo personalizado…"). O
+          modelo guarda o texto como digitado (com as variáveis) e a
+          imagem ENVIADA — a arte oficial escolhida no menu acima NÃO
+          entra no modelo. Salvar é opcional: dá para só enviar, sem
+          salvar, como sempre foi. */}
+      {isCustomEditor && (
+        <div className="space-y-2 rounded-xl border border-glass-border bg-muted/40 p-3">
+          <Label htmlFor="order-notice-template-name" className="text-sm font-medium">
+            Salvar como modelo
+          </Label>
+          <Input
+            id="order-notice-template-name"
+            value={newTemplateName}
+            onChange={(event) => setNewTemplateName(event.target.value)}
+            placeholder="Ex.: Natal, Dia das Mães, Volta às aulas"
+            maxLength={SAVED_ORDER_NOTICE_NAME_MAX_LENGTH}
+            disabled={disabled || savingTemplate}
+            className="min-h-11"
+          />
+          <p className="text-xs text-muted-foreground">
+            O modelo guarda o texto e a imagem enviada acima. Depois de salvo, ele aparece na lista
+            pelo nome, para você e sua equipe, em qualquer pedido.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            onClick={() => void handleSaveTemplate()}
+            disabled={disabled || savingTemplate}
+          >
+            {savingTemplate ? (
+              <Loader2 className="size-4 mr-2 animate-spin" />
+            ) : (
+              <Save className="size-4 mr-2" />
+            )}
+            Salvar modelo
+          </Button>
+          {saveTemplateError && (
+            <p className="text-xs text-destructive">{saveTemplateError}</p>
+          )}
+        </div>
+      )}
 
       <div className="space-y-1">
         <div className="flex items-center gap-2">
@@ -600,18 +886,18 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         </div>
         <Textarea
           id="order-notice-message"
-          value={selection === 'custom' ? customText : currentMessage}
+          value={isCustomEditor ? customText : currentMessage}
           onChange={(event) => handleMessageChange(event.target.value)}
           disabled={disabled || !sendMode.sendWithText}
           rows={6}
           placeholder={
-            selection === 'custom'
+            isCustomEditor
               ? 'Escreva a mensagem do aviso. Você pode usar {nome}, {produto}, {valor} e {data de entrega}.'
               : undefined
           }
           className={`text-sm ${!sendMode.sendWithText ? 'bg-muted/40' : ''}`}
         />
-        {selection === 'custom' && sendMode.sendWithText && customText.trim() && (
+        {isCustomEditor && sendMode.sendWithText && customText.trim() && (
           <div className="rounded-xl border border-glass-border bg-muted/40 p-3">
             <p className="mb-1 text-[11px] font-medium text-muted-foreground">Pré-visualização com os dados do pedido</p>
             <p className="whitespace-pre-wrap text-sm text-foreground">{currentMessage}</p>
@@ -636,6 +922,36 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         {sending ? <Loader2 className="size-4 mr-2 animate-spin" /> : <MessageCircle className="size-4 mr-2" />}
         Enviar aviso no WhatsApp
       </Button>
+
+      {/* Confirmação de exclusão do modelo salvo: mesma pilha de diálogos
+          do restante do modal. Excluir NÃO apaga a imagem do bucket (ela é
+          endereçada por hash e pode ser reaproveitada) nem afeta envios
+          já feitos — só o modelo some da lista. */}
+      <AlertDialog open={deleteTemplateDialogOpen} onOpenChange={setDeleteTemplateDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir o modelo “{selectedSavedTemplate?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O modelo salvo será apagado e some da lista de avisos para você e sua equipe.
+              Isso não afeta os avisos já enviados.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingTemplate}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deletingTemplate}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleDeleteTemplate();
+              }}
+            >
+              {deletingTemplate ? <Loader2 className="size-4 mr-2 animate-spin" /> : null}
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

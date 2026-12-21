@@ -593,6 +593,24 @@ service cloud.firestore {
         && (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is timestamp);
     }
 
+    // Modelo salvo de aviso de WhatsApp (nome + texto + imagem opcional).
+    // A imagem, quando presente, é a URL do objeto WebP já otimizado e
+    // deduplicado por hash em users/{userId}/whatsapp-notices — o hash de
+    // 64 caracteres acompanha para nomear o arquivo no envio. Sem imagem,
+    // o texto é obrigatório: a mesma regra do envio do aviso.
+    function isValidSavedNoticeTemplate(data) {
+      return data.keys().hasOnly(['name', 'text', 'imageUrl', 'imageHash', 'createdAt'])
+        && data.keys().hasAll(['name', 'text', 'imageUrl', 'imageHash', 'createdAt'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 60
+        && data.text is string && data.text.size() <= 4000
+        && (data.imageUrl == null
+          || (data.imageUrl is string && data.imageUrl.size() > 0 && data.imageUrl.size() <= 2048))
+        && (data.imageHash == null
+          || (data.imageHash is string && data.imageHash.size() == 64))
+        && (data.imageUrl != null || data.text.size() > 0)
+        && data.createdAt is timestamp;
+    }
+
     function canUpdateGalleryItem(previous, next) {
       let changed = next.diff(previous).affectedKeys();
       let requiresDelete = changed.hasAny(['deletedAt']);
@@ -940,6 +958,26 @@ service cloud.firestore {
       allow read: if isOwner(userId);
       allow create, update: if isOwner(userId)
         && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+    }
+
+    // Modelos salvos de avisos de WhatsApp do tenant (nome, texto e imagem
+    // opcional por modelo): seguem o MESMO modelo de permissões da pasta de
+    // imagens dos avisos no Storage (módulo orders) — dono com a permissão
+    // granular de pedidos, admin ou funcionário do tenant com a permissão.
+    // Update é NEGADO de propósito: modelo salvo não é editado no lugar
+    // (decisão de produto — cria-se outro ou exclui e recria).
+    match /users/{userId}/whatsappNoticeTemplates/{templateId} {
+      allow read: if (isOwner(userId) && userHasPerm('orders', 'view'))
+        || isAdmin()
+        || employeeHasTenantPerm(userId, 'orders', 'view');
+      allow create: if ((isOwner(userId) && userHasPerm('orders', 'create'))
+          || isAdmin()
+          || employeeHasTenantPerm(userId, 'orders', 'create'))
+        && isValidSavedNoticeTemplate(request.resource.data);
+      allow update: if false;
+      allow delete: if (resource != null && isOwner(userId) && userHasPerm('orders', 'delete'))
+        || isAdmin()
+        || (resource != null && employeeHasTenantPerm(userId, 'orders', 'delete'));
     }
 
     match /users/{userId}/metadata/quoteCounters {

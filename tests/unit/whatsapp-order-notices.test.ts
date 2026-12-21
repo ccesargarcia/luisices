@@ -1,18 +1,27 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   ORDER_NOTICE_DEFINITIONS,
+  SavedOrderNoticeTemplate,
+  findSavedOrderNoticeTemplateByName,
   getOrderNoticeEffectiveMessage,
   getOrderNoticePhoneWarning,
   getOrderNoticeSendError,
+  getSavedOrderNoticeDuplicateNameError,
   interpolateOrderNoticeTemplate,
   isValidWhatsAppPhone,
+  normalizeSavedOrderNoticeName,
+  parseSavedOrderNoticeSelection,
   resolveEffectiveOrderNoticeImage,
   resolveOrderNoticeImage,
   resolveOrderNoticeSendMode,
   resolveOrderNoticeTemplate,
+  resolveSavedOrderNoticeImage,
+  savedOrderNoticeSelectionValue,
   shouldShowOrderWhatsAppNotices,
   shouldShowOrderWhatsAppNoticesFailClosed,
+  sortSavedOrderNoticeTemplates,
   suggestOrderNoticeSelection,
+  validateSavedOrderNoticeTemplateInput,
 } from '../../src/app/utils/whatsappNotices';
 import {
   loadAllConvertedCatalogOrderIds,
@@ -1011,5 +1020,119 @@ describe('Texto EFETIVO do envio por modo (getOrderNoticeEffectiveMessage)', () 
     );
     expect(effective).toBe('Oi, Mariana Silva! Novidade no seu pedido.');
     expect(getOrderNoticeSendError({ phone: '11999998888', message: effective, hasImage: false })).toBeNull();
+  });
+});
+
+describe('Modelos salvos de avisos (whatsappNotices)', () => {
+  const tpl = (partial: Partial<SavedOrderNoticeTemplate>): SavedOrderNoticeTemplate => ({
+    id: 'tpl-1',
+    name: 'Natal',
+    text: 'Feliz Natal, {nome}!',
+    image: null,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    ...partial,
+  });
+
+  describe('valor de seleção saved:<id>', () => {
+    it('monta e reconhece o valor de um modelo salvo (ida e volta)', () => {
+      expect(savedOrderNoticeSelectionValue('abc123')).toBe('saved:abc123');
+      expect(parseSavedOrderNoticeSelection('saved:abc123')).toBe('abc123');
+    });
+
+    it('não confunde avisos fixos, o editor nem valores vazios com modelo salvo', () => {
+      expect(parseSavedOrderNoticeSelection('order-ready')).toBeNull();
+      expect(parseSavedOrderNoticeSelection('custom')).toBeNull();
+      expect(parseSavedOrderNoticeSelection('saved:')).toBeNull();
+      expect(parseSavedOrderNoticeSelection('')).toBeNull();
+      expect(parseSavedOrderNoticeSelection(null)).toBeNull();
+      expect(parseSavedOrderNoticeSelection(undefined)).toBeNull();
+    });
+  });
+
+  describe('arte do modelo salvo', () => {
+    it('sem imagem, a arte é null (aviso só com texto)', () => {
+      expect(resolveSavedOrderNoticeImage(tpl({ image: null }))).toBeNull();
+    });
+
+    it('com imagem, a arte usa a URL do modelo, o nome dele como rótulo e o hash no nome do arquivo', () => {
+      const image = resolveSavedOrderNoticeImage(
+        tpl({ name: 'Dia das Mães', image: { url: 'https://cdn.example/arte.webp', hash: 'abcdef0123456789' } }),
+      );
+      expect(image).toEqual({
+        imagePath: 'https://cdn.example/arte.webp',
+        imageFilename: 'aviso-personalizado-abcdef012345.webp',
+        label: 'Dia das Mães',
+      });
+    });
+  });
+
+  describe('validação do modelo a salvar', () => {
+    it('nome vazio ou só espaços é bloqueado', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: '', text: 'Oi', hasImage: false }))
+        .toBe('Dê um nome ao modelo para salvá-lo.');
+      expect(validateSavedOrderNoticeTemplateInput({ name: '   ', text: 'Oi', hasImage: false }))
+        .toBe('Dê um nome ao modelo para salvá-lo.');
+    });
+
+    it('nome acima de 60 caracteres é bloqueado', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'a'.repeat(61), text: 'Oi', hasImage: false }))
+        .toContain('no máximo 60 caracteres');
+    });
+
+    it('texto vazio SEM imagem é bloqueado; COM imagem, salva (a arte é o conteúdo)', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'Natal', text: '  ', hasImage: false }))
+        .toBe('Escreva o texto do aviso ou envie uma imagem para salvar o modelo.');
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'Natal', text: '', hasImage: true })).toBeNull();
+    });
+
+    it('texto acima de 4000 caracteres é bloqueado', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'Natal', text: 'a'.repeat(4001), hasImage: true }))
+        .toContain('no máximo 4000 caracteres');
+    });
+
+    it('modelo válido (nome + texto) passa', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'Natal', text: 'Feliz Natal!', hasImage: false })).toBeNull();
+    });
+  });
+
+  describe('nome duplicado', () => {
+    const existing = [tpl({ id: '1', name: 'Natal' }), tpl({ id: '2', name: 'Dia das Mães' })];
+
+    it('normaliza espaços das pontas e duplicados internos', () => {
+      expect(normalizeSavedOrderNoticeName('  Volta   às  aulas ')).toBe('Volta às aulas');
+    });
+
+    it('detecta duplicado sem distinguir caixa nem espaços sobrando', () => {
+      expect(findSavedOrderNoticeTemplateByName(existing, 'natal')?.id).toBe('1');
+      expect(findSavedOrderNoticeTemplateByName(existing, '  NATAL ')?.id).toBe('1');
+      expect(findSavedOrderNoticeTemplateByName(existing, 'dia das mães')?.id).toBe('2');
+      expect(findSavedOrderNoticeTemplateByName(existing, 'Páscoa')).toBeNull();
+    });
+
+    it('a mensagem de duplicado cita o nome já salvo', () => {
+      expect(getSavedOrderNoticeDuplicateNameError(existing, 'natal'))
+        .toBe('Já existe um modelo chamado "Natal". Escolha outro nome.');
+      expect(getSavedOrderNoticeDuplicateNameError(existing, 'Páscoa')).toBeNull();
+    });
+  });
+
+  describe('ordenação estável da lista', () => {
+    it('ordena por criação (mais antigo primeiro), sem carimbo por último e nome como desempate', () => {
+      const sorted = sortSavedOrderNoticeTemplates([
+        tpl({ id: 'c', name: 'Carnaval', createdAt: '2026-12-03T10:00:00.000Z' }),
+        tpl({ id: 'a', name: 'Ano Novo', createdAt: '2026-12-01T10:00:00.000Z' }),
+        tpl({ id: 'z', name: 'Zumbi', createdAt: null }),
+        tpl({ id: 'b', name: 'Black Friday', createdAt: '2026-12-01T10:00:00.000Z' }),
+        tpl({ id: 'y', name: 'Yoga', createdAt: null }),
+      ]);
+      expect(sorted.map((t) => t.id)).toEqual(['a', 'b', 'c', 'y', 'z']);
+    });
+
+    it('não muta o array de entrada', () => {
+      const input = [tpl({ id: '2', createdAt: '2026-12-02T10:00:00.000Z' }), tpl({ id: '1' })];
+      const sorted = sortSavedOrderNoticeTemplates(input);
+      expect(input.map((t) => t.id)).toEqual(['2', '1']);
+      expect(sorted.map((t) => t.id)).toEqual(['1', '2']);
+    });
   });
 });

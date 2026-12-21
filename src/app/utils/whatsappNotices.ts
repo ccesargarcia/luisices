@@ -231,6 +231,141 @@ export function resolveEffectiveOrderNoticeImage(
 }
 
 /**
+ * Modelo de aviso personalizado SALVO pelo dono do tenant (pedido do
+ * Caio, 2026-12-21: "o personalizado precisa ficar salvo e eu poder
+ * escolher o nome na seleção, para épocas sazonais"). Persistido na
+ * subcoleção `users/{userId}/whatsappNoticeTemplates` pelo
+ * `firebaseNoticeTemplateService`, com nome, texto (com as mesmas
+ * variáveis dos avisos fixos) e imagem OPCIONAL — a imagem é sempre a
+ * enviada pelo upload do Personalizado (WebP otimizado, deduplicado por
+ * SHA-256 no bucket); a arte oficial do menu NÃO entra no modelo.
+ */
+export interface SavedOrderNoticeTemplate {
+  id: string;
+  name: string;
+  text: string;
+  image: OrderNoticeUploadedImage | null;
+  /** ISO da criação (null quando o carimbo do servidor ainda não resolveu). */
+  createdAt: string | null;
+}
+
+/** Tetos do modelo salvo — espelhados na validação das regras do Firestore. */
+export const SAVED_ORDER_NOTICE_NAME_MAX_LENGTH = 60;
+export const SAVED_ORDER_NOTICE_TEXT_MAX_LENGTH = 4000;
+
+/**
+ * Valor de seleção de um modelo salvo no menu "Tipo de aviso":
+ * `saved:<id do documento>`. Os valores dos avisos fixos e do editor
+ * ('custom') não têm prefixo — o parse é a fonte única do reconhecimento.
+ */
+export const SAVED_ORDER_NOTICE_SELECTION_PREFIX = 'saved:';
+
+export function savedOrderNoticeSelectionValue(templateId: string): string {
+  return `${SAVED_ORDER_NOTICE_SELECTION_PREFIX}${templateId}`;
+}
+
+export function parseSavedOrderNoticeSelection(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || !value.startsWith(SAVED_ORDER_NOTICE_SELECTION_PREFIX)) return null;
+  const id = value.slice(SAVED_ORDER_NOTICE_SELECTION_PREFIX.length);
+  return id ? id : null;
+}
+
+/**
+ * Arte EFETIVA de um modelo salvo: a imagem enviada guardada nele, com o
+ * nome do modelo como rótulo (prévia, lightbox e nome do arquivo no
+ * envio). Modelo sem imagem → null (o aviso sai só com o texto, com a
+ * mesma trava de modo do Personalizado sem imagem).
+ */
+export function resolveSavedOrderNoticeImage(
+  template: SavedOrderNoticeTemplate,
+): EffectiveOrderNoticeImage | null {
+  if (!template.image?.url) return null;
+  return {
+    imagePath: template.image.url,
+    imageFilename: `aviso-personalizado-${template.image.hash.slice(0, 12)}.webp`,
+    label: template.name,
+  };
+}
+
+/** Nome do modelo normalizado: sem espaços das pontas e sem espaços duplicados. */
+export function normalizeSavedOrderNoticeName(name: string): string {
+  return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+}
+
+function savedNoticeNameKey(name: string): string {
+  return normalizeSavedOrderNoticeName(name).toLowerCase();
+}
+
+/**
+ * Procura um modelo com o MESMO nome (comparação sem caixa e sem espaços
+ * sobrando): o nome é a identidade do modelo na seleção, então dois
+ * modelos com o mesmo nome confundiriam a operadora — duplicado é
+ * bloqueado na criação, no componente e de novo no serviço.
+ */
+export function findSavedOrderNoticeTemplateByName(
+  templates: readonly SavedOrderNoticeTemplate[],
+  name: string,
+): SavedOrderNoticeTemplate | null {
+  const key = savedNoticeNameKey(name);
+  if (!key) return null;
+  return templates.find((template) => savedNoticeNameKey(template.name) === key) ?? null;
+}
+
+/** Mensagem de nome duplicado, ou null quando o nome está livre. */
+export function getSavedOrderNoticeDuplicateNameError(
+  templates: readonly SavedOrderNoticeTemplate[],
+  name: string,
+): string | null {
+  const duplicate = findSavedOrderNoticeTemplateByName(templates, name);
+  if (!duplicate) return null;
+  return `Já existe um modelo chamado "${duplicate.name}". Escolha outro nome.`;
+}
+
+/**
+ * Validação do modelo a salvar. Retorna a mensagem de erro a exibir ou
+ * null quando pode salvar. O texto só é obrigatório SEM imagem — a mesma
+ * regra do envio (com arte, o aviso pode ir só com a imagem).
+ */
+export function validateSavedOrderNoticeTemplateInput(input: {
+  name: string;
+  text: string;
+  hasImage: boolean;
+}): string | null {
+  const name = normalizeSavedOrderNoticeName(input.name);
+  if (!name) return 'Dê um nome ao modelo para salvá-lo.';
+  if (name.length > SAVED_ORDER_NOTICE_NAME_MAX_LENGTH) {
+    return `O nome do modelo pode ter no máximo ${SAVED_ORDER_NOTICE_NAME_MAX_LENGTH} caracteres.`;
+  }
+  const text = typeof input.text === 'string' ? input.text : '';
+  if (text.length > SAVED_ORDER_NOTICE_TEXT_MAX_LENGTH) {
+    return `O texto do modelo pode ter no máximo ${SAVED_ORDER_NOTICE_TEXT_MAX_LENGTH} caracteres.`;
+  }
+  if (!input.hasImage && !text.trim()) {
+    return 'Escreva o texto do aviso ou envie uma imagem para salvar o modelo.';
+  }
+  return null;
+}
+
+/**
+ * Ordem ESTÁVEL da lista de modelos na seleção: ordem de criação (a
+ * lista sazonal cresce ao longo do ano: Natal entra depois de Dia das
+ * Mães porque foi criado depois), com o nome como desempate. Modelos sem
+ * carimbo resolvido (recém-criados) vão para o fim, por nome.
+ */
+export function sortSavedOrderNoticeTemplates(
+  templates: readonly SavedOrderNoticeTemplate[],
+): SavedOrderNoticeTemplate[] {
+  return [...templates].sort((a, b) => {
+    if (a.createdAt && b.createdAt && a.createdAt !== b.createdAt) {
+      return a.createdAt < b.createdAt ? -1 : 1;
+    }
+    if (a.createdAt && !b.createdAt) return -1;
+    if (!a.createdAt && b.createdAt) return 1;
+    return a.name.localeCompare(b.name, 'pt-BR');
+  });
+}
+
+/**
  * Interpola as variáveis dos modelos de aviso com os dados do pedido.
  * Variáveis suportadas: {nome}, {produto}, {valor}, {data de entrega}
  * (alias {entrega}) e {empresa}. Valores ausentes viram texto vazio e

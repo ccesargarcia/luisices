@@ -12,6 +12,15 @@ vi.mock('../../src/services/firebaseStorageService', () => ({
   firebaseStorageService: storageServiceMocks,
 }));
 
+const templateServiceMocks = vi.hoisted(() => ({
+  listTemplates: vi.fn(),
+  createTemplate: vi.fn(),
+  deleteTemplate: vi.fn(),
+}));
+vi.mock('../../src/services/firebaseNoticeTemplateService', () => ({
+  firebaseNoticeTemplateService: templateServiceMocks,
+}));
+
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as any).ResizeObserver =
   (globalThis as any).ResizeObserver ||
@@ -145,6 +154,9 @@ const bodyText = () => document.body.textContent || '';
 beforeEach(() => {
   vi.restoreAllMocks();
   globalThis.fetch = okFetch() as any;
+  // Padrão: nenhum modelo salvo — os testes de modelos configuram a lista.
+  templateServiceMocks.listTemplates.mockResolvedValue([]);
+  templateServiceMocks.deleteTemplate.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -214,7 +226,7 @@ describe('Seção Avisos de WhatsApp — nova UX (menu suspenso + checkbox de mo
 
   it('TRAVA sem imagem: no Personalizado sem imagem, o checkbox fica marcado e desabilitado, com selo "Somente texto"', async () => {
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
 
     expect(imageTrigger().hasAttribute('disabled')).toBe(false);
     expect(imageTrigger().textContent).toContain('Sem imagem');
@@ -349,7 +361,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
     expect(document.querySelector('#order-notice-custom-image-file')).toBeNull();
     expect(buttonByText('Enviar imagem')).toBeUndefined();
 
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     expect(document.querySelector('#order-notice-custom-image-file')).toBeTruthy();
     expect(buttonByText('Enviar imagem')).toBeTruthy();
     expect(checkbox().getAttribute('data-state')).toBe('checked');
@@ -360,7 +372,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
   it('enviar uma imagem destrava os modos (padrão só-arte) e a prévia mostra a imagem enviada', async () => {
     storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
 
     const file = new File(['png'], 'minha-arte.png', { type: 'image/png' });
     await pickCustomImageFile(file);
@@ -381,7 +393,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
   it('a imagem enviada SUBSTITUI a arte oficial; trocar a arte no seletor descarta a personalizada', async () => {
     storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     await chooseSelectItem('#order-notice-image', 'Pedido pronto');
     expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
 
@@ -399,7 +411,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
   it('remover a imagem personalizada volta para a trava sem imagem', async () => {
     storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
     expect(badgeTexts()).toContain('Só a arte');
 
@@ -415,7 +427,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
   it('REGRESSÃO (Codex #397): remover após upload com arte oficial escolhida antes volta a "Sem imagem" — a arte antiga NÃO ressurge', async () => {
     storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     // A operadora escolhe uma arte oficial ANTES de enviar a própria.
     await chooseSelectItem('#order-notice-image', 'Pedido pronto');
     expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
@@ -442,7 +454,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
     const pending = deferred<any>();
     storageServiceMocks.uploadNoticeCustomImage.mockReturnValue(pending.promise);
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
 
     // Upload começa e fica pendente (promessa sob controle do teste).
     const input = document.querySelector('#order-notice-custom-image-file') as HTMLInputElement;
@@ -477,7 +489,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
       new Error('Formato não suportado. Envie JPEG, PNG, WebP, GIF ou PDF.'),
     );
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     await pickCustomImageFile(new File(['txt'], 'nota.png', { type: 'image/png' }));
 
     expect(bodyText()).toContain('Formato não suportado. Envie JPEG, PNG, WebP, GIF ou PDF.');
@@ -493,7 +505,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
     const pending = deferred<any>();
     storageServiceMocks.uploadNoticeCustomImage.mockReturnValue(pending.promise);
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
 
     const input = document.querySelector('#order-notice-custom-image-file') as HTMLInputElement;
     const file = new File(['png'], 'arte.png', { type: 'image/png' });
@@ -507,7 +519,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
       root!.render(<OrderWhatsAppNoticesSection order={{ ...baseOrder, id: 'ord-2' }} />);
     });
     await flush();
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     const uploadButton = buttonByText('Enviar imagem') as HTMLButtonElement | undefined;
     expect(uploadButton).toBeTruthy();
     expect(uploadButton!.disabled).toBe(false);
@@ -524,7 +536,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
   it('trocar de pedido descarta a imagem personalizada do pedido anterior', async () => {
     storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
     expect(bodyText()).toContain('Imagem personalizada ativa');
 
@@ -532,7 +544,7 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
     if (root) act(() => root!.unmount());
     root = undefined;
     await mount({ ...baseOrder, id: 'ord-2' });
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     expect(bodyText()).not.toContain('Imagem personalizada ativa');
     expect(badgeTexts()).toContain('Somente texto');
   });
@@ -628,14 +640,14 @@ describe('Seção Avisos de WhatsApp — prévia completa da arte (lightbox)', (
     if (root) act(() => root!.unmount());
     root = undefined;
     await mount({ ...baseOrder, id: 'ord-custom' });
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     expect(enlargeButton()).toBeNull();
   });
 
   it('a prévia também vale para a imagem PERSONALIZADA enviada', async () => {
     storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
     await mount(baseOrder);
-    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
     await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
     expect(bodyText()).toContain('Imagem personalizada ativa');
 
@@ -645,5 +657,279 @@ describe('Seção Avisos de WhatsApp — prévia completa da arte (lightbox)', (
     await flush();
     expect(lightboxImg()?.getAttribute('src')).toBe(UPLOADED_URL);
     expect(lightboxImg()?.className).toContain('object-contain');
+  });
+});
+
+describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () => {
+  const SAVED_NATAL = {
+    id: 'tpl-natal',
+    name: 'Natal',
+    text: 'Feliz Natal, {nome}! 🎄\n\nSeu pedido de {produto} está pronto para retirada.',
+    image: null,
+    createdAt: '2026-12-01T10:00:00.000Z',
+  };
+  const SAVED_MAES = {
+    id: 'tpl-maes',
+    name: 'Dia das Mães',
+    text: 'Olá, {nome}! Seu pedido está pronto.',
+    image: { url: UPLOADED_URL, hash: 'a'.repeat(64) },
+    createdAt: '2026-12-02T10:00:00.000Z',
+  };
+
+  /** Digita num input/textarea controlado do React (setter nativo + evento input). */
+  async function typeInto(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')!.set!;
+    await act(async () => {
+      setter.call(el, value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await flush();
+  }
+
+  /** Abre o menu do tipo de aviso e devolve os textos dos itens, na ordem. */
+  async function listKindMenuItems(): Promise<string[]> {
+    await act(async () => {
+      kindTrigger().dispatchEvent(pev('pointerdown'));
+    });
+    await flush();
+    const items = Array.from(document.querySelectorAll('[data-slot="select-item"]')).map(
+      (el) => el.textContent?.trim() ?? '',
+    );
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await flush();
+    return items;
+  }
+
+  const nameInput = () => document.querySelector('#order-notice-template-name') as HTMLInputElement | null;
+  const saveModelButton = () => buttonByText('Salvar modelo');
+
+  /** Serviço de modelos com uma "base" mutável, como o Firestore real. */
+  function mockTemplateStore(initial: any[]) {
+    let stored = [...initial];
+    templateServiceMocks.listTemplates.mockImplementation(async () => [...stored]);
+    templateServiceMocks.createTemplate.mockImplementation(async (_userId: string, input: any) => {
+      const created = {
+        id: `tpl-${stored.length + 1}-${input.name}`,
+        name: input.name,
+        text: input.text,
+        image: input.image ?? null,
+        createdAt: null,
+      };
+      stored = [...stored, created];
+      return created;
+    });
+    templateServiceMocks.deleteTemplate.mockImplementation(async (_userId: string, id: string) => {
+      stored = stored.filter((t) => t.id !== id);
+    });
+    return () => stored;
+  }
+
+  it('o menu lista os modelos salvos PELO NOME, entre os fixos e o "Novo personalizado…"', async () => {
+    templateServiceMocks.listTemplates.mockResolvedValue([SAVED_NATAL, SAVED_MAES]);
+    await mount(baseOrder);
+
+    expect(templateServiceMocks.listTemplates).toHaveBeenCalledWith('user-1');
+    expect(await listKindMenuItems()).toEqual([
+      'Pedido pronto',
+      'Lembrete de retirada',
+      'Pagamento recebido',
+      'Natal',
+      'Dia das Mães',
+      'Novo personalizado…',
+    ]);
+  });
+
+  it('selecionar um modelo carrega o texto dele (interpolado) e some o bloco de escolha de arte', async () => {
+    templateServiceMocks.listTemplates.mockResolvedValue([SAVED_NATAL, SAVED_MAES]);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+
+    expect(kindTrigger().textContent).toContain('Natal');
+    // Sem imagem no modelo: trava "Somente texto", caixa habilitada com o texto do modelo.
+    expect(badgeTexts()).toContain('Somente texto');
+    expect(checkbox().getAttribute('data-state')).toBe('checked');
+    expect(checkbox().hasAttribute('disabled')).toBe(true);
+    expect(textarea().disabled).toBe(false);
+    expect(textarea().value).toContain('Feliz Natal, Mariana Silva!');
+    expect(textarea().value).toContain('Agenda Personalizada 2026');
+    // A arte é a do modelo (nenhuma): o bloco de escolha/envio de imagem não existe.
+    expect(document.querySelector('#order-notice-image')).toBeNull();
+    expect(document.querySelector('#order-notice-custom-image-file')).toBeNull();
+    expect(bodyText()).toContain('Modelo salvo — editar o texto vale só para este envio');
+    expect(buttonByText('Excluir modelo')).toBeTruthy();
+  });
+
+  it('modelo COM imagem: a arte do modelo vira a arte da seção e destrava os modos', async () => {
+    templateServiceMocks.listTemplates.mockResolvedValue([SAVED_NATAL, SAVED_MAES]);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Dia das Mães');
+
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+    expect(checkbox().getAttribute('data-state')).toBe('unchecked');
+    expect(checkbox().hasAttribute('disabled')).toBe(false);
+    expect(badgeTexts()).toContain('Só a arte');
+    const enlarge = document.querySelector('button[aria-label^="Ampliar imagem do aviso"]');
+    expect(enlarge?.getAttribute('aria-label')).toBe('Ampliar imagem do aviso Dia das Mães');
+  });
+
+  it('editar o texto do envio NÃO altera o modelo salvo (remontar mostra o texto original)', async () => {
+    templateServiceMocks.listTemplates.mockResolvedValue([SAVED_NATAL]);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+    expect(textarea().value).toContain('Feliz Natal, Mariana Silva!');
+
+    await typeInto(textarea(), 'Texto mexido só para este envio');
+    expect(textarea().value).toBe('Texto mexido só para este envio');
+    expect(templateServiceMocks.createTemplate).not.toHaveBeenCalled();
+
+    // Remonta a seção (novo modal): o modelo continua com o texto original.
+    if (root) act(() => root!.unmount());
+    root = undefined;
+    await mount({ ...baseOrder, id: 'ord-2' });
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+    expect(textarea().value).toContain('Feliz Natal, Mariana Silva!');
+    expect(textarea().value).not.toContain('Texto mexido');
+  });
+
+  it('CRIAR: "Novo personalizado…" + nome + texto → salvar chama o serviço e o modelo entra SELECIONADO na lista', async () => {
+    const getStored = mockTemplateStore([]);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+
+    await typeInto(nameInput()!, 'Volta às aulas');
+    await typeInto(textarea(), 'Olá, {nome}! Seu material de {produto} está pronto.');
+    await clickEl(saveModelButton()!);
+    await flush();
+
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledTimes(1);
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
+      name: 'Volta às aulas',
+      text: 'Olá, {nome}! Seu material de {produto} está pronto.',
+      image: null,
+    });
+    expect(getStored()).toHaveLength(1);
+    // Já selecionado: o gatilho mostra o nome e a caixa traz o texto do modelo.
+    expect(kindTrigger().textContent).toContain('Volta às aulas');
+    expect(textarea().value).toContain('Olá, Mariana Silva!');
+    expect(await listKindMenuItems()).toContain('Volta às aulas');
+  });
+
+  it('CRIAR com imagem enviada: o modelo guarda a imagem (texto pode ficar vazio)', async () => {
+    mockTemplateStore([]);
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    expect(bodyText()).toContain('Imagem personalizada ativa');
+
+    await typeInto(nameInput()!, 'Aniversário');
+    await clickEl(saveModelButton()!);
+    await flush();
+
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
+      name: 'Aniversário',
+      text: '',
+      image: { url: UPLOADED_URL, hash: 'a'.repeat(64) },
+    });
+    // Selecionado ao salvar: a arte do modelo aparece no slot.
+    expect(kindTrigger().textContent).toContain('Aniversário');
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+  });
+
+  it('nome DUPLICADO (mesmo com caixa diferente) é bloqueado com mensagem clara e NÃO chama o serviço', async () => {
+    templateServiceMocks.listTemplates.mockResolvedValue([SAVED_NATAL]);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+
+    await typeInto(nameInput()!, 'natal');
+    await typeInto(textarea(), 'Outro texto qualquer');
+    await clickEl(saveModelButton()!);
+    await flush();
+
+    expect(bodyText()).toContain('Já existe um modelo chamado "Natal". Escolha outro nome.');
+    expect(templateServiceMocks.createTemplate).not.toHaveBeenCalled();
+  });
+
+  it('salvar sem nome ou sem texto (e sem imagem) mostra o erro e NÃO chama o serviço', async () => {
+    mockTemplateStore([]);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+
+    await typeInto(textarea(), 'Texto sem nome de modelo');
+    await clickEl(saveModelButton()!);
+    await flush();
+    expect(bodyText()).toContain('Dê um nome ao modelo para salvá-lo.');
+    expect(templateServiceMocks.createTemplate).not.toHaveBeenCalled();
+
+    await typeInto(nameInput()!, 'Sem texto');
+    await typeInto(textarea(), '');
+    await clickEl(saveModelButton()!);
+    await flush();
+    expect(bodyText()).toContain('Escreva o texto do aviso ou envie uma imagem para salvar o modelo.');
+    expect(templateServiceMocks.createTemplate).not.toHaveBeenCalled();
+  });
+
+  it('EXCLUIR: confirmar apaga o modelo, ele some da lista e a seleção volta ao aviso fixo', async () => {
+    mockTemplateStore([SAVED_NATAL, SAVED_MAES]);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+    expect(buttonByText('Excluir modelo')).toBeTruthy();
+
+    await clickEl(buttonByText('Excluir modelo')!);
+    await flush();
+    const dialog = document.querySelector('[role="alertdialog"]');
+    expect(dialog, 'confirmação de exclusão aberta').toBeTruthy();
+    expect(dialog!.textContent).toContain('Natal');
+
+    const confirm = Array.from(dialog!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Excluir',
+    )!;
+    await clickEl(confirm);
+    await flush();
+
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', 'tpl-natal');
+    expect(kindTrigger().textContent).toContain('Pedido pronto');
+    const items = await listKindMenuItems();
+    expect(items).not.toContain('Natal');
+    expect(items).toContain('Dia das Mães');
+  });
+
+  it('cancelar a exclusão mantém o modelo e a seleção', async () => {
+    mockTemplateStore([SAVED_NATAL]);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+
+    await clickEl(buttonByText('Excluir modelo')!);
+    await flush();
+    const dialog = document.querySelector('[role="alertdialog"]');
+    const cancel = Array.from(dialog!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Cancelar',
+    )!;
+    await clickEl(cancel);
+    await flush();
+
+    expect(templateServiceMocks.deleteTemplate).not.toHaveBeenCalled();
+    expect(kindTrigger().textContent).toContain('Natal');
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  });
+
+  it('ERRO ao carregar os modelos degrada: fixos e o editor continuam, com o aviso discreto', async () => {
+    templateServiceMocks.listTemplates.mockRejectedValue(new Error('firestore indisponível'));
+    await mount(baseOrder);
+
+    expect(bodyText()).toContain('Não foi possível carregar seus modelos salvos');
+    expect(await listKindMenuItems()).toEqual([
+      'Pedido pronto',
+      'Lembrete de retirada',
+      'Pagamento recebido',
+      'Novo personalizado…',
+    ]);
+    // A seção segue utilizável: dá para abrir o editor e escrever.
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    expect(nameInput()).toBeTruthy();
+    expect(textarea().disabled).toBe(false);
   });
 });
