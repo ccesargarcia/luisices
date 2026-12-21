@@ -43,6 +43,10 @@ export const ORDER_DETAILS_TABS: readonly OrderDetailsTab[] = [
 
 export const DEFAULT_ORDER_DETAILS_TAB: OrderDetailsTabValue = 'resumo';
 
+/** Valores das seções, na ordem da faixa — a ordem que o deslize navega. */
+export const ORDER_DETAILS_TAB_VALUES: readonly OrderDetailsTabValue[] =
+  ORDER_DETAILS_TABS.map((tab) => tab.value);
+
 /** Fatias do OrderInfoView exibidas em cada aba. */
 export type OrderInfoViewPart = 'summary' | 'payments' | 'shipping';
 
