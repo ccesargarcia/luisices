@@ -1025,8 +1025,25 @@ Equipe ${settings?.businessName || 'Luisices'}`;
 
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
-      <ResponsiveDialogContent size="2xl" noPadding scrollable={false} className="max-h-[90dvh] flex flex-col overflow-hidden">
-        <ResponsiveDialogHeader className="p-4 pb-3 sm:p-6 sm:pb-3 lg:p-7 lg:pb-3 border-b border-border">
+      {/*
+        Rolagem do modal (correção de 2026-12-21): no mobile NÃO usamos a
+        composição `scrollable={false}` (cabeçalho/rodapé fora do fluxo e um
+        rolador `overflow-y-auto` aninhado por área — DialogBody na edição e
+        cada TabsContent na visualização). Dentro da gaveta do vaul
+        (`will-change: transform` + transição permanente de transform), esses
+        roladores aninhados falhavam de pintura no Chrome Android durante a
+        rolagem: regiões inteiras do formulário ficavam pretas e elementos
+        apareciam deslocados até a rolagem parar (relato em vídeo do Caio).
+        O DOM sempre esteve correto (teste de renderização da composição
+        prova painel ativo montado e visível); a falha é de
+        pintura/composição do navegador nessa estrutura. Por isso o mobile
+        usa o fluxo padrão do ResponsiveDialog: UM único contêiner rolável
+        com cabeçalho e rodapé `sticky` (visíveis sem roladores aninhados).
+        No desktop (Dialog do Radix, sem vaul) a composição não muda: o
+        `scrollable` é ignorado e só o conteúdo da aba rola.
+      */}
+      <ResponsiveDialogContent size="2xl" noPadding className="max-h-[90dvh] flex flex-col overflow-hidden">
+        <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 sm:p-6 sm:pb-3 lg:p-7 lg:pb-3 border-b border-border">
           <div className="flex flex-col gap-2">
             <ResponsiveDialogTitle className="text-base sm:text-lg">
               {isEditing ? 'Editar Pedido' : `Detalhes do Pedido ${order.orderNumber || '#' + order.id}`}
@@ -1139,7 +1156,9 @@ Equipe ${settings?.businessName || 'Luisices'}`;
             )}
           </DialogBody>
         ) : (
-          /* Modo de Visualização — Direção A: corpo em 4 abas, só a aba rola */
+          /* Modo de Visualização — Direção A: corpo em 4 abas. No desktop só
+             a aba rola; no mobile o modal inteiro rola num fluxo único com
+             cabeçalho/rodapé sticky (ver a nota de rolagem acima). */
           <>
             <Tabs
               value={activeTab}
@@ -1261,7 +1280,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
               </TabsContent>
             </Tabs>
 
-            <ResponsiveDialogFooter className="border-t border-border p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 lg:p-7 flex flex-row items-center justify-between gap-2">
+            <ResponsiveDialogFooter className="sticky bottom-0 z-20 bg-background border-t border-border p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 lg:p-7 flex flex-row items-center justify-between gap-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button type="button" variant="outline" className="min-h-12 shrink-0 gap-2" aria-label="Mais ações do pedido">

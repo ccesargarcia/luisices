@@ -118,6 +118,14 @@ export interface ResponsiveDialogContentProps
    * Com `false`, os filhos são renderizados numa coluna flex sem rolagem
    * própria, para composições com cabeçalho/rodapé fixos em que só uma
    * área interna rola (ex.: modal com abas).
+   *
+   * CUIDADO (2026-12-21): a composição com `false` coloca roladores
+   * `overflow-y-auto` aninhados dentro da gaveta do vaul, e no Chrome
+   * Android eles falharam de pintura durante a rolagem no modal de
+   * detalhes do pedido (regiões pretas e elementos deslocados até a
+   * rolagem parar; o DOM estava correto). Esse modal voltou ao fluxo
+   * único padrão com cabeçalho/rodapé `sticky`. Não reutilize `false`
+   * para superfícies longas/roláveis sem validar a pintura no aparelho.
    */
   scrollable?: boolean;
 }
