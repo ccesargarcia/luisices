@@ -212,7 +212,7 @@ test('(9) POST da regra falha no apply → exit != 0 e erro exposto', async () =
   );
 });
 
-test('(10) fight_mode=true no vivo → plano CHANGE e apply PATCH bot_management', async () => {
+test('(10) fight_mode=true no vivo → plano CHANGE e apply PUT em /zones/{id}/bot_management', async () => {
   const fixture = baseFixture();
   fixture.bot_management.fight_mode = true;
 
@@ -224,8 +224,8 @@ test('(10) fight_mode=true no vivo → plano CHANGE e apply PATCH bot_management
   const result = await run({ mode: 'apply', transport, out: silent().out });
   assert.equal(result.code, 0);
   assert.equal(result.writes.length, 1, JSON.stringify(result.writes, null, 2));
-  assert.equal(result.writes[0].method, 'PATCH');
-  assert.ok(result.writes[0].path.endsWith('/settings/bot_management'));
+  assert.equal(result.writes[0].method, 'PUT');
+  assert.equal(result.writes[0].path, `/zones/${fixture.zone.id}/bot_management`);
   assert.deepEqual(result.writes[0].body, { fight_mode: false });
 });
 
@@ -243,6 +243,53 @@ test('(11) ruleset de fase gerenciada ausente no vivo → apply aborta, plano re
     /Apply abortado/,
   );
   assert.equal(transport.writes.length, 0);
+});
+
+test('(13) regressão: bot management usa GET/PUT em /zones/{id}/bot_management (endpoint correto) e /settings/bot_management responde 404 na fixture', async () => {
+  const fixture = baseFixture();
+  const zid = fixture.zone.id;
+  const wrongPath = `/zones/${zid}/settings/bot_management`;
+  const rightPath = `/zones/${zid}/bot_management`;
+
+  // Como na API real, o caminho antigo NÃO existe na fixture: 404 para
+  // qualquer método (GET de leitura, PATCH do apply antigo e até PUT nele).
+  const probe = createFixtureTransport(baseFixture());
+  for (const method of ['GET', 'PATCH', 'PUT']) {
+    await assert.rejects(
+      probe.request(method, wrongPath, method === 'GET' ? undefined : { fight_mode: false }),
+      (error) => error.status === 404,
+      `${method} ${wrongPath} deveria responder 404`,
+    );
+  }
+
+  // plan/apply leem com GET e aplicam com PUT no endpoint correto,
+  // com corpo exato { fight_mode: false } e nenhuma chamada ao caminho antigo.
+  fixture.bot_management.fight_mode = true;
+  const inner = createFixtureTransport(fixture);
+  const seen = [];
+  const transport = {
+    writes: inner.writes,
+    state: inner.state,
+    async request(method, path, body) {
+      seen.push({ method, path, body: body === undefined ? undefined : structuredClone(body) });
+      return inner.request(method, path, body);
+    },
+  };
+  const result = await run({ mode: 'apply', transport, out: silent().out });
+  assert.equal(result.code, 0);
+  assert.ok(
+    seen.some((c) => c.method === 'GET' && c.path === rightPath),
+    `GET ${rightPath} não observado: ${JSON.stringify(seen)}`,
+  );
+  const puts = seen.filter((c) => c.method === 'PUT');
+  assert.equal(puts.length, 1, JSON.stringify(seen, null, 2));
+  assert.equal(puts[0].path, rightPath);
+  assert.deepEqual(puts[0].body, { fight_mode: false });
+  assert.ok(
+    !seen.some((c) => c.path.includes('/settings/bot_management')),
+    `caminho antigo usado: ${JSON.stringify(seen)}`,
+  );
+  assert.ok(!seen.some((c) => c.method === 'PATCH' && c.path.includes('bot_management')));
 });
 
 test('(12) description com espaço à esquerda no vivo → plano zero', async () => {
