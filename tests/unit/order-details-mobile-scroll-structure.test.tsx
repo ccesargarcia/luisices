@@ -44,6 +44,26 @@ import {
  * Estes testes travam a estrutura: fonte (o diálogo não usa a composição
  * aninhada e usa os sticky) e renderização (um só contêiner rolável
  * envolvendo cabeçalho, abas e rodapé; painel ativo montado e visível).
+ *
+ * Superfície (2026-12-21, print do Caio): no mobile o diálogo é TELA
+ * CHEIA (`fullScreenOnMobile`, opt-in do ResponsiveDialog que só este
+ * diálogo usa) — 100% da viewport, sem recorte arredondado no topo, sem
+ * painel atrás e sem a alça da folha parcial. As travas daqui são de
+ * fonte/estrutura (prop presente, classes de altura cheia, alça ausente
+ * no DOM); a geometria em si (altura == viewport) é provada com
+ * renderização real via Playwright.
+ *
+ * Áreas seguras (2026-12-21, review do Codex no PR #398 + pedido do
+ * Caio de compatibilidade com qualquer aparelho moderno): a variante de
+ * tela cheia recua a superfície nos quatro lados com
+ * `env(safe-area-inset-*)` no padding dela — topo (notch/barra de
+ * status), baixo (indicador de início), laterais (recorte em paisagem).
+ * Sem o recuo do topo, o cabeçalho sticky ficava sob o notch no PWA
+ * instalado. As travas: as quatro classes presentes no DOM da variante
+ * e na fonte dentro do bloco condicional dela; ausentes da superfície
+ * fora da variante. A geometria com insets simulados (cabeçalho abaixo
+ * do inset, rodapé acima, sem corte lateral) é provada com renderização
+ * real via Playwright (Chromium e WebKit).
  */
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,6 +72,18 @@ const dialogSource = readFileSync(
   resolve(process.cwd(), 'src/app/components/OrderDetailsDialog.tsx'),
   'utf8',
 );
+
+const responsiveDialogSource = readFileSync(
+  resolve(process.cwd(), 'src/app/components/ui/responsive-dialog.tsx'),
+  'utf8',
+);
+
+const SAFE_AREA_SURFACE_CLASSES = [
+  'pt-[env(safe-area-inset-top)]',
+  'pr-[env(safe-area-inset-right)]',
+  'pb-[env(safe-area-inset-bottom)]',
+  'pl-[env(safe-area-inset-left)]',
+];
 
 beforeAll(() => {
   // jsdom não implementa matchMedia: força o ramo mobile (< 768px).
@@ -84,6 +116,41 @@ describe('fonte do OrderDetailsDialog — arquitetura de rolagem mobile', () => 
     expect(contentLine).not.toContain('scrollable={false}');
   });
 
+  it('usa a variante de tela cheia no mobile (fullScreenOnMobile)', () => {
+    const contentLine = dialogSource
+      .split('\n')
+      .find((line) => line.includes('<ResponsiveDialogContent'));
+    expect(contentLine).toBeDefined();
+    expect(contentLine).toContain('fullScreenOnMobile');
+  });
+
+  it('áreas seguras dos quatro lados vivem só no bloco da variante de tela cheia', () => {
+    // O bloco condicional da variante (de `fullScreenOnMobile &&` até o
+    // fim da string de classes dele) carrega os quatro recuos da
+    // superfície — nunca na folha parcial nem no ramo desktop.
+    const blockStart = responsiveDialogSource.indexOf('fullScreenOnMobile &&');
+    expect(blockStart).toBeGreaterThan(-1);
+    const blockEnd = responsiveDialogSource.indexOf('",', blockStart);
+    const variantBlock = responsiveDialogSource.slice(blockStart, blockEnd);
+    for (const cls of SAFE_AREA_SURFACE_CLASSES) {
+      expect(variantBlock).toContain(cls);
+    }
+    // Topo e laterais só existem na variante: uma ocorrência de cada no
+    // arquivo inteiro.
+    for (const cls of SAFE_AREA_SURFACE_CLASSES.filter((c) => !c.startsWith('pb-'))) {
+      expect(responsiveDialogSource.split(cls).length - 1).toBe(1);
+    }
+    // O recuo de baixo tem duas ocorrências prévias legítimas fora da
+    // variante: os contêineres roláveis internos já fechavam o fim da
+    // rolagem com `pb-[env(safe-area-inset-bottom)]` no ramo `noPadding`.
+    // Fora isso, só a variante o usa (3 no total) — a superfície parcial
+    // não ganha recuo nenhum.
+    expect(responsiveDialogSource.split('pb-[env(safe-area-inset-bottom)]').length - 1).toBe(3);
+    expect(
+      responsiveDialogSource.split('"p-0 pb-[env(safe-area-inset-bottom)]"').length - 1,
+    ).toBe(2);
+  });
+
   it('cabeçalho e rodapé ficam visíveis por sticky no fluxo único', () => {
     const headerLine = dialogSource
       .split('\n')
@@ -106,7 +173,7 @@ function ViewHarness() {
   const [activeTab, setActiveTab] = useState<OrderDetailsTabValue>(DEFAULT_ORDER_DETAILS_TAB);
   return (
     <ResponsiveDialog open onOpenChange={() => {}}>
-      <ResponsiveDialogContent size="2xl" noPadding className="max-h-[90dvh] flex flex-col overflow-hidden">
+      <ResponsiveDialogContent size="2xl" noPadding fullScreenOnMobile className="flex flex-col overflow-hidden">
         <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 sm:p-6 sm:pb-3 lg:p-7 lg:pb-3 border-b border-border">
           <ResponsiveDialogTitle>Detalhes do Pedido #2026-0097</ResponsiveDialogTitle>
           <ResponsiveDialogDescription className="sr-only">
@@ -124,9 +191,9 @@ function ViewHarness() {
                 <TabsTrigger
                   key={tab.value}
                   value={tab.value}
-                  className="min-h-11 min-w-0 flex-1 px-2 whitespace-normal text-center leading-tight lg:px-3 lg:whitespace-nowrap"
+                  className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-sm lg:tracking-normal"
                 >
-                  <span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>
+                  <span className="lg:hidden">{tab.shortLabel}</span>
                   <span className="hidden lg:inline">{tab.label}</span>
                 </TabsTrigger>
               ))}
@@ -154,10 +221,24 @@ function ViewHarness() {
   );
 }
 
+function PartialSheetHarness() {
+  return (
+    <ResponsiveDialog open onOpenChange={() => {}}>
+      <ResponsiveDialogContent size="2xl" noPadding className="flex flex-col overflow-hidden">
+        <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 border-b border-border">
+          <ResponsiveDialogTitle>Diálogo comum</ResponsiveDialogTitle>
+          <ResponsiveDialogDescription className="sr-only">Folha parcial</ResponsiveDialogDescription>
+        </ResponsiveDialogHeader>
+        <p>conteudo-folha-parcial</p>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
+  );
+}
+
 function EditHarness() {
   return (
     <ResponsiveDialog open onOpenChange={() => {}}>
-      <ResponsiveDialogContent size="2xl" noPadding className="max-h-[90dvh] flex flex-col overflow-hidden">
+      <ResponsiveDialogContent size="2xl" noPadding fullScreenOnMobile className="flex flex-col overflow-hidden">
         <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 border-b border-border">
           <ResponsiveDialogTitle>Editar Pedido</ResponsiveDialogTitle>
           <ResponsiveDialogDescription className="sr-only">Formulário de edição</ResponsiveDialogDescription>
@@ -178,7 +259,7 @@ function mount(node: React.ReactNode) {
   act(() => root!.render(node));
 }
 
-/** O contêiner rolável único: filho direto do conteúdo da gaveta (após a alça). */
+/** O contêiner rolável único: filho direto do conteúdo da gaveta. */
 function singleScroller() {
   const drawerContent = document.querySelector('[data-slot="drawer-content"]');
   expect(drawerContent).not.toBeNull();
@@ -190,6 +271,38 @@ function singleScroller() {
 }
 
 describe('renderização mobile — fluxo único de rolagem do modal', () => {
+  it('gaveta em tela cheia: classes de altura cheia e nenhuma alça de folha', () => {
+    mount(<ViewHarness />);
+    const drawerContent = document.querySelector('[data-slot="drawer-content"]');
+    expect(drawerContent).not.toBeNull();
+    // Altura cheia vencendo também as variantes de direção do vaul
+    // (max-h de 80vh, margem do topo e raio), que têm especificidade
+    // maior que as classes planas.
+    expect(drawerContent!.className).toContain('h-dvh');
+    expect(drawerContent!.className).toContain('max-h-dvh');
+    expect(drawerContent!.className).toContain('data-[vaul-drawer-direction=bottom]:max-h-dvh');
+    expect(drawerContent!.className).toContain('data-[vaul-drawer-direction=bottom]:mt-0');
+    expect(drawerContent!.className).toContain('data-[vaul-drawer-direction=bottom]:rounded-t-none');
+    // Sem a alça (pill) da folha parcial: em tela cheia ela não existe.
+    expect(drawerContent!.querySelector('div[class*="w-[100px]"]')).toBeNull();
+    // Áreas seguras: a superfície cheia recua nos quatro lados com
+    // env(safe-area-inset-*) no próprio padding — cabeçalho abaixo do
+    // notch, rodapé acima do indicador de início, sem corte lateral.
+    for (const cls of SAFE_AREA_SURFACE_CLASSES) {
+      expect(drawerContent!.className).toContain(cls);
+    }
+  });
+
+  it('folha parcial (sem a variante) não carrega nenhum recuo de área segura na superfície', () => {
+    mount(<PartialSheetHarness />);
+    const drawerContent = document.querySelector('[data-slot="drawer-content"]');
+    expect(drawerContent).not.toBeNull();
+    expect(drawerContent!.className).not.toContain('env(safe-area');
+    expect(drawerContent!.className).not.toContain('h-dvh');
+    // E segue folha parcial: alça presente.
+    expect(drawerContent!.querySelector('div[class*="w-[100px]"]')).not.toBeNull();
+  });
+
   it('cabeçalho, abas, painel ativo e rodapé vivem no mesmo contêiner rolável', () => {
     mount(<ViewHarness />);
     expect(document.querySelector('[data-vaul-drawer]')).not.toBeNull();

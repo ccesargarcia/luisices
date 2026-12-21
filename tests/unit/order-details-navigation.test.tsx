@@ -41,6 +41,13 @@ for (const name of ['hasPointerCapture', 'setPointerCapture', 'releasePointerCap
  * `TabsContent` com o `forceMount` de `isOrderDetailsTabPersistent` + a
  * classe de ocultação do painel inativo — a mesma que preserva o
  * rascunho dos Avisos de WhatsApp na aba Comunicação e Arquivos.
+ *
+ * O rótulo compacto aparece sempre INTEIRO, numa linha só
+ * (`whitespace-nowrap` em todo tamanho): o Caio rejeitou a quebra da
+ * palavra em 2 linhas. Quem faz a palavra caber na célula de ¼ no
+ * estreito é a tipografia reduzida da faixa (10px, tracking apertado,
+ * padding mínimo abaixo de `lg`) — provado com renderização real via
+ * Playwright em 360px/390px; aqui ficam travadas as classes.
  */
 
 const PANEL_CLASS =
@@ -60,9 +67,9 @@ function Harness() {
             <TabsTrigger
               key={tab.value}
               value={tab.value}
-              className="min-h-11 min-w-0 flex-1 px-2 whitespace-normal text-center leading-tight lg:px-3 lg:whitespace-nowrap"
+              className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-sm lg:tracking-normal"
             >
-              <span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>
+              <span className="lg:hidden">{tab.shortLabel}</span>
               <span className="hidden lg:inline">{tab.label}</span>
             </TabsTrigger>
           ))}
@@ -172,18 +179,27 @@ describe('modal de detalhes — navegação das seções (faixa visível, sem ro
       expect(fullSpan, `rótulo completo de ${tab.value}`).toBeTruthy();
       expect(fullSpan!.textContent).toBe(tab.label);
       expect(fullSpan!.className).toContain('hidden');
-      // Cada aba ocupa ¼ da faixa e pode quebrar em 2 linhas no estreito.
+      // Cada aba ocupa ¼ da faixa e o rótulo vai sempre inteiro, numa
+      // linha só: nada de quebra de palavra em 2 linhas.
       expect(trigger!.className).toContain('flex-1');
-      expect(trigger!.className).toContain('whitespace-normal');
-      expect(trigger!.className).toContain('lg:whitespace-nowrap');
-      // Trava do P2 do Codex (#396): sem `min-w-0`, o flex-1 respeita a
-      // largura mínima intrínseca e as abas transbordam em ~360px; e o
-      // rótulo compacto é palavra única, então a quebra em 2 linhas exige
-      // `[overflow-wrap:anywhere]` — `whitespace-normal` sozinho não
-      // quebra palavra. (O layout em si é provado com renderização real
-      // via Playwright; aqui ficam travadas as classes que o sustentam.)
+      expect(trigger!.className).toContain('whitespace-nowrap');
+      expect(trigger!.className).not.toContain('whitespace-normal');
+      expect(trigger!.className).not.toContain('leading-tight');
+      expect(shortSpan!.className).not.toContain('[overflow-wrap:anywhere]');
+      // Trava do P2 do Codex (#396), que continua valendo: sem `min-w-0`,
+      // o flex-1 respeita a largura mínima intrínseca e as abas
+      // transbordam em ~360px. A palavra única ("Comunicação") cabe na
+      // célula pela tipografia reduzida no estreito (10px, tracking
+      // apertado, padding mínimo), com o tamanho de sempre em `lg`+.
+      // (O layout em si é provado com renderização real via Playwright;
+      // aqui ficam travadas as classes que o sustentam.)
       expect(trigger!.className).toContain('min-w-0');
-      expect(shortSpan!.className).toContain('[overflow-wrap:anywhere]');
+      expect(trigger!.className).toContain('text-[10px]');
+      expect(trigger!.className).toContain('tracking-tight');
+      expect(trigger!.className).toContain('px-1');
+      expect(trigger!.className).toContain('lg:text-sm');
+      expect(trigger!.className).toContain('lg:tracking-normal');
+      expect(trigger!.className).toContain('lg:px-3');
     }
   });
 
