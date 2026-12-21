@@ -7,7 +7,7 @@ import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod, Tag, ExchangeItem, GalleryItem, UserProfile, Product, canAccessArchivedOrders, canAccessEmails } from '../types';
 import { canCreateOrderGalleryItem, canDeleteOrderRecord, canEditOrderRecord } from '../utils/userPermissions';
-import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, ChevronDown, AlertTriangle, Sparkles, Clock, Hammer, CheckCircle2, Ban } from 'lucide-react';
+import { Trash2, Edit, Copy, Download, Archive, ArchiveRestore, Mail, Loader2, Link2, Link2Off, ChevronDown, AlertTriangle, Sparkles, Clock, Hammer, CheckCircle2, Ban, Save } from 'lucide-react';
 import { exportOrderPDF } from '../utils/exportPdf';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { derivePaymentStatus } from '../utils/financialMath';
@@ -999,7 +999,7 @@ Equipe ${settings?.businessName || 'Luisices'}`;
   };
 
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange} repositionInputs={false}>
       {/*
         Rolagem do modal (correção de 2026-12-21): no mobile NÃO usamos a
         composição `scrollable={false}` (cabeçalho/rodapé fora do fluxo e um
@@ -1029,6 +1029,30 @@ Equipe ${settings?.businessName || 'Luisices'}`;
         notch/barra de status, rodapé acima do indicador de início e
         conteúdo sem corte lateral em paisagem — genérico, sem detecção
         de aparelho, e `0` (nada muda) em aparelho sem recorte.
+
+        Teclado (2026-12-21, vídeo do Caio): ao editar e fechar o
+        teclado, a folha ficava presa em ~55% da altura e não voltava.
+        Causa raiz: o `repositionInputs` do vaul (padrão ligado) escuta
+        o `visualViewport` e escreve `height`/`bottom` inline na
+        gaveta; como o app usa `interactive-widget=resizes-content`, o
+        layout viewport encolhe junto com o teclado e a altura
+        capturada pelo handler no primeiro evento — no meio da
+        animação de abertura — é a parcial, que passa a sobrescrever o
+        `h-dvh` para sempre. Por isso a raiz recebe
+        `repositionInputs={false}`: quem acomoda o teclado aqui é o
+        próprio layout (dvh + resizes-content), em CSS puro, e ao
+        fechar o teclado a superfície volta sozinha à tela cheia.
+        Provado com renderização real (Playwright): antes, altura
+        inline fixada em 473px (390×844) / 437px (360×780) após o
+        ciclo do teclado; depois, nenhum estilo inline e altura ==
+        viewport em todas as etapas.
+
+        Gesto (2026-12-21): a variante de tela cheia traz no topo a
+        faixa de arraste do ResponsiveDialog (pill discreta, como a
+        barra superior do Copiloto), FORA do contêiner rolável — de lá
+        o Caio puxa o modal para baixo para fechar, com o conteúdo em
+        qualquer posição de rolagem; o fechamento usa o mesmo canal
+        (`onOpenChange`) do botão Voltar e do Cancelar, sem desvio.
       */}
       <ResponsiveDialogContent size="2xl" noPadding fullScreenOnMobile className="flex flex-col overflow-hidden">
         <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 sm:p-6 sm:pb-3 lg:p-7 lg:pb-3 border-b border-border">
@@ -1082,6 +1106,51 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     >
                       <Edit className="size-4" />
                       Editar
+                    </Button>
+                  )}
+                </>
+              )}
+              {isEditing && (
+                <>
+                  {/*
+                    Ações principais da edição TAMBÉM no topo (pedido do
+                    Caio, 2026-12-21): quem edita um pedido longo não
+                    deveria precisar rolar até o fim do formulário para
+                    salvar ou excluir. Os botões executam os MESMOS
+                    handlers e refletem o MESMO estado (`isSaving`,
+                    `hasPendingEdit`) dos do rodapé do formulário — os
+                    dois lugares nunca divergem. A barra do rodapé
+                    continua existindo, intocada.
+                  */}
+                  <Button
+                    size="sm"
+                    onClick={handleSaveEdit}
+                    disabled={isSaving}
+                    className="min-h-11 shrink-0 gap-2 sm:min-h-9"
+                  >
+                    {isSaving ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Save className="size-4" />
+                    )}
+                    {isSaving
+                      ? hasPendingEdit
+                        ? 'Confirmando...'
+                        : 'Salvando...'
+                      : hasPendingEdit
+                        ? 'Confirmar'
+                        : 'Salvar'}
+                  </Button>
+                  {onDeleteOrder && canDeleteOrder && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDeleteDialogOpen(true)}
+                      disabled={isSaving}
+                      className="min-h-11 shrink-0 gap-2 text-destructive hover:text-destructive sm:min-h-9"
+                    >
+                      <Trash2 className="size-4" />
+                      Excluir
                     </Button>
                   )}
                 </>
@@ -1383,30 +1452,37 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 Fechar
               </Button>
             </ResponsiveDialogFooter>
-
-            <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Excluir pedido?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    Esta ação não pode ser desfeita. O pedido{' '}
-                    <strong>{order.orderNumber || '#' + order.id}</strong> será
-                    removido permanentemente.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                  <AlertDialogAction
-                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    onClick={() => onDeleteOrder?.(order.id)}
-                  >
-                    Excluir
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
           </>
         )}
+
+        {/*
+          Confirmação de exclusão FORA do ramo de visualização: o botão
+          Excluir do cabeçalho da edição (e o item Excluir do menu Mais
+          ações, na visualização) abrem o MESMO diálogo. Antes ele vivia
+          dentro do ramo de visualização e não existia montado durante a
+          edição.
+        */}
+        <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Excluir pedido?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Esta ação não pode ser desfeita. O pedido{' '}
+                <strong>{order.orderNumber || '#' + order.id}</strong> será
+                removido permanentemente.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={() => onDeleteOrder?.(order.id)}
+              >
+                Excluir
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </ResponsiveDialogContent>
 
       {order && (
