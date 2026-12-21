@@ -60,9 +60,9 @@ function Harness() {
             <TabsTrigger
               key={tab.value}
               value={tab.value}
-              className="min-h-11 flex-1 px-3 whitespace-normal text-center leading-tight lg:whitespace-nowrap"
+              className="min-h-11 min-w-0 flex-1 px-2 whitespace-normal text-center leading-tight lg:px-3 lg:whitespace-nowrap"
             >
-              <span className="lg:hidden">{tab.shortLabel}</span>
+              <span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>
               <span className="hidden lg:inline">{tab.label}</span>
             </TabsTrigger>
           ))}
@@ -176,6 +176,14 @@ describe('modal de detalhes — navegação das seções (faixa visível, sem ro
       expect(trigger!.className).toContain('flex-1');
       expect(trigger!.className).toContain('whitespace-normal');
       expect(trigger!.className).toContain('lg:whitespace-nowrap');
+      // Trava do P2 do Codex (#396): sem `min-w-0`, o flex-1 respeita a
+      // largura mínima intrínseca e as abas transbordam em ~360px; e o
+      // rótulo compacto é palavra única, então a quebra em 2 linhas exige
+      // `[overflow-wrap:anywhere]` — `whitespace-normal` sozinho não
+      // quebra palavra. (O layout em si é provado com renderização real
+      // via Playwright; aqui ficam travadas as classes que o sustentam.)
+      expect(trigger!.className).toContain('min-w-0');
+      expect(shortSpan!.className).toContain('[overflow-wrap:anywhere]');
     }
   });
 

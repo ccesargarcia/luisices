@@ -182,12 +182,19 @@ describe('modal de detalhes do pedido — navegação das seções (faixa visív
     expect(triggerLine).toBeDefined();
     expect(triggerLine).toContain('min-h-11');
     expect(triggerLine).toContain('flex-1');
+    // `min-w-0` é o que faz o flex-1 valer o ¼ exato: sem ele, a largura
+    // mínima intrínseca (palavra + padding) manda e a faixa transborda
+    // em ~360px (P2 do Codex no PR #396).
+    expect(triggerLine).toContain('min-w-0');
   });
 
   it('abaixo de lg o rótulo é o compacto e pode quebrar em 2 linhas; em lg+ é o completo, sem quebra', () => {
     const triggerBlock = dialogSource.slice(dialogSource.indexOf('<TabsTrigger'));
     // Rótulo compacto só abaixo de lg; completo só a partir de lg (troca por CSS).
-    expect(triggerBlock).toContain('<span className="lg:hidden">{tab.shortLabel}</span>');
+    // O compacto carrega `[overflow-wrap:anywhere]`: é palavra única
+    // ("Comunicação", "Pagamentos") e `whitespace-normal` não quebra
+    // palavra — sem isso, a quebra em 2 linhas nunca acontece (P2 #396).
+    expect(triggerBlock).toContain('<span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>');
     expect(triggerBlock).toContain('<span className="hidden lg:inline">{tab.label}</span>');
     const triggerLine = dialogSource
       .split('\n')
@@ -197,6 +204,9 @@ describe('modal de detalhes do pedido — navegação das seções (faixa visív
     expect(triggerLine).toContain('lg:whitespace-nowrap');
     expect(triggerLine).toContain('text-center');
     expect(triggerLine).toContain('leading-tight');
+    // Padding horizontal menor no estreito (px-2) e o de sempre em lg+.
+    expect(triggerLine).toContain('px-2');
+    expect(triggerLine).toContain('lg:px-3');
   });
 
   it('as 4 áreas de conteúdo das abas usam a barra fina do modal (order-details-scrollbar), nunca a custom-scrollbar', () => {

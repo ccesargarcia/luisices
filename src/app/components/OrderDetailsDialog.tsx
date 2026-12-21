@@ -1156,12 +1156,21 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 é só por CSS (`lg:hidden` × `hidden lg:inline`), sem hook
                 de viewport, e o único estado é o `activeTab` controlado
                 do Tabs, dirigido só pela faixa.
+                Dois detalhes seguram o ¼ exato no estreito (achado P2 do
+                Codex no PR #396, provado com renderização real): o
+                `min-w-0` nos gatilhos — sem ele, o `flex-1` respeita a
+                largura mínima intrínseca (palavra + padding) e a soma
+                das 4 abas passa da faixa em ~360px — e o
+                `[overflow-wrap:anywhere]` no rótulo compacto, porque
+                `whitespace-normal` não quebra palavra única
+                ("Comunicação", "Pagamentos"): sem a quebra dentro da
+                palavra, o rótulo não tem como ir para a 2ª linha.
               */}
               <div className="shrink-0 px-4 pt-3 sm:px-6 lg:px-7">
                 <TabsList className="h-11 w-full" aria-label="Seções dos detalhes do pedido">
                   {ORDER_DETAILS_TABS.map((tab) => (
-                    <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 flex-1 px-3 whitespace-normal text-center leading-tight lg:whitespace-nowrap">
-                      <span className="lg:hidden">{tab.shortLabel}</span>
+                    <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 min-w-0 flex-1 px-2 whitespace-normal text-center leading-tight lg:px-3 lg:whitespace-nowrap">
+                      <span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>
                       <span className="hidden lg:inline">{tab.label}</span>
                     </TabsTrigger>
                   ))}
