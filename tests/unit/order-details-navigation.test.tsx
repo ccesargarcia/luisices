@@ -67,7 +67,7 @@ function Harness() {
             <TabsTrigger
               key={tab.value}
               value={tab.value}
-              className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-sm lg:tracking-normal"
+              className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-xs lg:tracking-tight"
             >
               <span className="lg:hidden">{tab.shortLabel}</span>
               <span className="hidden lg:inline">{tab.label}</span>
@@ -190,15 +190,18 @@ describe('modal de detalhes — navegação das seções (faixa visível, sem ro
       // o flex-1 respeita a largura mínima intrínseca e as abas
       // transbordam em ~360px. A palavra única ("Comunicação") cabe na
       // célula pela tipografia reduzida no estreito (10px, tracking
-      // apertado, padding mínimo), com o tamanho de sempre em `lg`+.
+      // apertado, padding mínimo) — e no desktop o rótulo COMPLETO
+      // também: como o diálogo é limitado a 672px, a célula tem ~151px
+      // e o rótulo a 14px media 164px (vazava da pílula); em `lg` a
+      // faixa usa 12px com tracking apertado (~139px, cabe com folga).
       // (O layout em si é provado com renderização real via Playwright;
       // aqui ficam travadas as classes que o sustentam.)
       expect(trigger!.className).toContain('min-w-0');
       expect(trigger!.className).toContain('text-[10px]');
       expect(trigger!.className).toContain('tracking-tight');
       expect(trigger!.className).toContain('px-1');
-      expect(trigger!.className).toContain('lg:text-sm');
-      expect(trigger!.className).toContain('lg:tracking-normal');
+      expect(trigger!.className).toContain('lg:text-xs');
+      expect(trigger!.className).toContain('lg:tracking-tight');
       expect(trigger!.className).toContain('lg:px-3');
     }
   });

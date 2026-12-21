@@ -13,7 +13,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select';
-import { ImageOff, Loader2, MessageCircle, PenLine, Upload, X } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
+import { ImageOff, Loader2, MessageCircle, PenLine, Upload, X, ZoomIn } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   ORDER_NOTICE_DEFINITIONS,
@@ -102,6 +103,10 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // pedido NÃO reseta a escolha.
   const [sendWithTextChoice, setSendWithTextChoice] = useState(false);
   const [sending, setSending] = useState(false);
+  // Prévia ampliada da arte (lightbox): a miniatura do slot é cortada
+  // (object-cover em altura fixa); clicar nela abre a imagem INTEIRA
+  // (object-contain) num diálogo sobre o modal do pedido.
+  const [imagePreviewOpen, setImagePreviewOpen] = useState(false);
 
   // Ao trocar de pedido, pré-marca o aviso sugerido pelo status do pedido
   // (suggestOrderNoticeSelection) com textos recém-interpolados. A
@@ -120,6 +125,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     setCustomUploadedImage(null);
     setCustomImageError(null);
     setCustomImageUploading(false);
+    setImagePreviewOpen(false);
     customUploadOrderIdRef.current = null;
     customUploadGenerationRef.current += 1;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -415,7 +421,13 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
       </div>
 
       {/* Slot da arte em altura FIXA: a prévia nunca empurra o restante da
-          seção ao trocar de aviso — só o conteúdo do slot muda. */}
+          seção ao trocar de aviso — só o conteúdo do slot muda. A miniatura
+          é cortada (object-cover); clicar nela abre a prévia COMPLETA num
+          diálogo sobre o modal (pedido do Caio, 2026-12-21: "clicar e ter
+          uma prévia para ver a imagem completa"). O clique é um botão de
+          verdade que ocupa o slot inteiro (alvo de toque de sobra) e o
+          gesto de deslize entre seções não o sequestra: sem arraste, não
+          há engate nem supressão de clique no hook do pager. */}
       <div className="h-40 w-full overflow-hidden rounded-xl border border-glass-border">
         {!selectedImage ? (
           <div className="flex h-full w-full items-center justify-center bg-muted text-muted-foreground">
@@ -427,15 +439,65 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
             <span className="text-xs">A arte não carregou</span>
           </div>
         ) : preparedImage && preparedImage.imagePath === selectedImage.imagePath ? (
-          <img
-            src={selectedImage.imagePath}
-            alt={`Arte do aviso ${selectedImage.label}`}
-            className="h-full w-full object-cover"
-          />
+          <button
+            type="button"
+            onClick={() => setImagePreviewOpen(true)}
+            disabled={disabled}
+            aria-label={`Ampliar imagem do aviso ${selectedImage.label}`}
+            className="relative block h-full w-full cursor-pointer disabled:cursor-default"
+          >
+            <img
+              src={selectedImage.imagePath}
+              alt={`Arte do aviso ${selectedImage.label}`}
+              className="h-full w-full object-cover"
+            />
+            <span
+              aria-hidden="true"
+              className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm"
+            >
+              <ZoomIn className="size-3.5" />
+              Ampliar
+            </span>
+          </button>
         ) : (
           <Skeleton className="h-full w-full rounded-none" />
         )}
       </div>
+
+      {/* Prévia completa da arte (lightbox): diálogo do Radix SOBRE o
+          modal do pedido — a pilha é a mesma da nota ilustrada, que já
+          abre daqui de dentro: Esc, clique no fundo e o botão X fecham
+          SÓ esta prévia e devolvem o foco ao botão da miniatura, sem
+          fechar o modal nem tocar no estado da seção (seleção, texto e
+          modo de envio ficam como estavam). A imagem aparece INTEIRA
+          (object-contain, sem corte) sobre fundo escuro. */}
+      {selectedImage && (
+        <Dialog open={imagePreviewOpen} onOpenChange={setImagePreviewOpen}>
+          <DialogContent
+            size="3xl"
+            noPadding
+            aria-describedby={undefined}
+            className="overflow-hidden border-glass-border bg-black shadow-2xl [&_[data-slot=dialog-close]]:bg-black/60 [&_[data-slot=dialog-close]]:text-white [&_[data-slot=dialog-close]]:opacity-100"
+          >
+            <DialogTitle className="sr-only">
+              Arte do aviso {selectedImage.label}
+            </DialogTitle>
+            <div className="relative flex items-center justify-center">
+              <img
+                src={selectedImage.imagePath}
+                alt={`Arte do aviso ${selectedImage.label}`}
+                className="block max-h-[calc(100dvh-2rem)] w-auto max-w-full object-contain sm:max-h-[90dvh]"
+              />
+              <span
+                aria-hidden="true"
+                className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] font-medium whitespace-nowrap text-white backdrop-blur-sm"
+              >
+                {selectedImage.label}
+              </span>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       <div className="space-y-2">
         <Label htmlFor="order-notice-image" className="text-sm font-medium">Imagem do aviso personalizado</Label>
