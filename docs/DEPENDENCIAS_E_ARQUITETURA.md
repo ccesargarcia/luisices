@@ -1,11 +1,58 @@
 # Arquitetura e dependências
 
-Revisão estrutural inicial: **10/10/2026**. Fluxos de pedidos e publicação atualizados em **25/10/2026**; inicialização das Functions em **26/10/2026**, na `develop`. Este mapa descreve relações verificáveis no repositório; não substitui inventário de serviços configurados na nuvem.
+Revisão estrutural inicial: **10/10/2026**. Fluxos de pedidos e publicação atualizados em **25/10/2026**; inicialização das Functions em **26/10/2026**, na `develop`. Visão de infraestrutura, ambientes, fluxos operacionais e estratégia de segredos atualizada em **20/12/2026**. Este mapa descreve relações verificáveis no repositório; não substitui inventário de serviços configurados na nuvem.
+
+> **Como manter este documento:** atualize-o sempre que mudarem domínios de Functions, Workers da Cloudflare, fluxos operacionais (e-mail, WhatsApp, Copiloto, MCP), ambientes ou a estratégia de segredos. A revisão documental faz parte de qualquer mudança nesses temas — ver a skill `luisices-documentation` em `.agents/skills/`.
+
+## Visão geral da infraestrutura
+
+```
+                         ┌──────────────────────────── CLIENTES ────────────────────────────┐
+                         │  Navegador (app web)   Alexa   ChatGPT/Muse (MCP)   WhatsApp    │
+                         └──────┬──────────────────┬──────────────┬───────────────┬────────┘
+                                │                  │              │               │
+        ┌───────────────────────▼──────────────────▼──────────────▼───────────────▼───────────────────────┐
+        │                              BORDA — CLOUDFLARE (DNS + Workers)                                │
+        │   api-worker  → roteia api.* p/ Functions e Vercel (DEV/Beta), injeta token de origem (x-cf-origi│
+        │   cdn-worker  → cache de mídia/assets        frontend-worker → serve o app                       │
+        └──────┬──────────────────────────────────────────────┬───────────────────────┬──────────────────┘
+               │                                              │                       │
+   ┌───────────▼────────────┐                    ┌────────────▼───────────┐   ┌───────▼──────────────┐
+   │ FRONTEND (app web)     │                    │  BACKEND — FIREBASE    │   │  GATEWAY WHATSAPP    │
+   │ React 19 + Vite + TS   │                    │  Cloud Functions       │   │  Evolution API       │
+   │ Tailwind "Ateliê &     │                    │  Node 22               │   │  wa.luisices.com.br  │
+   │ Afeto")                │                    │  61 funções em prod    │   │                      │
+   │ Produção: Cloudflare   │                    │  63 no dev             │   └───────┬──────────────┘
+   │ frontend-worker (dist) │                    └────────────┬───────────┘           │
+   │ DEV/Beta: Vercel       │                                 │                       │
+   └───────────┬────────────┘                    ┌────────────▼───────────┐           │
+               │                                 │  DADOS — FIREBASE      │           │
+               └──────────────┬─────────────────▶│  Firestore, Storage,   │◀──────────┘
+                              │                  │  Auth                  │   webhook de
+                              │                  └────────────┬───────────┘   mensagens
+                              │                               │
+        ┌─────────────────────▼───────────────────────────────▼──────────────────────┐
+        │                        INTEGRAÇÕES EXTERNAS                                 │
+        │  Resend (e-mail)   Gemini (Copiloto)   SuperFrete (frete)   Sentry (erros)   │
+        └─────────────────────────────────────────────────────────────────────────────┘
+```
+
+Dispatchers serverless em `api/*.ts` (Vercel, somente nos ambientes DEV/Beta): `ai-chat`, `mcp-server`, `mcp-admin`, `alexa`, `order-tracking`, `communications-admin` e rotas do catálogo público. As duas Functions a mais no DEV são as do SuperFrete em sandbox (`calculateSuperfreteShipping` e `createSuperfreteLabel`), que só existem quando o projeto é o de desenvolvimento.
+
+## Ambientes
+
+| Ambiente | Projeto Firebase | Domínio de API | Branch | Publicação |
+|---|---|---|---|---|
+| DEV | `luisices-dev` | `api.dev.luisices.com.br` | `develop` | Automática a cada push (workflow `deploy-dev`) |
+| Beta | — (projeto Vercel `luisices`) | — | SHA promovido manualmente | Promoção manual de SHA já validado no DEV |
+| Produção | `papelaria-dashboard` | `api.luisices.com.br` | `main` | Release a partir da `main` (workflow `deploy-production`) |
+
+Os ambientes DEV e Produção são projetos Firebase separados, com Firestore, Storage e segredos próprios; não compartilham dados.
 
 ## Entrypoints e execução
 
 - Frontend: [src/main.tsx](../src/main.tsx) → [src/app/App.tsx](../src/app/App.tsx) → [rotas](../src/app/routes.tsx).
-- Backend: [functions/index.js](../functions/index.js), que resolve os exports por domínio sob demanda, preservando a descoberta completa no deploy. Firestore Admin prefere REST na nuvem; o emulador mantém gRPC. Estratégia, custos e validação em [Desempenho das Functions](DESEMPENHO_FUNCTIONS.md).
+- Backend: [functions/index.js](../functions/index.js), que resolve os exports por domínio sob demanda com o padrão lazy `expose()`, preservando a descoberta completa no deploy. São 61 Functions em produção e 63 no DEV (as 2 extras são o sandbox do SuperFrete). O deploy de Functions é seletivo por domínio: o escopo é resolvido a partir dos arquivos alterados (ver "Publicação e configuração"). Firestore Admin prefere REST na nuvem; o emulador mantém gRPC. Estratégia, custos e validação em [Desempenho das Functions](DESEMPENHO_FUNCTIONS.md).
 - Build: [vite.config.ts](../vite.config.ts), com React/TypeScript e saída em `dist`.
 - Runtime de Functions: **Node.js 22**, em [firebase.json](../firebase.json) e [functions/package.json](../functions/package.json).
 - O protótipo Express foi removido. Não existe backend Studio separado no fluxo publicado por esses workflows.
@@ -68,7 +115,10 @@ Um pacote listado não comprova que todos os seus recursos estejam habilitados. 
 | `functions/email` | Envio, recebimento, anexos, idempotência e limpeza |
 | `functions/whatsapp` | Conversas, autorização, integração e persistência de eventos |
 | `functions/ai` | Prompt, schemas, repositórios, ferramentas e orçamento de uso |
+| `functions/mcp` | Endpoint de ferramentas MCP, OAuth, chaves de API, escopos e auditoria |
 | `functions/alexa` | Identidade, diálogo, rascunhos e criação confirmada |
+| `functions/superfrete` | Cotação e etiquetas de frete (sandbox, somente DEV) |
+| `functions/media` | Mídia da galeria (`galleryMedia`) |
 | `functions/common` | Utilitários, limites e parâmetros compartilhados |
 
 ## Dados principais
@@ -105,11 +155,56 @@ Quando várias ferramentas são chamadas, pode haver uma rodada adicional de sí
 
 O cache é em memória e não é compartilhado por todas as instâncias. O orçamento possui persistência própria; a telemetria detalhada de consumo de tokens no Firestore foi desativada. Veja [Copiloto](COPILOTO_IA.md).
 
+## Fluxos operacionais principais
+
+### E-mail recebido (Resend)
+
+```
+Remetente → Resend → entrega nos DOIS webhooks (dev + prod)
+   → cada função valida a assinatura Svix com o segredo do seu webhook
+   → destinatário é do outro ambiente? ── sim → repassa com assinatura interna → projeto dono salva
+   └─ não → salva em receivedEmails do próprio Firestore (+ Storage se o corpo for grande)
+```
+
+- Há um webhook do Resend por ambiente, apontando para a `resendReceivingWebhook` do respectivo projeto. Como o Resend entrega **todo** evento `email.received` nos **dois** webhooks, cada função decide pelo domínio do destinatário: processa o que é seu e repassa o restante ao projeto irmão, com assinatura interna de encaminhamento.
+- O isolamento de caixas é rígido: DEV só processa `@dev.luisices.com.br` e Produção só `@luisices.com.br` (prefixos permitidos: `caio`, `amanda`, `suporte`, `noreply`, `contato`, `atendimento`, com suporte a plus-addressing). Evento cujo destinatário não é permitido é descartado com HTTP 200, sem gravação.
+- **`RESEND_WEBHOOK_SECRET`:** guarda o **par** de segredos de assinatura dos dois webhooks, separados por vírgula, **nos dois projetos**. A validação (Svix direta e encaminhamento) aceita qualquer candidato da lista; a assinatura de encaminhamento usa o primeiro. O segredo vive **somente no Secret Manager**: os segredos homônimos do repositório no GitHub (`DEV_RESEND_WEBHOOK_SECRET` e `PROD_RESEND_WEBHOOK_SECRET`) foram removidos em **20/12/2026**, porque o passo "Sincronizar Secrets no Secret Manager (Dev)" do `deploy-dev.yml` — que roda sempre que Functions mudam e chama `scripts/sync-secrets-safe.mjs` — gravava o valor do GitHub por cima do Secret Manager e desfez o par. Com os segredos ausentes no GitHub, a sincronização não fornece valor para o `RESEND_WEBHOOK_SECRET` e o ignora (comprovado no run #1563 do `deploy-dev`, que não criou versão nova do segredo). Se os segredos de assinatura dos webhooks forem rotacionados no painel do Resend, o par precisa ser atualizado **manualmente** no Secret Manager dos dois projetos.
+- Histórico: a rejeição da assinatura de encaminhamento (401 nos dois sentidos) fazia o Resend desativar o webhook de DEV repetidamente; a causa e a correção estão registradas na memória operacional de 20/12/2026.
+
+### WhatsApp (Evolution API)
+
+A Evolution API (`wa.luisices.com.br`) recebe as mensagens e chama o webhook das Functions, que persiste conversas e mensagens no Firestore. Adicionalmente, o Home Assistant encaminha eventos para a caixa de entrada do Luisices através do Worker da Cloudflare.
+
+### Copiloto
+
+A UI chama `aiAgentChat` (`functions/ai`). Planners determinísticos (pedidos, clientes, catálogo e equipe) respondem a partir do banco de dados; o que não é determinístico é tratado pelo Gemini. Detalhes de fluxo, limites e orçamento na seção "IA: fluxo e limites" acima e em [Copiloto](COPILOTO_IA.md). Esta seção não altera comportamento do Copiloto; apenas o referencia.
+
+### MCP (ChatGPT/Claude)
+
+O endpoint MCP é exposto pelas Functions (`functions/mcp`) atrás do Worker de API. O acesso usa OAuth com registro dinâmico de cliente, chaves com escopos por chave e logs de auditoria das chamadas. Contrato e escopos em [Integração ChatGPT/MCP](INTEGRACAO_CHATGPT_MCP.md). Esta seção não altera comportamento do MCP; apenas o referencia.
+
 ## Publicação e configuração
 
 A [configuração Firebase](../firebase.json) aponta para regras e índices versionados. O workflow [DEV](../.github/workflows/deploy-dev.yml) pode publicar Hosting, Functions, Firestore/RTDB/Storage e índices. O frontend Dev permanece no Firebase Hosting por padrão; após validação e corte DNS manual, a variável `DEV_FRONTEND_HOSTING_PROVIDER=vercel` pula somente o deploy de Hosting, sem suspender deploys do backend ou regras. Em paralelo, [deploy-vercel-dev.yml](../.github/workflows/deploy-vercel-dev.yml) publica frontend e Functions selecionadas no projeto Vercel separado `luisices-dev`, sem alterar DNS nem Cloudflare por si só. O projeto Beta `luisices` é publicado separadamente por SHA e somente por execução manual de [deploy-vercel-beta.yml](../.github/workflows/deploy-vercel-beta.yml). O [workflow de preview do Worker da vitrine](../.github/workflows/deploy-storefront-worker-previews.yml) publica Dev automaticamente de `develop` e permite promoção manual Beta do mesmo SHA após comprovação de sucesso em Dev; os dois Workers ficam em `workers.dev`, sem rotas customizadas e com `X-Robots-Tag: noindex`. Os dois projetos Vercel compartilham o Firebase Dev configurado; a seleção global `backendRouting.globalMode=gcp` e os switches dos Workers permitem retornar chamadas de aplicação, MCP/OAuth e APIs ao GCP. O [workflow de produção](../.github/workflows/deploy.yml) publica o frontend estático de Produção via **Cloudflare Workers Static Assets** (`cloudflare/frontend-worker/`, rotas `luisices.com.br/*` e `www.luisices.com.br/*`); o [orquestrador de Produção](../.github/workflows/deploy-production.yml) publica seletivamente índices, Functions, Workers, frontend e regras conforme o diff na `main`.
 
 Parâmetros secretos devem ser fornecidos pelos mecanismos de secrets do ambiente. Templates públicos devem conter somente nomes e placeholders. Rotação, permissões de contas de serviço e estado de deploy precisam ser verificados na infraestrutura; não são comprovados por este documento.
+
+### Segredos e observabilidade
+
+- O fluxo geral de segredos é **GitHub Secrets → Secret Manager → Functions**, com dois comportamentos de sincronização distintos:
+  - **DEV (automático):** o `deploy-dev.yml` executa o passo "Sincronizar Secrets no Secret Manager (Dev)" **sempre que Functions mudam** (não depende de `update_secrets`), chamando `scripts/sync-secrets-safe.mjs`. O script cria uma nova versão para cada valor **não vazio** vindo do GitHub que difira do valor atual no Secret Manager (valores vazios ou idênticos são ignorados). Consequência prática: um valor rotacionado manualmente no Secret Manager **não sobrevive** ao próximo deploy de DEV se o valor antigo ainda existir como segredo do GitHub.
+  - **Workflow reutilizável/manual e Produção:** a sincronização só acontece quando o deploy roda com `update_secrets: true`; a release de produção (`deploy-production`) passa `update_secrets: false`.
+  - O `RESEND_WEBHOOK_SECRET` é a exceção controlada: vive somente no Secret Manager (ver "E-mail recebido (Resend)"), porque os segredos homônimos foram removidos do GitHub em 20/12/2026.
+- Push na `develop` dispara o `deploy-dev`, cujo escopo de Functions é resolvido por `scripts/functions-deploy-map.mjs` a partir dos domínios alterados. Merge na `main` dispara a release de produção (`deploy-production`), que planeja e publica frontend, Functions, Workers e Rules juntos.
+- Um deploy só é considerado concluído com o run correspondente em `completed` + `success` no GitHub Actions.
+- Observabilidade: Sentry (frontend e Functions) e logs das Functions no Cloud Run, consultáveis via `gcloud logging`.
+
+## Decisões e cuidados
+
+- **Produção só via release:** nenhuma escrita manual em produção; mudanças são validadas primeiro no DEV (`develop`) e promovidas por merge para a `main`.
+- **Proteção de origem:** as Functions rejeitam chamadas diretas sem o token de origem injetado pelo Worker da Cloudflare (`x-cf-origin-token`); o caminho público é sempre pela borda.
+- **Isolamento de caixas de e-mail:** DEV e Produção não compartilham mensagens; o encaminhamento entre projetos move o evento para o dono sem gravar cópia no projeto errado.
+- **Deploy seletivo de Functions:** domínios são deployados isoladamente pelo padrão lazy `expose()`; mudanças em arquivos compartilhados (`functions/common`, `index.js`) ampliam o escopo para `all`.
 
 ## Custo e evolução
 
