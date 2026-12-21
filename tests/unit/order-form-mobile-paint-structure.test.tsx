@@ -42,10 +42,36 @@ import {
  *   vira fluida (`w-full`), para caber inteira em 360–430px sem depender de
  *   rolagem horizontal nem cortar a última coluna em contêineres estreitos.
  *
+ * Varredura completa do mesmo gatilho (2026-12-21, logo após o #394):
+ * - `.luisices-glass-input` (theme.css) ainda tinha `backdrop-filter:
+ *   blur(12px)` e vai direto em campos: McpSettingsSection (2 SelectTrigger
+ *   + 1 Input em diálogo com DialogBody rolável), OAuthIntegrationsSection
+ *   (2 Input) e o rodapé de whatsapp/ChatInput (contêiner do campo de
+ *   mensagem). Perde o blur, mantendo background/border.
+ * - Dois contêineres COM campos dentro do modal do pedido (gaveta vaul no
+ *   mobile) tinham `backdrop-blur-md`: a seção de Avisos
+ *   (OrderWhatsAppNoticesSection) e o bloco "Responsável pela execução"
+ *   (OrderDetailsDialog). Perdem o blur, mantendo bg-card/70/borda/sombra.
+ * - A grade da permuta (OrderEditForm) tinha `min-w-[280px]` dentro de
+ *   `overflow-x-auto` — mesma fragilidade da grade de itens: vira fluida
+ *   (`w-full`, sem o wrapper de rolagem lateral morto), grade
+ *   [1fr_48px_84px_32px] intacta.
+ * - O rodapé do Copiloto (AiCopilotSheet) é o mesmo padrão: contêiner com
+ *   `backdrop-blur-xs` envolvendo o `Textarea` de mensagem dentro de Sheet
+ *   (transform). Perde o blur, mantendo bg-card/70/borda/paddings/safe-area.
+ *   No mesmo arquivo, header (só botões), card da galeria e badges sobre
+ *   foto não têm campo e mantêm o blur decorativo.
+ * Fora de escopo de propósito: glass decorativo/de navegação/cards/catálogo,
+ * casca de Dialog/Sheet, Tabs e tokens --popover/--card.
+ *
  * Estes testes travam a estrutura: nenhum campo renderizado pelo formulário
  * pode carregar `backdrop-blur`, a fonte do `Input` não pode reintroduzi-lo,
- * a grade não pode voltar a ter largura mínima fixa, e a massa do print
- * (3 itens: nomeado com valor, só com qtd/valor, brinde) renderiza completa.
+ * as grades não podem voltar a ter largura mínima fixa, o bloco
+ * `.luisices-glass-input` não pode voltar a ter `backdrop-filter`, os dois
+ * contêineres do modal não podem voltar a ter `backdrop-blur-md`, o rodapé
+ * do Copiloto não pode voltar a ter `backdrop-blur-xs`, e a massa
+ * do print (3 itens: nomeado com valor, só com qtd/valor, brinde) renderiza
+ * completa.
  */
 
 const inputSource = readFileSync(
@@ -54,6 +80,29 @@ const inputSource = readFileSync(
 );
 const itemsSource = readFileSync(
   resolve(process.cwd(), 'src/app/components/orders/NewOrderItemsSelect.tsx'),
+  'utf8',
+);
+const themeSource = readFileSync(
+  resolve(process.cwd(), 'src/styles/theme.css'),
+  'utf8',
+);
+const noticesSource = readFileSync(
+  resolve(
+    process.cwd(),
+    'src/app/components/orders/OrderWhatsAppNoticesSection.tsx',
+  ),
+  'utf8',
+);
+const detailsSource = readFileSync(
+  resolve(process.cwd(), 'src/app/components/OrderDetailsDialog.tsx'),
+  'utf8',
+);
+const editFormSource = readFileSync(
+  resolve(process.cwd(), 'src/app/components/orders/OrderEditForm.tsx'),
+  'utf8',
+);
+const copilotSource = readFileSync(
+  resolve(process.cwd(), 'src/app/components/AiCopilotSheet.tsx'),
   'utf8',
 );
 
@@ -110,6 +159,57 @@ describe('fonte — gatilhos de pintura do formulário de pedido no mobile', () 
 
   it('a grade de itens do pedido não impõe largura mínima fixa', () => {
     expect(itemsSource).not.toContain('min-w-[320px]');
+  });
+
+  it('o bloco .luisices-glass-input do theme.css não usa backdrop-filter', () => {
+    // Só o bloco da classe: o comentário acima dele cita backdrop-filter
+    // de propósito e não pode gerar falso positivo.
+    const block = themeSource.match(/\.luisices-glass-input \{([^}]*)\}/);
+    expect(block, 'bloco .luisices-glass-input não encontrado').not.toBeNull();
+    expect(block![1]).not.toContain('backdrop-filter');
+    expect(block![1]).toContain('background: var(--input)');
+    expect(block![1]).toContain('border: 1px solid var(--border)');
+  });
+
+  it('a seção de Avisos do modal não usa backdrop-blur-md no contêiner', () => {
+    const container = noticesSource.match(
+      /<section aria-label="Avisos de WhatsApp do pedido" className="([^"]*)"/,
+    );
+    expect(container, 'contêiner da seção de Avisos não encontrado').not.toBeNull();
+    expect(container![1]).not.toContain('backdrop-blur');
+    expect(container![1]).toContain('bg-card/70');
+  });
+
+  it('o bloco Responsável pela execução do modal não usa backdrop-blur-md', () => {
+    const container = detailsSource.match(
+      /<div className="([^"]*)">\s*<label[^>]*>Responsável pela execução<\/label>/,
+    );
+    expect(container, 'contêiner do Responsável não encontrado').not.toBeNull();
+    expect(container![1]).not.toContain('backdrop-blur');
+    expect(container![1]).toContain('bg-card/70');
+  });
+
+  it('o rodapé do Copiloto (contêiner do Textarea) não usa backdrop-blur-xs', () => {
+    // Ancorado no comentário do rodapé + className do contêiner: só a
+    // classe é inspecionada, então menção em comentário não gera falso
+    // positivo, e os blurs decorativos do arquivo (header sem campo,
+    // galeria, badges) não entram na trava.
+    const container = copilotSource.match(
+      /\{\/\* Input Footer \*\/\}\s*<div className="([^"]*)"/,
+    );
+    expect(container, 'rodapé do Copiloto não encontrado').not.toBeNull();
+    expect(container![1]).not.toContain('backdrop-blur');
+    expect(container![1]).toContain('bg-card/70');
+    expect(container![1]).toContain('border-t');
+    expect(container![1]).toContain('pb-[max(0.75rem,env(safe-area-inset-bottom))]');
+  });
+
+  it('a grade da permuta não impõe largura mínima fixa e segue íntegra', () => {
+    expect(editFormSource).not.toContain('min-w-[280px]');
+    // Cabeçalho + linhas da permuta na mesma grade de colunas.
+    expect(
+      editFormSource.split('grid-cols-[1fr_48px_84px_32px]').length - 1,
+    ).toBe(2);
   });
 });
 

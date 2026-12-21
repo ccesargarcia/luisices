@@ -640,10 +640,13 @@
     box-shadow: 0 8px 32px rgba(230, 180, 180, 0.16), 0 2px 8px rgba(0, 0, 0, 0.04);
   }
 
+  /* Sem backdrop-filter de propósito: esta classe vai direto em campos
+     (Select/Input em diálogo rolável, rodapé do chat) e, como no
+     ui/input.tsx, backdrop-filter por campo dentro de superfície rolável
+     com transform quebra a pintura no Chrome Android — os campos somem
+     (2026-12-21). Fundo/borda mantêm a aparência. */
   .luisices-glass-input {
     background: var(--input);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     border: 1px solid var(--border);
   }
 
