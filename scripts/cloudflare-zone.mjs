@@ -20,7 +20,7 @@
  * - `apply` falha fechado (exit != 0, zero escritas) se houver regra
  *   UNMANAGED, regra DUPLICATE (mesmo ref gerenciado mais de uma vez no
  *   vivo), ruleset gerenciado MISSING ou valor de setting inválido
- *   na config. Caso contrário aplica o mínimo (PATCH/POST pontuais),
+ *   na config. Caso contrário aplica o mínimo (PATCH/POST/PUT pontuais),
  *   relê o estado e só declara sucesso com o plano pós-apply zerado.
  */
 
@@ -113,9 +113,16 @@ export function createFixtureTransport(fixture, { failOn } = {}) {
       if (method !== 'GET') throw new CloudflareApiError(method, path, 405, 'método não suportado na fixture');
       return [structuredClone(state.zone)];
     }
+    // Bot Management NÃO é um setting: na API real ele vive em
+    // /zones/{id}/bot_management (GET/PUT). O caminho antigo
+    // /settings/bot_management não existe — 404 como na API real,
+    // para qualquer método (não cair no PATCH genérico de settings).
     if ((m = path.match(/^\/zones\/[^/]+\/settings\/bot_management$/))) {
+      throw new CloudflareApiError(method, path, 404, 'endpoint não suportado pelo transporte de fixture: bot management não fica em /settings (use /zones/{id}/bot_management)');
+    }
+    if ((m = path.match(/^\/zones\/[^/]+\/bot_management$/))) {
       if (method === 'GET') return structuredClone(state.bot_management);
-      if (method === 'PATCH') { Object.assign(state.bot_management, structuredClone(body)); return structuredClone(state.bot_management); }
+      if (method === 'PUT') { Object.assign(state.bot_management, structuredClone(body)); return structuredClone(state.bot_management); }
     }
     if ((m = path.match(/^\/zones\/[^/]+\/settings\/([^/]+)$/))) {
       const id = m[1];
@@ -190,7 +197,7 @@ export async function readLiveState(transport, config = zoneConfig) {
   const settings = {};
   for (const entry of settingsArray ?? []) settings[entry.id] = entry.value;
 
-  const botManagement = await transport.request('GET', `/zones/${zid}/settings/bot_management`);
+  const botManagement = await transport.request('GET', `/zones/${zid}/bot_management`);
 
   const summaries = await transport.request('GET', `/zones/${zid}/rulesets?per_page=100`);
   const rulesetsByPhase = {};
@@ -467,10 +474,10 @@ async function applyPlan(transport, config, live, plan, out) {
   }
 
   if (plan.botChange) {
-    await transport.request('PATCH', `/zones/${zid}/settings/bot_management`, {
+    await transport.request('PUT', `/zones/${zid}/bot_management`, {
       fight_mode: config.botManagement.fight_mode,
     });
-    out(`PATCH bot_management fight_mode -> ${JSON.stringify(config.botManagement.fight_mode)}`);
+    out(`PUT bot_management fight_mode -> ${JSON.stringify(config.botManagement.fight_mode)}`);
   }
 
   for (const rp of plan.rulesetPlans) {
