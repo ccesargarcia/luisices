@@ -11,8 +11,11 @@ dotenv.config();
 
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 const baseUrl = 'https://api.cloudflare.com/client/v4';
+// Ref desejada alinhada com cloudflare/zone/zone.config.mjs (pipeline da
+// zona): é a ref viva gerenciada. Criar com outra ref nasceria UNMANAGED
+// para o pipeline e bloquearia todo apply futuro.
 const desiredRules = [{
-  ref: 'luisices_public_endpoints_rate_limit',
+  ref: 'luisices_public_tracking_rate_limit',
   description: 'Luisices: limite de requisições públicas de acompanhamento e loja (30 por 10 segundos)',
   expression: 'http.request.uri.path in {"/getPublicOrderTracking" "/getPublicCatalogProducts" "/submitPublicCatalogOrder"}',
   action: 'block',
@@ -83,6 +86,10 @@ async function ensureZoneRules(zone) {
 
   for (const desiredRule of desiredRules) {
     const legacyRefs = [
+      // Todas as refs antigas já usadas para esta regra: o ensure continua
+      // encontrando e preservando (via PATCH com ref: current.ref) uma
+      // regra já existente com qualquer uma delas.
+      'luisices_public_endpoints_rate_limit',
       'luisices_public_tracking_rate_limit',
       'luisices_public_catalog_read_rate_limit',
       'luisices_public_catalog_checkout_rate_limit',
