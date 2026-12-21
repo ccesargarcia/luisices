@@ -378,8 +378,11 @@ export class FirebaseStorageService {
     if (!validation.valid) throw new Error(validation.error || 'Arquivo deve ser uma imagem válida (JPEG, PNG ou WebP).');
 
     // Mesmo teto de otimização das fotos de cliente: 1200px é mais que
-    // suficiente para a arte de um aviso de WhatsApp.
-    const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1200, quality: 0.85, fallbackOnError: false });
+    // suficiente para a arte de um aviso de WhatsApp. forceResize é
+    // obrigatório aqui: sem ele, o otimizador devolve um WebP de entrada
+    // maior que 1200px no tamanho original quando a reamostragem não
+    // encolhe o arquivo — furando o teto de dimensão prometido.
+    const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1200, quality: 0.85, fallbackOnError: false, forceResize: true });
     if (optimizedFile.size > 5 * 1024 * 1024) throw new Error('Imagem muito grande. Máximo: 5MB');
 
     const hash = await computeSha256Hex(optimizedFile);

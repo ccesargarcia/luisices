@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { initializeTestEnvironment, assertSucceeds, assertFails, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { getBytes, ref, uploadBytes } from 'firebase/storage';
+import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage';
 
 let env: RulesTestEnvironment;
 
 const HASH_PATH = `users/owner/whatsapp-notices/${'a'.repeat(64)}.webp`;
+const REVOKED_PATH = `users/revoked/whatsapp-notices/${'b'.repeat(64)}.webp`;
+const BLIND_PATH = `users/blind/whatsapp-notices/${'c'.repeat(64)}.webp`;
 const WEBP_BYTES = new TextEncoder().encode('webp-otimizado');
 
 beforeAll(async () => {
@@ -46,6 +48,23 @@ beforeEach(async () => {
       active: true,
       permissions: {
         orders: { create: true, edit: true, view: true, delete: true },
+      },
+    });
+    // Dono com as permissões granulares de escrita de pedidos REVOGADAS:
+    // só a leitura (view) continua concedida.
+    await firestore.doc('userProfiles/revoked').set({
+      role: 'user',
+      active: true,
+      permissions: {
+        orders: { view: true, create: false, edit: false, delete: false },
+      },
+    });
+    // Dono com TODAS as permissões de pedidos revogadas, inclusive view.
+    await firestore.doc('userProfiles/blind').set({
+      role: 'user',
+      active: true,
+      permissions: {
+        orders: { view: false, create: false, edit: false, delete: false },
       },
     });
   });
@@ -123,6 +142,49 @@ describe('Storage: imagens personalizadas dos avisos de WhatsApp (users/{userId}
       { contentType: 'image/webp' },
     ));
     await assertFails(getBytes(ref(anonStorage as any, HASH_PATH)));
+  });
+
+  it('REGRESSÃO (Codex #397): dono com create de pedidos revogado NÃO sobe a imagem na própria pasta', async () => {
+    // Antes da correção, o ramo do dono era request.auth.uid == userId e
+    // ignorava a revogação granular — o upload passava mesmo sem create.
+    const revokedStorage = env.authenticatedContext('revoked').storage();
+
+    await assertFails(uploadBytes(
+      ref(revokedStorage as any, REVOKED_PATH),
+      WEBP_BYTES,
+      { contentType: 'image/webp' },
+    ));
+  });
+
+  it('REGRESSÃO (Codex #397): dono com edit/delete revogados lê (view mantida), mas não atualiza nem apaga', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const adminStorage = context.storage();
+      await uploadBytes(ref(adminStorage as any, REVOKED_PATH), WEBP_BYTES, { contentType: 'image/webp' });
+    });
+
+    const revokedStorage = env.authenticatedContext('revoked').storage();
+    await assertSucceeds(getBytes(ref(revokedStorage as any, REVOKED_PATH)));
+    await assertFails(uploadBytes(
+      ref(revokedStorage as any, REVOKED_PATH),
+      WEBP_BYTES,
+      { contentType: 'image/webp' },
+    ));
+    await assertFails(deleteObject(ref(revokedStorage as any, REVOKED_PATH)));
+  });
+
+  it('REGRESSÃO (Codex #397): dono com view de pedidos revogado NÃO lê a imagem da própria pasta', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const adminStorage = context.storage();
+      await uploadBytes(ref(adminStorage as any, BLIND_PATH), WEBP_BYTES, { contentType: 'image/webp' });
+    });
+
+    const blindStorage = env.authenticatedContext('blind').storage();
+    await assertFails(getBytes(ref(blindStorage as any, BLIND_PATH)));
+    await assertFails(uploadBytes(
+      ref(blindStorage as any, BLIND_PATH),
+      WEBP_BYTES,
+      { contentType: 'image/webp' },
+    ));
   });
 
   it('a leitura NÃO é pública (diferente das pastas de vitrine da regra genérica)', async () => {

@@ -412,6 +412,66 @@ describe('Seção Avisos de WhatsApp — imagem personalizada enviada (upload co
     expect(badgeTexts()).toContain('Somente texto');
   });
 
+  it('REGRESSÃO (Codex #397): remover após upload com arte oficial escolhida antes volta a "Sem imagem" — a arte antiga NÃO ressurge', async () => {
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+    // A operadora escolhe uma arte oficial ANTES de enviar a própria.
+    await chooseSelectItem('#order-notice-image', 'Pedido pronto');
+    expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
+
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+    expect(bodyText()).toContain('Imagem personalizada ativa');
+    // Ativar o upload zera a escolha oficial: o seletor mostra "Sem imagem".
+    expect(imageTrigger().textContent).toContain('Sem imagem');
+
+    // Remover a personalizada cai no estado sem imagem de verdade — a arte
+    // oficial escolhida antes do upload não pode ressurgir.
+    await clickEl(buttonByText('Remover')!);
+    await flush();
+    expect(bodyText()).not.toContain('Imagem personalizada ativa');
+    expect(slotImg()).toBeNull();
+    expect(imageTrigger().textContent).toContain('Sem imagem');
+    expect(checkbox().getAttribute('data-state')).toBe('checked');
+    expect(checkbox().hasAttribute('disabled')).toBe(true);
+    expect(badgeTexts()).toContain('Somente texto');
+  });
+
+  it('REGRESSÃO (Codex #397): trocar a arte com o upload em voo invalida o resultado — ele não sobrescreve a escolha mais nova', async () => {
+    const pending = deferred<any>();
+    storageServiceMocks.uploadNoticeCustomImage.mockReturnValue(pending.promise);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Personalizado');
+
+    // Upload começa e fica pendente (promessa sob controle do teste).
+    const input = document.querySelector('#order-notice-custom-image-file') as HTMLInputElement;
+    const file = new File(['png'], 'arte.png', { type: 'image/png' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(storageServiceMocks.uploadNoticeCustomImage).toHaveBeenCalledTimes(1);
+
+    // Com o upload AINDA em voo, a operadora escolhe uma arte oficial.
+    await chooseSelectItem('#order-notice-image', 'Pedido pronto');
+    expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
+
+    // O upload tardio conclui: o resultado é descartado e a escolha mais
+    // nova (arte oficial) continua sendo a arte vigente.
+    await act(async () => {
+      pending.resolve(UPLOAD_RESULT);
+    });
+    await flush();
+    expect(bodyText()).not.toContain('Imagem personalizada ativa');
+    expect(slotImg()?.getAttribute('src')).toBe('/images/whatsapp-avisos/pedido-pronto.jpg');
+    expect(badgeTexts()).toContain('Só a arte');
+    // E o botão de enviar imagem destravou (o upload não está mais "em voo").
+    const uploadButton = buttonByText('Enviar imagem') as HTMLButtonElement | undefined;
+    expect(uploadButton).toBeTruthy();
+    expect(uploadButton!.disabled).toBe(false);
+  });
+
   it('falha no upload mostra o erro na seção e não destrava nem quebra o restante', async () => {
     storageServiceMocks.uploadNoticeCustomImage.mockRejectedValue(
       new Error('Formato não suportado. Envie JPEG, PNG, WebP, GIF ou PDF.'),

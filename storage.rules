@@ -165,21 +165,24 @@ service firebase.storage {
     // (máx 1200px client-side), até 5MB, nomeadas pelo SHA-256 do conteúdo
     // ({sha256}.webp) — a deduplicação é por construção do caminho. Leitura
     // restrita ao dono/admin/funcionário do tenant com permissão de pedidos;
-    // a regra genérica de pastas abaixo NÃO cobre esta pasta de propósito
-    // (a leitura dela é pública para as pastas de vitrine/perfil).
+    // o ramo do dono usa ownerHasPerm (padrão da galeria/anexos), para a
+    // revogação granular da permissão de pedidos valer também para ele —
+    // nunca o atalho request.auth.uid == userId. A regra genérica de
+    // pastas abaixo NÃO cobre esta pasta de propósito (a leitura dela é
+    // pública para as pastas de vitrine/perfil).
     match /users/{userId}/whatsapp-notices/{fileName} {
       allow read: if isActiveUser()
-        && (request.auth.uid == userId || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'view'));
+        && (ownerHasPerm(userId, 'orders', 'view') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'view'));
       allow create: if isActiveUser() && resource == null
-        && (request.auth.uid == userId || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'create'))
+        && (ownerHasPerm(userId, 'orders', 'create') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'create'))
         && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType == 'image/webp';
       allow update: if isActiveUser() && resource != null
-        && (request.auth.uid == userId || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'edit'))
+        && (ownerHasPerm(userId, 'orders', 'edit') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'edit'))
         && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType == 'image/webp';
       allow delete: if isActiveUser()
-        && (request.auth.uid == userId || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'delete'));
+        && (ownerHasPerm(userId, 'orders', 'delete') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'delete'));
     }
 
     // Imagens de perfil, logo e banner do usuário: leitura pública apenas para ativos de vitrine/perfil; customers exige autenticação

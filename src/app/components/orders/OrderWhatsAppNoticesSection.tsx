@@ -91,6 +91,11 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // Pedido dono do upload em voo: se a operadora trocar de pedido com o
   // upload em andamento, o resultado tardio não pode cair no pedido novo.
   const customUploadOrderIdRef = useRef<string | null>(null);
+  // Geração da escolha de imagem: trocar a arte no seletor (oficial ou
+  // "Sem imagem") com um upload em voo incrementa a geração e invalida o
+  // resultado pendente — ao concluir, ele NÃO sobrescreve a escolha mais
+  // nova da operadora. Mesmo espírito da guarda de troca de pedido acima.
+  const customUploadGenerationRef = useRef(0);
   // Modo de envio: o checkbox "Enviar com o texto" nasce DESMARCADO sempre
   // (padrão = enviar só a arte) e renasce a cada pedido exibido, no mesmo
   // efeito que reseta seleção e rascunhos. Trocar de aviso dentro do mesmo
@@ -116,6 +121,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     setCustomImageError(null);
     setCustomImageUploading(false);
     customUploadOrderIdRef.current = null;
+    customUploadGenerationRef.current += 1;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id]);
 
@@ -211,7 +217,12 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
 
   // Escolher uma arte oficial no seletor SUBSTITUI a imagem personalizada
   // enviada (fonte única da arte): a personalizada é descartada da seção.
+  // A troca também invalida um upload ainda em voo (a geração avança e o
+  // botão destrava na hora): o resultado tardio é descartado em vez de
+  // sobrescrever esta escolha mais nova.
   const handleCustomImageChoiceChange = (value: string) => {
+    customUploadGenerationRef.current += 1;
+    setCustomImageUploading(false);
     setCustomImageChoice(value as OrderNoticeImageChoice);
     setCustomUploadedImage(null);
     setCustomImageError(null);
@@ -228,25 +239,35 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     if (!file || disabled) return;
 
     const uploadOrderId = order.id;
+    const uploadGeneration = ++customUploadGenerationRef.current;
     customUploadOrderIdRef.current = uploadOrderId;
     setCustomImageError(null);
     setCustomImageUploading(true);
+    // O resultado só vale se NADA mudou desde o início do upload: nem o
+    // pedido exibido, nem a escolha de imagem no seletor.
+    const isCurrentUpload = () =>
+      customUploadOrderIdRef.current === uploadOrderId
+      && customUploadGenerationRef.current === uploadGeneration;
     try {
       const result = await firebaseStorageService.uploadNoticeCustomImage(file, order.userId);
-      if (customUploadOrderIdRef.current !== uploadOrderId) return;
+      if (!isCurrentUpload()) return;
+      // Ao ativar a imagem enviada, a escolha oficial volta para "Sem
+      // imagem": se a operadora remover a personalizada depois, a seção
+      // volta ao estado sem imagem — a arte oficial antiga NÃO ressurge.
+      setCustomImageChoice('none');
       setCustomUploadedImage({ url: result.url, hash: result.hash });
       if (result.deduplicated) {
         toast.success('Essa imagem já estava salva e foi reaproveitada, sem duplicar.');
       }
     } catch (error) {
-      if (customUploadOrderIdRef.current !== uploadOrderId) return;
+      if (!isCurrentUpload()) return;
       setCustomImageError(
         error instanceof Error && error.message
           ? error.message
           : 'Não foi possível enviar a imagem. Tente novamente.',
       );
     } finally {
-      if (customUploadOrderIdRef.current === uploadOrderId) {
+      if (isCurrentUpload()) {
         setCustomImageUploading(false);
       }
     }

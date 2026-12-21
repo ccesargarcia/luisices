@@ -88,10 +88,13 @@ describe('FirebaseStorageService.uploadNoticeCustomImage', () => {
     expect(storageMocks.uploadBytes).toHaveBeenCalledTimes(1);
     const uploadedRef = storageMocks.uploadBytes.mock.calls[0][0] as { fullPath: string };
     expect(uploadedRef.fullPath).toBe(result.storagePath);
-    // Otimização no padrão da casa para avisos: 1200px, qualidade 0,85, sem fallback silencioso.
+    // Otimização no padrão da casa para avisos: 1200px, qualidade 0,85, sem
+    // fallback silencioso — e forceResize SEMPRE: sem ele, um WebP de
+    // entrada maior que 1200px voltaria no tamanho original pelo fallback
+    // do otimizador, furando o teto de dimensão (regressão Codex #397).
     expect(optimizerMocks.optimizeImageToWebP).toHaveBeenCalledWith(
       expect.anything(),
-      { maxDimension: 1200, quality: 0.85, fallbackOnError: false },
+      { maxDimension: 1200, quality: 0.85, fallbackOnError: false, forceResize: true },
     );
   });
 
