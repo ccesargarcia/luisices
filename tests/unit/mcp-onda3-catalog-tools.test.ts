@@ -60,6 +60,8 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     const result = await executor.executeConvertCatalogOrderToOrder(args, scope);
     expect(result).toMatchObject({ success: true, totalPrice: 25 });
     expect(records.get('orders/order1')).toMatchObject({ price: 25, items: [{ unitPrice: 12.5, price: 25 }] });
+    // Origem lojinha persistida de ponta a ponta na conversão (gate dos avisos de WhatsApp).
+    expect(records.get('orders/order1')).toMatchObject({ source: 'store', catalogOrderId: 'c1' });
     expect(records.get('salesLedger/order1')).toMatchObject({ amount: 25 });
     expect(records.get('orders/order1').createdAt).toBeInstanceOf(Date);
     expect(records.get('orders/order1').updatedAt).toBeInstanceOf(Date);

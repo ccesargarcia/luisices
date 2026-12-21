@@ -299,4 +299,76 @@ describe('Unit tests: validação de criação de pedidos (handleCreateOrder)', 
       }), mockDb)).rejects.toThrow('Itens recebidos na permuta são inválidos.');
     });
   });
+describe('createOrder: persistência da origem lojinha (conversão)', () => {
+  const validOrder = {
+    customerName: 'Cliente Lojinha',
+    customerPhone: '11999998888',
+    productName: 'Agenda 2026',
+    quantity: 1,
+    price: 50,
+    deliveryDate: '2099-11-20',
+  };
+
+  function makeSuccessDb() {
+    const records = new Map<string, any>([
+      ['catalogOrders/cat-1', { status: 'received', items: [] }],
+    ]);
+    const writes = new Map<string, any>();
+    const ref = (path: string): any => ({
+      path,
+      id: path.split('/').pop(),
+      get: async () => ({
+        exists: true,
+        data: () => ({ active: true, displayName: 'Equipe', permissions: { orders: { create: true }, store: true } }),
+      }),
+      collection: (name: string) => ({ doc: (id?: string) => ref(`${path}/${name}/${id || 'auto'}`) }),
+    });
+    const db: any = {
+      doc: ref,
+      collection: (name: string) => ({ doc: (id?: string) => ref(`${name}/${id || 'generated-1'}`) }),
+      runTransaction: async (fn: any) => fn({
+        get: async (r: any) => ({ exists: records.has(r.path), data: () => records.get(r.path) }),
+        set: (r: any, data: any) => { writes.set(r.path, data); records.set(r.path, data); },
+        update: (r: any, data: any) => { writes.set(r.path, { ...records.get(r.path), ...data }); records.set(r.path, { ...records.get(r.path), ...data }); },
+        create: (r: any, data: any) => { writes.set(r.path, data); },
+      }),
+    };
+    return { db, writes, records };
+  }
+
+  it('com catalogOrderId, grava source store + catalogOrderId no pedido', async () => {
+    const { db, writes, records } = makeSuccessDb();
+    const result = await handleCreateOrder({
+      auth: { uid: 'user-unit-1', token: { auth_time: 1 } },
+      data: { orderData: { ...validOrder }, catalogOrderId: 'cat-1', idempotencyKey: 'conv-key-1' },
+    }, db);
+    expect(result).toMatchObject({ success: true, orderId: 'conv-key-1' });
+    expect(writes.get('orders/conv-key-1')).toMatchObject({ source: 'store', catalogOrderId: 'cat-1' });
+    expect(records.get('catalogOrders/cat-1')).toMatchObject({ status: 'converted', convertedOrderId: 'conv-key-1' });
+  });
+
+  it('sem catalogOrderId (pedido manual), NÃO grava source nem catalogOrderId', async () => {
+    const { db, writes } = makeSuccessDb();
+    const result = await handleCreateOrder({
+      auth: { uid: 'user-unit-1', token: { auth_time: 1 } },
+      data: { orderData: { ...validOrder }, idempotencyKey: 'manual-key-1' },
+    }, db);
+    expect(result).toMatchObject({ success: true, orderId: 'manual-key-1' });
+    const saved = writes.get('orders/manual-key-1');
+    expect(saved).toBeDefined();
+    expect('source' in saved).toBe(false);
+    expect('catalogOrderId' in saved).toBe(false);
+  });
+
+  it('source enviado pelo cliente sem catalogOrderId NÃO é persistido (origem deriva do vínculo)', async () => {
+    const { db, writes } = makeSuccessDb();
+    await handleCreateOrder({
+      auth: { uid: 'user-unit-1', token: { auth_time: 1 } },
+      data: { orderData: { ...validOrder, source: 'store' }, idempotencyKey: 'spoof-key-1' },
+    }, db);
+    const saved = writes.get('orders/spoof-key-1');
+    expect(saved).toBeDefined();
+    expect('source' in saved).toBe(false);
+  });
+});
 });

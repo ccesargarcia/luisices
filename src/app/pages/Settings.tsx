@@ -42,6 +42,7 @@ import { CardDensitySection } from '../components/settings/CardDensitySection';
 import { HeaderFooterCustomizationSection } from '../components/settings/HeaderFooterCustomizationSection';
 import { WhatsAppTemplateSection } from '../components/settings/WhatsAppTemplateSection';
 import { DEFAULT_ORDER_WHATSAPP_TEMPLATE } from '../utils/whatsapp';
+import { ORDER_NOTICE_DEFINITIONS } from '../utils/whatsappNotices';
 import { OrderTrackingTemplateSection } from '../components/settings/OrderTrackingTemplateSection';
 import { AlexaSettingsSection } from '../components/settings/AlexaSettingsSection';
 import { McpSettingsSection } from '../components/settings/McpSettingsSection';
@@ -140,6 +141,9 @@ export function Settings() {
   const [whatsappGreeting, setWhatsappGreeting] = useState('');
   const [whatsappSignature, setWhatsappSignature] = useState('');
   const [whatsappOrderTemplate, setWhatsappOrderTemplate] = useState(DEFAULT_ORDER_WHATSAPP_TEMPLATE);
+  const [whatsappNoticeReadyTemplate, setWhatsappNoticeReadyTemplate] = useState(ORDER_NOTICE_DEFINITIONS['order-ready'].defaultTemplate);
+  const [whatsappNoticePickupTemplate, setWhatsappNoticePickupTemplate] = useState(ORDER_NOTICE_DEFINITIONS['pickup-reminder'].defaultTemplate);
+  const [whatsappNoticePaymentTemplate, setWhatsappNoticePaymentTemplate] = useState(ORDER_NOTICE_DEFINITIONS['payment-received'].defaultTemplate);
   const [whatsappOrderAction, setWhatsappOrderAction] = useState<'message' | 'illustrated_note'>('message');
   const [pixKey, setPixKey] = useState('');
   const [savingWhatsappTemplate, setSavingWhatsappTemplate] = useState(false);
@@ -198,6 +202,9 @@ export function Settings() {
       setWhatsappGreeting(settings.whatsappGreeting ?? '');
       setWhatsappSignature(settings.whatsappSignature ?? '');
       setWhatsappOrderTemplate(settings.whatsappOrderTemplate ?? DEFAULT_ORDER_WHATSAPP_TEMPLATE);
+      setWhatsappNoticeReadyTemplate(settings.whatsappNoticeReadyTemplate ?? ORDER_NOTICE_DEFINITIONS['order-ready'].defaultTemplate);
+      setWhatsappNoticePickupTemplate(settings.whatsappNoticePickupTemplate ?? ORDER_NOTICE_DEFINITIONS['pickup-reminder'].defaultTemplate);
+      setWhatsappNoticePaymentTemplate(settings.whatsappNoticePaymentTemplate ?? ORDER_NOTICE_DEFINITIONS['payment-received'].defaultTemplate);
       setWhatsappOrderAction(settings.whatsappOrderAction ?? 'message');
       setPixKey(settings.pixKey ?? '');
       setDeliveryAlertDays(settings.deliveryAlertDays ?? 3);
@@ -369,7 +376,7 @@ export function Settings() {
   const handleWhatsappSave = async () => {
     setSavingWhatsappTemplate(true);
     try {
-      await updateSettings({ whatsappGreeting, whatsappSignature, whatsappOrderTemplate, whatsappOrderAction, pixKey: pixKey.trim() });
+      await updateSettings({ whatsappGreeting, whatsappSignature, whatsappOrderTemplate, whatsappOrderAction, whatsappNoticeReadyTemplate, whatsappNoticePickupTemplate, whatsappNoticePaymentTemplate, pixKey: pixKey.trim() });
       toast.success('Template do WhatsApp salvo!');
     } catch {
       toast.error('Erro ao salvar template');
@@ -636,6 +643,12 @@ export function Settings() {
             onWhatsappOrderTemplateChange={setWhatsappOrderTemplate}
             whatsappOrderAction={whatsappOrderAction}
             onWhatsappOrderActionChange={setWhatsappOrderAction}
+            whatsappNoticeReadyTemplate={whatsappNoticeReadyTemplate}
+            onWhatsappNoticeReadyTemplateChange={setWhatsappNoticeReadyTemplate}
+            whatsappNoticePickupTemplate={whatsappNoticePickupTemplate}
+            onWhatsappNoticePickupTemplateChange={setWhatsappNoticePickupTemplate}
+            whatsappNoticePaymentTemplate={whatsappNoticePaymentTemplate}
+            onWhatsappNoticePaymentTemplateChange={setWhatsappNoticePaymentTemplate}
             pixKey={pixKey}
             onPixKeyChange={setPixKey}
             onSave={handleWhatsappSave}

@@ -31,6 +31,8 @@ import { secureRandomId } from '../utils/random';
 import { formatDateShort } from '../utils/date';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection, PendingOrderOperation } from '../../services/pendingOrderOperations';
 import { OrderInfoView } from './orders/OrderInfoView';
+import { OrderWhatsAppNoticesSection } from './orders/OrderWhatsAppNoticesSection';
+import { shouldShowOrderWhatsAppNoticesFailClosed } from '../utils/whatsappNotices';
 import { OrderEditForm, ProductItem, OrderEditState } from './orders/OrderEditForm';
 import { OrderAttachmentsSection } from './orders/OrderAttachmentsSection';
 import { OrderGallerySection } from './orders/OrderGallerySection';
@@ -261,7 +263,7 @@ export function loadOrderEditCatalogProducts(
 export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, onDeleteOrder, onToggleArchive, onOrderUpdated, trackingUrl, onTrackingLinkChanged }: OrderDetailsDialogProps) {
   const { user, userProfile, isAdmin, hasPermission } = useAuth();
   const { settings } = useUserSettings();
-  const { teamMembers } = useOrders();
+  const { teamMembers, convertedCatalogOrderIds, convertedCatalogOrderIdsState } = useOrders();
   const { customers } = useFirebaseCustomers();
 
   const canArchive = isAdmin || canAccessArchivedOrders(userProfile?.permissions, 'create');
@@ -1201,6 +1203,18 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 customer={matchedCustomer}
                 onOrderUpdated={onOrderUpdated}
               />
+
+              {shouldShowOrderWhatsAppNoticesFailClosed(order, convertedCatalogOrderIdsState, convertedCatalogOrderIds) && (
+                <OrderWhatsAppNoticesSection
+                  order={effectiveOrder || order}
+                  businessName={settings?.businessName}
+                  templates={{
+                    ready: settings?.whatsappNoticeReadyTemplate,
+                    pickupReminder: settings?.whatsappNoticePickupTemplate,
+                    paymentReceived: settings?.whatsappNoticePaymentTemplate,
+                  }}
+                />
+              )}
 
               <div className="rounded-lg border p-4 space-y-2">
                 <label className="text-sm font-medium">Responsável pela execução</label>
