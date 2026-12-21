@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   ORDER_NOTICE_DEFINITIONS,
+  getOrderNoticeEffectiveMessage,
   getOrderNoticePhoneWarning,
   getOrderNoticeSendError,
   interpolateOrderNoticeTemplate,
   isValidWhatsAppPhone,
   resolveOrderNoticeImage,
+  resolveOrderNoticeSendMode,
   resolveOrderNoticeTemplate,
   shouldShowOrderWhatsAppNotices,
   shouldShowOrderWhatsAppNoticesFailClosed,
@@ -884,5 +886,89 @@ describe('Correções do Codex no PR #387 — resolveShareFeedback (matriz de ho
       .toContain('copiada e baixada');
     expect(resolveShareFeedback({ status: 'fallback', copiedToClipboard: false, windowOpened: true })?.message)
       .toContain('baixada para anexar');
+  });
+});
+
+// Nova UX da seção (menu suspenso + checkbox de modo): o padrão é enviar
+// SÓ A IMAGEM; o texto entra por opt-in explícito, sem apagar a caixa.
+describe('Modo de envio — checkbox "Enviar com o texto" (resolveOrderNoticeSendMode)', () => {
+  it('PADRÃO: com arte carregada e checkbox desmarcado → só a arte (sem trava)', () => {
+    const mode = resolveOrderNoticeSendMode({ hasImage: true, imageLoadFailed: false, sendWithTextChoice: false });
+    expect(mode.lockReason).toBeNull();
+    expect(mode.sendWithText).toBe(false);
+    expect(mode.badgeLabel).toBe('Só a arte');
+    expect(mode.hint).toBe('Só a arte será enviada. O texto fica guardado na caixa, sem apagar.');
+  });
+
+  it('OPT-IN: checkbox marcado → arte + texto, sem trava', () => {
+    const mode = resolveOrderNoticeSendMode({ hasImage: true, imageLoadFailed: false, sendWithTextChoice: true });
+    expect(mode.lockReason).toBeNull();
+    expect(mode.sendWithText).toBe(true);
+    expect(mode.badgeLabel).toBe('Arte + texto');
+    expect(mode.hint).toBe('A arte vai junto com o texto da caixa.');
+  });
+
+  it('TRAVA sem imagem (personalizado "Sem imagem"): força o texto mesmo com o checkbox desmarcado', () => {
+    const mode = resolveOrderNoticeSendMode({ hasImage: false, imageLoadFailed: false, sendWithTextChoice: false });
+    expect(mode.lockReason).toBe('no-image');
+    expect(mode.sendWithText).toBe(true);
+    expect(mode.badgeLabel).toBe('Somente texto');
+    expect(mode.hint).toBe('Sem imagem, o aviso vai só com o texto.');
+  });
+
+  it('TRAVA arte quebrada: força o texto e o selo diz "Somente texto" (é o que será enviado de fato)', () => {
+    const mode = resolveOrderNoticeSendMode({ hasImage: true, imageLoadFailed: true, sendWithTextChoice: false });
+    expect(mode.lockReason).toBe('image-load-failed');
+    expect(mode.sendWithText).toBe(true);
+    expect(mode.badgeLabel).toBe('Somente texto');
+    expect(mode.hint).toBe('A arte não carregou, então o aviso vai só com o texto.');
+  });
+
+  it('sem imagem tem prioridade sobre arte quebrada (personalizado sem imagem nem tenta carregar)', () => {
+    const mode = resolveOrderNoticeSendMode({ hasImage: false, imageLoadFailed: true, sendWithTextChoice: true });
+    expect(mode.lockReason).toBe('no-image');
+    expect(mode.badgeLabel).toBe('Somente texto');
+  });
+
+  it('com trava ativa, a escolha do checkbox é ignorada no modo efetivo (sempre com texto)', () => {
+    expect(resolveOrderNoticeSendMode({ hasImage: false, imageLoadFailed: false, sendWithTextChoice: false }).sendWithText).toBe(true);
+    expect(resolveOrderNoticeSendMode({ hasImage: true, imageLoadFailed: true, sendWithTextChoice: false }).sendWithText).toBe(true);
+  });
+});
+
+describe('Texto EFETIVO do envio por modo (getOrderNoticeEffectiveMessage)', () => {
+  const draft = 'Olá, {nome}! Seu pedido de {produto} está pronto!';
+  const interpolated = resolveOrderNoticeSendMessage(draft, baseOrder, 'Luisices');
+
+  it('modo com texto: envia a mensagem interpolada (variáveis resolvidas)', () => {
+    const effective = getOrderNoticeEffectiveMessage(interpolated, true);
+    expect(effective).toContain('Mariana Silva');
+    expect(effective).toContain('Agenda Personalizada 2026');
+    expect(effective).not.toContain('{nome}');
+    expect(getOrderNoticeSendError({ phone: '11999998888', message: effective, hasImage: true })).toBeNull();
+  });
+
+  it('modo só-imagem: a mensagem efetiva é VAZIA e o envio segue liberado com arte (regra do #389)', () => {
+    const effective = getOrderNoticeEffectiveMessage(interpolated, false);
+    expect(effective).toBe('');
+    expect(getOrderNoticeSendError({ phone: '11999998888', message: effective, hasImage: true })).toBeNull();
+  });
+
+  it('personalizado sem imagem (travado com texto): rascunho vazio continua bloqueado', () => {
+    const mode = resolveOrderNoticeSendMode({ hasImage: false, imageLoadFailed: false, sendWithTextChoice: false });
+    const effective = getOrderNoticeEffectiveMessage(resolveOrderNoticeSendMessage('', baseOrder), mode.sendWithText);
+    expect(effective).toBe('');
+    expect(getOrderNoticeSendError({ phone: '11999998888', message: effective, hasImage: false }))
+      .toBe('Escreva a mensagem do aviso antes de enviar.');
+  });
+
+  it('personalizado sem imagem com texto escrito: envia o texto interpolado', () => {
+    const mode = resolveOrderNoticeSendMode({ hasImage: false, imageLoadFailed: false, sendWithTextChoice: false });
+    const effective = getOrderNoticeEffectiveMessage(
+      resolveOrderNoticeSendMessage('Oi, {nome}! Novidade no seu pedido.', baseOrder),
+      mode.sendWithText,
+    );
+    expect(effective).toBe('Oi, Mariana Silva! Novidade no seu pedido.');
+    expect(getOrderNoticeSendError({ phone: '11999998888', message: effective, hasImage: false })).toBeNull();
   });
 });

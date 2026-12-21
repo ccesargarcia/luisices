@@ -4,7 +4,16 @@ import { Button } from '../ui/button';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
 import { Badge } from '../ui/badge';
-import { Loader2, MessageCircle, PenLine } from 'lucide-react';
+import { Checkbox } from '../ui/checkbox';
+import { Skeleton } from '../ui/skeleton';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select';
+import { ImageOff, Loader2, MessageCircle, PenLine } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   ORDER_NOTICE_DEFINITIONS,
@@ -12,10 +21,12 @@ import {
   OrderNoticeImageChoice,
   OrderNoticeKind,
   OrderNoticeSelection,
+  getOrderNoticeEffectiveMessage,
   getOrderNoticePhoneWarning,
   getOrderNoticeSendError,
   interpolateOrderNoticeTemplate,
   resolveOrderNoticeImage,
+  resolveOrderNoticeSendMode,
   resolveOrderNoticeTemplate,
   suggestOrderNoticeSelection,
 } from '../../utils/whatsappNotices';
@@ -54,11 +65,24 @@ const SELECTION_LABELS: Record<OrderNoticeSelection, string> = {
   custom: 'Personalizado',
 };
 
+const SELECTION_OPTIONS: OrderNoticeSelection[] = [
+  'order-ready',
+  'pickup-reminder',
+  'payment-received',
+  'custom',
+];
+
 export function OrderWhatsAppNoticesSection({ order, businessName, templates, disabled = false }: OrderWhatsAppNoticesSectionProps) {
   const [selection, setSelection] = useState<OrderNoticeSelection>('order-ready');
+  const [suggestedSelection, setSuggestedSelection] = useState<OrderNoticeKind | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<OrderNoticeKind, string>>>({});
   const [customText, setCustomText] = useState('');
   const [customImageChoice, setCustomImageChoice] = useState<OrderNoticeImageChoice>('none');
+  // Modo de envio: o checkbox "Enviar com o texto" nasce DESMARCADO sempre
+  // (padrão = enviar só a arte) e renasce a cada pedido exibido, no mesmo
+  // efeito que reseta seleção e rascunhos. Trocar de aviso dentro do mesmo
+  // pedido NÃO reseta a escolha.
+  const [sendWithTextChoice, setSendWithTextChoice] = useState(false);
   const [sending, setSending] = useState(false);
 
   // Ao trocar de pedido, pré-marca o aviso sugerido pelo status do pedido
@@ -68,7 +92,10 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // se impor de novo a cada render. Sem regra aplicável, mantém a seleção
   // inicial de sempre ('order-ready').
   useEffect(() => {
-    setSelection(suggestOrderNoticeSelection(order) ?? 'order-ready');
+    const suggestion = suggestOrderNoticeSelection(order);
+    setSuggestedSelection(suggestion);
+    setSelection(suggestion ?? 'order-ready');
+    setSendWithTextChoice(false);
     setDrafts({});
     setCustomText('');
     setCustomImageChoice('none');
@@ -134,6 +161,25 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedImagePath]);
 
+  // Modo de envio resolvido (escolha da operadora + travas): personalizado
+  // sem imagem ou arte que não carregou FORÇAM o envio com texto — ver
+  // resolveOrderNoticeSendMode. A microcópia sob o checkbox e o selo ao
+  // lado de "Mensagem do aviso" saem daqui, sempre coerentes com o que
+  // será enviado de fato.
+  const sendMode = resolveOrderNoticeSendMode({
+    hasImage: !!selectedImage,
+    imageLoadFailed,
+    sendWithTextChoice,
+  });
+
+  // A microcópia da sugestão aparece só enquanto a seleção atual ainda é
+  // a sugerida pelo status; na primeira troca manual, some.
+  const isSuggestionActive = suggestedSelection !== null && selection === suggestedSelection;
+
+  // Valor do menu da arte: nos avisos fixos, ele exibe (desabilitado) a
+  // própria arte oficial; no Personalizado, reflete a escolha da operadora.
+  const imageSelectValue: OrderNoticeImageChoice = selection === 'custom' ? customImageChoice : selection;
+
   const handleMessageChange = (value: string) => {
     if (selection === 'custom') {
       setCustomText(value);
@@ -148,18 +194,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     // dos avisos fixos pode conter variáveis digitadas à mão ({empresa},
     // {data de entrega} etc.) e elas nunca vão literais para o cliente. O
     // texto na caixa de edição continua como a operadora digitou.
-    const messageToSend = resolveOrderNoticeSendMessage(currentMessage, order, businessName);
-    // Com arte selecionada, o texto é OPCIONAL (dá pra mandar só a
-    // imagem); o envio só é bloqueado sem texto E sem imagem.
-    const error = getOrderNoticeSendError({
-      phone: order.customerPhone,
-      message: messageToSend,
-      hasImage: !!selectedImage,
-    });
-    if (error) {
-      toast.error(error);
-      return;
-    }
+    const interpolatedMessage = resolveOrderNoticeSendMessage(currentMessage, order, businessName);
 
     setSending(true);
     try {
@@ -189,12 +224,32 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         }
       }
 
-      // Texto vazio + arte que não carregou = nada para enviar: o fallback
-      // só-texto exige texto. Erro claro em vez de abrir um WhatsApp vazio.
-      if (!messageToSend.trim() && !file) {
-        toast.error(
-          'A arte do aviso não pôde ser carregada e a mensagem está vazia: nada foi enviado. Verifique a conexão ou escreva uma mensagem.',
-        );
+      // Modo de envio EFETIVO resolvido só DEPOIS do resultado da
+      // pré-carga: se a arte falhou — inclusive uma falha que só se
+      // revelou durante a espera acima, com o clique feito no modo padrão
+      // (só a arte) — o modo é travado em "com texto" e quem sai é a
+      // mensagem do rascunho, nunca o erro de "mensagem vazia" com texto
+      // na caixa. Com o checkbox desmarcado e a arte ok, a mensagem
+      // efetiva é VAZIA e o aviso sai só com a arte — o texto continua
+      // guardado na caixa, sem apagar.
+      const effectiveSendMode = resolveOrderNoticeSendMode({
+        hasImage: !!selectedImage,
+        imageLoadFailed: failedToLoadImage,
+        sendWithTextChoice,
+      });
+      const messageToSend = getOrderNoticeEffectiveMessage(interpolatedMessage, effectiveSendMode.sendWithText);
+
+      // Validação com a mensagem e o modo EFETIVOS: o envio só é
+      // bloqueado sem texto E sem imagem (a arte carregada conta como
+      // conteúdo). Texto vazio + arte que não carregou = nada para
+      // enviar: erro claro em vez de abrir um WhatsApp vazio.
+      const error = getOrderNoticeSendError({
+        phone: order.customerPhone,
+        message: messageToSend,
+        hasImage: !!file,
+      });
+      if (error) {
+        toast.error(error);
         return;
       }
 
@@ -242,91 +297,117 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Tipo de aviso">
-        {(ORDER_NOTICE_KINDS as OrderNoticeSelection[]).concat('custom').map((kind) => {
-          const isCustom = kind === 'custom';
-          const definition = isCustom ? null : ORDER_NOTICE_DEFINITIONS[kind as OrderNoticeKind];
-          const active = selection === kind;
-          return (
-            <button
-              key={kind}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              disabled={disabled}
-              onClick={() => setSelection(kind)}
-              className={`rounded-xl border p-2 text-left transition-all disabled:opacity-60 ${
-                active
-                  ? 'border-primary bg-primary/10 ring-1 ring-primary/30'
-                  : 'border-glass-border bg-card/60 hover:bg-card'
-              }`}
-            >
-              {definition ? (
-                <img
-                  src={definition.imagePath}
-                  alt={`Arte do aviso ${definition.label}`}
-                  className="mb-2 h-[120px] w-full rounded-lg object-cover"
-                  loading="lazy"
-                />
-              ) : (
-                <span className="mb-2 flex h-[120px] w-full items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                  <PenLine className="size-6" />
-                </span>
-              )}
-              <span className="block text-xs font-bold text-foreground">{SELECTION_LABELS[kind]}</span>
-            </button>
-          );
-        })}
+      <div className="space-y-2">
+        <Label htmlFor="order-notice-kind" className="text-sm font-medium">Tipo de aviso</Label>
+        <Select
+          value={selection}
+          onValueChange={(value) => setSelection(value as OrderNoticeSelection)}
+          disabled={disabled}
+        >
+          <SelectTrigger id="order-notice-kind" className="min-h-11">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SELECTION_OPTIONS.map((kind) => (
+              <SelectItem key={kind} value={kind} className="min-h-11">
+                {SELECTION_LABELS[kind]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {/* Havendo sugestão para o pedido, o parágrafo fica SEMPRE
+            montado: só a visibilidade muda quando a operadora troca a
+            seleção, para a seção nunca deslocar (zero layout shift).
+            Sem sugestão, nada é renderizado — sem espaço vazio. */}
+        {suggestedSelection !== null && (
+          <p
+            className={`text-xs text-muted-foreground ${isSuggestionActive ? '' : 'invisible'}`}
+            aria-hidden={!isSuggestionActive}
+          >
+            Sugerido pelo status do pedido
+          </p>
+        )}
       </div>
 
-      {selection === 'custom' && (
-        <div className="space-y-2">
-          <Label className="text-sm font-medium">Imagem do aviso personalizado</Label>
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Imagem do aviso personalizado">
-            {(['none', ...ORDER_NOTICE_KINDS] as OrderNoticeImageChoice[]).map((choice) => (
-              <Button
-                key={choice}
-                type="button"
-                size="sm"
-                variant={customImageChoice === choice ? 'default' : 'outline'}
-                className="min-h-9"
-                role="radio"
-                aria-checked={customImageChoice === choice}
-                disabled={disabled}
-                onClick={() => setCustomImageChoice(choice)}
-              >
-                {choice === 'none' ? 'Sem imagem' : ORDER_NOTICE_DEFINITIONS[choice].label}
-              </Button>
-            ))}
+      {/* Slot da arte em altura FIXA: a prévia nunca empurra o restante da
+          seção ao trocar de aviso — só o conteúdo do slot muda. */}
+      <div className="h-40 w-full overflow-hidden rounded-xl border border-glass-border">
+        {!selectedImage ? (
+          <div className="flex h-full w-full items-center justify-center bg-muted text-muted-foreground">
+            <PenLine className="size-6" />
           </div>
+        ) : imageLoadFailed ? (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-muted px-3 text-center text-muted-foreground">
+            <ImageOff className="size-6" />
+            <span className="text-xs">A arte não carregou</span>
+          </div>
+        ) : preparedImage && preparedImage.imagePath === selectedImage.imagePath ? (
+          <img
+            src={selectedImage.imagePath}
+            alt={`Arte do aviso ${selectedImage.label}`}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <Skeleton className="h-full w-full rounded-none" />
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="order-notice-image" className="text-sm font-medium">Imagem do aviso personalizado</Label>
+        <Select
+          value={imageSelectValue}
+          onValueChange={(value) => setCustomImageChoice(value as OrderNoticeImageChoice)}
+          disabled={disabled || selection !== 'custom'}
+        >
+          <SelectTrigger id="order-notice-image" className="min-h-11">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(['none', ...ORDER_NOTICE_KINDS] as OrderNoticeImageChoice[]).map((choice) => (
+              <SelectItem key={choice} value={choice} className="min-h-11">
+                {choice === 'none' ? 'Sem imagem' : ORDER_NOTICE_DEFINITIONS[choice].label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="order-notice-send-with-text"
+            checked={sendMode.sendWithText}
+            disabled={disabled || sendMode.lockReason !== null}
+            onCheckedChange={(checked) => setSendWithTextChoice(checked === true)}
+          />
+          <Label htmlFor="order-notice-send-with-text" className="min-h-11 flex-1 cursor-pointer">
+            Enviar com o texto
+          </Label>
         </div>
-      )}
+        <p className="text-xs text-muted-foreground">{sendMode.hint}</p>
+      </div>
 
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <Label htmlFor="order-notice-message" className="text-sm font-medium">
             Mensagem do aviso
           </Label>
-          {selectedImage ? (
-            <Badge variant="outline" className="text-[11px]">Com arte: {selectedImage.label}</Badge>
-          ) : (
-            <Badge variant="outline" className="text-[11px]">Somente texto</Badge>
-          )}
+          <Badge variant="outline" className="text-[11px]">{sendMode.badgeLabel}</Badge>
         </div>
         <Textarea
           id="order-notice-message"
           value={selection === 'custom' ? customText : currentMessage}
           onChange={(event) => handleMessageChange(event.target.value)}
-          disabled={disabled}
+          disabled={disabled || !sendMode.sendWithText}
           rows={6}
           placeholder={
             selection === 'custom'
               ? 'Escreva a mensagem do aviso. Você pode usar {nome}, {produto}, {valor} e {data de entrega}.'
               : undefined
           }
-          className="text-sm"
+          className={`text-sm ${!sendMode.sendWithText ? 'bg-muted/40' : ''}`}
         />
-        {selection === 'custom' && customText.trim() && (
+        {selection === 'custom' && sendMode.sendWithText && customText.trim() && (
           <div className="rounded-xl border border-glass-border bg-muted/40 p-3">
             <p className="mb-1 text-[11px] font-medium text-muted-foreground">Pré-visualização com os dados do pedido</p>
             <p className="whitespace-pre-wrap text-sm text-foreground">{currentMessage}</p>
@@ -334,7 +415,6 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         )}
         <p className="text-xs text-muted-foreground">
           Variáveis disponíveis: {'{nome}'}, {'{produto}'}, {'{valor}'} e {'{data de entrega}'}.{' '}
-          {selectedImage && 'Com a arte selecionada, o texto é opcional: apague tudo para enviar só a imagem. '}
           Os textos padrão dos avisos fixos podem ser editados em Configurações &gt; Template de Mensagens do WhatsApp.
         </p>
       </div>

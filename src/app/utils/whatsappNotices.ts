@@ -279,6 +279,76 @@ export function getOrderNoticeSendError(input: OrderNoticeSendInput): string | n
   return null;
 }
 
+/**
+ * Trava do modo de envio: quando presente, o envio é obrigatoriamente
+ * COM texto e o checkbox "Enviar com o texto" fica marcado e desabilitado.
+ * - `no-image`: aviso personalizado sem imagem — sem arte, só resta o texto;
+ * - `image-load-failed`: a arte selecionada não carregou na pré-carga —
+ *   o envio cai para o fallback só-texto, então o texto é obrigatório.
+ */
+export type OrderNoticeSendModeLock = 'no-image' | 'image-load-failed';
+
+export interface OrderNoticeSendMode {
+  /** Motivo da trava do modo (null = a operadora escolhe livremente). */
+  lockReason: OrderNoticeSendModeLock | null;
+  /** Modo EFETIVO do envio: travado → sempre true (vai o texto). */
+  sendWithText: boolean;
+  /** Microcópia exibida sob o checkbox, conforme o estado do modo. */
+  hint: string;
+  /** Selo de modo exibido ao lado do rótulo "Mensagem do aviso". */
+  badgeLabel: 'Só a arte' | 'Arte + texto' | 'Somente texto';
+}
+
+/**
+ * Resolve o MODO DE ENVIO da seção de avisos a partir da escolha da
+ * operadora no checkbox "Enviar com o texto" e das travas do conteúdo.
+ *
+ * O padrão é SEMPRE só a arte: o checkbox nasce desmarcado (e renasce a
+ * cada pedido exibido) — incluir o texto é opt-in explícito, sem apagar
+ * nada da caixa. Com uma trava ativa, o modo efetivo é "com texto" e a
+ * microcópia explica o porquê. O selo acompanha o que REALMENTE será
+ * enviado: sem arte (ou com a arte quebrada) o aviso vai só com o texto,
+ * então o selo diz "Somente texto", nunca "Arte + texto".
+ */
+export function resolveOrderNoticeSendMode(input: {
+  hasImage: boolean;
+  imageLoadFailed: boolean;
+  sendWithTextChoice: boolean;
+}): OrderNoticeSendMode {
+  const lockReason: OrderNoticeSendModeLock | null = !input.hasImage
+    ? 'no-image'
+    : input.imageLoadFailed
+      ? 'image-load-failed'
+      : null;
+  const sendWithText = lockReason !== null ? true : input.sendWithTextChoice;
+  const badgeLabel: OrderNoticeSendMode['badgeLabel'] =
+    !input.hasImage || lockReason === 'image-load-failed'
+      ? 'Somente texto'
+      : sendWithText
+        ? 'Arte + texto'
+        : 'Só a arte';
+  const hint =
+    lockReason === 'no-image'
+      ? 'Sem imagem, o aviso vai só com o texto.'
+      : lockReason === 'image-load-failed'
+        ? 'A arte não carregou, então o aviso vai só com o texto.'
+        : sendWithText
+          ? 'A arte vai junto com o texto da caixa.'
+          : 'Só a arte será enviada. O texto fica guardado na caixa, sem apagar.';
+  return { lockReason, sendWithText, hint, badgeLabel };
+}
+
+/**
+ * Mensagem EFETIVAMENTE enviada conforme o modo: no modo só-arte, a
+ * mensagem é vazia (o mecanismo de envio manda só o arquivo e o fallback
+ * abre a conversa sem o parâmetro de texto — regra do PR #389); no modo
+ * com texto, vai a mensagem já interpolada. O rascunho na caixa nunca é
+ * tocado por esta função.
+ */
+export function getOrderNoticeEffectiveMessage(interpolatedMessage: string, sendWithText: boolean): string {
+  return sendWithText ? interpolatedMessage : '';
+}
+
 /** Forma estrutural mínima do pedido para a sugestão automática de aviso. */
 export interface OrderNoticeSuggestionOrder {
   status?: unknown;
