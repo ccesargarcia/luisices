@@ -44,6 +44,14 @@ import {
  * Estes testes travam a estrutura: fonte (o diálogo não usa a composição
  * aninhada e usa os sticky) e renderização (um só contêiner rolável
  * envolvendo cabeçalho, abas e rodapé; painel ativo montado e visível).
+ *
+ * Superfície (2026-12-21, print do Caio): no mobile o diálogo é TELA
+ * CHEIA (`fullScreenOnMobile`, opt-in do ResponsiveDialog que só este
+ * diálogo usa) — 100% da viewport, sem recorte arredondado no topo, sem
+ * painel atrás e sem a alça da folha parcial. As travas daqui são de
+ * fonte/estrutura (prop presente, classes de altura cheia, alça ausente
+ * no DOM); a geometria em si (altura == viewport) é provada com
+ * renderização real via Playwright.
  */
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -84,6 +92,14 @@ describe('fonte do OrderDetailsDialog — arquitetura de rolagem mobile', () => 
     expect(contentLine).not.toContain('scrollable={false}');
   });
 
+  it('usa a variante de tela cheia no mobile (fullScreenOnMobile)', () => {
+    const contentLine = dialogSource
+      .split('\n')
+      .find((line) => line.includes('<ResponsiveDialogContent'));
+    expect(contentLine).toBeDefined();
+    expect(contentLine).toContain('fullScreenOnMobile');
+  });
+
   it('cabeçalho e rodapé ficam visíveis por sticky no fluxo único', () => {
     const headerLine = dialogSource
       .split('\n')
@@ -106,7 +122,7 @@ function ViewHarness() {
   const [activeTab, setActiveTab] = useState<OrderDetailsTabValue>(DEFAULT_ORDER_DETAILS_TAB);
   return (
     <ResponsiveDialog open onOpenChange={() => {}}>
-      <ResponsiveDialogContent size="2xl" noPadding className="max-h-[90dvh] flex flex-col overflow-hidden">
+      <ResponsiveDialogContent size="2xl" noPadding fullScreenOnMobile className="flex flex-col overflow-hidden">
         <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 sm:p-6 sm:pb-3 lg:p-7 lg:pb-3 border-b border-border">
           <ResponsiveDialogTitle>Detalhes do Pedido #2026-0097</ResponsiveDialogTitle>
           <ResponsiveDialogDescription className="sr-only">
@@ -124,9 +140,9 @@ function ViewHarness() {
                 <TabsTrigger
                   key={tab.value}
                   value={tab.value}
-                  className="min-h-11 min-w-0 flex-1 px-2 whitespace-normal text-center leading-tight lg:px-3 lg:whitespace-nowrap"
+                  className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-sm lg:tracking-normal"
                 >
-                  <span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>
+                  <span className="lg:hidden">{tab.shortLabel}</span>
                   <span className="hidden lg:inline">{tab.label}</span>
                 </TabsTrigger>
               ))}
@@ -157,7 +173,7 @@ function ViewHarness() {
 function EditHarness() {
   return (
     <ResponsiveDialog open onOpenChange={() => {}}>
-      <ResponsiveDialogContent size="2xl" noPadding className="max-h-[90dvh] flex flex-col overflow-hidden">
+      <ResponsiveDialogContent size="2xl" noPadding fullScreenOnMobile className="flex flex-col overflow-hidden">
         <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 border-b border-border">
           <ResponsiveDialogTitle>Editar Pedido</ResponsiveDialogTitle>
           <ResponsiveDialogDescription className="sr-only">Formulário de edição</ResponsiveDialogDescription>
@@ -178,7 +194,7 @@ function mount(node: React.ReactNode) {
   act(() => root!.render(node));
 }
 
-/** O contêiner rolável único: filho direto do conteúdo da gaveta (após a alça). */
+/** O contêiner rolável único: filho direto do conteúdo da gaveta. */
 function singleScroller() {
   const drawerContent = document.querySelector('[data-slot="drawer-content"]');
   expect(drawerContent).not.toBeNull();
@@ -190,6 +206,22 @@ function singleScroller() {
 }
 
 describe('renderização mobile — fluxo único de rolagem do modal', () => {
+  it('gaveta em tela cheia: classes de altura cheia e nenhuma alça de folha', () => {
+    mount(<ViewHarness />);
+    const drawerContent = document.querySelector('[data-slot="drawer-content"]');
+    expect(drawerContent).not.toBeNull();
+    // Altura cheia vencendo também as variantes de direção do vaul
+    // (max-h de 80vh, margem do topo e raio), que têm especificidade
+    // maior que as classes planas.
+    expect(drawerContent!.className).toContain('h-dvh');
+    expect(drawerContent!.className).toContain('max-h-dvh');
+    expect(drawerContent!.className).toContain('data-[vaul-drawer-direction=bottom]:max-h-dvh');
+    expect(drawerContent!.className).toContain('data-[vaul-drawer-direction=bottom]:mt-0');
+    expect(drawerContent!.className).toContain('data-[vaul-drawer-direction=bottom]:rounded-t-none');
+    // Sem a alça (pill) da folha parcial: em tela cheia ela não existe.
+    expect(drawerContent!.querySelector('div[class*="w-[100px]"]')).toBeNull();
+  });
+
   it('cabeçalho, abas, painel ativo e rodapé vivem no mesmo contêiner rolável', () => {
     mount(<ViewHarness />);
     expect(document.querySelector('[data-vaul-drawer]')).not.toBeNull();

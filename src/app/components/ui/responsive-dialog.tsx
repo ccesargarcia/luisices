@@ -128,12 +128,23 @@ export interface ResponsiveDialogContentProps
    * para superfícies longas/roláveis sem validar a pintura no aparelho.
    */
   scrollable?: boolean;
+  /**
+   * Mobile apenas: quando `true`, a gaveta ocupa a viewport inteira —
+   * altura e largura cheias (`100dvh`), sem o recorte arredondado do
+   * topo, sem a margem do vaul que deixava o painel visível atrás e sem
+   * a alça da folha. É a experiência de tela cheia pedida para
+   * superfícies de trabalho longas (ex.: ver/editar um pedido). Nasce
+   * opt-in: só o diálogo que pedir usa; os demais seguem como folha
+   * parcial de até `90dvh`. Ignorado no desktop, que mantém o diálogo
+   * centralizado de sempre.
+   */
+  fullScreenOnMobile?: boolean;
 }
 
 export const ResponsiveDialogContent = React.forwardRef<
   HTMLDivElement,
   ResponsiveDialogContentProps
->(({ className, children, size, hideClose, noPadding = false, scrollable = true, ...props }, ref) => {
+>(({ className, children, size, hideClose, noPadding = false, scrollable = true, fullScreenOnMobile = false, ...props }, ref) => {
   const { isDesktop } = useResponsiveDialog();
 
   if (isDesktop) {
@@ -154,8 +165,15 @@ export const ResponsiveDialogContent = React.forwardRef<
   return (
     <DrawerContent
       ref={ref}
+      hideHandle={fullScreenOnMobile}
       className={cn(
         "max-h-[90dvh] flex flex-col rounded-t-[1.5rem] p-0 outline-hidden",
+        // Tela cheia no mobile: além das classes planas, é preciso vencer
+        // as variantes `data-[vaul-drawer-direction=bottom]` do
+        // DrawerContent (max-h de 80vh, margem do topo e raio), que têm
+        // especificidade maior que as classes planas correspondentes.
+        fullScreenOnMobile &&
+          "h-dvh max-h-dvh rounded-none data-[vaul-drawer-direction=bottom]:mt-0 data-[vaul-drawer-direction=bottom]:max-h-dvh data-[vaul-drawer-direction=bottom]:rounded-t-none",
         className
       )}
       {...props}

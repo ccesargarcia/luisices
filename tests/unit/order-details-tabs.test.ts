@@ -188,24 +188,40 @@ describe('modal de detalhes do pedido — navegação das seções (faixa visív
     expect(triggerLine).toContain('min-w-0');
   });
 
-  it('abaixo de lg o rótulo é o compacto e pode quebrar em 2 linhas; em lg+ é o completo, sem quebra', () => {
+  it('abaixo de lg o rótulo é o compacto, inteiro e numa linha só; em lg+ é o completo', () => {
     const triggerBlock = dialogSource.slice(dialogSource.indexOf('<TabsTrigger'));
     // Rótulo compacto só abaixo de lg; completo só a partir de lg (troca por CSS).
-    // O compacto carrega `[overflow-wrap:anywhere]`: é palavra única
-    // ("Comunicação", "Pagamentos") e `whitespace-normal` não quebra
-    // palavra — sem isso, a quebra em 2 linhas nunca acontece (P2 #396).
-    expect(triggerBlock).toContain('<span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>');
+    expect(triggerBlock).toContain('<span className="lg:hidden">{tab.shortLabel}</span>');
     expect(triggerBlock).toContain('<span className="hidden lg:inline">{tab.label}</span>');
+    // Nada de quebra dentro da palavra: o Caio rejeitou o rótulo em
+    // 2 linhas (`[overflow-wrap:anywhere]` + `whitespace-normal`, do
+    // P2 do #396). A palavra vai inteira, numa linha só, em todo tamanho.
+    // (A checagem é no bloco da faixa: o termo ainda aparece no
+    // comentário que registra a decisão, fora do JSX.)
+    const stripBlock = dialogSource.slice(
+      dialogSource.indexOf('<TabsList'),
+      dialogSource.indexOf('</TabsList>'),
+    );
+    expect(stripBlock).not.toContain('[overflow-wrap:anywhere]');
+    expect(stripBlock).not.toContain('whitespace-normal');
     const triggerLine = dialogSource
       .split('\n')
       .find((line) => line.includes('<TabsTrigger'));
     expect(triggerLine).toBeDefined();
-    expect(triggerLine).toContain('whitespace-normal');
-    expect(triggerLine).toContain('lg:whitespace-nowrap');
+    expect(triggerLine).toContain('whitespace-nowrap');
+    expect(triggerLine).not.toContain('whitespace-normal');
+    expect(triggerLine).not.toContain('leading-tight');
     expect(triggerLine).toContain('text-center');
-    expect(triggerLine).toContain('leading-tight');
-    // Padding horizontal menor no estreito (px-2) e o de sempre em lg+.
-    expect(triggerLine).toContain('px-2');
+    // Quem faz a palavra única ("Comunicação") caber na célula de ¼ no
+    // estreito é a tipografia reduzida: 10px, tracking apertado e
+    // padding mínimo abaixo de lg; em lg+ voltam tamanho/padding de
+    // sempre. (Provado com renderização real via Playwright: a 11px o
+    // rótulo passava 4px da célula em 360px; a 10px cabe com folga.)
+    expect(triggerLine).toContain('text-[10px]');
+    expect(triggerLine).toContain('tracking-tight');
+    expect(triggerLine).toContain('px-1');
+    expect(triggerLine).toContain('lg:text-sm');
+    expect(triggerLine).toContain('lg:tracking-normal');
     expect(triggerLine).toContain('lg:px-3');
   });
 

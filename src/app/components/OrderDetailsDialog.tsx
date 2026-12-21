@@ -1016,8 +1016,16 @@ Equipe ${settings?.businessName || 'Luisices'}`;
         com cabeçalho e rodapé `sticky` (visíveis sem roladores aninhados).
         No desktop (Dialog do Radix, sem vaul) a composição não muda: o
         `scrollable` é ignorado e só o conteúdo da aba rola.
+
+        Superfície (2026-12-21): no mobile este diálogo é TELA CHEIA
+        (`fullScreenOnMobile`) — ocupa 100% da viewport, sem recorte
+        arredondado no topo, sem painel atrás e sem a alça da folha
+        parcial. Ver e editar um pedido é trabalho longo; a folha que
+        sobe e encolhe a área útil atrapalhava (print do Caio). A
+        variante é opt-in do ResponsiveDialog e só este diálogo a usa;
+        no desktop nada muda.
       */}
-      <ResponsiveDialogContent size="2xl" noPadding className="max-h-[90dvh] flex flex-col overflow-hidden">
+      <ResponsiveDialogContent size="2xl" noPadding fullScreenOnMobile className="flex flex-col overflow-hidden">
         <ResponsiveDialogHeader className="sticky top-0 z-20 bg-background p-4 pb-3 sm:p-6 sm:pb-3 lg:p-7 lg:pb-3 border-b border-border">
           <div className="flex flex-col gap-2">
             <ResponsiveDialogTitle className="text-base sm:text-lg">
@@ -1150,27 +1158,32 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                 preferiu o menu sempre à vista. A faixa ocupa a largura
                 total e cada aba fica com exatamente ¼ dela; abaixo de
                 `lg`, os rótulos são os compactos de `ORDER_DETAILS_TABS`
-                (`shortLabel`) e, se algum apertar, quebra em 2 linhas
-                dentro da própria célula — nunca rola nem corta; em `lg`+
-                valem os rótulos completos, sem quebra. A troca de rótulo
-                é só por CSS (`lg:hidden` × `hidden lg:inline`), sem hook
-                de viewport, e o único estado é o `activeTab` controlado
-                do Tabs, dirigido só pela faixa.
-                Dois detalhes seguram o ¼ exato no estreito (achado P2 do
-                Codex no PR #396, provado com renderização real): o
-                `min-w-0` nos gatilhos — sem ele, o `flex-1` respeita a
-                largura mínima intrínseca (palavra + padding) e a soma
-                das 4 abas passa da faixa em ~360px — e o
-                `[overflow-wrap:anywhere]` no rótulo compacto, porque
-                `whitespace-normal` não quebra palavra única
-                ("Comunicação", "Pagamentos"): sem a quebra dentro da
-                palavra, o rótulo não tem como ir para a 2ª linha.
+                (`shortLabel`); em `lg`+ valem os rótulos completos. A
+                troca de rótulo é só por CSS (`lg:hidden` ×
+                `hidden lg:inline`), sem hook de viewport, e o único
+                estado é o `activeTab` controlado do Tabs, dirigido só
+                pela faixa.
+                Rótulo inteiro, numa linha só (decisão do Caio de
+                2026-12-21, sobre print do dev): ele rejeitou a quebra da
+                palavra em 2 linhas que o P2 do Codex no PR #396 tinha
+                motivado (`[overflow-wrap:anywhere]`). A regra agora é
+                `whitespace-nowrap` em todo tamanho e a palavra cabe na
+                célula por redução da tipografia no estreito: fonte de
+                10px, tracking apertado e padding mínimo abaixo de `lg`
+                (provado com renderização real em 360px e 390px — a
+                11px o rótulo mais longo, "Comunicação", passava 4px da
+                célula de ¼ em 360px; a 10px cabe inteiro, com folga).
+                Em `lg`+ voltam o tamanho e o padding de sempre.
+                O `min-w-0` nos gatilhos continua valendo (achado P2 do
+                #396): sem ele, o `flex-1` respeita a largura mínima
+                intrínseca (palavra + padding) e a soma das 4 abas passa
+                da faixa em ~360px.
               */}
               <div className="shrink-0 px-4 pt-3 sm:px-6 lg:px-7">
                 <TabsList className="h-11 w-full" aria-label="Seções dos detalhes do pedido">
                   {ORDER_DETAILS_TABS.map((tab) => (
-                    <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 min-w-0 flex-1 px-2 whitespace-normal text-center leading-tight lg:px-3 lg:whitespace-nowrap">
-                      <span className="lg:hidden [overflow-wrap:anywhere]">{tab.shortLabel}</span>
+                    <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 min-w-0 flex-1 px-1 text-[10px] tracking-tight whitespace-nowrap text-center lg:px-3 lg:text-sm lg:tracking-normal">
+                      <span className="lg:hidden">{tab.shortLabel}</span>
                       <span className="hidden lg:inline">{tab.label}</span>
                     </TabsTrigger>
                   ))}
