@@ -9,7 +9,10 @@
  * 2. Remove registros temporários obsoletos (lixo de certificados expirados):
  *    - _acme-challenge.loja.dev.luisices.com.br
  *    - _acme-challenge.lojinha.dev.luisices.com.br
- * 3. Altera o modo SSL/TLS da zona para 'strict' (Full Strict).
+ *
+ * Settings da zona (BIC, security_level, TLS mínimo, SSL) NÃO são tratados
+ * aqui: são gerenciados por cloudflare/zone/zone.config.mjs via pipeline
+ * cloudflare-zone.yml.
  */
 
 import dotenv from 'dotenv';
@@ -194,67 +197,9 @@ async function run() {
     }
   }
 
-  // 5. Ajustar SSL/TLS para 'strict'
-  console.log('\n--- 3. Ajustando Modo SSL/TLS para Full (Strict) ---');
-  try {
-    const ssl = await cfRequest(`/zones/${zone.id}/settings/ssl`);
-    if (ssl.value !== 'strict') {
-      process.stdout.write(`• Modo atual: ${ssl.value}. Atualizando para 'strict'... `);
-      await cfRequest(`/zones/${zone.id}/settings/ssl`, {
-        method: 'PATCH',
-        body: JSON.stringify({ value: 'strict' }),
-      });
-      console.log('🔒 Atualizado com sucesso para Full (strict)!');
-    } else {
-      console.log('• Modo SSL já está configurado como Full (strict).');
-    }
-  } catch (err) {
-    console.warn(`⚠️ Não foi possível alterar a configuração SSL: ${err.message}`);
-  }
-
-  // 6. Desativar Browser Integrity Check (BIC) - Resolve Cloudflare Error 1010
-  console.log('\n--- 4. Desativando Browser Integrity Check (BIC - Corrige Erro 1010) ---');
-  try {
-    const bic = await cfRequest(`/zones/${zone.id}/settings/browser_check`);
-    if (bic.value !== 'off') {
-      process.stdout.write(`• Status atual do BIC: ${bic.value}. Desativando para permitir MCP e Plugins... `);
-      await cfRequest(`/zones/${zone.id}/settings/browser_check`, {
-        method: 'PATCH',
-        body: JSON.stringify({ value: 'off' }),
-      });
-      console.log('✅ Desativado com sucesso (Error 1010 eliminado)!');
-    } else {
-      console.log('• Browser Integrity Check já está desativado (off).');
-    }
-  } catch (err) {
-    console.warn(`⚠️ Não foi possível alterar Browser Integrity Check: ${err.message}`);
-  }
-
-  // 7. Ajustar Security Level para evitar desafios de captcha em chamadas automatizadas de MCP/APIs
-  console.log('\n--- 5. Ajustando Nível de Segurança (Security Level) para APIs/MCP ---');
-  try {
-    const sec = await cfRequest(`/zones/${zone.id}/settings/security_level`);
-    if (sec.value !== 'essentially_off' && sec.value !== 'low') {
-      process.stdout.write(`• Nível atual: ${sec.value}. Ajustando para permissivo em APIs... `);
-      try {
-        await cfRequest(`/zones/${zone.id}/settings/security_level`, {
-          method: 'PATCH',
-          body: JSON.stringify({ value: 'essentially_off' }),
-        });
-        console.log('✅ Atualizado para essentially_off!');
-      } catch {
-        await cfRequest(`/zones/${zone.id}/settings/security_level`, {
-          method: 'PATCH',
-          body: JSON.stringify({ value: 'low' }),
-        });
-        console.log('✅ Atualizado para low!');
-      }
-    } else {
-      console.log(`• Security Level já está em nível brando (${sec.value}).`);
-    }
-  } catch (err) {
-    console.warn(`⚠️ Não foi possível alterar Security Level: ${err.message}`);
-  }
+  // Settings da zona (browser_check/BIC, security_level, min_tls_version, ssl)
+  // são gerenciados por cloudflare/zone/zone.config.mjs via pipeline
+  // cloudflare-zone.yml — não alterar neste script.
 
   // 8. Otimizar Challenge TTL para reduzir repetição de desafios
   console.log('\n--- 6. Verificando Challenge TTL ---');
