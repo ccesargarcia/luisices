@@ -16,7 +16,7 @@ import { canArchiveOrder, getArchiveIneligibleReason } from '../utils/orderArchi
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useFirebaseCustomers } from '../../hooks/useFirebaseCustomers';
 import { SendEmailDialog } from './emails/SendEmailDialog';
-import { Fragment, useState, useMemo, useEffect, useRef } from 'react';
+import { Fragment, useState, useMemo, useEffect } from 'react';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { firebaseUserService } from '../../services/firebaseUserService';
 import { firebaseStorageService } from '../../services/firebaseStorageService';
@@ -31,7 +31,7 @@ import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
 import { reconstructOrderProducts } from '../utils/reconstructOrderProducts';
 import { secureRandomId } from '../utils/random';
 import { formatDate, formatDateShort } from '../utils/date';
-import { ORDER_DETAILS_TABS, ORDER_INFO_PART_BY_TAB, ORDER_MORE_ACTIONS, ORDER_STATUS_OPTIONS, DEFAULT_ORDER_DETAILS_TAB, getOrderDetailsTabScrollLeft, getOrderHeaderDeliveryText, getOrderStatusSelectState, isOrderDetailsTabPersistent, type OrderDetailsTabValue } from '../utils/orderDetailsTabs';
+import { ORDER_DETAILS_TABS, ORDER_INFO_PART_BY_TAB, ORDER_MORE_ACTIONS, ORDER_STATUS_OPTIONS, DEFAULT_ORDER_DETAILS_TAB, getOrderHeaderDeliveryText, getOrderStatusSelectState, isOrderDetailsTabPersistent, type OrderDetailsTabValue } from '../utils/orderDetailsTabs';
 import { loadPendingOrderOperation, savePendingOrderOperation, clearPendingOrderOperation, isDefinitiveOrderRejection, PendingOrderOperation } from '../../services/pendingOrderOperations';
 import { OrderInfoView } from './orders/OrderInfoView';
 import { OrderWhatsAppNoticesSection } from './orders/OrderWhatsAppNoticesSection';
@@ -286,31 +286,6 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
       && (order.userId === user?.uid || order.assignedTo === user?.uid))));
   const [isEditing, setIsEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<OrderDetailsTabValue>(DEFAULT_ORDER_DETAILS_TAB);
-  const tabsScrollRef = useRef<HTMLDivElement>(null);
-
-  // Faixa de abas: a barra de rolagem nativa fica escondida (utility
-  // `scrollbar-none`) e a rolagem é por toque/arrastar; para a aba ativa
-  // nunca ficar cortada fora da vista, ela é centralizada na faixa sempre
-  // que a seleção muda ou o modal abre no modo de visualização.
-  useEffect(() => {
-    if (!open || isEditing) return;
-    const container = tabsScrollRef.current;
-    if (!container) return;
-    const activeTrigger = container.querySelector<HTMLElement>('[data-state="active"]');
-    if (!activeTrigger) return;
-    const containerRect = container.getBoundingClientRect();
-    const triggerRect = activeTrigger.getBoundingClientRect();
-    const target = getOrderDetailsTabScrollLeft({
-      scrollLeft: container.scrollLeft,
-      clientWidth: container.clientWidth,
-      scrollWidth: container.scrollWidth,
-      triggerOffsetLeft: triggerRect.left - containerRect.left,
-      triggerWidth: triggerRect.width,
-    });
-    if (target !== null && Math.abs(target - container.scrollLeft) > 1) {
-      container.scrollTo({ left: target, behavior: 'smooth' });
-    }
-  }, [activeTab, open, isEditing]);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [editOperationId, setEditOperationId] = useState<string | null>(null);
   const [hasPendingEdit, setHasPendingEdit] = useState(false);
@@ -1165,17 +1140,45 @@ Equipe ${settings?.businessName || 'Luisices'}`;
               onValueChange={(value) => setActiveTab(value as OrderDetailsTabValue)}
               className="flex min-h-0 flex-1 flex-col gap-0"
             >
-              <div className="relative shrink-0">
-                <div ref={tabsScrollRef} className="scrollbar-none overflow-x-auto px-4 pt-3 sm:px-6 lg:px-7">
-                  <TabsList className="h-11 w-max min-w-full" aria-label="Seções dos detalhes do pedido">
-                    {ORDER_DETAILS_TABS.map((tab) => (
-                      <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 flex-1 px-3 whitespace-nowrap">
-                        {tab.label}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
+              {/*
+                Navegação das seções (correção de 2026-12-21): a faixa de
+                abas rolável na horizontal foi aposentada — no celular era
+                preciso varrer a faixa de lado para alcançar as seções, o
+                que ia contra a responsividade do modal (relato em vídeo do
+                Caio). Abaixo de `lg`, quem navega é um menu suspenso
+                (Select), na mesma linha e com o mesmo respiro da faixa;
+                em `lg`+ a faixa volta SEM contêiner rolável: lista em
+                largura total e cada aba com exatamente ¼ da largura. A
+                troca entre os dois formatos é só por CSS (`lg:hidden` ×
+                `hidden lg:flex`), sem hook de viewport, e os dois
+                controles dirigem o mesmo `activeTab` controlado do Tabs —
+                nenhum dos dois rola de lado.
+              */}
+              <div className="shrink-0 px-4 pt-3 sm:px-6 lg:px-7">
+                <div className="lg:hidden">
+                  <Select
+                    value={activeTab}
+                    onValueChange={(value) => setActiveTab(value as OrderDetailsTabValue)}
+                  >
+                    <SelectTrigger className="min-h-11 w-full" aria-label="Seção do pedido">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ORDER_DETAILS_TABS.map((tab) => (
+                        <SelectItem key={tab.value} value={tab.value} className="min-h-11">
+                          {tab.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
-                <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background to-transparent sm:hidden" />
+                <TabsList className="hidden h-11 w-full lg:flex" aria-label="Seções dos detalhes do pedido">
+                  {ORDER_DETAILS_TABS.map((tab) => (
+                    <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 flex-1 px-3 whitespace-nowrap">
+                      {tab.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
               </div>
 
               <TabsContent value="resumo" forceMount={isOrderDetailsTabPersistent('resumo') ? true : undefined} className="mt-0 min-h-0 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-7 order-details-scrollbar data-[state=inactive]:hidden">
