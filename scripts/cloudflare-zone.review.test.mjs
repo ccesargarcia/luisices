@@ -43,7 +43,7 @@ function zoneStubTransport(zones) {
     async request(method, path) {
       seen.push(path);
       if (path.startsWith('/zones?')) return zones;
-      if (path.includes('/settings/bot_management')) return { fight_mode: false };
+      if (path.includes('/bot_management')) return { fight_mode: false };
       if (/\/settings(\?|$)/.test(path)) return Object.entries(zoneConfig.settings).map(([id, value]) => ({ id, value }));
       if (/\/rulesets(\?|$)/.test(path)) return [];
       throw new Error(`stub: ${path}`);
