@@ -363,7 +363,9 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
       await firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1');
 
       expect(doc).toHaveBeenCalledWith({}, 'users', 'user-1', 'whatsappNoticeTemplates', 'tpl-1');
-      expect(deleteDoc).toHaveBeenCalled();
+      // A escrita da exclusão é a transação condicionada à versão —
+      // não um deleteDoc solto (ver a regressão ABA abaixo).
+      expect(runTransaction).toHaveBeenCalled();
       expect(store.size).toBe(0);
     });
 
@@ -401,7 +403,7 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
     it('excluir um modelo que JÁ NÃO EXISTE resolve sem fazer nada (duas abas, clique duplicado)', async () => {
       await expect(firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-fantasma')).resolves.toBeUndefined();
 
-      expect(deleteDoc).not.toHaveBeenCalled();
+      expect(runTransaction).not.toHaveBeenCalled();
       expect(storageMocks.deleteNoticeTemplateImage).not.toHaveBeenCalled();
     });
 
@@ -451,6 +453,80 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
         .toBe('users/user-1/whatsapp-notices/templates/ano_20novo-' + 'd'.repeat(32) + '.webp');
       const list = await firebaseNoticeTemplateService.listTemplates('user-1');
       expect(list.map((t) => t.name)).toEqual(['Ano Novo']);
+    });
+
+    it('REGRESSÃO (Codex #402): exclusão ATRASADA que leu o documento ANTIGO não apaga o modelo RECRIADO com o mesmo nome (ABA do ID determinístico)', async () => {
+      // Duas abas excluem o mesmo modelo. A aba B LEU o documento
+      // antigo (a leitura dela é o dado velho, capturado antes de tudo);
+      // a aba A conclui a exclusão dela (documento + objeto); a
+      // operadora RECRIA o modelo com o mesmo nome — mesmo ID
+      // determinístico, documento NOVO, com outra cópia de imagem em
+      // outro caminho. Só então a exclusão da aba B executa a escrita
+      // dela. No desenho anterior, o deleteDoc incondicional da B
+      // apagava o documento NOVO (o caminho único protegia a imagem
+      // nova, não o documento). Com a exclusão transacional
+      // condicionada à versão observada (imagePath + createdAt +
+      // texto), a transação da B enxerga OUTRA encarnação do documento
+      // e é descartada em silêncio: nada é apagado, nenhum objeto é
+      // tocado.
+      const oldData = storedDoc({ imageUrl: IMAGE.url, imagePath: IMAGE.path, text: 'Texto antigo' });
+      seed('natal', oldData);
+      bucket.set(IMAGE_PATH, 'BYTES-DA-VERSÃO-ANTIGA');
+
+      // Aba A: exclusão legítima e completa da versão antiga.
+      await firebaseNoticeTemplateService.deleteTemplate('user-1', 'natal');
+      expect(store.has(`${COLLECTION_PATH}/natal`)).toBe(false);
+      expect(bucket.has(IMAGE_PATH)).toBe(false);
+      expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledTimes(1);
+      expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledWith(IMAGE_PATH);
+
+      // A operadora recria o modelo com o mesmo nome: documento novo,
+      // texto novo e a cópia própria dela em OUTRO caminho.
+      const newPath = 'users/user-1/whatsapp-notices/templates/natal-' + '7'.repeat(32) + '.webp';
+      bucket.set(newPath, 'BYTES-DA-VERSÃO-NOVA');
+      await firebaseNoticeTemplateService.createTemplate('user-1', {
+        name: 'Natal',
+        text: 'Texto recriado',
+        image: { url: `https://cdn.example/${newPath}`, path: newPath },
+      });
+      expect(store.get(`${COLLECTION_PATH}/natal`)?.imagePath).toBe(newPath);
+
+      // Aba B: a leitura dela é o documento ANTIGO (mockada uma única
+      // vez — é a observação que ela fez antes da exclusão da A e da
+      // recriação); a escrita dela só acontece agora.
+      (getDoc as any).mockImplementationOnce(async () => ({
+        exists: () => true,
+        data: () => oldData,
+      }));
+      await expect(firebaseNoticeTemplateService.deleteTemplate('user-1', 'natal')).resolves.toBeUndefined();
+
+      // O modelo recriado e a imagem dele sobrevivem intactos; a
+      // exclusão descartada não apagou objeto nenhum.
+      expect(store.get(`${COLLECTION_PATH}/natal`)?.imagePath).toBe(newPath);
+      expect(store.get(`${COLLECTION_PATH}/natal`)?.text).toBe('Texto recriado');
+      expect(bucket.get(newPath)).toBe('BYTES-DA-VERSÃO-NOVA');
+      expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledTimes(1);
+      expect(storageMocks.deleteNoticeTemplateImage).not.toHaveBeenCalledWith(newPath);
+    });
+
+    it('duas exclusões SIMULTÂNEAS do mesmo modelo: as duas resolvem, documento e objeto somem, e o objeto é apagado UMA vez só', async () => {
+      seed('tpl-1', storedDoc({ imageUrl: IMAGE.url, imagePath: IMAGE.path }));
+      bucket.set(IMAGE_PATH, 'BYTES');
+
+      await expect(
+        Promise.all([
+          firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1'),
+          firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1'),
+        ]),
+      ).resolves.toEqual([undefined, undefined]);
+
+      // Uma das transações apagou a versão observada; a outra re-leu,
+      // não achou (ou achou a mesma versão já condenada) e não repetiu
+      // a remoção do objeto.
+      expect(store.size).toBe(0);
+      expect(bucket.has(IMAGE_PATH)).toBe(false);
+      expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledTimes(1);
+      expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledWith(IMAGE_PATH);
     });
   });
 });

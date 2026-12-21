@@ -21,7 +21,12 @@
  * caminho — excluir o modelo apaga o documento e o objeto guardado
  * nele, sem consultar mais ninguém, e uma exclusão antiga pausada no
  * meio do caminho não alcança a cópia de uma recriação posterior do
- * mesmo nome. (Até 2026-12-21 os modelos compartilhavam o objeto
+ * mesmo nome. A exclusão do DOCUMENTO é transacional e condicionada
+ * à versão observada (testemunha `imagePath` + `createdAt` + `text`):
+ * como o ID é determinístico pelo nome, uma exclusão atrasada que leu
+ * a encarnação antiga não apaga a encarnação recriada sob o mesmo ID
+ * — ela é descartada em silêncio, sem tocar objeto nenhum (ver
+ * `deleteTemplate`). (Até 2026-12-21 os modelos compartilhavam o objeto
  * deduplicado por hash do upload avulso, o que exigia um registro
  * transacional de referências para coordenar a limpeza; o Caio achou a
  * máquina desproporcional e aprovou a simplificação: cópia própria por
@@ -38,7 +43,6 @@
 
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -70,6 +74,67 @@ export interface CreateSavedOrderNoticeTemplateInput {
 
 function templatesCollection(userId: string) {
   return collection(db, 'users', userId, 'whatsappNoticeTemplates');
+}
+
+/**
+ * Testemunha de versão de um documento de modelo: os campos que
+ * identificam AQUELA encarnação do documento, e só ela. Como o ID é
+ * determinístico pelo nome, excluir e recriar "Natal" produz OUTRO
+ * documento sob o MESMO ID — o ID sozinho não diz qual encarnação é.
+ * A testemunha mínima e robusta é:
+ *
+ * - `imagePath`: o caminho da cópia traz o sufixo aleatório da
+ *   tentativa que a subiu — duas encarnações com imagem NUNCA têm o
+ *   mesmo caminho, nem criadas no mesmo instante;
+ * - `createdAt`: o carimbo do servidor daquela criação — distingue as
+ *   encarnações sem imagem (imagePath nulo nas duas);
+ * - `text`: o conteúdo que a operadora viu ao confirmar; uma
+ *   recriação com texto diferente é outro modelo em tudo que importa,
+ *   e o campo cobre até a colisão teórica de carimbos na mesma
+ *   resolução de milissegundo.
+ *
+ * (`name` não entra: o ID deriva dele, então é idêntico por
+ * construção; `imageUrl` é redundante com `imagePath` — nascem juntos
+ * na mesma tentativa.)
+ */
+interface SavedNoticeTemplateVersionWitness {
+  imagePath: string | null;
+  text: string;
+  createdAtKey: string | null;
+}
+
+/** Forma comparável do carimbo de criação, venha ele como Timestamp
+ * resolvido, como string (leituras que o trazem serializado) ou
+ * ausente. */
+function createdAtVersionKey(raw: unknown): string | null {
+  if (raw && typeof raw === 'object') {
+    const timestamp = raw as { toMillis?: unknown; toDate?: unknown };
+    if (typeof timestamp.toMillis === 'function') {
+      return `ms:${(timestamp.toMillis as () => number).call(raw)}`;
+    }
+    if (typeof timestamp.toDate === 'function') {
+      return `ms:${(timestamp.toDate as () => Date).call(raw).getTime()}`;
+    }
+    return null;
+  }
+  return typeof raw === 'string' ? `raw:${raw}` : null;
+}
+
+function savedNoticeTemplateVersionWitness(
+  data: Record<string, unknown> | undefined,
+): SavedNoticeTemplateVersionWitness {
+  return {
+    imagePath: typeof data?.imagePath === 'string' && data.imagePath ? data.imagePath : null,
+    text: typeof data?.text === 'string' ? data.text : '',
+    createdAtKey: createdAtVersionKey(data?.createdAt),
+  };
+}
+
+function isSameSavedNoticeTemplateVersion(
+  a: SavedNoticeTemplateVersionWitness,
+  b: SavedNoticeTemplateVersionWitness,
+): boolean {
+  return a.imagePath === b.imagePath && a.text === b.text && a.createdAtKey === b.createdAtKey;
 }
 
 function mapTemplateDoc(id: string, data: Record<string, unknown> | undefined): SavedOrderNoticeTemplate {
@@ -179,6 +244,22 @@ export class FirebaseNoticeTemplateService {
    * criado a partir da mesma imagem-fonte tem a cópia dele, intacta,
    * em outro caminho.
    *
+   * A exclusão é TRANSACIONAL E CONDICIONADA À VERSÃO OBSERVADA
+   * (achado do Codex no PR #402 — o problema ABA do ID
+   * determinístico): a leitura inicial captura a testemunha de versão
+   * da encarnação que a operadora mandou excluir, e a transação
+   * relê o documento e só apaga se ele ainda for ESSA encarnação.
+   * Sem isso, a exclusão atrasada de uma aba apagava o modelo
+   * RECRIADO com o mesmo nome pela outra aba: as duas leram o
+   * documento antigo, uma concluiu, a operadora recriou (mesmo ID,
+   * documento novo) e o delete pendente da outra derrubava o novo —
+   * o caminho único por tentativa protegia a imagem nova, não o
+   * documento novo. Com a condição, a exclusão cujo alvo foi
+   * substituído é DESCARTADA EM SILÊNCIO (o alvo dela não existe
+   * mais) e nenhum objeto é apagado; a remoção do objeto só acontece
+   * quando a transação de fato apagou, mirando o caminho da versão
+   * apagada (que é o da testemunha conferida).
+   *
    * Semântica de falha: a exclusão do MODELO é a fonte da verdade. O
    * documento é apagado primeiro; se a remoção do objeto falhar, ela
    * fica só registrada em log e a exclusão NÃO é desfeita (ressuscitar
@@ -186,7 +267,7 @@ export class FirebaseNoticeTemplateService {
    * órfão num caminho que ninguém mais referencia é inofensivo).
    * Excluir um modelo que já não existe resolve sem fazer nada —
    * duas abas excluindo o mesmo modelo ao mesmo tempo terminam as
-   * duas bem.
+   * duas bem (a segunda transação relê, não acha a versão e descarta).
    */
   async deleteTemplate(userId: string, templateId: string): Promise<void> {
     if (!userId || !templateId) {
@@ -195,16 +276,33 @@ export class FirebaseNoticeTemplateService {
     const docRef = doc(db, 'users', userId, 'whatsappNoticeTemplates', templateId);
     const snapshot = await getDoc(docRef);
     if (!snapshot.exists()) return;
-    const imagePath = mapTemplateDoc(
-      templateId,
+    const observed = savedNoticeTemplateVersionWitness(
       snapshot.data() as Record<string, unknown>,
-    ).image?.path ?? null;
+    );
 
-    await deleteDoc(docRef);
+    let deleted = false;
+    await runTransaction(db, async (transaction) => {
+      // A função de atualização pode ser REEXECUTADA pelo SDK sob
+      // contenção: o veredito nasce de novo a cada passada e só vale
+      // o da passada que de fato comita.
+      deleted = false;
+      const current = await transaction.get(docRef);
+      if (!current.exists()) return;
+      if (
+        !isSameSavedNoticeTemplateVersion(
+          observed,
+          savedNoticeTemplateVersionWitness(current.data() as Record<string, unknown>),
+        )
+      ) {
+        return;
+      }
+      transaction.delete(docRef);
+      deleted = true;
+    });
 
-    if (!imagePath) return;
+    if (!deleted || !observed.imagePath) return;
     try {
-      await firebaseStorageService.deleteNoticeTemplateImage(imagePath);
+      await firebaseStorageService.deleteNoticeTemplateImage(observed.imagePath);
     } catch (error) {
       console.warn('Modelo excluído, mas não foi possível apagar a imagem dele do bucket; o objeto ficou órfão no caminho exclusivo do modelo.', error);
     }

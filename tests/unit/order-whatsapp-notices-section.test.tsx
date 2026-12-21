@@ -1388,4 +1388,124 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     expect(items).toContain('Ano Novo');
     expect(items).not.toContain('Natal');
   });
+
+  it('REGRESSÃO (Codex #402): exclusão EM VOO × troca de pedido — a conclusão tardia NÃO reseta a seleção nem o editor do pedido novo', async () => {
+    // O furo simétrico ao do salvamento, no caminho da EXCLUSÃO: a
+    // conclusão não tinha guarda nenhuma — com o deleteTemplate
+    // pendente, trocar de pedido fazia a conclusão tardia resetar a
+    // seleção do pedido NOVO e recarregar a lista por cima dele.
+    const pending = deferred<void>();
+    templateServiceMocks.listTemplates.mockResolvedValue([SAVED_NATAL, SAVED_MAES]);
+    templateServiceMocks.deleteTemplate.mockImplementation(() => pending.promise);
+    const otherOrder = {
+      ...baseOrder,
+      id: 'ord-2',
+      orderNumber: '2026-0002',
+      customerName: 'Outra Cliente',
+    };
+    const rerenderOrder = async (order: any) => {
+      await act(async () => {
+        root!.render(<OrderWhatsAppNoticesSection order={order} />);
+      });
+      await flush();
+    };
+
+    // Pedido 1: seleciona o modelo e confirma a exclusão — o serviço
+    // fica EM VOO, pendente.
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+    await clickEl(buttonByText('Excluir modelo')!);
+    await flush();
+    const dialog = document.querySelector('[role="alertdialog"]');
+    expect(dialog, 'confirmação de exclusão aberta').toBeTruthy();
+    const confirm = Array.from(dialog!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Excluir',
+    )!;
+    await clickEl(confirm);
+    await flush();
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledTimes(1);
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', 'tpl-natal');
+
+    // A operadora TROCA de pedido com a exclusão em voo e começa a
+    // compor outro aviso no pedido 2.
+    await rerenderOrder(otherOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await typeInto(textarea(), 'Rascunho do pedido 2');
+    await typeInto(nameInput()!, 'Páscoa');
+
+    // SÓ AGORA a exclusão do pedido 1 conclui.
+    await act(async () => {
+      pending.resolve();
+    });
+    await flush();
+
+    // Contrato: a conclusão descartada não reseta a seleção nem limpa
+    // o que a operadora está compondo no pedido novo. (A exclusão em
+    // si aconteceu no serviço — ela é do dono, não do pedido.)
+    expect(kindTrigger().textContent, 'a seleção do pedido 2 continua no editor').toContain('Novo personalizado');
+    expect(textarea().value, 'o texto digitado no pedido 2 sobrevive').toBe('Rascunho do pedido 2');
+    expect(nameInput()?.value, 'o nome digitado no pedido 2 sobrevive').toBe('Páscoa');
+  });
+
+  it('REGRESSÃO (Codex #402): exclusão EM VOO × troca de TENANT — a conclusão tardia NÃO recarrega a lista com o dono antigo nem toca na tela atual', async () => {
+    // Pior que a troca de pedido: a conclusão antiga chamava
+    // loadSavedTemplates com o dono ANTERIOR — essa chamada reivindica
+    // o ref de dono da carga, a resposta passa pela guarda e a lista
+    // do tenant anterior SUBSTITUI a do tenant atual na tela.
+    const pending = deferred<void>();
+    const tenant2Template = { id: 'tpl-ano-novo', name: 'Ano Novo', text: 'Feliz ano novo, {nome}!', image: null, createdAt: null };
+    templateServiceMocks.listTemplates.mockImplementation(async (ownerId: string) =>
+      ownerId === 'user-2' ? [tenant2Template] : [SAVED_NATAL],
+    );
+    templateServiceMocks.deleteTemplate.mockImplementation(() => pending.promise);
+    const rerenderOrder = async (order: any) => {
+      await act(async () => {
+        root!.render(<OrderWhatsAppNoticesSection order={order} />);
+      });
+      await flush();
+    };
+
+    // Tenant 1 (user-1): seleciona o modelo dele e confirma a
+    // exclusão — pendente no serviço.
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Natal');
+    await clickEl(buttonByText('Excluir modelo')!);
+    await flush();
+    const dialog = document.querySelector('[role="alertdialog"]');
+    const confirm = Array.from(dialog!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Excluir',
+    )!;
+    await clickEl(confirm);
+    await flush();
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', 'tpl-natal');
+
+    // MESMO pedido, outro tenant (userId muda, o id do pedido não): a
+    // geração da exclusão não avança — quem barra a conclusão é a
+    // revalidação do DONO EXIBIDO depois do await. A seção do tenant 2
+    // carrega a lista DELE e a operadora seleciona o modelo dele.
+    await rerenderOrder({ ...baseOrder, userId: 'user-2' });
+    await chooseSelectItem('#order-notice-kind', 'Ano Novo');
+    expect(kindTrigger().textContent).toContain('Ano Novo');
+    const user1LoadsBeforeResolve = templateServiceMocks.listTemplates.mock.calls.filter(
+      (call: any[]) => call[0] === 'user-1',
+    ).length;
+
+    // SÓ AGORA a exclusão do tenant 1 conclui.
+    await act(async () => {
+      pending.resolve();
+    });
+    await flush();
+
+    // Nenhuma recarga com o dono antigo foi disparada pela conclusão,
+    // a seleção do tenant atual sobrevive e a lista continua sendo a
+    // DELE (o modelo do tenant 1 não aparece).
+    const user1LoadsAfterResolve = templateServiceMocks.listTemplates.mock.calls.filter(
+      (call: any[]) => call[0] === 'user-1',
+    ).length;
+    expect(user1LoadsAfterResolve, 'nenhuma recarga com o dono antigo depois da troca').toBe(user1LoadsBeforeResolve);
+    expect(kindTrigger().textContent, 'a seleção do tenant atual sobrevive').toContain('Ano Novo');
+    const items = await listKindMenuItems();
+    expect(items).toContain('Ano Novo');
+    expect(items).not.toContain('Natal');
+  });
 });

@@ -140,6 +140,19 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // de sucesso continua valendo.
   const saveTemplateOrderIdRef = useRef<string | null>(null);
   const saveTemplateGenerationRef = useRef(0);
+  // Dono (pedido) e geração da EXCLUSÃO em voo (achado do Codex no
+  // PR #402): a conclusão de handleDeleteTemplate não tinha guarda
+  // nenhuma — trocar de pedido/tenant com a exclusão pendente fazia a
+  // conclusão tardia resetar a seleção do pedido NOVO e disparar a
+  // recarga com o dono ANTIGO, e essa recarga reivindica o ref de dono
+  // da carga, de modo que a lista do tenant anterior substituía a do
+  // atual na tela. Espelha a guarda do salvamento: o efeito de troca
+  // de pedido anula o dono e avança a geração, e a conclusão só reseta
+  // e recarrega se a exclusão ainda for a vigente e o dono exibido for
+  // o dela. A exclusão em si já aconteceu no serviço (ela é do dono,
+  // não do pedido) e o toast de sucesso continua valendo.
+  const deleteTemplateOrderIdRef = useRef<string | null>(null);
+  const deleteTemplateGenerationRef = useRef(0);
   // Modo de envio: o checkbox "Enviar com o texto" nasce DESMARCADO sempre
   // (padrão = enviar só a arte) e renasce a cada pedido exibido, no mesmo
   // efeito que reseta seleção e rascunhos. Trocar de aviso dentro do mesmo
@@ -209,6 +222,8 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     customImageFileRef.current = null;
     saveTemplateOrderIdRef.current = null;
     saveTemplateGenerationRef.current += 1;
+    deleteTemplateOrderIdRef.current = null;
+    deleteTemplateGenerationRef.current += 1;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id]);
 
@@ -635,21 +650,51 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     if (!selectedSavedTemplate || deletingTemplate) return;
     const template = selectedSavedTemplate;
     setDeletingTemplate(true);
+    // Guarda de dono/geração da exclusão (achado do Codex no PR #402):
+    // pedido, dono e geração capturados AGORA, espelhando a do
+    // salvamento. Se a operadora trocar de pedido com a exclusão em
+    // voo, o efeito de troca anula o dono e avança a geração; se
+    // trocar só de tenant (mesmo pedido), quem muda é o dono exibido.
+    // Nos dois casos a conclusão tardia é descartada em silêncio —
+    // sem resetar a seleção do pedido novo e, principalmente, sem
+    // disparar a recarga com o dono antigo: operação antiga não pode
+    // reivindicar a lista de novo.
+    const deleteOwnerId = order.userId;
+    const deleteOrderId = order.id;
+    const deleteGeneration = deleteTemplateGenerationRef.current;
+    deleteTemplateOrderIdRef.current = deleteOrderId;
+    const isCurrentDelete = () =>
+      deleteTemplateOrderIdRef.current === deleteOrderId
+      && deleteTemplateGenerationRef.current === deleteGeneration;
     try {
-      await firebaseNoticeTemplateService.deleteTemplate(order.userId, template.id);
-      setSavedDrafts((prev) => {
-        const next = { ...prev };
-        delete next[template.id];
-        return next;
-      });
-      setSelection(suggestedSelection ?? 'order-ready');
-      setDeleteTemplateDialogOpen(false);
-      await loadSavedTemplates(order.userId);
+      await firebaseNoticeTemplateService.deleteTemplate(deleteOwnerId, template.id);
+      // Geração e dono exibido REVALIDADOS depois do await, antes de
+      // qualquer reset e antes de iniciar a recarga — o mesmo desenho
+      // da conclusão do salvamento.
+      if (isCurrentDelete() && displayedSavedTemplatesOwnerRef.current === deleteOwnerId) {
+        setSavedDrafts((prev) => {
+          const next = { ...prev };
+          delete next[template.id];
+          return next;
+        });
+        setSelection(suggestedSelection ?? 'order-ready');
+        setDeleteTemplateDialogOpen(false);
+        await loadSavedTemplates(deleteOwnerId);
+      }
       toast.success(`Modelo "${template.name}" excluído.`);
     } catch {
-      toast.error('Não foi possível excluir o modelo. Tente novamente.');
+      // Erro tardio de uma exclusão cujo pedido já saiu da tela também
+      // não contamina a seção nova.
+      if (isCurrentDelete()) {
+        toast.error('Não foi possível excluir o modelo. Tente novamente.');
+      }
     } finally {
-      setDeletingTemplate(false);
+      // Idem para o destrave: com a troca de pedido, o efeito já zerou
+      // o estado; um finally tardio não pode destravar a exclusão NOVA
+      // que a operadora possa ter começado no pedido exibido.
+      if (isCurrentDelete()) {
+        setDeletingTemplate(false);
+      }
     }
   }
 
