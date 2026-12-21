@@ -17,6 +17,7 @@ import {
   resolveOrderNoticeTemplate,
   resolveSavedOrderNoticeImage,
   savedOrderNoticeSelectionValue,
+  savedOrderNoticeTemplateIdForName,
   shouldShowOrderWhatsAppNotices,
   shouldShowOrderWhatsAppNoticesFailClosed,
   sortSavedOrderNoticeTemplates,
@@ -1113,6 +1114,31 @@ describe('Modelos salvos de avisos (whatsappNotices)', () => {
       expect(getSavedOrderNoticeDuplicateNameError(existing, 'natal'))
         .toBe('Já existe um modelo chamado "Natal". Escolha outro nome.');
       expect(getSavedOrderNoticeDuplicateNameError(existing, 'Páscoa')).toBeNull();
+    });
+  });
+
+  describe('ID determinístico do modelo (unicidade atômica do nome — Codex #402)', () => {
+    it('deriva o ID da chave do nome: ASCII direto, o resto vira _ + hex do byte UTF-8', () => {
+      expect(savedOrderNoticeTemplateIdForName('Natal')).toBe('natal');
+      expect(savedOrderNoticeTemplateIdForName('Dia das Mães')).toBe('dia_20das_20m_c3_a3es');
+      expect(savedOrderNoticeTemplateIdForName('Volta às aulas')).toBe('volta_20_c3_a0s_20aulas');
+    });
+
+    it('é insensível a caixa e a espaços sobrando, como a comparação de duplicado', () => {
+      expect(savedOrderNoticeTemplateIdForName('  NATAL ')).toBe(savedOrderNoticeTemplateIdForName('Natal'));
+      expect(savedOrderNoticeTemplateIdForName('Dia   das  Mães')).toBe(savedOrderNoticeTemplateIdForName('Dia das Mães'));
+    });
+
+    it('é injetivo: nomes que só diferem por separador/caixa de caractere especial NÃO colidem', () => {
+      expect(savedOrderNoticeTemplateIdForName('A B')).not.toBe(savedOrderNoticeTemplateIdForName('A-B'));
+      expect(savedOrderNoticeTemplateIdForName('a_b')).not.toBe(savedOrderNoticeTemplateIdForName('a b'));
+      expect(savedOrderNoticeTemplateIdForName('Aniversário!')).not.toBe(savedOrderNoticeTemplateIdForName('Aniversário'));
+    });
+
+    it('o resultado usa só o alfabeto [a-z0-9_] exigido pelas regras, mesmo com emoji e acento', () => {
+      for (const name of ['Natal 🎄', 'Páscoa 🐰', 'Dia das Mães', '100% Afeto', 'A/B']) {
+        expect(savedOrderNoticeTemplateIdForName(name)).toMatch(/^[a-z0-9_]+$/);
+      }
     });
   });
 

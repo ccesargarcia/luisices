@@ -413,6 +413,29 @@ export class FirebaseStorageService {
   }
 
   /**
+   * Apaga a imagem personalizada dos avisos pelo hash do conteúdo
+   * (`users/{userId}/whatsapp-notices/{sha256}.webp`) — o caminho inverso
+   * do upload deduplicado acima. Quem chama é a exclusão de um modelo
+   * salvo de aviso, DEPOIS de conferir que nenhum outro modelo do mesmo
+   * dono usa o mesmo hash (a guarda de referência mora no serviço de
+   * modelos, porque é ele quem conhece os demais modelos).
+   *
+   * Objeto já inexistente conta como removido (idempotente); qualquer
+   * outra falha PROPAGA — a decisão de não desfazer a exclusão do modelo
+   * por causa do bucket é de quem chama, não daqui.
+   */
+  async deleteNoticeCustomImage(userId: string, hash: string): Promise<void> {
+    if (!userId || !hash) return;
+    const storageRef = ref(storage, `users/${userId}/whatsapp-notices/${hash}.webp`);
+    try {
+      await deleteObject(storageRef);
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'storage/object-not-found') return;
+      throw error;
+    }
+  }
+
+  /**
    * Gerar thumbnail de imagem via Canvas (máx 300px no lado maior em WebP)
    */
   private generateThumbnail(file: File, maxPx = 300): Promise<Blob | null> {

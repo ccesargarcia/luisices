@@ -47,6 +47,7 @@ import {
   resolveOrderNoticeTemplate,
   resolveSavedOrderNoticeImage,
   savedOrderNoticeSelectionValue,
+  sortSavedOrderNoticeTemplates,
   suggestOrderNoticeSelection,
   validateSavedOrderNoticeTemplateInput,
 } from '../../utils/whatsappNotices';
@@ -182,21 +183,26 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // Carga dos modelos salvos do dono do pedido. Recarrega quando o DONO
   // muda (não a cada pedido do mesmo dono) e após salvar/excluir. O
   // resultado tardio de um dono anterior é descartado pela guarda de dono.
-  const loadSavedTemplates = useCallback(async (ownerId: string) => {
-    if (!ownerId) return;
+  // Retorna true quando a lista foi lida com sucesso — o salvamento usa
+  // o retorno para preservar o modelo recém-criado quando a RECARGA
+  // falha (ver handleSaveTemplate).
+  const loadSavedTemplates = useCallback(async (ownerId: string): Promise<boolean> => {
+    if (!ownerId) return false;
     savedTemplatesOwnerRef.current = ownerId;
     setSavedTemplatesLoadState('loading');
     try {
       const list = await firebaseNoticeTemplateService.listTemplates(ownerId);
-      if (savedTemplatesOwnerRef.current !== ownerId) return;
+      if (savedTemplatesOwnerRef.current !== ownerId) return false;
       setSavedTemplates(list);
       setSavedTemplatesLoadState('ready');
+      return true;
     } catch {
-      if (savedTemplatesOwnerRef.current !== ownerId) return;
+      if (savedTemplatesOwnerRef.current !== ownerId) return false;
       // Degradação registrada: sem a lista, a seção segue com os avisos
       // fixos e o editor; os modelos apenas não aparecem.
       setSavedTemplates([]);
       setSavedTemplatesLoadState('error');
+      return false;
     }
   }, []);
 
@@ -276,13 +282,19 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // enviada (quando há) é a arte; senão, a arte oficial da seleção. Com a
   // imagem enviada, ela conta como arte para TODOS os efeitos da seção —
   // pré-carga, prévia e os modos de envio destravados (hasImage).
+  // Seleção de MODELO SALVO sem o modelo na lista (ex.: a recarga após
+  // salvar falhou) NUNCA cai na arte oficial: sem o modelo, não há arte
+  // — cair no fallback 'order-ready' poderia enviar a arte de "Pedido
+  // pronto" no lugar do aviso personalizado (achado do Codex no #402).
   const selectedImage = selectedSavedTemplate
     ? resolveSavedOrderNoticeImage(selectedSavedTemplate)
-    : resolveEffectiveOrderNoticeImage(
-        isCustomEditor ? 'custom' : (officialKind ?? 'order-ready'),
-        customImageChoice,
-        customUploadedImage,
-      );
+    : savedTemplateId
+      ? null
+      : resolveEffectiveOrderNoticeImage(
+          isCustomEditor ? 'custom' : (officialKind ?? 'order-ready'),
+          customImageChoice,
+          customUploadedImage,
+        );
 
   // Pré-carga da arte do aviso selecionado: a imagem é baixada quando a
   // operadora SELECIONA o aviso, não dentro do clique de enviar. Em
@@ -414,7 +426,13 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // não entra no modelo). Salvo, ele entra na lista já selecionado e o
   // editor renasce limpo para o próximo.
   async function handleSaveTemplate() {
-    if (disabled || savingTemplate) return;
+    // Guarda em profundidade (achado do Codex no PR #402): com o upload
+    // da imagem EM ANDAMENTO, salvar persistiria o modelo sem a imagem
+    // (ou com a anterior, numa troca) e o incremento de geração abaixo
+    // descartaria o resultado pendente — e como modelo salvo não se
+    // edita, o erro seria permanente. O botão já fica desabilitado
+    // nesse estado; a guarda aqui cobre qualquer outro caminho.
+    if (disabled || savingTemplate || customImageUploading) return;
     const name = normalizeSavedOrderNoticeName(newTemplateName);
     const validationError = validateSavedOrderNoticeTemplateInput({
       name,
@@ -440,7 +458,20 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
         text: customText,
         image: customUploadedImage,
       });
-      await loadSavedTemplates(order.userId);
+      // O modelo recém-criado entra no estado local ANTES de ser
+      // selecionado e ANTES da recarga (achado do Codex no PR #402): se
+      // a leitura seguinte falhar, a degradação da carga esvazia a lista
+      // — sem esta inclusão, a seleção ficaria pendurada num modelo fora
+      // da lista, com mensagem vazia e a arte podendo cair no aviso fixo.
+      const keepCreatedLocally = (list: SavedOrderNoticeTemplate[]) =>
+        sortSavedOrderNoticeTemplates([...list.filter((template) => template.id !== created.id), created]);
+      setSavedTemplates((prev) => keepCreatedLocally(prev));
+      const reloaded = await loadSavedTemplates(order.userId);
+      if (!reloaded) {
+        // A recarga falhou e esvaziou a lista: o modelo criado volta ao
+        // estado, para seguir selecionado com a arte e o texto DELE.
+        setSavedTemplates((prev) => keepCreatedLocally(prev));
+      }
       // O editor renasce limpo e a seleção cai no modelo recém-salvo: o
       // texto/imagem que a operadora vê passam a vir do modelo.
       customUploadGenerationRef.current += 1;
@@ -464,9 +495,10 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   }
 
   // Excluir o modelo selecionado (após a confirmação): ele some da lista
-  // e a seleção volta ao aviso sugerido/fixo. A imagem dele no bucket NÃO
-  // é apagada — ela é endereçada por hash e pode estar em uso por outro
-  // modelo ou envio.
+  // e a seleção volta ao aviso sugerido/fixo. A imagem dele no bucket é
+  // apagada JUNTO — mas só se nenhum outro modelo do dono usar o mesmo
+  // hash (a guarda de referência e a semântica de falha moram no serviço
+  // de modelos; decisão do Caio de 2026-12-21).
   async function handleDeleteTemplate() {
     if (!selectedSavedTemplate || deletingTemplate) return;
     const template = selectedSavedTemplate;
@@ -842,12 +874,17 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
             O modelo guarda o texto e a imagem enviada acima. Depois de salvo, ele aparece na lista
             pelo nome, para você e sua equipe, em qualquer pedido.
           </p>
+          {customImageUploading && (
+            <p className="text-xs text-muted-foreground">
+              Aguarde o envio da imagem terminar para salvar o modelo com ela.
+            </p>
+          )}
           <Button
             type="button"
             variant="outline"
             className="min-h-11"
             onClick={() => void handleSaveTemplate()}
-            disabled={disabled || savingTemplate}
+            disabled={disabled || savingTemplate || customImageUploading}
           >
             {savingTemplate ? (
               <Loader2 className="size-4 mr-2 animate-spin" />
@@ -924,9 +961,9 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
       </Button>
 
       {/* Confirmação de exclusão do modelo salvo: mesma pilha de diálogos
-          do restante do modal. Excluir NÃO apaga a imagem do bucket (ela é
-          endereçada por hash e pode ser reaproveitada) nem afeta envios
-          já feitos — só o modelo some da lista. */}
+          do restante do modal. Excluir apaga o modelo e, se nenhum outro
+          modelo usar a mesma imagem, também o objeto dela no bucket; não
+          afeta envios já feitos. */}
       <AlertDialog open={deleteTemplateDialogOpen} onOpenChange={setDeleteTemplateDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

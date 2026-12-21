@@ -839,6 +839,73 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
   });
 
+  it('REGRESSÃO (Codex #402): com o upload da imagem EM ANDAMENTO, "Salvar modelo" não salva — o modelo nasceria sem a imagem, sem conserto', async () => {
+    mockTemplateStore([]);
+    const upload = deferred<any>();
+    storageServiceMocks.uploadNoticeCustomImage.mockReturnValue(upload.promise);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await typeInto(nameInput()!, 'Natal');
+    await typeInto(textarea(), 'Feliz Natal, {nome}!');
+
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    // Upload em voo: o botão está desabilitado E, mesmo que um clique
+    // chegue ao handler, a guarda dele impede a gravação sem a imagem.
+    expect(bodyText()).toContain('Aguarde o envio da imagem terminar para salvar');
+    expect(saveModelButton()!.hasAttribute('disabled')).toBe(true);
+    await clickEl(saveModelButton()!);
+    await flush();
+    expect(templateServiceMocks.createTemplate).not.toHaveBeenCalled();
+
+    // Upload concluído: salvar destrava e o modelo nasce COM a imagem.
+    await act(async () => {
+      upload.resolve(UPLOAD_RESULT);
+    });
+    await flush();
+    expect(saveModelButton()!.hasAttribute('disabled')).toBe(false);
+    await clickEl(saveModelButton()!);
+    await flush();
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
+      name: 'Natal',
+      text: 'Feliz Natal, {nome}!',
+      image: { url: UPLOADED_URL, hash: 'a'.repeat(64) },
+    });
+  });
+
+  it('REGRESSÃO (Codex #402): se a RECARGA da lista falhar logo após salvar, o modelo criado continua selecionado com a arte e o texto DELE — nunca a arte oficial', async () => {
+    const created = {
+      id: 'tpl-criado',
+      name: 'Natal',
+      text: 'Feliz Natal, {nome}!',
+      image: { url: UPLOADED_URL, hash: 'a'.repeat(64) },
+      createdAt: null,
+    };
+    // A carga da montagem funciona; TODA leitura depois disso falha —
+    // inclusive a recarga que o salvamento dispara.
+    templateServiceMocks.listTemplates
+      .mockResolvedValueOnce([])
+      .mockRejectedValue(new Error('firestore indisponível'));
+    templateServiceMocks.createTemplate.mockResolvedValue(created);
+    storageServiceMocks.uploadNoticeCustomImage.mockResolvedValue(UPLOAD_RESULT);
+
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await pickCustomImageFile(new File(['png'], 'arte.png', { type: 'image/png' }));
+    await typeInto(nameInput()!, 'Natal');
+    await clickEl(saveModelButton()!);
+    await flush();
+
+    // A degradação da recarga aparece, MAS o modelo recém-criado foi
+    // preservado no estado local: segue selecionado, na lista e com a
+    // imagem DELE no slot (no código antigo, o slot caía na arte oficial
+    // de "Pedido pronto" e a mensagem ficava vazia).
+    expect(bodyText()).toContain('Não foi possível carregar seus modelos salvos');
+    expect(kindTrigger().textContent).toContain('Natal');
+    expect(await listKindMenuItems()).toContain('Natal');
+    expect(slotImg()?.getAttribute('src')).toBe(UPLOADED_URL);
+    expect(badgeTexts()).toContain('Só a arte');
+  });
+
   it('nome DUPLICADO (mesmo com caixa diferente) é bloqueado com mensagem clara e NÃO chama o serviço', async () => {
     templateServiceMocks.listTemplates.mockResolvedValue([SAVED_NATAL]);
     await mount(baseOrder);

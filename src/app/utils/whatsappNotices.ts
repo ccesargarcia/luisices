@@ -297,6 +297,35 @@ function savedNoticeNameKey(name: string): string {
 }
 
 /**
+ * ID DETERMINÍSTICO do documento de um modelo salvo, derivado da chave
+ * do nome (normalizado, sem caixa). É a base da unicidade ATÔMICA do
+ * nome (correção do Codex no PR #402): como o ID é função do nome, duas
+ * criações do mesmo nome — em abas ou aparelhos diferentes, ao mesmo
+ * tempo — miram o MESMO documento, e a criação protegida por transação
+ * no serviço faz a segunda falhar em vez de gravar um duplicado
+ * indistinguível na seleção.
+ *
+ * Codificação: os bytes UTF-8 da chave em que letras/dígitos ASCII
+ * passam direto e qualquer outro byte vira `_` + o byte em hex
+ * minúsculo (`_20` para o espaço, `_c3_a3` para o "ã"). O resultado é
+ * injetivo (dá para decodificar sem ambiguidade: o próprio `_` vira
+ * `_5f`), usa só `[a-z0-9_]` — o alfabeto que as regras do Firestore
+ * exigem no ID ao criar — e nunca contém `/` nem é `.`/`..`.
+ */
+export function savedOrderNoticeTemplateIdForName(name: string): string {
+  const key = savedNoticeNameKey(name);
+  const bytes = new TextEncoder().encode(key);
+  let id = '';
+  for (const byte of bytes) {
+    const char = String.fromCharCode(byte);
+    id += byte < 0x80 && /[a-z0-9]/.test(char)
+      ? char
+      : `_${byte.toString(16).padStart(2, '0')}`;
+  }
+  return id;
+}
+
+/**
  * Procura um modelo com o MESMO nome (comparação sem caixa e sem espaços
  * sobrando): o nome é a identidade do modelo na seleção, então dois
  * modelos com o mesmo nome confundiriam a operadora — duplicado é

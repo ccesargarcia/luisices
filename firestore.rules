@@ -966,6 +966,13 @@ service cloud.firestore {
     // granular de pedidos, admin ou funcionário do tenant com a permissão.
     // Update é NEGADO de propósito: modelo salvo não é editado no lugar
     // (decisão de produto — cria-se outro ou exclui e recria).
+    // O ID do documento é DETERMINÍSTICO, derivado do nome normalizado
+    // pelo cliente (só [a-z0-9_], ver savedOrderNoticeTemplateIdForName):
+    // é o que torna a unicidade do nome atômica — duas criações do mesmo
+    // nome miram o mesmo documento, a criação protegida por transação no
+    // serviço falha para a segunda, e um setDoc sobre o ID existente cai
+    // no update negado aqui. A criação exige o ID nesse alfabeto, para
+    // nenhum caminho gravar modelo com ID aleatório fora do esquema.
     match /users/{userId}/whatsappNoticeTemplates/{templateId} {
       allow read: if (isOwner(userId) && userHasPerm('orders', 'view'))
         || isAdmin()
@@ -973,6 +980,7 @@ service cloud.firestore {
       allow create: if ((isOwner(userId) && userHasPerm('orders', 'create'))
           || isAdmin()
           || employeeHasTenantPerm(userId, 'orders', 'create'))
+        && templateId.matches('^[a-z0-9_]+$')
         && isValidSavedNoticeTemplate(request.resource.data);
       allow update: if false;
       allow delete: if (resource != null && isOwner(userId) && userHasPerm('orders', 'delete'))
