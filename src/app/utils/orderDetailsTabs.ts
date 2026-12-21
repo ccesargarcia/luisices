@@ -24,14 +24,21 @@ export type OrderDetailsTabValue =
 
 export interface OrderDetailsTab {
   value: OrderDetailsTabValue;
+  /** Rótulo completo, exibido na faixa a partir de `lg`. */
   label: string;
+  /**
+   * Rótulo compacto, exibido na faixa abaixo de `lg`: a faixa é sempre
+   * visível e nunca rola, então cada aba tem só ¼ da largura da tela —
+   * os nomes longos não caberiam inteiros lado a lado no celular.
+   */
+  shortLabel: string;
 }
 
 export const ORDER_DETAILS_TABS: readonly OrderDetailsTab[] = [
-  { value: 'resumo', label: 'Resumo' },
-  { value: 'producao-entrega', label: 'Produção e Entrega' },
-  { value: 'pagamentos', label: 'Pagamentos' },
-  { value: 'comunicacao-arquivos', label: 'Comunicação e Arquivos' },
+  { value: 'resumo', label: 'Resumo', shortLabel: 'Resumo' },
+  { value: 'producao-entrega', label: 'Produção e Entrega', shortLabel: 'Produção' },
+  { value: 'pagamentos', label: 'Pagamentos', shortLabel: 'Pagamentos' },
+  { value: 'comunicacao-arquivos', label: 'Comunicação e Arquivos', shortLabel: 'Comunicação' },
 ] as const;
 
 export const DEFAULT_ORDER_DETAILS_TAB: OrderDetailsTabValue = 'resumo';
