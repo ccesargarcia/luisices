@@ -254,18 +254,126 @@ export function getOrderNoticePhoneWarning(phone?: string | null): string | null
 export interface OrderNoticeSendInput {
   phone?: string | null;
   message: string;
+  /**
+   * Há uma arte selecionada para acompanhar o aviso? Com arte, o texto é
+   * OPCIONAL no envio: a operadora pode apagar tudo e mandar só a imagem.
+   * Sem arte, o texto continua obrigatório. (A opcionalidade é só do
+   * rascunho no modal; template salvo vazio nas configurações continua
+   * significando "usar o texto padrão" — ver `resolveOrderNoticeTemplate`.)
+   */
+  hasImage?: boolean;
 }
 
 /**
  * Validação prévia do envio de um aviso. Retorna a mensagem de erro a exibir
- * (toast) ou null quando o envio pode prosseguir.
+ * (toast) ou null quando o envio pode prosseguir. O envio só é bloqueado
+ * por falta de conteúdo quando não há NEM texto NEM imagem.
  */
 export function getOrderNoticeSendError(input: OrderNoticeSendInput): string | null {
   if (!isValidWhatsAppPhone(input.phone)) {
     return 'Cadastre um telefone válido para o cliente enviar pelo WhatsApp.';
   }
-  if (!input.message.trim()) {
+  if (!input.message.trim() && !input.hasImage) {
     return 'Escreva a mensagem do aviso antes de enviar.';
   }
+  return null;
+}
+
+/** Forma estrutural mínima do pedido para a sugestão automática de aviso. */
+export interface OrderNoticeSuggestionOrder {
+  status?: unknown;
+  payment?: { status?: unknown } | null;
+  deliveryDate?: unknown;
+  updatedAt?: unknown;
+  isArchived?: unknown;
+  shippingStatus?: unknown;
+  productionWorkflow?: {
+    steps?: { packaging?: { completedAt?: unknown } | null } | null;
+  } | null;
+}
+
+/** Tempo parado a partir do qual um pedido pronto vira lembrete de retirada. */
+export const PICKUP_REMINDER_WAIT_MS = 2 * 24 * 60 * 60 * 1000;
+
+function parseTimestampMs(value: unknown): number | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function startOfLocalDayMs(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+/**
+ * Sugestão AUTOMÁTICA de aviso pré-marcado ao abrir a seção, a partir do
+ * estado do pedido. Função pura: quem chama calcula UMA vez por pedido
+ * exibido (a operadora pode trocar livremente depois; a sugestão não se
+ * impõe a cada render). Retorna null quando nenhuma regra se aplica —
+ * nesse caso o componente mantém a seleção inicial dele.
+ *
+ * Regras (prioridade: Lembrete de retirada > Pedido pronto > Pagamento
+ * recebido):
+ * 1. Pedido PRONTO (`status === 'completed'`) aguardando retirada →
+ *    `'order-ready'`;
+ * 2. Pedido pronto parado há mais de 2 dias OU com a data de
+ *    entrega/retirada já vencida (e ainda não retirado) →
+ *    `'pickup-reminder'`;
+ * 3. Pagamento QUITADO (`payment.status === 'paid'`, o mesmo critério de
+ *    "quitado" do restante do app) e pedido ainda NÃO pronto
+ *    (`pending`/`in-progress`) → `'payment-received'`.
+ *
+ * Pedido já entregue (`shippingStatus === 'delivered'`) ou arquivado e
+ * pedido cancelado não recebem sugestão (ciclo encerrado).
+ *
+ * "Pronto desde quando": não existe um `statusChangedAt` no pedido. O
+ * sinal mais confiável é `productionWorkflow.steps.packaging.completedAt`
+ * — o backend grava esse carimbo (ISO) ao concluir a última etapa e, no
+ * mesmo update, marca o pedido como `completed`. Sem workflow, cai para
+ * `updatedAt` (última atualização do pedido).
+ */
+export function suggestOrderNoticeSelection(
+  order: OrderNoticeSuggestionOrder,
+  now: Date = new Date(),
+): OrderNoticeKind | null {
+  if (!order || typeof order !== 'object') return null;
+
+  // Ciclo encerrado: já entregue/retirado (expedição entregue ou pedido
+  // arquivado, que no Luisices só acontece com o pedido concluído e pago)
+  // ou cancelado — nenhum aviso faz sentido.
+  if (order.isArchived === true) return null;
+  if (typeof order.shippingStatus === 'string' && order.shippingStatus.trim().toLowerCase() === 'delivered') {
+    return null;
+  }
+
+  const status = typeof order.status === 'string' ? order.status : '';
+  if (status === 'cancelled') return null;
+
+  const isPaid =
+    !!order.payment && typeof order.payment === 'object' && order.payment.status === 'paid';
+
+  if (status === 'completed') {
+    const readySinceMs =
+      parseTimestampMs(order.productionWorkflow?.steps?.packaging?.completedAt) ??
+      parseTimestampMs(order.updatedAt);
+    const waitingTooLong = readySinceMs !== null && now.getTime() - readySinceMs > PICKUP_REMINDER_WAIT_MS;
+
+    let deliveryOverdue = false;
+    if (typeof order.deliveryDate === 'string' && order.deliveryDate.trim()) {
+      // Mesmo parse local (meio-dia) usado na interpolação de {data de entrega}.
+      const delivery = new Date(`${order.deliveryDate}T12:00:00`);
+      if (!Number.isNaN(delivery.getTime())) {
+        deliveryOverdue = startOfLocalDayMs(delivery) < startOfLocalDayMs(now);
+      }
+    }
+
+    if (waitingTooLong || deliveryOverdue) return 'pickup-reminder';
+    return 'order-ready';
+  }
+
+  if ((status === 'pending' || status === 'in-progress') && isPaid) {
+    return 'payment-received';
+  }
+
   return null;
 }
