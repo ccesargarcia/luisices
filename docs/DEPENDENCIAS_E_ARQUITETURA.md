@@ -13,18 +13,18 @@ Revisão estrutural inicial: **10/10/2026**. Fluxos de pedidos e publicação at
                                 │                  │              │               │
         ┌───────────────────────▼──────────────────▼──────────────▼───────────────▼───────────────────────┐
         │                              BORDA — CLOUDFLARE (DNS + Workers)                                │
-        │   api-worker  → roteia api.* p/ Functions e Vercel, injeta token de origem (x-cf-origin-token)   │
+        │   api-worker  → roteia api.* p/ Functions e Vercel (DEV/Beta), injeta token de origem (x-cf-origi│
         │   cdn-worker  → cache de mídia/assets        frontend-worker → serve o app                       │
         └──────┬──────────────────────────────────────────────┬───────────────────────┬──────────────────┘
                │                                              │                       │
    ┌───────────▼────────────┐                    ┌────────────▼───────────┐   ┌───────▼──────────────┐
-   │  FRONTEND — VERCEL     │                    │  BACKEND — FIREBASE    │   │  GATEWAY WHATSAPP    │
-   │  React 19 + Vite + TS  │                    │  Cloud Functions       │   │  Evolution API       │
-   │  Tailwind (design      │                    │  Node 22               │   │  wa.luisices.com.br  │
-   │  "Ateliê & Afeto")     │                    │  61 funções em prod    │   │                      │
-   │  + api/*.ts serverless │                    │  63 no dev             │   └───────┬──────────────┘
-   │  (dispatchers por      │                    └────────────┬───────────┘           │
-   │   domínio)             │                                 │                       │
+   │FRONTEND (app web)     │                    │  BACKEND — FIREBASE    │   │  GATEWAY WHATSAPP    │
+   │React 19 + Vite + TS   │                    │  Cloud Functions       │   │  Evolution API       │
+   │Tailwind "Ateliê &     │                    │  Node 22               │   │  wa.luisices.com.br  │
+   │Afeto")                │                    │  61 funções em prod    │   │                      │
+   │Produção: Cloudflare   │                    │  63 no dev             │   └───────┬──────────────┘
+   │frontend-worker (dist) │                    └────────────┬───────────┘           │
+   │DEV/Beta: Vercel       │                                 │                       │
    └───────────┬────────────┘                    ┌────────────▼───────────┐           │
                │                                 │  DADOS — FIREBASE      │           │
                └──────────────┬─────────────────▶│  Firestore, Storage,   │◀──────────┘
@@ -37,7 +37,7 @@ Revisão estrutural inicial: **10/10/2026**. Fluxos de pedidos e publicação at
         └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Dispatchers serverless em `api/*.ts` (Vercel): `ai-chat`, `mcp-server`, `mcp-admin`, `alexa`, `order-tracking`, `communications-admin` e rotas do catálogo público. As duas Functions a mais no DEV são as do SuperFrete em sandbox (`calculateSuperfreteShipping` e `createSuperfreteLabel`), que só existem quando o projeto é o de desenvolvimento.
+Dispatchers serverless em `api/*.ts` (Vercel, somente nos ambientes DEV/Beta): `ai-chat`, `mcp-server`, `mcp-admin`, `alexa`, `order-tracking`, `communications-admin` e rotas do catálogo público. As duas Functions a mais no DEV são as do SuperFrete em sandbox (`calculateSuperfreteShipping` e `createSuperfreteLabel`), que só existem quando o projeto é o de desenvolvimento.
 
 ## Ambientes
 
@@ -168,7 +168,7 @@ Remetente → Resend → entrega nos DOIS webhooks (dev + prod)
 
 - Há um webhook do Resend por ambiente, apontando para a `resendReceivingWebhook` do respectivo projeto. Como o Resend entrega **todo** evento `email.received` nos **dois** webhooks, cada função decide pelo domínio do destinatário: processa o que é seu e repassa o restante ao projeto irmão, com assinatura interna de encaminhamento.
 - O isolamento de caixas é rígido: DEV só processa `@dev.luisices.com.br` e Produção só `@luisices.com.br` (prefixos permitidos: `caio`, `amanda`, `suporte`, `noreply`, `contato`, `atendimento`, com suporte a plus-addressing). Evento cujo destinatário não é permitido é descartado com HTTP 200, sem gravação.
-- **`RESEND_WEBHOOK_SECRET`:** guarda o **par** de segredos de assinatura dos dois webhooks, separados por vírgula, **nos dois projetos**. A validação (Svix direta e encaminhamento) aceita qualquer candidato da lista; a assinatura de encaminhamento usa o primeiro. O segredo vive **somente no Secret Manager**: os segredos homônimos do repositório no GitHub foram removidos em **20/12/2026**, porque o deploy de DEV sincronizava o valor do GitHub por cima do Secret Manager e desfez o par (o deploy de produção roda com `update_secrets: false`). Se os segredos de assinatura dos webhooks forem rotacionados no painel do Resend, o par precisa ser atualizado **manualmente** no Secret Manager dos dois projetos.
+- **`RESEND_WEBHOOK_SECRET`:** guarda o **par** de segredos de assinatura dos dois webhooks, separados por vírgula, **nos dois projetos**. A validação (Svix direta e encaminhamento) aceita qualquer candidato da lista; a assinatura de encaminhamento usa o primeiro. O segredo vive **somente no Secret Manager**: os segredos homônimos do repositório no GitHub (`DEV_RESEND_WEBHOOK_SECRET` e `PROD_RESEND_WEBHOOK_SECRET`) foram removidos em **20/12/2026**, porque o passo "Sincronizar Secrets no Secret Manager (Dev)" do `deploy-dev.yml` — que roda sempre que Functions mudam e chama `scripts/sync-secrets-safe.mjs` — gravava o valor do GitHub por cima do Secret Manager e desfez o par. Com os segredos ausentes no GitHub, a sincronização não fornece valor para o `RESEND_WEBHOOK_SECRET` e o ignora (comprovado no run #1563 do `deploy-dev`, que não criou versão nova do segredo). Se os segredos de assinatura dos webhooks forem rotacionados no painel do Resend, o par precisa ser atualizado **manualmente** no Secret Manager dos dois projetos.
 - Histórico: a rejeição da assinatura de encaminhamento (401 nos dois sentidos) fazia o Resend desativar o webhook de DEV repetidamente; a causa e a correção estão registradas na memória operacional de 20/12/2026.
 
 ### WhatsApp (Evolution API)
@@ -191,7 +191,10 @@ Parâmetros secretos devem ser fornecidos pelos mecanismos de secrets do ambient
 
 ### Segredos e observabilidade
 
-- O fluxo geral de segredos é **GitHub Secrets → Secret Manager → Functions**, e a sincronização GitHub → Secret Manager só acontece quando o deploy roda com `update_secrets: true`. A exceção é o `RESEND_WEBHOOK_SECRET`, que vive somente no Secret Manager (ver "E-mail recebido (Resend)").
+- O fluxo geral de segredos é **GitHub Secrets → Secret Manager → Functions**, com dois comportamentos de sincronização distintos:
+  - **DEV (automático):** o `deploy-dev.yml` executa o passo "Sincronizar Secrets no Secret Manager (Dev)" **sempre que Functions mudam** (não depende de `update_secrets`), chamando `scripts/sync-secrets-safe.mjs`. O script cria uma nova versão para cada valor **não vazio** vindo do GitHub que difira do valor atual no Secret Manager (valores vazios ou idênticos são ignorados). Consequência prática: um valor rotacionado manualmente no Secret Manager **não sobrevive** ao próximo deploy de DEV se o valor antigo ainda existir como segredo do GitHub.
+  - **Workflow reutilizável/manual e Produção:** a sincronização só acontece quando o deploy roda com `update_secrets: true`; a release de produção (`deploy-production`) passa `update_secrets: false`.
+  - O `RESEND_WEBHOOK_SECRET` é a exceção controlada: vive somente no Secret Manager (ver "E-mail recebido (Resend)"), porque os segredos homônimos foram removidos do GitHub em 20/12/2026.
 - Push na `develop` dispara o `deploy-dev`, cujo escopo de Functions é resolvido por `scripts/functions-deploy-map.mjs` a partir dos domínios alterados. Merge na `main` dispara a release de produção (`deploy-production`), que planeja e publica frontend, Functions, Workers e Rules juntos.
 - Um deploy só é considerado concluído com o run correspondente em `completed` + `success` no GitHub Actions.
 - Observabilidade: Sentry (frontend e Functions) e logs das Functions no Cloud Run, consultáveis via `gcloud logging`.
