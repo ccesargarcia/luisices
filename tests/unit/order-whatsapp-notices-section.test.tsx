@@ -1508,4 +1508,107 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     expect(items).toContain('Ano Novo');
     expect(items).not.toContain('Natal');
   });
+
+  it('REGRESSÃO (Codex #402): carga inicial PENDENTE × salvamento conclui e recarrega × carga inicial resolve POR ÚLTIMO — a lista mantém o modelo criado e a seleção fica nele', async () => {
+    // As respostas da carga eram guardadas só pelo DONO: duas cargas
+    // do MESMO dono se entrelaçam e a ANTIGA, resolvendo por último,
+    // sobrescrevia a lista com a leitura de antes da criação — o
+    // modelo recém-criado sumia e o efeito de correção trocava a
+    // seleção pro aviso fixo sugerido. A guarda agora é por GERAÇÃO de
+    // carga: só a mais recente aplica lista e estado.
+    const created = { id: 'tpl-natal', name: 'Natal', text: 'Feliz Natal, {nome}!', image: null, createdAt: null };
+    const initialLoad = deferred<any[]>();
+    const reloadLoad = deferred<any[]>();
+    let loads = 0;
+    templateServiceMocks.listTemplates.mockImplementation(() => {
+      loads += 1;
+      return loads === 1 ? initialLoad.promise : reloadLoad.promise;
+    });
+    templateServiceMocks.createTemplate.mockResolvedValue(created);
+
+    // Monta com a carga inicial PENDENTE (a lista ainda não voltou).
+    await mount(baseOrder);
+    expect(templateServiceMocks.listTemplates).toHaveBeenCalledTimes(1);
+
+    // A operadora não espera a lista: abre o editor, compõe e SALVA.
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await typeInto(textarea(), 'Feliz Natal, {nome}!');
+    await typeInto(nameInput()!, 'Natal');
+    await clickEl(saveModelButton()!);
+    await flush();
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledTimes(1);
+    // A criação concluiu e a RECARGA pós-salvamento foi disparada:
+    // ela é a carga mais recente; a inicial ficou superada.
+    expect(templateServiceMocks.listTemplates).toHaveBeenCalledTimes(2);
+
+    // A recarga conclui PRIMEIRO, já com o modelo novo: a conclusão
+    // do salvamento seleciona o modelo.
+    await act(async () => {
+      reloadLoad.resolve([created]);
+    });
+    await flush();
+    expect(kindTrigger().textContent).toContain('Natal');
+
+    // SÓ AGORA a carga inicial resolve, com a lista de ANTES da
+    // criação (sem o modelo). Superada, é descartada sem tocar na
+    // lista nem na seleção.
+    await act(async () => {
+      initialLoad.resolve([]);
+    });
+    await flush();
+    expect(kindTrigger().textContent, 'a seleção continua no modelo criado').toContain('Natal');
+    expect(await listKindMenuItems(), 'o modelo criado continua na lista').toContain('Natal');
+  });
+
+  it('REGRESSÃO (Codex #402): com o SALVAMENTO pendente, os campos de nome e de texto do editor NÃO aceitam edição — o digitado na espera seria descartado em silêncio pela conclusão', async () => {
+    // A caixa de texto do editor continuava habilitada durante
+    // savingTemplate: a operadora seguia digitando e a conclusão
+    // limpava a caixa e selecionava o modelo com o texto capturado no
+    // clique. O padrão da seção é TRAVAR os controles durante o
+    // salvamento (foi assim com a imagem, nos dois sentidos) — nome e
+    // texto do editor seguem o mesmo desenho.
+    const saving = deferred<any>();
+    templateServiceMocks.createTemplate.mockImplementation(() => saving.promise);
+    await mount(baseOrder);
+    await chooseSelectItem('#order-notice-kind', 'Novo personalizado…');
+    await typeInto(textarea(), 'Feliz Natal, {nome}!');
+    await typeInto(nameInput()!, 'Natal');
+
+    // Salvar entra em voo e fica pendurado na promessa do serviço,
+    // com o texto e o nome capturados no clique.
+    await clickEl(saveModelButton()!);
+    await flush();
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledTimes(1);
+    expect(templateServiceMocks.createTemplate).toHaveBeenCalledWith('user-1', {
+      name: 'Natal',
+      text: 'Feliz Natal, {nome}!',
+      image: null,
+    });
+
+    // Os DOIS campos do editor estão travados durante o voo.
+    expect(textarea().disabled, 'a caixa de texto trava durante o salvamento').toBe(true);
+    expect(nameInput()!.disabled, 'o campo de nome trava durante o salvamento').toBe(true);
+
+    // E mesmo um evento de edição disparado direto nos campos é
+    // ignorado pelas guardas: o estado do editor não muda na espera —
+    // a pré-visualização (que lê o estado) segue com o texto do clique
+    // e os campos voltam ao valor capturado.
+    await typeInto(textarea(), 'Texto digitado durante a espera');
+    await typeInto(nameInput()!, 'Outro nome');
+    expect(bodyText(), 'a prévia segue com o texto capturado no clique').toContain('Feliz Natal, Mariana Silva!');
+    expect(bodyText()).not.toContain('Texto digitado durante a espera');
+    expect(textarea().value, 'o texto do editor não muda durante o salvamento').toBe('Feliz Natal, {nome}!');
+    expect(nameInput()!.value, 'o nome do editor não muda durante o salvamento').toBe('Natal');
+
+    // O salvamento conclui com o que foi capturado no clique: a
+    // seleção cai no modelo "Natal", com o texto DELE na caixa.
+    const created = { id: 'tpl-natal', name: 'Natal', text: 'Feliz Natal, {nome}!', image: null, createdAt: null };
+    templateServiceMocks.listTemplates.mockResolvedValue([created]);
+    await act(async () => {
+      saving.resolve(created);
+    });
+    await flush();
+    expect(kindTrigger().textContent).toContain('Natal');
+    expect(textarea().value).toContain('Feliz Natal, Mariana Silva!');
+  });
 });

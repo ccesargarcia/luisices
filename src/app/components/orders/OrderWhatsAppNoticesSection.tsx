@@ -139,6 +139,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // na lista de qualquer forma (ele é do dono, não do pedido) e o toast
   // de sucesso continua valendo.
   const saveTemplateOrderIdRef = useRef<string | null>(null);
+  const saveTemplateOwnerRef = useRef<string | null>(null);
   const saveTemplateGenerationRef = useRef(0);
   // Dono (pedido) e geração da EXCLUSÃO em voo (achado do Codex no
   // PR #402): a conclusão de handleDeleteTemplate não tinha guarda
@@ -175,6 +176,16 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // Dono dono da carga em voo: trocar de pedido (outro tenant) no meio da
   // leitura não pode deixar a lista de um dono cair na seção de outro.
   const savedTemplatesOwnerRef = useRef<string | null>(null);
+  // Geração POR CHAMADA de carga (achado do Codex no PR #402): a guarda
+  // de dono sozinha não basta — duas cargas do MESMO dono podem se
+  // entrelaçar. Com a carga inicial ainda pendente, a operadora salva um
+  // modelo e a recarga pós-salvamento conclui primeiro (já com o modelo
+  // novo); a resposta ANTIGA, concluindo depois, sobrescrevia a lista e
+  // fazia o modelo recém-criado sumir dela — e o efeito de correção
+  // trocava a seleção pro aviso fixo sugerido. Cada chamada avança a
+  // geração e só a carga MAIS RECENTE aplica lista e estado; a resposta
+  // de uma carga superada é descartada sem tocar em nada.
+  const savedTemplatesLoadGenerationRef = useRef(0);
   // Dono EXIBIDO agora (o do pedido em tela), independente de qualquer
   // carga em voo: é a referência que a conclusão de um salvamento
   // confere DEPOIS de aguardar a recarga — a carga que o próprio
@@ -221,6 +232,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     customUploadGenerationRef.current += 1;
     customImageFileRef.current = null;
     saveTemplateOrderIdRef.current = null;
+    saveTemplateOwnerRef.current = null;
     saveTemplateGenerationRef.current += 1;
     deleteTemplateOrderIdRef.current = null;
     deleteTemplateGenerationRef.current += 1;
@@ -229,22 +241,30 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
 
   // Carga dos modelos salvos do dono do pedido. Recarrega quando o DONO
   // muda (não a cada pedido do mesmo dono) e após salvar/excluir. O
-  // resultado tardio de um dono anterior é descartado pela guarda de dono.
-  // Retorna true quando a lista foi lida com sucesso — o salvamento usa
-  // o retorno para preservar o modelo recém-criado quando a RECARGA
-  // falha (ver handleSaveTemplate).
+  // resultado tardio de um dono anterior é descartado pela guarda de
+  // dono, e o de uma carga SUPERADA do mesmo dono, pela geração por
+  // chamada (ver savedTemplatesLoadGenerationRef). Retorna true quando
+  // ESTA carga aplicou a lista lida com sucesso — o salvamento usa o
+  // retorno para preservar o modelo recém-criado quando a RECARGA
+  // falha (ver handleSaveTemplate); uma carga superada retorna false
+  // sem ter tocado no estado — a lista que vale é a da carga mais
+  // recente, nunca a dela.
   const loadSavedTemplates = useCallback(async (ownerId: string): Promise<boolean> => {
     if (!ownerId) return false;
+    const loadGeneration = ++savedTemplatesLoadGenerationRef.current;
     savedTemplatesOwnerRef.current = ownerId;
     setSavedTemplatesLoadState('loading');
+    const isLatestLoad = () =>
+      savedTemplatesLoadGenerationRef.current === loadGeneration
+      && savedTemplatesOwnerRef.current === ownerId;
     try {
       const list = await firebaseNoticeTemplateService.listTemplates(ownerId);
-      if (savedTemplatesOwnerRef.current !== ownerId) return false;
+      if (!isLatestLoad()) return false;
       setSavedTemplates(list);
       setSavedTemplatesLoadState('ready');
       return true;
     } catch {
-      if (savedTemplatesOwnerRef.current !== ownerId) return false;
+      if (!isLatestLoad()) return false;
       // Degradação registrada: sem a lista, a seção segue com os avisos
       // fixos e o editor; os modelos apenas não aparecem.
       setSavedTemplates([]);
@@ -400,8 +420,27 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     ? customImageChoice
     : (officialKind ?? 'none');
 
+  // O salvamento em voo é DESTA tela? A trava dos campos do editor
+  // (achado do Codex no PR #402) só vale enquanto o salvamento em voo
+  // pertence ao pedido e ao dono EXIBIDOS: a conclusão dele limpa a
+  // caixa e seleciona o modelo, e o digitado na espera se perderia em
+  // silêncio. Se a operadora trocou de pedido — ou de tenant, com o
+  // mesmo pedido em tela —, a conclusão antiga é descartada pelas
+  // guardas de dono/geração e NÃO reseta esta seção: travar aqui
+  // prenderia a edição legítima da tela nova enquanto o salvamento
+  // antigo não assenta (o estado savingTemplate só zera no fim dele).
+  const isSaveInFlightForDisplayedOrder = () =>
+    savingTemplate
+    && saveTemplateOrderIdRef.current === order.id
+    && saveTemplateOwnerRef.current === order.userId;
+
   const handleMessageChange = (value: string) => {
     if (isCustomEditor) {
+      // Texto do editor travado durante o salvamento DESTA tela (ver
+      // isSaveInFlightForDisplayedOrder). A caixa já fica desabilitada
+      // nesse estado; a guarda aqui é o mesmo desenho da guarda do
+      // upload de imagem.
+      if (isSaveInFlightForDisplayedOrder()) return;
       setCustomText(value);
     } else if (selectedSavedTemplate) {
       // Só o rascunho DESTE envio muda; o modelo salvo fica intacto.
@@ -521,6 +560,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
     const saveOrderId = order.id;
     const saveGeneration = saveTemplateGenerationRef.current;
     saveTemplateOrderIdRef.current = saveOrderId;
+    saveTemplateOwnerRef.current = saveOwnerId;
     const isCurrentSave = () =>
       saveTemplateOrderIdRef.current === saveOrderId
       && saveTemplateGenerationRef.current === saveGeneration;
@@ -1044,10 +1084,17 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
           <Input
             id="order-notice-template-name"
             value={newTemplateName}
-            onChange={(event) => setNewTemplateName(event.target.value)}
+            onChange={(event) => {
+              // Nome travado durante o salvamento DESTA tela, como o
+              // texto (ver isSaveInFlightForDisplayedOrder): o campo já
+              // fica desabilitado e a guarda impede a edição por
+              // qualquer outro caminho.
+              if (isSaveInFlightForDisplayedOrder()) return;
+              setNewTemplateName(event.target.value);
+            }}
             placeholder="Ex.: Natal, Dia das Mães, Volta às aulas"
             maxLength={SAVED_ORDER_NOTICE_NAME_MAX_LENGTH}
-            disabled={disabled || savingTemplate}
+            disabled={disabled || isSaveInFlightForDisplayedOrder()}
             className="min-h-11"
           />
           <p className="text-xs text-muted-foreground">
@@ -1105,7 +1152,11 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
           id="order-notice-message"
           value={isCustomEditor ? customText : currentMessage}
           onChange={(event) => handleMessageChange(event.target.value)}
-          disabled={disabled || !sendMode.sendWithText}
+          // No editor, o salvamento em voo DESTA tela também trava a
+          // caixa (ver isSaveInFlightForDisplayedOrder): sem a trava,
+          // digitar na espera era descartado em silêncio pela
+          // conclusão do salvamento.
+          disabled={disabled || !sendMode.sendWithText || isSaveInFlightForDisplayedOrder()}
           rows={6}
           placeholder={
             isCustomEditor
