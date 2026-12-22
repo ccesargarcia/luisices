@@ -341,6 +341,159 @@ describe('Copiloto síntese PR 2', () => {
   });
 });
 
+describe('Copiloto contexto — gate de módulo em pedido e cliente (regressão P1 do #406)', () => {
+  const { formatDisambiguation } = require('../../../functions/ai/conversationContext');
+
+  // Perfis da matriz: a chave do módulo é 'orders' para pedido e
+  // 'customers' para cliente, como em tools.js/authorization.js.
+  const profiles: Array<{ name: string, scopeFor: (moduleKey: string) => any, allowed: boolean }> = [
+    {
+      name: 'admin',
+      scopeFor: () => adminScope,
+      allowed: true,
+    },
+    {
+      name: 'dono sem permissão explícita do módulo',
+      scopeFor: () => ({
+        uid: 'owner-1', role: 'user', active: true, isAdmin: false,
+        isEmployee: false, isUser: true, permissions: { aiCopilot: true },
+      }),
+      allowed: true,
+    },
+    {
+      name: 'funcionário com view do módulo',
+      scopeFor: (moduleKey) => ({
+        uid: 'emp-view', role: 'funcionario', active: true, isAdmin: false,
+        isEmployee: true, isUser: false,
+        permissions: { aiCopilot: true, [moduleKey]: { view: true } },
+      }),
+      allowed: true,
+    },
+    {
+      name: 'funcionário com permissão booleana do módulo',
+      scopeFor: (moduleKey) => ({
+        uid: 'emp-bool', role: 'funcionario', active: true, isAdmin: false,
+        isEmployee: true, isUser: false,
+        permissions: { aiCopilot: true, [moduleKey]: true },
+      }),
+      allowed: true,
+    },
+    {
+      name: 'funcionário sem view do módulo',
+      scopeFor: (moduleKey) => ({
+        uid: 'emp-denied', role: 'funcionario', active: true, isAdmin: false,
+        isEmployee: true, isUser: false,
+        permissions: { aiCopilot: true, [moduleKey]: { view: false } },
+      }),
+      allowed: false,
+    },
+    {
+      name: 'funcionário sem a chave do módulo (deny-by-default)',
+      scopeFor: () => ({
+        uid: 'emp-nokey', role: 'funcionario', active: true, isAdmin: false,
+        isEmployee: true, isUser: false, permissions: { aiCopilot: true },
+      }),
+      allowed: false,
+    },
+    {
+      name: 'usuário comum com negação explícita do módulo',
+      scopeFor: (moduleKey) => ({
+        uid: 'user-denied', role: 'user', active: true, isAdmin: false,
+        isEmployee: false, isUser: true,
+        permissions: { aiCopilot: true, [moduleKey]: { view: false } },
+      }),
+      allowed: false,
+    },
+    {
+      name: 'sem uid',
+      scopeFor: (moduleKey) => ({
+        role: 'user', active: true, isAdmin: false,
+        isEmployee: false, isUser: true,
+        permissions: { aiCopilot: true, [moduleKey]: { view: true } },
+      }),
+      allowed: false,
+    },
+  ];
+
+  const kinds: Array<{ kind: string, id: string, moduleKey: string }> = [
+    { kind: 'order', id: 'order-ana', moduleKey: 'orders' },
+    { kind: 'customer', id: 'customer-ana', moduleKey: 'customers' },
+  ];
+
+  for (const { kind, id, moduleKey } of kinds) {
+    for (const profile of profiles) {
+      it(`${kind}: ${profile.name} — entidade em foco ${profile.allowed ? 'resolve' : 'é descartada sem consultar o repositório'}`, async () => {
+        const repositories = repositoriesMock();
+        const resolved = await resolveClientContext(
+          { focusedEntity: { kind, id } }, profile.scopeFor(moduleKey), repositories, now,
+        );
+        if (profile.allowed) {
+          expect(resolved.focusedEntity).not.toBeNull();
+          expect(resolved.focusedEntity.kind).toBe(kind);
+        } else {
+          expect(resolved.focusedEntity).toBeNull();
+          const getter = kind === 'order'
+            ? repositories.getScopedOrderSummary
+            : repositories.getScopedCustomerDocument;
+          expect(getter).not.toHaveBeenCalled();
+        }
+      });
+
+      it(`${kind}: ${profile.name} — referência ${profile.allowed ? 'resolve' : 'é descartada'}`, async () => {
+        const repositories = repositoriesMock();
+        const resolved = await resolveClientContext(
+          { references: [{ kind, id, capturedAt: fresh }] },
+          profile.scopeFor(moduleKey), repositories, now,
+        );
+        expect(resolved.references).toHaveLength(profile.allowed ? 1 : 0);
+      });
+    }
+  }
+
+  it('desambiguação não vaza nome/saldo de pedidos para funcionário sem orders.view', async () => {
+    const deniedScope = {
+      uid: 'emp-denied', role: 'funcionario', active: true, isAdmin: false,
+      isEmployee: true, isUser: false,
+      permissions: { aiCopilot: true, orders: { view: false } },
+    };
+    const references = [
+      { kind: 'order', id: 'order-ana', capturedAt: fresh },
+      { kind: 'order', id: 'order-bia', capturedAt: fresh },
+    ];
+    const denied = await resolveClientContext({ references }, deniedScope, repositoriesMock(), now);
+    expect(denied.references).toEqual([]);
+    expect(findAmbiguousReference('manda para ela', denied)).toBeNull();
+
+    // Controle: com permissão, as mesmas referências resolvem e a
+    // desambiguação mostra exatamente o que o gate protege.
+    const allowed = await resolveClientContext({ references }, adminScope, repositoriesMock(), now);
+    const ambiguous = findAmbiguousReference('manda para ela', allowed);
+    expect(ambiguous).not.toBeNull();
+    const text = formatDisambiguation(ambiguous);
+    expect(text).toContain('Ana Sintética');
+    expect(text).toContain('Bia Sintética');
+    expect(text).toContain('falta receber R$ 120.00');
+  });
+
+  it('gate é por módulo: sem orders.view mas com customers.view, só o cliente resolve', async () => {
+    const scope = {
+      uid: 'emp-mixed', role: 'funcionario', active: true, isAdmin: false,
+      isEmployee: true, isUser: false,
+      permissions: { aiCopilot: true, orders: { view: false }, customers: { view: true } },
+    };
+    const resolved = await resolveClientContext({
+      references: [
+        { kind: 'order', id: 'order-ana', capturedAt: fresh },
+        { kind: 'customer', id: 'customer-ana', capturedAt: fresh },
+      ],
+    }, scope, repositoriesMock(), now);
+    expect(resolved.references.map((r: any) => r.kind)).toEqual(['customer']);
+    const lines = buildContextLines(resolved).join('\n');
+    expect(lines).toContain('Ana Sintética');
+    expect(lines).not.toContain('falta receber');
+  });
+});
+
 describe('Copiloto contexto PR 2 — frontend', () => {
   it('mapeia rota para tela da allowlist e ignora rota desconhecida', () => {
     expect(copilotScreenForPath('/clientes')).toBe('customers');

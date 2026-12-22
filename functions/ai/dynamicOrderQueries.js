@@ -24,6 +24,11 @@ const PAYMENT_FILTERS = [
   { key: 'paid', label: 'pagos/quitados', pattern: /\bquitad[oa]s?\b|\btotalmente pagos?\b|\bpagos?\b/ },
 ];
 
+// Palavras-dia do dayOffset, compartilhadas entre a extração (em
+// parseOrderQuery) e a contabilidade da gramática (passo 3, E5).
+const TODAY_PATTERN = /\bhoje\b/;
+const TOMORROW_PATTERN = /\bamanha\b/;
+
 // Análise, criação de texto, escrita e risco/prioridade são do Gemini:
 // o banco calcula, mas a interpretação não é uma lista simples.
 const GEMINI_ONLY = /\b(risco|prioriz\w*|recomend\w*|analis\w*|compar\w*|por ?que|tendencia|diagnostico|cria|criar|crie|cadastrar|registra|registrar|envia|enviar|manda|mandar|cobranca|cobrar|mensagem|whatsapp|orcamento|preco|quanto cobrar)\b/;
@@ -37,32 +42,62 @@ const MUTATION = /\b(cancele|cancelar|exclua|excluir|apague|apagar|remova|remove
 // ferramentas dele em vez de fingir uma lista filtrada.
 const UNSUPPORTED_FILTER = /\b(equipe|atribuid\w*|responsavel|sem responsavel|tema|cor|cliente|clientes)\b/;
 
-function extractLimit(normalized) {
-  const match = normalized.match(/\b(?:top|primeir[oa]s?|mostra(?:r)?|lista(?:r)?|limite de|so|apenas)\s+(\d{1,3})\b/)
-    || normalized.match(/\b(\d{1,3})\s+(?:pedidos|entregas|encomendas)\b/);
+// Padrões de extração compartilhados com a contabilidade da gramática
+// (mais abaixo): extração e apagamento de span usam OS MESMOS objetos
+// regex, expostos como constantes nomeadas — se um padrão mudar, o
+// apagamento muda junto, sem cópia literal para derivar.
+const LIMIT_PATTERNS = [
+  /\b(?:top|primeir[oa]s?|mostra(?:r)?|lista(?:r)?|limite de|so|apenas)\s+(\d{1,3})\b/,
+  /\b(\d{1,3})\s+(?:pedidos|entregas|encomendas)\b/,
+];
+
+function matchLimit(normalized) {
+  for (const pattern of LIMIT_PATTERNS) {
+    const match = normalized.match(pattern);
+    if (match) return match;
+  }
+  return null;
+}
+
+function limitFromMatch(match) {
   if (!match) return null;
   const value = Number(match[1]);
   if (!Number.isFinite(value) || value < 1) return null;
   return Math.min(value, 50);
 }
 
-function extractSort(normalized) {
-  if (/\bmaior(?:es)? saldo\b|\bmais devem\b|\bdevendo mais\b|\bsaldo (?:maior|decrescente)\b/.test(normalized)) {
-    return { sortBy: 'remainingAmount', sortDirection: 'desc', label: 'maior saldo primeiro' };
-  }
-  if (/\bmenor(?:es)? saldo\b|\bsaldo (?:menor|crescente)\b/.test(normalized)) {
-    return { sortBy: 'remainingAmount', sortDirection: 'asc', label: 'menor saldo primeiro' };
-  }
-  if (/\bmaior(?:es)? valor\b|\bmais caros?\b|\bvalor (?:maior|decrescente)\b/.test(normalized)) {
-    return { sortBy: 'totalPrice', sortDirection: 'desc', label: 'maior valor primeiro' };
-  }
-  if (/\bprazo\b|\bentrega mais (?:perto|proxima)\b|\bmais urgentes?\b|\borden\w* por (?:prazo|entrega|data)\b/.test(normalized)) {
-    return { sortBy: 'deliveryDate', sortDirection: 'asc', label: 'prazo de entrega mais próximo primeiro' };
-  }
-  if (/\borden\w* por saldo\b/.test(normalized)) {
-    return { sortBy: 'remainingAmount', sortDirection: 'desc', label: 'maior saldo primeiro' };
+function extractLimit(normalized) {
+  return limitFromMatch(matchLimit(normalized));
+}
+
+// Regras de ordenação, na ordem de precedência da extração. O padrão da
+// regra de prazo/data carrega a extensão de span da E9 —
+// `data(?: de entrega)?` e `prazo(?: de entrega)?`: a extensão só
+// alonga o match[0] (o sufixo é opcional, então o conjunto de frases
+// que casa é idêntico) e a semântica da extração fica intocada; quem
+// ganha é a contabilidade, que apaga "ordenados por data de entrega"
+// inteiro em vez de deixar "de entrega" sobrando.
+const SORT_RULES = [
+  { pattern: /\bmaior(?:es)? saldo\b|\bmais devem\b|\bdevendo mais\b|\bsaldo (?:maior|decrescente)\b/, sortBy: 'remainingAmount', sortDirection: 'desc', label: 'maior saldo primeiro' },
+  { pattern: /\bmenor(?:es)? saldo\b|\bsaldo (?:menor|crescente)\b/, sortBy: 'remainingAmount', sortDirection: 'asc', label: 'menor saldo primeiro' },
+  { pattern: /\bmaior(?:es)? valor\b|\bmais caros?\b|\bvalor (?:maior|decrescente)\b/, sortBy: 'totalPrice', sortDirection: 'desc', label: 'maior valor primeiro' },
+  { pattern: /\bprazo(?: de entrega)?\b|\bentrega mais (?:perto|proxima)\b|\bmais urgentes?\b|\borden\w* por (?:prazo(?: de entrega)?|entrega|data(?: de entrega)?)\b/, sortBy: 'deliveryDate', sortDirection: 'asc', label: 'prazo de entrega mais próximo primeiro' },
+  { pattern: /\borden\w* por saldo\b/, sortBy: 'remainingAmount', sortDirection: 'desc', label: 'maior saldo primeiro' },
+];
+
+function matchSort(normalized) {
+  for (const rule of SORT_RULES) {
+    const match = normalized.match(rule.pattern);
+    if (match) return { rule, match };
   }
   return null;
+}
+
+function extractSort(normalized) {
+  const found = matchSort(normalized);
+  if (!found) return null;
+  const { sortBy, sortDirection, label } = found.rule;
+  return { sortBy, sortDirection, label };
 }
 
 function daysUntilNextMonday() {
@@ -75,25 +110,211 @@ function daysUntilNextMonday() {
   return offset === 0 ? 7 : offset;
 }
 
+// Padrões da janela de entrega, compartilhados com a contabilidade. O
+// extrator expõe o span do match (texto literal + índice, E6) e se ele
+// é fiel: em "proximos N dias", o N efetivo pós-clamp (1..31) precisa
+// igualar o N escrito — "próximos 32 dias" extrai a janela de 31, mas
+// o span NÃO é apagado na contabilidade e a frase cai no Gemini, porque
+// clamp de janela é filtro (o de limite é paginação visível e continua
+// plano — assimetria aprovada na E6). Semântica da extração intocada:
+// os ramos, a ordem e os valores retornados são os mesmos de antes.
+const WINDOW_INTENT_PATTERN = /\b(entregas|pedidos|encomendas)\b/;
+const WINDOW_NEXT_WEEK_PATTERN = /\bproxima semana\b/;
+const WINDOW_ROLLING_PATTERN = /\b(da semana|esta semana|nessa semana|na semana|proximos 7 dias)\b/;
+const WINDOW_NEXT_DAYS_PATTERN = /\bproximos (\d{1,2}) dias\b/;
+
 function extractDeliveryWindow(normalized) {
-  if (/\b(entregas|pedidos|encomendas)\b/.test(normalized)
-    && /\bproxima semana\b/.test(normalized)) {
+  if (!WINDOW_INTENT_PATTERN.test(normalized)) return null;
+  const nextWeek = normalized.match(WINDOW_NEXT_WEEK_PATTERN);
+  if (nextWeek) {
     return {
       days: 7,
       offsetDays: daysUntilNextMonday(),
       label: 'entregas da próxima semana (segunda a domingo)',
+      span: nextWeek[0],
+      spanIndex: nextWeek.index,
+      spanExact: true,
     };
   }
-  if (/\b(entregas|pedidos|encomendas)\b/.test(normalized)
-    && /\b(da semana|esta semana|nessa semana|na semana|proximos 7 dias)\b/.test(normalized)) {
-    return { days: 7, offsetDays: 0, label: 'entregas dos próximos 7 dias' };
+  const rolling = normalized.match(WINDOW_ROLLING_PATTERN);
+  if (rolling) {
+    return {
+      days: 7,
+      offsetDays: 0,
+      label: 'entregas dos próximos 7 dias',
+      span: rolling[0],
+      spanIndex: rolling.index,
+      spanExact: true,
+    };
   }
-  const match = normalized.match(/\bproximos (\d{1,2}) dias\b/);
-  if (match && /\b(entregas|pedidos|encomendas)\b/.test(normalized)) {
-    const days = Math.min(Math.max(Number(match[1]), 1), 31);
-    return { days, offsetDays: 0, label: `entregas dos próximos ${days} dias` };
+  const nextDays = normalized.match(WINDOW_NEXT_DAYS_PATTERN);
+  if (nextDays) {
+    const written = Number(nextDays[1]);
+    const days = Math.min(Math.max(written, 1), 31);
+    return {
+      days,
+      offsetDays: 0,
+      label: `entregas dos próximos ${days} dias`,
+      span: nextDays[0],
+      spanIndex: nextDays.index,
+      spanExact: days === written,
+    };
   }
   return null;
+}
+
+// ---------------------------------------------------------------------
+// Gramática fechada da consulta de pedidos (substitui o léxico temporal
+// das rodadas 1–3 do P2 do #406).
+//
+// As rodadas anteriores tentavam RECONHECER tudo que o plano não
+// representa — léxico aberto de marcadores temporais, consumo fiel,
+// qualificadores grudados — e cada veto achava um irmão de léxico
+// escapando (22 formulações, depois 13, depois 17). Linguagem natural
+// não se fecha enumerando o proibido. A gramática inverte o ônus:
+// depois das guardas e da extração (intocadas), uma CONTABILIDADE apaga
+// da frase só os spans que o plano representa e o veredito é por resto
+// — a frase só vira plano (ou clarify) se TODO token restante for
+// filler conhecido. Qualquer palavra fora da gramática — marcador
+// temporal de qualquer família, substantivo de conteúdo, preposição
+// temporal, número fora de span — reprova e a frase segue no Gemini,
+// que é o destino seguro. Os mecanismos F1/F2/F3 e o léxico
+// TEMPORAL_MARKERS somem: a gramática os subsome, e as regressões
+// deles continuam verdes porque nenhuma das formas deles é filler.
+// ---------------------------------------------------------------------
+
+// Spans de cortesia apagados no passo 0 da contabilidade (E2): a
+// cortesia não é filtro, e apagar o span inteiro impede que "favor" ou
+// "gentileza" sobrem como substantivo de conteúdo.
+const COURTESY_SPAN_PATTERNS = [/\bpor favor\b/, /\bpor gentileza\b/];
+
+// Construção introdutor + chave de ordenação sem direção extraível
+// ("ordenados por valor", "classifica por saldo"): a extração não
+// extrai (falta a direção), mas a frase é vocabulário inequívoco de
+// ordenação e o destino dela é o clarify de ordenação de hoje — o span
+// existe SÓ para apagamento (precedente da E9), espelhando o
+// vocabulário de ordenação dos follow-ups (applyFollowUpModifier).
+const SORT_INTRO_SPAN_PATTERN = /\b(?:ordena|ordenar|ordenado|ordenada|ordenados|ordenadas|classifica|classificar)(?:\s+por)?\s+(?:maior saldo|menor saldo|maior valor|saldo|valor|prazo(?:\s+de\s+entrega)?|entrega|data(?:\s+de\s+entrega)?)\b/;
+
+// Tokens filler da gramática, agrupados por classe fechada nomeada —
+// cada token tem justificativa: a classe a que pertence (abaixo) ou a
+// frase-testemunha nos testes. NUNCA são filler: unidades e nomes
+// temporais, qualificadores temporais, parte do dia, preposições
+// temporais (desde/ate/entre/apos/durante), "quando", "sem"/"nao" fora
+// dos spans de pagamento, 3ª pessoa (dele/dela/seu/ele...) — mudaria o
+// dono da lista —, qualquer substantivo de conteúdo e números fora de
+// span. A trava estrutural dos testes confere FILLER ∩ léxico temporal
+// = ∅ e a justificativa nomeada de cada token.
+const FILLER_GROUPS = {
+  // Artigos: não carregam filtro nenhum.
+  artigos: ['o', 'a', 'os', 'as', 'um', 'uma', 'uns', 'umas'],
+  // Contrações e preposições fracas: ligam os spans sem acrescentar
+  // restrição ("pedidos DE hoje", "entregas DA semana").
+  contracoes: ['de', 'da', 'do', 'das', 'dos', 'em', 'na', 'no', 'nas', 'nos', 'ao', 'aos'],
+  preposicoesFracas: ['com', 'para', 'por', 'pra', 'pro'],
+  // Conjunções: somam filtros já apagados como span ("atrasados E
+  // concluídos" é o clarify de status, não Gemini).
+  conjuncoes: ['e', 'ou'],
+  // Interrogativos de quantidade: a pergunta é sobre a lista
+  // ("quantos pedidos esta semana?" é a agenda).
+  interrogativos: ['quais', 'qual', 'quantos', 'quantas'],
+  // Pronome relativo (E1): "os pedidos QUE estão atrasados" — o "que"
+  // só introduz a oração do filtro já apagado como span.
+  relativo: ['que'],
+  // Auxiliares de PRESENTE: "que ESTÃO atrasados", "quais SÃO os
+  // pedidos". Auxiliares de PASSADO (foi/foram/era/estava/estavam)
+  // ficam FORA de propósito (E1): o plano denota o estado atual e o
+  // passado deslocaria o conjunto ("pedidos que foram entregues" não
+  // é a lista de concluídos de agora) — essas frases seguem no Gemini.
+  // "esta" NÃO entra (E7): a única ocorrência legítima dele é dentro
+  // do span da janela ("esta semana"); solto, não tem justificativa.
+  auxiliaresPresente: ['estao', 'sao'],
+  // Verbos de exibição e de querer: pedir a lista não é filtro
+  // ("quero ter os pedidos de hoje", "me mostra os pedidos").
+  verbosExibicao: ['mostra', 'mostrar', 'lista', 'listar', 'ver', 'quero', 'ter', 'tem'],
+  // Introdutores de ordenação: acompanham o span de ordenação ou o
+  // clarify dela ("pedidos ordenados por valor", E7).
+  introdutoresOrdenacao: ['ordena', 'ordenar', 'ordenado', 'ordenada', 'ordenados', 'ordenadas', 'classifica', 'classificar'],
+  // Comparativo: "entrega MAIS próxima" é span de ordenação; solto,
+  // não acrescenta restrição.
+  comparativo: ['mais'],
+  // Quantificadores: "todos os pedidos" é a lista sem filtro — o
+  // clarify genérico, como hoje.
+  quantificadores: ['todos', 'todas'],
+  // Possessivos de 1ª pessoa: o escopo já é o do usuário autenticado,
+  // "meus pedidos" = "pedidos", "me mostra" = "mostra".
+  possessivosPrimeiraPessoa: ['me', 'meu', 'minha', 'meus', 'minhas'],
+  // Cortesia (E2): saudação e agradecimento não são filtro ("oi,
+  // quantos pedidos atrasados?", "pedidos de hoje, obrigado").
+  // Saudações multipalavra ("bom dia") NÃO entram: já eram null antes
+  // da gramática (parte do dia) e continuam null — sobra "bom"/"dia".
+  cortesia: ['oi', 'ola', 'obrigado', 'obrigada'],
+  // Restritivos e "já" de conclusão presente (E3): "SÓ os atrasados",
+  // "pedidos JÁ pagos", "atrasados TAMBÉM". Com marcador temporal
+  // junto, o marcador continua reprovando ("já concluídos em
+  // novembro" → null, trava da E3).
+  restritivos: ['so', 'somente', 'apenas', 'ja', 'tambem'],
+  // Modo (E4): "tem COMO ver os pedidos de hoje?" — o "como"
+  // introduz o pedido, não compara nada.
+  modo: ['como'],
+};
+const FILLER_TOKENS = new Set(Object.values(FILLER_GROUPS).flat());
+
+/**
+ * Contabilidade da gramática: apaga da mensagem normalizada, nesta
+ * ordem fixa, os spans que o plano representa — (0) cortesia,
+ * (1) pagamento, (2) janela de entrega (só o texto literal do match e
+ * só se fiel, E6), (3) a palavra-dia do dayOffset extraído (E5: só
+ * ela; com janela presente, nenhuma apaga), (4) status, (5) ordenação
+ * (o span do match extraído + a construção introdutor-chave),
+ * (6) limite (o span do match que a extração usou) e (7) os
+ * substantivos de intenção — e devolve os tokens restantes que NÃO
+ * são filler. Lista vazia = frase dentro da gramática.
+ *
+ * Os apagamentos usam os mesmos objetos regex da extração (constantes
+ * compartilhadas acima e as tabelas de filtros): spans de match único
+ * saem pelo índice do match da extração; padrões de tabela saem por
+ * varredura global derivada do objeto compartilhado. Nenhuma segunda
+ * cópia literal de padrão de extrator vive aqui (trava anti-deriva).
+ */
+function accountRemainder(normalized, extraction) {
+  const claimed = [];
+  const overlapsClaimed = (start, end) => claimed.some(([s, e]) => start < e && end > s);
+  const claimAll = (pattern) => {
+    const global = new RegExp(pattern.source, 'g');
+    let match;
+    while ((match = global.exec(normalized)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (match[0].length && !overlapsClaimed(start, end)) claimed.push([start, end]);
+      if (!match[0].length) global.lastIndex += 1;
+    }
+  };
+  const claimSpan = (index, text) => {
+    if (index == null || !text) return;
+    if (!overlapsClaimed(index, index + text.length)) claimed.push([index, index + text.length]);
+  };
+
+  for (const pattern of COURTESY_SPAN_PATTERNS) claimAll(pattern);
+  for (const filter of PAYMENT_FILTERS) claimAll(filter.pattern);
+  if (extraction.window && extraction.window.spanExact) {
+    claimSpan(extraction.window.spanIndex, extraction.window.span);
+  }
+  if (!extraction.window && extraction.dayOffset !== null) {
+    claimAll(extraction.dayOffset === 1 ? TOMORROW_PATTERN : TODAY_PATTERN);
+  }
+  for (const filter of STATUS_FILTERS) claimAll(filter.pattern);
+  if (extraction.sortMatch) claimSpan(extraction.sortMatch.match.index, extraction.sortMatch.match[0]);
+  claimAll(SORT_INTRO_SPAN_PATTERN);
+  if (extraction.limitMatch) claimSpan(extraction.limitMatch.index, extraction.limitMatch[0]);
+  claimAll(WINDOW_INTENT_PATTERN);
+
+  const chars = normalized.split('');
+  for (const [start, end] of claimed) {
+    for (let i = start; i < end; i += 1) chars[i] = ' ';
+  }
+  return chars.join('').split(/\s+/).filter(Boolean)
+    .filter((token) => !FILLER_TOKENS.has(token));
 }
 
 function isOrderListIntent(normalized) {
@@ -135,16 +356,23 @@ function parseOrderQuery(message = '') {
   if (payments.some((p) => p.key === 'partial')) {
     payments = payments.filter((p) => p.key !== 'paid');
   }
-  const sort = extractSort(normalized);
-  const limit = extractLimit(normalized) || 10;
+  const sortMatch = matchSort(normalized);
+  const sort = sortMatch
+    ? { sortBy: sortMatch.rule.sortBy, sortDirection: sortMatch.rule.sortDirection, label: sortMatch.rule.label }
+    : null;
+  const limitMatch = matchLimit(normalized);
+  const limit = limitFromMatch(limitMatch) || 10;
   const window = extractDeliveryWindow(normalized);
-  // Restrição temporal explícita nunca é descartada em silêncio: hoje e
-  // amanhã viram janela de 1 dia; ontem, semana/mês passado e dia da
-  // semana não são representáveis nesta fase e seguem no Gemini.
-  if (/\b(ontem|anteontem|semana passada|mes passado|mes anterior|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b/.test(normalized)) {
-    return null;
-  }
-  const dayOffset = /\bamanha\b/.test(normalized) ? 1 : /\bhoje\b/.test(normalized) ? 0 : null;
+  const dayOffset = TOMORROW_PATTERN.test(normalized) ? 1 : TODAY_PATTERN.test(normalized) ? 0 : null;
+  // Portão da gramática fechada, ANTES de qualquer ramo de plano
+  // (inclusive os dois clarify): a frase só é desta rota se a
+  // contabilidade der conta dela inteira — todo token fora dos spans
+  // representados precisa ser filler conhecido. Sobrou qualquer outra
+  // palavra (restrição temporal não representável, substantivo de
+  // conteúdo, dono em 3ª pessoa, número fora de span), a consulta não
+  // é representável nesta fase e segue no Gemini, em vez de virar uma
+  // lista sem o filtro que foi pedido — ou com o período invertido.
+  if (accountRemainder(normalized, { window, dayOffset, sortMatch, limitMatch }).length) return null;
   const wantsBalanceRanking = Boolean(sort && sort.sortBy === 'remainingAmount');
 
   if (statuses.length > 1) {
@@ -479,4 +707,24 @@ module.exports = {
   formatOrderList,
   serializeOrderPlan,
   planFromSerialized,
+  // Superfície da gramática exposta para as travas estruturais dos
+  // testes (FILLER por grupo justificado, padrões compartilhados
+  // extração × contabilidade e a própria contabilidade).
+  ORDER_QUERY_GRAMMAR: {
+    FILLER_GROUPS,
+    FILLER_TOKENS,
+    COURTESY_SPAN_PATTERNS,
+    SORT_INTRO_SPAN_PATTERN,
+    SORT_RULES,
+    LIMIT_PATTERNS,
+    WINDOW_INTENT_PATTERN,
+    WINDOW_NEXT_WEEK_PATTERN,
+    WINDOW_ROLLING_PATTERN,
+    WINDOW_NEXT_DAYS_PATTERN,
+    TODAY_PATTERN,
+    TOMORROW_PATTERN,
+    STATUS_FILTERS,
+    PAYMENT_FILTERS,
+    accountRemainder,
+  },
 };
