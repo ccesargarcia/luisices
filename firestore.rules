@@ -593,6 +593,33 @@ service cloud.firestore {
         && (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is timestamp);
     }
 
+    // Modelo salvo de aviso de WhatsApp (nome + texto + imagem opcional).
+    // A imagem, quando presente, é a CÓPIA PRÓPRIA da tentativa que
+    // criou o modelo: a URL do objeto WebP em
+    // users/{userId}/whatsapp-notices/templates/{templateId}-{sufixo}.webp
+    // (sufixo único de 32 hex por tentativa) e o caminho exato dele —
+    // amarrado ao dono e ao ID do documento, para um modelo nunca
+    // apontar para o objeto de outro (nem para o objeto compartilhado
+    // do upload avulso, nem para a cópia de outra tentativa do mesmo
+    // nome). Sem imagem, o texto é obrigatório: a mesma regra do envio
+    // do aviso.
+    function isValidSavedNoticeTemplate(data, userId, templateId) {
+      return data.keys().hasOnly(['name', 'text', 'imageUrl', 'imagePath', 'createdAt'])
+        && data.keys().hasAll(['name', 'text', 'imageUrl', 'imagePath', 'createdAt'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 60
+        && data.text is string && data.text.size() <= 4000
+        // imageUrl e imagePath formam um PAR: completos ou nenhum dos
+        // dois (aperto do revisor interno no PR #402, C27). Validados
+        // soltos, um documento com URL sem caminho (ou o inverso)
+        // passaria — e o cliente monta a imagem do modelo só com os
+        // dois, então o órfão de um campo só é modelo quebrado.
+        && ((data.imageUrl == null && data.imagePath == null)
+          || (data.imageUrl is string && data.imageUrl.size() > 0 && data.imageUrl.size() <= 2048
+            && data.imagePath.matches('^users/' + userId + '/whatsapp-notices/templates/' + templateId + '-[0-9a-f]{32}\\.webp$')))
+        && (data.imageUrl != null || data.text.size() > 0)
+        && data.createdAt is timestamp;
+    }
+
     function canUpdateGalleryItem(previous, next) {
       let changed = next.diff(previous).affectedKeys();
       let requiresDelete = changed.hasAny(['deletedAt']);
@@ -940,6 +967,34 @@ service cloud.firestore {
       allow read: if isOwner(userId);
       allow create, update: if isOwner(userId)
         && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+    }
+
+    // Modelos salvos de avisos de WhatsApp do tenant (nome, texto e imagem
+    // opcional por modelo): seguem o MESMO modelo de permissões da pasta de
+    // imagens dos avisos no Storage (módulo orders) — dono com a permissão
+    // granular de pedidos, admin ou funcionário do tenant com a permissão.
+    // Update é NEGADO de propósito: modelo salvo não é editado no lugar
+    // (decisão de produto — cria-se outro ou exclui e recria).
+    // O ID do documento é DETERMINÍSTICO, derivado do nome normalizado
+    // pelo cliente (só [a-z0-9_], ver savedOrderNoticeTemplateIdForName):
+    // é o que torna a unicidade do nome atômica — duas criações do mesmo
+    // nome miram o mesmo documento, a criação protegida por transação no
+    // serviço falha para a segunda, e um setDoc sobre o ID existente cai
+    // no update negado aqui. A criação exige o ID nesse alfabeto, para
+    // nenhum caminho gravar modelo com ID aleatório fora do esquema.
+    match /users/{userId}/whatsappNoticeTemplates/{templateId} {
+      allow read: if (isOwner(userId) && userHasPerm('orders', 'view'))
+        || isAdmin()
+        || employeeHasTenantPerm(userId, 'orders', 'view');
+      allow create: if ((isOwner(userId) && userHasPerm('orders', 'create'))
+          || isAdmin()
+          || employeeHasTenantPerm(userId, 'orders', 'create'))
+        && templateId.matches('^[a-z0-9_]+$')
+        && isValidSavedNoticeTemplate(request.resource.data, userId, templateId);
+      allow update: if false;
+      allow delete: if (resource != null && isOwner(userId) && userHasPerm('orders', 'delete'))
+        || isAdmin()
+        || (resource != null && employeeHasTenantPerm(userId, 'orders', 'delete'));
     }
 
     match /users/{userId}/metadata/quoteCounters {

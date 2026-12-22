@@ -1,18 +1,28 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   ORDER_NOTICE_DEFINITIONS,
+  SavedOrderNoticeTemplate,
+  findSavedOrderNoticeTemplateByName,
   getOrderNoticeEffectiveMessage,
   getOrderNoticePhoneWarning,
   getOrderNoticeSendError,
+  getSavedOrderNoticeDuplicateNameError,
   interpolateOrderNoticeTemplate,
   isValidWhatsAppPhone,
+  normalizeSavedOrderNoticeName,
+  parseSavedOrderNoticeSelection,
   resolveEffectiveOrderNoticeImage,
   resolveOrderNoticeImage,
   resolveOrderNoticeSendMode,
   resolveOrderNoticeTemplate,
+  resolveSavedOrderNoticeImage,
+  savedOrderNoticeSelectionValue,
+  savedOrderNoticeTemplateIdForName,
   shouldShowOrderWhatsAppNotices,
   shouldShowOrderWhatsAppNoticesFailClosed,
+  sortSavedOrderNoticeTemplates,
   suggestOrderNoticeSelection,
+  validateSavedOrderNoticeTemplateInput,
 } from '../../src/app/utils/whatsappNotices';
 import {
   loadAllConvertedCatalogOrderIds,
@@ -1011,5 +1021,187 @@ describe('Texto EFETIVO do envio por modo (getOrderNoticeEffectiveMessage)', () 
     );
     expect(effective).toBe('Oi, Mariana Silva! Novidade no seu pedido.');
     expect(getOrderNoticeSendError({ phone: '11999998888', message: effective, hasImage: false })).toBeNull();
+  });
+});
+
+describe('Modelos salvos de avisos (whatsappNotices)', () => {
+  const tpl = (partial: Partial<SavedOrderNoticeTemplate>): SavedOrderNoticeTemplate => ({
+    id: 'tpl-1',
+    name: 'Natal',
+    text: 'Feliz Natal, {nome}!',
+    image: null,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    ...partial,
+  });
+
+  describe('valor de seleção saved:<id>', () => {
+    it('monta e reconhece o valor de um modelo salvo (ida e volta)', () => {
+      expect(savedOrderNoticeSelectionValue('abc123')).toBe('saved:abc123');
+      expect(parseSavedOrderNoticeSelection('saved:abc123')).toBe('abc123');
+    });
+
+    it('não confunde avisos fixos, o editor nem valores vazios com modelo salvo', () => {
+      expect(parseSavedOrderNoticeSelection('order-ready')).toBeNull();
+      expect(parseSavedOrderNoticeSelection('custom')).toBeNull();
+      expect(parseSavedOrderNoticeSelection('saved:')).toBeNull();
+      expect(parseSavedOrderNoticeSelection('')).toBeNull();
+      expect(parseSavedOrderNoticeSelection(null)).toBeNull();
+      expect(parseSavedOrderNoticeSelection(undefined)).toBeNull();
+    });
+  });
+
+  describe('arte do modelo salvo', () => {
+    it('sem imagem, a arte é null (aviso só com texto)', () => {
+      expect(resolveSavedOrderNoticeImage(tpl({ image: null }))).toBeNull();
+    });
+
+    it('com imagem, a arte usa a URL do modelo, o nome dele como rótulo e o nome do objeto dele como nome do arquivo', () => {
+      const image = resolveSavedOrderNoticeImage(
+        tpl({
+          name: 'Dia das Mães',
+          image: {
+            url: 'https://cdn.example/arte.webp',
+            path: 'users/user-1/whatsapp-notices/templates/dia_20das_20m_c3_a3es-' + 'a'.repeat(32) + '.webp',
+          },
+        }),
+      );
+      expect(image).toEqual({
+        imagePath: 'https://cdn.example/arte.webp',
+        imageFilename: 'dia_20das_20m_c3_a3es-' + 'a'.repeat(32) + '.webp',
+        label: 'Dia das Mães',
+      });
+    });
+  });
+
+  describe('validação do modelo a salvar', () => {
+    it('nome vazio ou só espaços é bloqueado', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: '', text: 'Oi', hasImage: false }))
+        .toBe('Dê um nome ao modelo para salvá-lo.');
+      expect(validateSavedOrderNoticeTemplateInput({ name: '   ', text: 'Oi', hasImage: false }))
+        .toBe('Dê um nome ao modelo para salvá-lo.');
+    });
+
+    it('nome acima de 60 caracteres é bloqueado', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'a'.repeat(61), text: 'Oi', hasImage: false }))
+        .toContain('no máximo 60 caracteres');
+    });
+
+    it('texto vazio SEM imagem é bloqueado; COM imagem, salva (a arte é o conteúdo)', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'Natal', text: '  ', hasImage: false }))
+        .toBe('Escreva o texto do aviso ou envie uma imagem para salvar o modelo.');
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'Natal', text: '', hasImage: true })).toBeNull();
+    });
+
+    it('texto acima de 4000 caracteres é bloqueado', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'Natal', text: 'a'.repeat(4001), hasImage: true }))
+        .toContain('no máximo 4000 caracteres');
+    });
+
+    it('modelo válido (nome + texto) passa', () => {
+      expect(validateSavedOrderNoticeTemplateInput({ name: 'Natal', text: 'Feliz Natal!', hasImage: false })).toBeNull();
+    });
+  });
+
+  describe('nome duplicado', () => {
+    const existing = [tpl({ id: '1', name: 'Natal' }), tpl({ id: '2', name: 'Dia das Mães' })];
+
+    it('normaliza espaços das pontas e duplicados internos', () => {
+      expect(normalizeSavedOrderNoticeName('  Volta   às  aulas ')).toBe('Volta às aulas');
+    });
+
+    it('detecta duplicado sem distinguir caixa nem espaços sobrando', () => {
+      expect(findSavedOrderNoticeTemplateByName(existing, 'natal')?.id).toBe('1');
+      expect(findSavedOrderNoticeTemplateByName(existing, '  NATAL ')?.id).toBe('1');
+      expect(findSavedOrderNoticeTemplateByName(existing, 'dia das mães')?.id).toBe('2');
+      expect(findSavedOrderNoticeTemplateByName(existing, 'Páscoa')).toBeNull();
+    });
+
+    it('a mensagem de duplicado cita o nome já salvo', () => {
+      expect(getSavedOrderNoticeDuplicateNameError(existing, 'natal'))
+        .toBe('Já existe um modelo chamado "Natal". Escolha outro nome.');
+      expect(getSavedOrderNoticeDuplicateNameError(existing, 'Páscoa')).toBeNull();
+    });
+
+    it('REGRESSÃO (revisor interno #402): nome visualmente idêntico em NFC × NFD é o MESMO nome (duplicado)', () => {
+      const nfc = 'P\u00e1scoa'; // á composto (U+00E1) — Windows/Android
+      const nfd = 'Pa\u0301scoa'; // a + acento combinante (U+0301) — macOS/iOS, colagens
+      expect(nfc).not.toBe(nfd); // bytes diferentes, glifos idênticos
+      const withNfc = [tpl({ id: savedOrderNoticeTemplateIdForName(nfc), name: nfc })];
+      // A busca de duplicado enxerga o NFD como o mesmo nome…
+      expect(findSavedOrderNoticeTemplateByName(withNfc, nfd)?.id).toBe(withNfc[0].id);
+      expect(getSavedOrderNoticeDuplicateNameError(withNfc, nfd)).not.toBeNull();
+      // …e a normalização entrega a forma composta nos dois casos.
+      expect(normalizeSavedOrderNoticeName(nfd)).toBe(nfc);
+    });
+  });
+
+  describe('ID determinístico do modelo (unicidade atômica do nome — Codex #402)', () => {
+    it('deriva o ID da chave do nome: ASCII direto, o resto vira _ + hex do byte UTF-8', () => {
+      expect(savedOrderNoticeTemplateIdForName('Natal')).toBe('natal');
+      expect(savedOrderNoticeTemplateIdForName('Dia das Mães')).toBe('dia_20das_20m_c3_a3es');
+      expect(savedOrderNoticeTemplateIdForName('Volta às aulas')).toBe('volta_20_c3_a0s_20aulas');
+    });
+
+    it('é insensível a caixa e a espaços sobrando, como a comparação de duplicado', () => {
+      expect(savedOrderNoticeTemplateIdForName('  NATAL ')).toBe(savedOrderNoticeTemplateIdForName('Natal'));
+      expect(savedOrderNoticeTemplateIdForName('Dia   das  Mães')).toBe(savedOrderNoticeTemplateIdForName('Dia das Mães'));
+    });
+
+    it('é injetivo: nomes que só diferem por separador/caixa de caractere especial NÃO colidem', () => {
+      expect(savedOrderNoticeTemplateIdForName('A B')).not.toBe(savedOrderNoticeTemplateIdForName('A-B'));
+      expect(savedOrderNoticeTemplateIdForName('a_b')).not.toBe(savedOrderNoticeTemplateIdForName('a b'));
+      expect(savedOrderNoticeTemplateIdForName('Aniversário!')).not.toBe(savedOrderNoticeTemplateIdForName('Aniversário'));
+    });
+
+    it('REGRESSÃO (revisor interno #402): a codificação é injetiva nos pares traiçoeiros (espaço×literal, sublinhado×escape, acento×sem acento)', () => {
+      const pairs: Array<[string, string]> = [
+        ['a b', 'a_20b'],
+        ['a_b', 'a_5f'],
+        ['_', '_5f'],
+        ['São Paulo', 'Sao Paulo'],
+        ['A!', 'A_21'],
+        ['Natal 🎄', 'Natal'],
+      ];
+      for (const [left, right] of pairs) {
+        expect(
+          savedOrderNoticeTemplateIdForName(left),
+          `"${left}" × "${right}" não podem colidir`,
+        ).not.toBe(savedOrderNoticeTemplateIdForName(right));
+      }
+      // E a identidade É a chave sem caixa: caixa/espaços das pontas colidem de propósito.
+      expect(savedOrderNoticeTemplateIdForName('Natal')).toBe(savedOrderNoticeTemplateIdForName(' NATAL '));
+    });
+
+    it('REGRESSÃO (revisor interno #402): o ID de um nome em NFD é o MESMO do nome em NFC', () => {
+      const nfc = 'P\u00e1scoa';
+      const nfd = 'Pa\u0301scoa';
+      expect(savedOrderNoticeTemplateIdForName(nfd)).toBe(savedOrderNoticeTemplateIdForName(nfc));
+    });
+
+    it('o resultado usa só o alfabeto [a-z0-9_] exigido pelas regras, mesmo com emoji e acento', () => {
+      for (const name of ['Natal 🎄', 'Páscoa 🐰', 'Dia das Mães', '100% Afeto', 'A/B']) {
+        expect(savedOrderNoticeTemplateIdForName(name)).toMatch(/^[a-z0-9_]+$/);
+      }
+    });
+  });
+
+  describe('ordenação estável da lista', () => {
+    it('ordena por criação (mais antigo primeiro), sem carimbo por último e nome como desempate', () => {
+      const sorted = sortSavedOrderNoticeTemplates([
+        tpl({ id: 'c', name: 'Carnaval', createdAt: '2026-12-03T10:00:00.000Z' }),
+        tpl({ id: 'a', name: 'Ano Novo', createdAt: '2026-12-01T10:00:00.000Z' }),
+        tpl({ id: 'z', name: 'Zumbi', createdAt: null }),
+        tpl({ id: 'b', name: 'Black Friday', createdAt: '2026-12-01T10:00:00.000Z' }),
+        tpl({ id: 'y', name: 'Yoga', createdAt: null }),
+      ]);
+      expect(sorted.map((t) => t.id)).toEqual(['a', 'b', 'c', 'y', 'z']);
+    });
+
+    it('não muta o array de entrada', () => {
+      const input = [tpl({ id: '2', createdAt: '2026-12-02T10:00:00.000Z' }), tpl({ id: '1' })];
+      const sorted = sortSavedOrderNoticeTemplates(input);
+      expect(input.map((t) => t.id)).toEqual(['2', '1']);
+      expect(sorted.map((t) => t.id)).toEqual(['1', '2']);
+    });
   });
 });

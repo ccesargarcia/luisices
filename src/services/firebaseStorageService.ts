@@ -17,6 +17,7 @@ import { auth, storage } from '../lib/firebase';
 import type { OrderAttachment } from '../app/types';
 import { optimizeImageToWebP } from '../app/utils/imageOptimizer';
 import { toCdnUrl, toPublicCdnUrl } from '../app/utils/cdnUtils';
+import { secureRandomId } from '../app/utils/random';
 
 export type AllowedStorageMime =
   | 'image/jpeg'
@@ -410,6 +411,76 @@ export class FirebaseStorageService {
     }, ['image/webp']);
     const url = toCdnUrl(await getDownloadURL(storageRef));
     return { url, hash, deduplicated: false, storagePath };
+  }
+
+  /**
+   * Upload da imagem de um MODELO SALVO de aviso: cada TENTATIVA de
+   * criação sobe a SUA PRÓPRIA cópia, em
+   * `users/{userId}/whatsapp-notices/templates/{templateId}-{sufixo}.webp`
+   * (templateId = o ID determinístico do documento do modelo; sufixo =
+   * 32 hex aleatórios gerados neste upload). É o desenho que substitui
+   * o compartilhamento por hash entre modelos (simplificação aprovada
+   * pelo Caio em 2026-12-21) e o caminho determinístico por nome da
+   * rodada seguinte: como nenhuma outra operação referencia o caminho
+   * de uma tentativa, uma exclusão antiga — mesmo pausada entre apagar
+   * o documento e apagar o objeto dele — só alcança o objeto guardado
+   * NAQUELE documento, nunca a cópia de uma recriação posterior do
+   * mesmo nome. A janela criar×excluir some por construção, sem sonda
+   * nem reparo pós-criação.
+   *
+   * O pipeline é o mesmo do upload deduplicado acima (validação de
+   * assinatura, WebP otimizado de até 1200px, teto de 5MB) — o que muda
+   * é só o destino: sem deduplicação, porque a cópia é da tentativa.
+   */
+  async uploadNoticeTemplateImage(
+    file: File,
+    userId: string,
+    templateId: string,
+  ): Promise<{ url: string; path: string }> {
+    if (!userId || !templateId) {
+      throw new Error('Não foi possível identificar o modelo para salvar a imagem.');
+    }
+    const validation = await validateFileSignature(file, ['image/jpeg', 'image/png', 'image/webp']);
+    if (!validation.valid) throw new Error(validation.error || 'Arquivo deve ser uma imagem válida (JPEG, PNG ou WebP).');
+
+    const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1200, quality: 0.85, fallbackOnError: false, forceResize: true });
+    if (optimizedFile.size > 5 * 1024 * 1024) throw new Error('Imagem muito grande. Máximo: 5MB');
+
+    const attemptSuffix = secureRandomId(32);
+    const storagePath = `users/${userId}/whatsapp-notices/templates/${templateId}-${attemptSuffix}.webp`;
+    const storageRef = ref(storage, storagePath);
+    await this.uploadValidatedBytes(storageRef, optimizedFile, {
+      customMetadata: {
+        uploadedAt: new Date().toISOString(),
+        userId,
+        templateId,
+        attemptSuffix,
+      },
+    }, ['image/webp']);
+    const url = toCdnUrl(await getDownloadURL(storageRef));
+    return { url, path: storagePath };
+  }
+
+  /**
+   * Apaga a cópia de imagem de um modelo salvo, pelo CAMINHO EXATO
+   * guardado no documento do modelo. Quem chama é a exclusão do modelo
+   * (serviço de modelos), depois de o documento ser apagado: como o
+   * caminho é exclusivo daquele modelo, apagar não pode atingir a
+   * imagem de nenhum outro.
+   *
+   * Objeto já inexistente conta como removido (idempotente); qualquer
+   * outra falha PROPAGA — a decisão de não desfazer a exclusão do
+   * modelo por causa do bucket é de quem chama, não daqui.
+   */
+  async deleteNoticeTemplateImage(storagePath: string): Promise<void> {
+    if (!storagePath) return;
+    const storageRef = ref(storage, storagePath);
+    try {
+      await deleteObject(storageRef);
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'storage/object-not-found') return;
+      throw error;
+    }
   }
 
   /**

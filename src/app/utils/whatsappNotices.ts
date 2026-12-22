@@ -231,6 +231,202 @@ export function resolveEffectiveOrderNoticeImage(
 }
 
 /**
+ * Imagem de um modelo salvo: a CÓPIA PRÓPRIA da tentativa que criou
+ * aquele modelo no bucket, em
+ * `users/{userId}/whatsapp-notices/templates/{templateId}-{sufixo}.webp`
+ * (sufixo único por tentativa de criação).
+ * `url` é a URL pronta para exibição/envio; `path` é o caminho exato do
+ * objeto, guardado para a exclusão do modelo apagar precisamente ele —
+ * e nenhum outro (desenho simplificado aprovado pelo Caio em
+ * 2026-12-21: nada de objeto compartilhado por hash entre modelos).
+ */
+export interface SavedOrderNoticeTemplateImage {
+  url: string;
+  path: string;
+}
+
+/**
+ * Modelo de aviso personalizado SALVO pelo dono do tenant (pedido do
+ * Caio, 2026-12-21: "o personalizado precisa ficar salvo e eu poder
+ * escolher o nome na seleção, para épocas sazonais"). Persistido na
+ * subcoleção `users/{userId}/whatsappNoticeTemplates` pelo
+ * `firebaseNoticeTemplateService`, com nome, texto (com as mesmas
+ * variáveis dos avisos fixos) e imagem OPCIONAL — quando há imagem, ela
+ * é a cópia própria do modelo, enviada no ato do salvamento a partir do
+ * arquivo que a operadora escolheu no editor (WebP otimizado); a arte
+ * oficial do menu NÃO entra no modelo.
+ */
+export interface SavedOrderNoticeTemplate {
+  id: string;
+  name: string;
+  text: string;
+  image: SavedOrderNoticeTemplateImage | null;
+  /** ISO da criação (null quando o carimbo do servidor ainda não resolveu). */
+  createdAt: string | null;
+}
+
+/** Tetos do modelo salvo — espelhados na validação das regras do Firestore. */
+export const SAVED_ORDER_NOTICE_NAME_MAX_LENGTH = 60;
+export const SAVED_ORDER_NOTICE_TEXT_MAX_LENGTH = 4000;
+
+/**
+ * Valor de seleção de um modelo salvo no menu "Tipo de aviso":
+ * `saved:<id do documento>`. Os valores dos avisos fixos e do editor
+ * ('custom') não têm prefixo — o parse é a fonte única do reconhecimento.
+ */
+export const SAVED_ORDER_NOTICE_SELECTION_PREFIX = 'saved:';
+
+export function savedOrderNoticeSelectionValue(templateId: string): string {
+  return `${SAVED_ORDER_NOTICE_SELECTION_PREFIX}${templateId}`;
+}
+
+export function parseSavedOrderNoticeSelection(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || !value.startsWith(SAVED_ORDER_NOTICE_SELECTION_PREFIX)) return null;
+  const id = value.slice(SAVED_ORDER_NOTICE_SELECTION_PREFIX.length);
+  return id ? id : null;
+}
+
+/**
+ * Arte EFETIVA de um modelo salvo: a imagem enviada guardada nele, com o
+ * nome do modelo como rótulo (prévia, lightbox e nome do arquivo no
+ * envio). Modelo sem imagem → null (o aviso sai só com o texto, com a
+ * mesma trava de modo do Personalizado sem imagem).
+ */
+export function resolveSavedOrderNoticeImage(
+  template: SavedOrderNoticeTemplate,
+): EffectiveOrderNoticeImage | null {
+  if (!template.image?.url) return null;
+  return {
+    imagePath: template.image.url,
+    // O nome do arquivo no envio é o do próprio objeto do modelo
+    // (`{templateId}.webp`, o último segmento do caminho guardado).
+    imageFilename: template.image.path.split('/').pop() || 'aviso-personalizado.webp',
+    label: template.name,
+  };
+}
+
+/**
+ * Nome do modelo normalizado: sem espaços das pontas, sem espaços
+ * duplicados e em **NFC** (forma canônica composta). A normalização
+ * Unicode é parte da identidade do nome (achado do revisor interno no
+ * PR #402): "Páscoa" digitado no Windows/Android chega em NFC (o "á" é
+ * um code point só, U+00E1), mas o mesmo nome vindo do macOS/iOS — ou
+ * colado de outra fonte — pode chegar em NFD ("a" + acento combinante,
+ * U+0301): visualmente idênticos, bytes diferentes. Sem o NFC, a chave
+ * sem caixa e o ID determinístico derivados abaixo tratariam os dois
+ * como nomes DIFERENTES e a unicidade falharia justamente no caso que
+ * ela existe para impedir. Como a chave, a busca de duplicado e o ID
+ * passam todos por esta função (e o serviço a aplica de novo ao nome
+ * recebido), normalizar aqui cobre componente, serviço, chave e ID de
+ * uma vez.
+ */
+export function normalizeSavedOrderNoticeName(name: string): string {
+  return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').normalize('NFC') : '';
+}
+
+function savedNoticeNameKey(name: string): string {
+  return normalizeSavedOrderNoticeName(name).toLowerCase();
+}
+
+/**
+ * ID DETERMINÍSTICO do documento de um modelo salvo, derivado da chave
+ * do nome (normalizado, sem caixa). É a base da unicidade ATÔMICA do
+ * nome (correção do Codex no PR #402): como o ID é função do nome, duas
+ * criações do mesmo nome — em abas ou aparelhos diferentes, ao mesmo
+ * tempo — miram o MESMO documento, e a criação protegida por transação
+ * no serviço faz a segunda falhar em vez de gravar um duplicado
+ * indistinguível na seleção.
+ *
+ * Codificação: os bytes UTF-8 da chave em que letras/dígitos ASCII
+ * passam direto e qualquer outro byte vira `_` + o byte em hex
+ * minúsculo (`_20` para o espaço, `_c3_a3` para o "ã"). O resultado é
+ * injetivo (dá para decodificar sem ambiguidade: o próprio `_` vira
+ * `_5f`), usa só `[a-z0-9_]` — o alfabeto que as regras do Firestore
+ * exigem no ID ao criar — e nunca contém `/` nem é `.`/`..`.
+ */
+export function savedOrderNoticeTemplateIdForName(name: string): string {
+  const key = savedNoticeNameKey(name);
+  const bytes = new TextEncoder().encode(key);
+  let id = '';
+  for (const byte of bytes) {
+    const char = String.fromCharCode(byte);
+    id += byte < 0x80 && /[a-z0-9]/.test(char)
+      ? char
+      : `_${byte.toString(16).padStart(2, '0')}`;
+  }
+  return id;
+}
+
+/**
+ * Procura um modelo com o MESMO nome (comparação sem caixa e sem espaços
+ * sobrando): o nome é a identidade do modelo na seleção, então dois
+ * modelos com o mesmo nome confundiriam a operadora — duplicado é
+ * bloqueado na criação, no componente e de novo no serviço.
+ */
+export function findSavedOrderNoticeTemplateByName(
+  templates: readonly SavedOrderNoticeTemplate[],
+  name: string,
+): SavedOrderNoticeTemplate | null {
+  const key = savedNoticeNameKey(name);
+  if (!key) return null;
+  return templates.find((template) => savedNoticeNameKey(template.name) === key) ?? null;
+}
+
+/** Mensagem de nome duplicado, ou null quando o nome está livre. */
+export function getSavedOrderNoticeDuplicateNameError(
+  templates: readonly SavedOrderNoticeTemplate[],
+  name: string,
+): string | null {
+  const duplicate = findSavedOrderNoticeTemplateByName(templates, name);
+  if (!duplicate) return null;
+  return `Já existe um modelo chamado "${duplicate.name}". Escolha outro nome.`;
+}
+
+/**
+ * Validação do modelo a salvar. Retorna a mensagem de erro a exibir ou
+ * null quando pode salvar. O texto só é obrigatório SEM imagem — a mesma
+ * regra do envio (com arte, o aviso pode ir só com a imagem).
+ */
+export function validateSavedOrderNoticeTemplateInput(input: {
+  name: string;
+  text: string;
+  hasImage: boolean;
+}): string | null {
+  const name = normalizeSavedOrderNoticeName(input.name);
+  if (!name) return 'Dê um nome ao modelo para salvá-lo.';
+  if (name.length > SAVED_ORDER_NOTICE_NAME_MAX_LENGTH) {
+    return `O nome do modelo pode ter no máximo ${SAVED_ORDER_NOTICE_NAME_MAX_LENGTH} caracteres.`;
+  }
+  const text = typeof input.text === 'string' ? input.text : '';
+  if (text.length > SAVED_ORDER_NOTICE_TEXT_MAX_LENGTH) {
+    return `O texto do modelo pode ter no máximo ${SAVED_ORDER_NOTICE_TEXT_MAX_LENGTH} caracteres.`;
+  }
+  if (!input.hasImage && !text.trim()) {
+    return 'Escreva o texto do aviso ou envie uma imagem para salvar o modelo.';
+  }
+  return null;
+}
+
+/**
+ * Ordem ESTÁVEL da lista de modelos na seleção: ordem de criação (a
+ * lista sazonal cresce ao longo do ano: Natal entra depois de Dia das
+ * Mães porque foi criado depois), com o nome como desempate. Modelos sem
+ * carimbo resolvido (recém-criados) vão para o fim, por nome.
+ */
+export function sortSavedOrderNoticeTemplates(
+  templates: readonly SavedOrderNoticeTemplate[],
+): SavedOrderNoticeTemplate[] {
+  return [...templates].sort((a, b) => {
+    if (a.createdAt && b.createdAt && a.createdAt !== b.createdAt) {
+      return a.createdAt < b.createdAt ? -1 : 1;
+    }
+    if (a.createdAt && !b.createdAt) return -1;
+    if (!a.createdAt && b.createdAt) return 1;
+    return a.name.localeCompare(b.name, 'pt-BR');
+  });
+}
+
+/**
  * Interpola as variáveis dos modelos de aviso com os dados do pedido.
  * Variáveis suportadas: {nome}, {produto}, {valor}, {data de entrega}
  * (alias {entrega}) e {empresa}. Valores ausentes viram texto vazio e
