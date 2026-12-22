@@ -908,6 +908,15 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       const publishAssigned = () => {
         assignedOrders = [...assignedOperationalOrders, ...assignedHistoricalOrders];
         assignedLoaded = assignedOpLoaded && assignedHistLoaded;
+        // P2 do PR #412 (classe "resolução de erro armazenado", SPEC §1.2):
+        // este caminho muda a completude do conjunto assigned e deve
+        // julgar o erro armazenado sincronamente, após a sua mudança de
+        // estado — sem delegar a publish(), cujo gate pode estar fechado
+        // justamente aqui (erro do fallback não liga as flags dos
+        // primários, d4). A garantia 1× é do EFEITO TERMINAL (a guarda
+        // torna recordResolutiveError no-op após a resolução), não do
+        // número de invocações do julgamento.
+        judgeResolutiveError();
         publish();
       };
 
