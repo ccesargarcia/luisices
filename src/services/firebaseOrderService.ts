@@ -563,6 +563,10 @@ export class FirebaseOrderService {
         startedAt: new Date().toISOString(),
       },
       version: 1,
+      // Origem/vínculo da lojinha: só grava quando presentes (ex.: conversão
+      // de pedido da lojinha informa source 'store' e catalogOrderId).
+      ...(orderData.source ? { source: orderData.source } : {}),
+      ...(orderData.catalogOrderId ? { catalogOrderId: orderData.catalogOrderId } : {}),
       createdAt: Timestamp.now(),
       deletedAt: null,
       isArchived: Boolean(orderData.isArchived),
@@ -755,7 +759,11 @@ export class FirebaseOrderService {
       const counterSnap = await transaction.get(counterRef);
       const nextCount = (counterSnap.data()?.orderCounter || 0) + 1;
       const orderNumber = `#${new Date().getFullYear()}-${String(nextCount).padStart(4, '0')}`;
-      const data = this.buildOrderData(orderData, userId, orderNumber);
+      const data = this.buildOrderData(
+        catalogOrderId ? { ...orderData, catalogOrderId } : orderData,
+        userId,
+        orderNumber,
+      );
       const sale = firebaseLedgerService.mapOrderToSaleRecord({
         ...orderData, ...data, id: orderRef.id,
         createdAt: data.createdAt.toDate().toISOString(),
@@ -862,6 +870,8 @@ export class FirebaseOrderService {
       exchangeItems: data.exchangeItems,
       cardColor: data.cardColor,
       userId: data.userId,
+      source: data.source,
+      catalogOrderId: data.catalogOrderId ?? null,
       updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : data.updatedAt,
       version: Number.isSafeInteger(data.version) && data.version > 0 ? data.version : 1,
       shippingTagId: data.shippingTagId ?? null,

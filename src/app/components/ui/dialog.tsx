@@ -162,11 +162,19 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
+function DialogBody({
+  className,
+  scrollbarClassName,
+  ...props
+}: React.ComponentProps<"div"> & { scrollbarClassName?: string }) {
   return (
     <div
       data-slot="dialog-body"
-      className={cn("flex-1 overflow-y-auto min-h-0 custom-scrollbar", className)}
+      className={cn(
+        "flex-1 overflow-y-auto min-h-0",
+        scrollbarClassName ?? "custom-scrollbar",
+        className,
+      )}
       {...props}
     />
   );

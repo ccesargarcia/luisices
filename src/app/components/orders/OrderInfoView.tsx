@@ -12,6 +12,8 @@ import {
   Repeat2,
   UserRoundCheck,
   Mic,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 
 import { formatDate } from '../../utils/date';
@@ -22,13 +24,26 @@ import { reconstructOrderProducts } from '../../utils/reconstructOrderProducts';
 import { useOrders } from '../../../contexts/OrdersContext';
 import { OrderShippingSection } from './OrderShippingSection';
 
+export type OrderInfoViewPart = 'summary' | 'payments' | 'shipping' | 'all';
+
 interface OrderInfoViewProps {
   order: Order;
   customer?: Customer | null;
   onOrderUpdated?: (order: Order) => void;
+  /**
+   * Fatia exibida (recomposição do modal de detalhes em abas):
+   * - `summary`: cliente/produtos/valores/prazo/criação/permuta/observações/tags/Alexa;
+   * - `payments`: informações de pagamento + custo real/margem;
+   * - `shipping`: seção SuperFrete;
+   * - `all` (padrão): tudo, como antes da recomposição.
+   */
+  part?: OrderInfoViewPart;
 }
 
-export function OrderInfoView({ order, customer, onOrderUpdated }: OrderInfoViewProps) {
+export function OrderInfoView({ order, customer, onOrderUpdated, part = 'all' }: OrderInfoViewProps) {
+  const showSummary = part === 'all' || part === 'summary';
+  const showPayments = part === 'all' || part === 'payments';
+  const showShipping = part === 'all' || part === 'shipping';
   const { teamMembers } = useOrders();
   const createdByDisplay = (order.createdByName && order.createdByName !== 'Usuário proprietário')
     ? order.createdByName
@@ -38,6 +53,8 @@ export function OrderInfoView({ order, customer, onOrderUpdated }: OrderInfoView
 
   return (
     <>
+      {showSummary && (
+      <>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
         <div className="space-y-4">
           <div className="flex items-start gap-3">
@@ -278,6 +295,11 @@ export function OrderInfoView({ order, customer, onOrderUpdated }: OrderInfoView
         </div>
       )}
 
+      </>
+      )}
+
+      {showPayments && (
+      <>
       {/* Informações de Pagamento */}
       {order.payment && (
         <div className="border-t pt-4">
@@ -286,7 +308,7 @@ export function OrderInfoView({ order, customer, onOrderUpdated }: OrderInfoView
             <div>
               <span className="text-muted-foreground">Status:</span>
               <Badge
-                className={`ml-2 ${
+                className={`ml-2 inline-flex items-center gap-1 ${
                   order.payment.status === 'paid'
                     ? 'bg-green-100 text-green-800'
                     : order.payment.status === 'partial'
@@ -294,11 +316,13 @@ export function OrderInfoView({ order, customer, onOrderUpdated }: OrderInfoView
                     : 'bg-red-100 text-red-800'
                 }`}
               >
-                {order.payment.status === 'paid'
-                  ? 'Pago'
-                  : order.payment.status === 'partial'
-                  ? 'Parcial'
-                  : 'Pendente'}
+                {order.payment.status === 'paid' ? (
+                  <><CheckCircle2 className="size-3.5" /> Pago</>
+                ) : order.payment.status === 'partial' ? (
+                  <><Clock className="size-3.5" /> Parcial</>
+                ) : (
+                  <><AlertCircle className="size-3.5" /> Pendente</>
+                )}
               </Badge>
             </div>
             {order.payment.method && (
@@ -361,8 +385,18 @@ export function OrderInfoView({ order, customer, onOrderUpdated }: OrderInfoView
         </div>
       )}
 
-      {/* Seção Logística / SuperFrete (Ativada opcionalmente pelo Admin) */}
-      <OrderShippingSection order={order} customer={customer} onOrderUpdated={onOrderUpdated} />
+      {part === 'payments' && !order.payment && order.realCost == null && (
+        <p className="text-sm text-muted-foreground">
+          Sem informações de pagamento registradas para este pedido.
+        </p>
+      )}
+
+      </>
+      )}
+
+      {showShipping && (
+        <OrderShippingSection order={order} customer={customer} onOrderUpdated={onOrderUpdated} />
+      )}
     </>
   );
 }

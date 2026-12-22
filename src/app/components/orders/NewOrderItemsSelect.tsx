@@ -53,7 +53,12 @@ export function NewOrderItemsSelect({
       </div>
 
       <div className="overflow-x-auto -mx-1 px-1">
-        <div className="min-w-[320px] space-y-2">
+        {/* Sem largura mínima fixa: a grade é fluida (nome em 1fr) e precisa
+            caber inteira nas larguras móveis (360–430px) sem rolar de lado
+            nem cortar a última coluna. Com a largura mínima de 320px que
+            havia aqui, qualquer contêiner mais estreito que isso (gaveta com
+            paddings) empurrava as colunas para fora da área visível. */}
+        <div className="w-full space-y-2">
           {/* header das colunas */}
           <div className="grid grid-cols-[36px_1fr_56px_96px_36px] gap-2 px-1">
             <span />

@@ -191,98 +191,100 @@ export function OrderEditForm({
                 O que você recebe em troca
               </p>
             </div>
-            <div className="overflow-x-auto">
-              <div className="min-w-[280px]">
-                <div className="grid grid-cols-[1fr_48px_84px_32px] gap-2 px-1">
-                  <span className="text-xs text-muted-foreground">Item recebido</span>
-                  <span className="text-xs text-muted-foreground text-center">Qtd</span>
-                  <span className="text-xs text-muted-foreground text-right">Valor est.</span>
-                  <span />
-                </div>
-                <div className="space-y-2">
-                  {editExchangeItems.map((item, idx) => {
-                    const sub = (parseFloat(item.quantity) || 0) *
-                      (parseDecimalMoneyInput(item.unitPrice) ?? 0);
-                    return (
-                      <div key={idx} className="space-y-0.5">
-                        <div className="grid grid-cols-[1fr_48px_84px_32px] gap-2 items-center">
-                          <Input
-                            placeholder={`Item ${idx + 1}`}
-                            value={item.name}
-                            onChange={(e) =>
-                              onEditExchangeItemsChange((prev) =>
-                                prev.map((p, i) => (i === idx ? { ...p, name: e.target.value } : p))
-                              )
-                            }
-                          />
-                          <Input
-                            type="number"
-                            min="1"
-                            value={item.quantity}
-                            onChange={(e) =>
-                              onEditExchangeItemsChange((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx ? { ...p, quantity: e.target.value } : p
-                                )
-                              )
-                            }
-                            className="text-center px-1"
-                          />
-                          <Input
-                            type="text"
-                            inputMode="decimal"
-                            placeholder="0,00"
-                            value={item.unitPrice}
-                            onChange={(e) => {
-                              const val = e.target.value.replace(/[^0-9.,]/g, '');
-                              onEditExchangeItemsChange((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx ? { ...p, unitPrice: val } : p
-                                )
-                              );
-                            }}
-                            className="text-right px-2"
-                          />
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="size-9 text-muted-foreground hover:text-destructive"
-                            onClick={() =>
-                              onEditExchangeItemsChange((prev) =>
-                                prev.filter((_, i) => i !== idx)
-                              )
-                            }
-                            disabled={editExchangeItems.length === 1}
-                          >
-                            <Trash2 className="size-4" />
-                          </Button>
-                        </div>
-                        {sub > 0 && (
-                          <p className="text-xs text-muted-foreground text-right pr-10">
-                            subtotal: {formatCurrency(sub)}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                {(() => {
-                  const total = editExchangeItems.reduce(
-                    (s, p) =>
-                      s + (parseFloat(p.quantity) || 0) *
-                        (parseDecimalMoneyInput(p.unitPrice) ?? 0),
-                    0
-                  );
-                  return total > 0 ? (
-                    <div className="flex justify-end border-t border-purple-200 pt-2">
-                      <span className="text-sm font-semibold text-purple-800 dark:text-purple-300">
-                        Valor estimado: {formatCurrency(total)}
-                      </span>
-                    </div>
-                  ) : null;
-                })()}
+            {/* Grade fluida, sem largura mínima fixa nem rolagem lateral:
+                mesma fragilidade corrigida na grade de itens (#394) — em
+                contêiner estreito (gaveta com paddings) o min-w empurrava
+                as colunas para fora da área visível. */}
+            <div className="w-full">
+              <div className="grid grid-cols-[1fr_48px_84px_32px] gap-2 px-1">
+                <span className="text-xs text-muted-foreground">Item recebido</span>
+                <span className="text-xs text-muted-foreground text-center">Qtd</span>
+                <span className="text-xs text-muted-foreground text-right">Valor est.</span>
+                <span />
               </div>
+              <div className="space-y-2">
+                {editExchangeItems.map((item, idx) => {
+                  const sub = (parseFloat(item.quantity) || 0) *
+                    (parseDecimalMoneyInput(item.unitPrice) ?? 0);
+                  return (
+                    <div key={idx} className="space-y-0.5">
+                      <div className="grid grid-cols-[1fr_48px_84px_32px] gap-2 items-center">
+                        <Input
+                          placeholder={`Item ${idx + 1}`}
+                          value={item.name}
+                          onChange={(e) =>
+                            onEditExchangeItemsChange((prev) =>
+                              prev.map((p, i) => (i === idx ? { ...p, name: e.target.value } : p))
+                            )
+                          }
+                        />
+                        <Input
+                          type="number"
+                          min="1"
+                          value={item.quantity}
+                          onChange={(e) =>
+                            onEditExchangeItemsChange((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, quantity: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="text-center px-1"
+                        />
+                        <Input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          value={item.unitPrice}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/[^0-9.,]/g, '');
+                            onEditExchangeItemsChange((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, unitPrice: val } : p
+                              )
+                            );
+                          }}
+                          className="text-right px-2"
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-9 text-muted-foreground hover:text-destructive"
+                          onClick={() =>
+                            onEditExchangeItemsChange((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          disabled={editExchangeItems.length === 1}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </div>
+                      {sub > 0 && (
+                        <p className="text-xs text-muted-foreground text-right pr-10">
+                          subtotal: {formatCurrency(sub)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {(() => {
+                const total = editExchangeItems.reduce(
+                  (s, p) =>
+                    s + (parseFloat(p.quantity) || 0) *
+                      (parseDecimalMoneyInput(p.unitPrice) ?? 0),
+                  0
+                );
+                return total > 0 ? (
+                  <div className="flex justify-end border-t border-purple-200 pt-2">
+                    <span className="text-sm font-semibold text-purple-800 dark:text-purple-300">
+                      Valor estimado: {formatCurrency(total)}
+                    </span>
+                  </div>
+                ) : null;
+              })()}
             </div>
             <div className="flex justify-end">
               <Button

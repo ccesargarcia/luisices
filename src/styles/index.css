@@ -87,6 +87,30 @@ body {
   scrollbar-color: rgba(150, 150, 150, 0.25) transparent;
 }
 
+/* Barra fina e discreta, colorida com tokens do tema, das áreas de
+   rolagem do modal de detalhes do pedido (conteúdo das abas e corpo do
+   formulário de edição, no diálogo desktop e na gaveta mobile).
+   Escopada a este modal: o restante do app segue com a
+   .custom-scrollbar de sempre. */
+.order-details-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.order-details-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.order-details-scrollbar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted-foreground), transparent 55%);
+  border-radius: 9999px;
+}
+.order-details-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted-foreground), transparent 35%);
+}
+.order-details-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted-foreground), transparent 55%) transparent;
+}
+
 /* Barra de arraste ampla para a agenda semanal em telas estreitas. */
 .calendar-horizontal-scrollbar::-webkit-scrollbar {
   height: 12px;

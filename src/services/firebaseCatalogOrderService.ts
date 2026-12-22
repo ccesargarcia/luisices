@@ -334,8 +334,14 @@ class FirebaseCatalogOrderService {
       notes += `\n\nObservações do cliente: ${catalogOrder.customerNotes}`;
     }
 
-    // Cria o pedido de produção oficial no Firebase com o valor e preços unitários validados
+    // Cria o pedido de produção oficial no Firebase com o valor e preços unitários validados.
+    // Origem lojinha de ponta a ponta: `source: 'store'` no payload e o
+    // catalogOrderId como argumento fazem o backend persistir source +
+    // catalogOrderId no pedido (o backend deriva a origem do vínculo,
+    // não confia no source enviado pelo cliente).
     const newOrder = await firebaseOrderService.createOrder({
+      source: 'store',
+      catalogOrderId: catalogOrder.id,
       customerName: customerName.trim() || 'Cliente da Lojinha',
       customerPhone: customerPhone.trim() || '',
       productName: catalogOrder.items.length === 1 ? firstProductName : `${firstProductName} (+${catalogOrder.items.length - 1} itens)`,

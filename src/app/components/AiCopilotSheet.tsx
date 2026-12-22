@@ -995,7 +995,7 @@ export function AiCopilotSheet({
         )}
 
         {/* Input Footer */}
-        <div className="p-3 border-t bg-card/70 backdrop-blur-xs flex-shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="p-3 border-t bg-card/70 flex-shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {/* Opção discreta para reabrir sugestões se o usuário desejar */}
           {!showSuggestions && messages.length <= 3 && !loading && cooldownSeconds <= 0 && !input.trim() && (
             <div className="mb-2 flex items-center justify-start">

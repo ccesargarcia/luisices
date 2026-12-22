@@ -1366,6 +1366,12 @@ async function handleCreateOrder(request, firestore = getFirestore()) {
     const createdOrderData = {
       userId: ownerUid,
       ...(quoteId ? { quoteId, createdByUid: uid } : {}),
+      // Origem lojinha: derivada do vínculo catalogOrderId validado na
+      // transação (nunca do `source` enviado pelo cliente). Persiste
+      // source + catalogOrderId para o frontend distinguir a origem.
+      ...(catalogOrderId && typeof catalogOrderId === 'string'
+        ? { source: 'store', catalogOrderId }
+        : {}),
       createdByName: profile.displayName || profile.email || uid,
       orderNumber,
       customerName: effectiveOrderData.customerName.trim(),

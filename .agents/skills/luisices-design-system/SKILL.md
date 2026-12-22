@@ -23,6 +23,34 @@ Luisices blends the tactile, warm sensation of fine handmade stationery (cotton 
 
 ---
 
+## ✨ Anti-AI-Look: acabamento profissional e identidade própria
+
+**The principle:** no visual change in Luisices may look AI-generated. The result must read as professional, innovative, and unmistakably ours — the generic "AI design" look is a defect, on the same level as a hardcoded hex. Identity is not decoration added at the end; it is the standard every screen is reviewed against.
+
+### Forbidden clichés (zero-tolerance):
+
+- Purple/blue "AI" gradients, or any decorative gradient with no brand intent;
+- Grids of identical cards with no visual hierarchy;
+- Glass/blur used as generic decoration, without the brand intent defined in §3;
+- Emoji as icons — icons are semantic (Lucide) and always paired with text where they carry meaning;
+- Generic filler copy that could belong to any product — copy speaks the ateliê's language (§6);
+- Ready-made template layouts: default spacing, default rhythm, no point of view.
+
+### Where the craft lives:
+
+- **Typography, carefully set:** Manrope with deliberate weights, sizes, and tracking (bold tight titles, uppercase micro-labels) — never default text styles dropped in without thought;
+- **Spacing rhythm:** a consistent, intentional cadence of padding and gaps that gives each screen its breathing pattern;
+- **Brand-specific detail:** the tactile world of Papelaria de Afeto — cotton paper, gold foil, embossing, the handmade and the affectionate — translated into specific, ownable details, not stock aesthetics;
+- **Micro-interactions with purpose:** motion and feedback that explain state or guide the hand, never animation for animation's sake.
+
+All of it happens **inside** this design system — semantic tokens (§2) and shared primitives (§4). Identity never justifies a hardcoded hex, a one-off component, or an off-system effect.
+
+### Review criterion:
+
+"Cara de IA" is a **veto item** in design review. A reviewer who spots the generic look rejects the delivery and names the concrete spots (which cliché, where). "It follows the tokens" is not enough: the screen must also look like it was made for this ateliê, by someone who knows it.
+
+---
+
 ## 🚫 2. The Hardcoded HEX Anti-Pattern (Zero-Tolerance)
 
 Never hardcode raw hexadecimal colors directly in React JSX or Tailwind classes (e.g. `bg-[#fff8f7]`, `text-[#221a1a]`, `dark:bg-[#1f191b]`).

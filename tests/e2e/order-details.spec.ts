@@ -259,6 +259,9 @@ test.describe.serial('Detalhes do Pedido', () => {
     });
     await expect(toastError).toHaveCount(0);
 
+    // No modal em abas, status e valores de pagamento moram na aba Pagamentos
+    await dialog.getByRole('tab', { name: 'Pagamentos' }).click();
+
     await expect(dialog.getByText(/Parcial/i).first()).toBeVisible({ timeout: 5000 });
     await expect(dialog.getByText(/R\$\s*50,00/i).first()).toBeVisible({ timeout: 5000 });
 
@@ -292,16 +295,21 @@ test.describe.serial('Detalhes do Pedido', () => {
     await expect(cancelBtn).toBeVisible({ timeout: 5000 });
     await cancelBtn.click();
 
-    // Excluir o pedido para cleanup
-    const deleteBtn = dialog.getByRole('button', { name: /Excluir Pedido/i });
-    if (await deleteBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await deleteBtn.scrollIntoViewIfNeeded();
-      await deleteBtn.click();
+    // Excluir o pedido para cleanup (no modal novo, pelo menu "Mais ações")
+    const moreActionsBtn = dialog.getByRole('button', { name: /Mais ações/i });
+    if (await moreActionsBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await moreActionsBtn.scrollIntoViewIfNeeded();
+      await moreActionsBtn.click();
 
-      const alertDialog = page.locator('[role="alertdialog"]');
-      await expect(alertDialog).toBeVisible({ timeout: 5000 });
-      await alertDialog.getByRole('button', { name: /Excluir/i }).click();
-      await expect(alertDialog).not.toBeVisible({ timeout: 10000 });
+      const deleteMenuItem = page.getByRole('menuitem', { name: 'Excluir Pedido' });
+      if (await deleteMenuItem.isVisible().catch(() => false)) {
+        await deleteMenuItem.click();
+
+        const alertDialog = page.locator('[role="alertdialog"]');
+        await expect(alertDialog).toBeVisible({ timeout: 5000 });
+        await alertDialog.getByRole('button', { name: /Excluir/i }).click();
+        await expect(alertDialog).not.toBeVisible({ timeout: 10000 });
+      }
     }
   });
 });

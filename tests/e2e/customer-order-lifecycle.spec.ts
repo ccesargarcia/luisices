@@ -163,10 +163,9 @@ test.describe.serial('Ciclo de vida: Cliente + Pedido', () => {
     const detailsDialog = page.locator('[role="dialog"]').first();
     await expect(detailsDialog).toBeVisible({ timeout: 5000 });
 
-    // Clicar no botão de excluir pedido
-    const deleteBtn = detailsDialog.getByRole('button', { name: /Excluir Pedido/i });
-    await deleteBtn.scrollIntoViewIfNeeded();
-    await deleteBtn.click();
+    // Excluir pelo menu "Mais ações" do rodapé (a exclusão virou item de menu)
+    await detailsDialog.getByRole('button', { name: /Mais ações/i }).click();
+    await page.getByRole('menuitem', { name: 'Excluir Pedido' }).click();
 
     // Confirmar exclusão no alert dialog
     const alertDialog = page.locator('[role="alertdialog"]');
