@@ -4,11 +4,42 @@ import * as React from "react";
 import { Drawer as DrawerPrimitive } from "vaul";
 
 import { cn } from "./utils";
+import { useModalHistory } from "../../utils/modalHistory";
 
 function Drawer({
+  open: controlledOpen,
+  defaultOpen,
+  onOpenChange: controlledOnOpenChange,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  return <DrawerPrimitive.Root data-slot="drawer" {...props} />;
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (!isControlled) {
+        setUncontrolledOpen(nextOpen);
+      }
+      controlledOnOpenChange?.(nextOpen);
+    },
+    [isControlled, controlledOnOpenChange]
+  );
+
+  // Mesmo registro de histórico do Dialog/AlertDialog/Sheet: no caminho
+  // mobile (vaul), o botão Voltar do celular fecha a gaveta em vez de sair
+  // da página. O ResponsiveDialog renderiza Dialog (desktop) OU Drawer
+  // (mobile), nunca os dois ao mesmo tempo — sem registro em dobro.
+  useModalHistory(Boolean(open), () => handleOpenChange(false));
+
+  return (
+    <DrawerPrimitive.Root
+      data-slot="drawer"
+      open={open}
+      onOpenChange={handleOpenChange}
+      {...props}
+    />
+  );
 }
 
 function DrawerTrigger({
@@ -48,8 +79,16 @@ function DrawerOverlay({
 function DrawerContent({
   className,
   children,
+  hideHandle = false,
   ...props
-}: React.ComponentProps<typeof DrawerPrimitive.Content>) {
+}: React.ComponentProps<typeof DrawerPrimitive.Content> & {
+  /**
+   * Esconde a alça (pill) da folha. Usado por superfícies de tela cheia
+   * no mobile (ex.: `ResponsiveDialog` com `fullScreenOnMobile`), onde a
+   * alça perderia o sentido: não há folha parcial para arrastar.
+   */
+  hideHandle?: boolean;
+}) {
   return (
     <DrawerPortal data-slot="drawer-portal">
       <DrawerOverlay />
@@ -65,7 +104,9 @@ function DrawerContent({
         )}
         {...props}
       >
-        <div className="bg-muted mx-auto mt-4 hidden h-2 w-[100px] shrink-0 rounded-full group-data-[vaul-drawer-direction=bottom]/drawer-content:block" />
+        {!hideHandle && (
+          <div className="bg-muted mx-auto mt-4 hidden h-2 w-[100px] shrink-0 rounded-full group-data-[vaul-drawer-direction=bottom]/drawer-content:block" />
+        )}
         {children}
       </DrawerPrimitive.Content>
     </DrawerPortal>

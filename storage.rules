@@ -161,6 +161,56 @@ service firebase.storage {
       allow delete: if isActiveUser() && (ownerHasPerm(userId, 'gallery', 'delete') || isAdmin() || employeeHasTenantPerm(userId, 'gallery', 'delete'));
     }
 
+    // Imagens personalizadas dos avisos de WhatsApp: somente WebP otimizado
+    // (máx 1200px client-side), até 5MB, nomeadas pelo SHA-256 do conteúdo
+    // ({sha256}.webp) — a deduplicação é por construção do caminho. Leitura
+    // restrita ao dono/admin/funcionário do tenant com permissão de pedidos;
+    // o ramo do dono usa ownerHasPerm (padrão da galeria/anexos), para a
+    // revogação granular da permissão de pedidos valer também para ele —
+    // nunca o atalho request.auth.uid == userId. A regra genérica de
+    // pastas abaixo NÃO cobre esta pasta de propósito (a leitura dela é
+    // pública para as pastas de vitrine/perfil).
+    match /users/{userId}/whatsapp-notices/{fileName} {
+      allow read: if isActiveUser()
+        && (ownerHasPerm(userId, 'orders', 'view') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'view'));
+      allow create: if isActiveUser() && resource == null
+        && (ownerHasPerm(userId, 'orders', 'create') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'create'))
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'image/webp';
+      allow update: if isActiveUser() && resource != null
+        && (ownerHasPerm(userId, 'orders', 'edit') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'edit'))
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'image/webp';
+      allow delete: if isActiveUser()
+        && (ownerHasPerm(userId, 'orders', 'delete') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'delete'));
+    }
+
+    // Cópias de imagem dos MODELOS SALVOS de avisos: cada tentativa de
+    // criação sobe a SUA cópia, em
+    // templates/{templateId}-{sufixo}.webp (o templateId é o ID
+    // determinístico do documento do modelo; o sufixo, de 32 hex, é
+    // único por tentativa) — nenhuma outra operação referencia esse
+    // caminho, então excluir o modelo apaga o objeto dele sem tocar em
+    // nenhum outro. O match de segmento único acima NÃO cobre este
+    // subcaminho (dois segmentos abaixo de whatsapp-notices), por isso
+    // o bloco próprio, com o MESMO modelo de permissões e limites.
+    match /users/{userId}/whatsapp-notices/templates/{fileName} {
+      allow read: if isActiveUser()
+        && (ownerHasPerm(userId, 'orders', 'view') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'view'));
+      allow create: if isActiveUser() && resource == null
+        && fileName.matches('^[a-z0-9_]+-[0-9a-f]{32}\\.webp$')
+        && (ownerHasPerm(userId, 'orders', 'create') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'create'))
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'image/webp';
+      allow update: if isActiveUser() && resource != null
+        && fileName.matches('^[a-z0-9_]+-[0-9a-f]{32}\\.webp$')
+        && (ownerHasPerm(userId, 'orders', 'edit') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'edit'))
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'image/webp';
+      allow delete: if isActiveUser()
+        && (ownerHasPerm(userId, 'orders', 'delete') || isAdmin() || employeeHasTenantPerm(userId, 'orders', 'delete'));
+    }
+
     // Imagens de perfil, logo e banner do usuário: leitura pública apenas para ativos de vitrine/perfil; customers exige autenticação
     match /users/{userId}/{folder}/{fileName} {
       allow read: if folder in ['avatar', 'logo', 'tracking-logo', 'banner', 'products', 'catalog-logo', 'catalog-banner', 'catalog-header', 'catalog-about']
