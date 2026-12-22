@@ -71,6 +71,10 @@ function createFallbackWiring(hasAssigned = false) {
     },
     /** publish() do contexto: timestamp só avança no 'complete'. */
     publish(generation: number, now: number) {
+      // INV-2 (PR #411): as entregas que precedem o publish incluem a do
+      // servidor (fromCache===false), que confirma os conjuntos ativos.
+      guard.recordServerConfirmation(generation, fallbackActive ? 'fallback' : 'primary');
+      if (hasAssigned) guard.recordServerConfirmation(generation, 'assigned');
       const outcome = guard.recordPublish(generation);
       if (outcome === 'complete') {
         lastSnapshotAt = now;
@@ -109,7 +113,8 @@ function createFallbackWiring(hasAssigned = false) {
     },
     /** Snapshot do fallback: entrega do substituto + publish(). */
     fallbackSnapshot(generation: number, now: number) {
-      guard.recordDelivery(generation, 'fallback');
+      // Entrega do substituto vinda do servidor: confirma o primary (INV-2).
+      guard.recordDelivery(generation, 'fallback', { fromCache: false });
       return this.publish(generation, now);
     },
   };
@@ -269,6 +274,7 @@ describe('agendaRefresh — rodada 4: substituição como transição do conjunt
     expect(guard.isSubstitutionPending(liveGen)).toBe(false);
     // Erro sozinho nunca contou: a geração morta não deixou falha para trás.
     expect(guard.getConsecutiveFailures()).toBe(0);
+    guard.recordServerConfirmation(liveGen, 'primary');
     expect(guard.recordPublish(liveGen)).toBe('complete');
     expect(guard.getConsecutiveFailures()).toBe(0);
   });

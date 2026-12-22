@@ -51,13 +51,42 @@
  *  - todos os conjuntos ativos `clean` ⇒ 'complete' — o ÚNICO desfecho
  *    que avança lastOrdersSnapshotAt e zera o contador de falhas.
  *
- * RESOLUÇÃO DA TENTATIVA — um único ponto por tipo, exatamente 1×:
+ * CONFIRMAÇÃO DE SERVIDOR POR CONJUNTO/GERAÇÃO (INV-2, rodada do PR #411):
+ * cada conjunto ativo (primary; assigned só em funcionario) tem um bit de
+ * confirmação por geração, que liga na primeira entrega do conjunto com
+ * `snapshot.metadata.fromCache === false` (hasPendingWrites é irrelevante;
+ * um metadata-change com fromCache===false também confirma e pode
+ * completar). O bit NUNCA regride dentro da geração (servidor→cache não
+ * desconfirma). Erro de um conjunto domina a confirmação prévia dele
+ * (confirmado-mas-em-erro ⇒ não-clean ⇒ publish degradado). A substituição
+ * reancora SÓ a confirmação do primary (a do assigned é intocada, nos dois
+ * sentidos). recordPublish só devolve 'complete' com todos os conjuntos
+ * ativos clean E confirmados nesta geração; limpo-mas-não-confirmado ⇒
+ * publish 'degraded' NÃO-resolutivo quanto a frescor/tentativa (não avança
+ * timestamp, não resolve como sucesso, não conta falha, não zera — a
+ * tentativa segue até confirmação, erro ou timeout). Publish tardio
+ * pós-timeout NÃO confirma retroativamente. Resets: a abertura de uma
+ * tentativa zera as confirmações; recordSubstitution zera só a do
+ * primary; eventos de geração morta são descartados antes de tocar a
+ * confirmação.
+ *
+ * RESOLUÇÃO DA TENTATIVA — exatamente 1×, no PRIMEIRO evento terminal
+ * (EMENDA INV-2-A: terceiro ponto de resolução):
  *  (a) publish resolutivo: 'complete' ⇒ sucesso (zera falhas);
- *      'degraded' por conjunto em erro ⇒ falha (+1); ou
+ *      'degraded' por conjunto em erro ⇒ falha (+1);
  *  (b) timeout de ORDERS_REFRESH_ATTEMPT_TIMEOUT_MS sem publish
  *      resolutivo ⇒ falha (+1) — cobre o listener silencioso e o cenário
- *      todos-erram sem publish. Publish tardio de geração que estourou o
- *      timeout é 'degraded' sem contar nem zerar de novo.
+ *      todos-erram sem publish. EXCEÇÃO EXPRESSA: geração resolvida por
+ *      timeout permanece sob generationTimedOut — publish tardio dela é
+ *      SEMPRE 'degraded' (sem avançar, sem zerar, sem contar); ou
+ *  (c) erro resolutivo: recordResolutiveError(gen) ⇒ falha (+1) e
+ *      tentativa encerrada; o no-op é chaveado pela TENTATIVA
+ *      (attempt?.generation !== gen ou tentativa já resolvida ⇒ no-op),
+ *      não só pela geração. Erro NÃO-resolutivo sozinho continua sem
+ *      resolver nem contar. A frase de estado estacionário abaixo
+ *      ('complete' tardio avança e zera) vale APENAS para geração
+ *      resolvida por (c), onde 'complete' é inalcançável na própria
+ *      geração (conjunto em erro selado).
  * Publicações em estado estacionário (sem tentativa aberta) só controlam
  * o timestamp ('complete' avança e zera o contador; 'degraded' não avança
  * e NÃO conta para o teto).
@@ -197,11 +226,14 @@ export interface OrdersRefreshGuard {
   supersedeAttempt: (now: number, options?: OrdersAttemptOptions) => number;
   /**
    * Publish() rodou para a geração informada (default: geração atual).
-   * 'complete' = todos os conjuntos ativos limpos: sucesso, zera falhas,
-   * e o chamador avança o timestamp de frescor.
+   * 'complete' = todos os conjuntos ativos limpos E confirmados pelo
+   * servidor nesta geração: sucesso, zera falhas, e o chamador avança o
+   * timestamp de frescor.
    * 'degraded' = algum conjunto em erro (conta como falha se resolve a
-   * tentativa) ou primary ainda substituindo (não resolutivo); o chamador
-   * NÃO deve avançar o timestamp.
+   * tentativa), primary ainda substituindo (não resolutivo) ou conjunto
+   * limpo mas ainda NÃO confirmado pelo servidor (não resolutivo: não
+   * avança, não resolve, não conta, não zera); o chamador NÃO deve
+   * avançar o timestamp.
    * 'ignored' = geração morta: não altera nada.
    */
   recordPublish: (generation?: number) => OrdersPublishOutcome;
@@ -210,29 +242,55 @@ export interface OrdersRefreshGuard {
   /**
    * Um listener da geração informada (default: atual) errou: marca APENAS
    * o conjunto da fonte como em erro. NÃO resolve a tentativa nem conta
-   * falha (a resolução é do publish ou do timeout). Eventos 'primary'
+   * falha sozinho (a resolução é do publish resolutivo, do timeout ou do
+   * erro resolutivo — recordResolutiveError). Eventos 'primary'
    * depois da substituição são ignorados (o conjunto pertence ao
    * fallback). Retorna false se a geração é morta, se o conjunto já está
    * em erro ou se o evento foi absorvido pela substituição.
    */
   recordListenerError: (generation?: number, source?: OrdersListenerSource) => boolean;
+  /**
+   * Terceiro ponto de resolução da tentativa (EMENDA INV-2-A): o contexto
+   * julga um erro RESOLUTIVO (todos os conjuntos responderam e nenhuma
+   * subscrição pode produzir a primeira resolução) e o expõe como desfecho
+   * terminal sem publish precedente — este chamado resolve a tentativa
+   * como FALHA (+1), exatamente 1×. No-op chaveado pela TENTATIVA:
+   * attempt?.generation !== gen ou tentativa já resolvida ⇒ false.
+   */
+  recordResolutiveError: (generation?: number) => boolean;
+  /**
+   * Confirmação de servidor de um conjunto: liga o bit de confirmação da
+   * geração quando a entrega veio do servidor (fromCache === false).
+   * Irmão explícito de recordDelivery — a confirmação dos primários NÃO é
+   * carona de recordDelivery, cujo contrato histórico só move o conjunto
+   * primary em substituição (entrega do fallback). Retorna true se ligou
+   * o bit nesta chamada. Geração morta, conjunto inativo ou fonte
+   * absorvida pela substituição ⇒ false.
+   */
+  recordServerConfirmation: (generation?: number, source?: OrdersListenerSource) => boolean;
   /** Alias de recordListenerError (nome histórico da guarda). */
   recordFailure: (generation?: number, source?: OrdersListenerSource) => boolean;
   /**
    * Registra a substituição do conjunto primary pelo fallback unificado:
    * primary → 'substituting', sem contar falha e SEM reiniciar o relógio
    * da tentativa. A partir daí só o fallback move o conjunto (entrega →
-   * limpo; erro → erro selado). Retorna false para geração morta ou
-   * quando a substituição desta geração já aconteceu.
+   * limpo; erro → erro selado). Também zera SÓ o bit de confirmação de
+   * servidor do primary (a do assigned é intocada). Retorna false para
+   * geração morta ou quando a substituição desta geração já aconteceu.
    */
   recordSubstitution: (generation?: number) => boolean;
   /**
-   * Entrega (snapshot) de um listener. Só tem efeito para o substituto:
-   * recordDelivery(gen, 'fallback') com primary em 'substituting' move
-   * primary → 'clean' (o publish seguinte decide o desfecho). Entregas
-   * dos primários substituídos são ignoradas. Retorna se moveu estado.
+   * Entrega (snapshot) de um listener. Só move ESTADO DE CONJUNTO para o
+   * substituto: recordDelivery(gen, 'fallback') com primary em
+   * 'substituting' move primary → 'clean' (o publish seguinte decide o
+   * desfecho). Entregas dos primários substituídos são ignoradas.
+   * CONTRATO DE CONFIRMAÇÃO (INV-2): quando a entrega traz
+   * `options.fromCache === false`, ela TAMBÉM liga o bit de confirmação
+   * de servidor do conjunto da fonte (ver recordServerConfirmation);
+   * fromCache === true ou ausente não confirma. Retorna se moveu estado
+   * (transição de conjunto ou confirmação).
    */
-  recordDelivery: (generation?: number, source?: OrdersListenerSource) => boolean;
+  recordDelivery: (generation?: number, source?: OrdersListenerSource, options?: { fromCache?: boolean }) => boolean;
   /** Há substituição registrada e ainda pendente (substituto não entregou nem errou) nesta geração? */
   isSubstitutionPending: (generation?: number) => boolean;
   /**
@@ -273,6 +331,12 @@ export function createOrdersRefreshGuard(): OrdersRefreshGuard {
   let assignedActive = false;
   let assignedState: OrdersSetState = 'clean';
   let primarySubstituted = false;
+  // Bits de confirmação de servidor por conjunto/geração (INV-2): ligam
+  // na primeira entrega com fromCache === false e nunca regridem na
+  // geração. Abertura de tentativa zera ambos; recordSubstitution zera
+  // SÓ o do primary.
+  let primaryConfirmed = false;
+  let assignedConfirmed = false;
   // O conjunto primary está em erro por erro do PRÓPRIO fallback: selado
   // por construção — recordSubstitution não pode desfazê-lo, mesmo se o
   // erro do substituto preceder o registro da substituição nesta geração
@@ -291,6 +355,8 @@ export function createOrdersRefreshGuard(): OrdersRefreshGuard {
     primarySubstituted = false;
     primaryErrorFromFallback = false;
     generationTimedOut = false;
+    primaryConfirmed = false;
+    assignedConfirmed = false;
     lastRefreshAt = now;
     return generation;
   };
@@ -326,11 +392,53 @@ export function createOrdersRefreshGuard(): OrdersRefreshGuard {
       // avança timestamp, não resolve a tentativa, não conta falha.
       return 'degraded';
     }
+    if (!primaryConfirmed || (assignedActive && !assignedConfirmed)) {
+      // Limpo mas NÃO confirmado pelo servidor nesta geração (INV-2,
+      // C2.5): publish degradado NÃO-resolutivo quanto a
+      // frescor/tentativa — não avança timestamp, não resolve como
+      // sucesso, não conta falha, não zera; a tentativa segue até
+      // confirmação, erro ou timeout.
+      return 'degraded';
+    }
     if (attempt?.generation === target) {
       attempt = null;
     }
     consecutiveFailures = 0;
     return 'complete';
+  };
+
+  const recordResolutiveErrorImpl = (gen?: number): boolean => {
+    // No-op chaveado pela TENTATIVA (INV-2-A): geração sem tentativa em
+    // voo (já resolvida por publish/timeout/erro resolutivo) não conta
+    // de novo, mesmo sendo a geração corrente em estado estacionário.
+    const target = gen ?? attempt?.generation;
+    if (!attempt || target === undefined || attempt.generation !== target) {
+      return false;
+    }
+    attempt = null;
+    consecutiveFailures += 1;
+    return true;
+  };
+
+  const recordServerConfirmationImpl = (gen?: number, source: OrdersListenerSource = 'primary'): boolean => {
+    const target = gen ?? attempt?.generation ?? generation;
+    if (target !== generation) {
+      return false;
+    }
+    if (source === 'assigned') {
+      if (!assignedActive || assignedConfirmed) return false;
+      assignedConfirmed = true;
+      return true;
+    }
+    if (source === 'primary' && primarySubstituted) {
+      // Primário substituído não confirma: quem confirma o conjunto é o
+      // fallback.
+      return false;
+    }
+    // 'primary' (não substituído) e 'fallback' confirmam o conjunto primary.
+    if (primaryConfirmed) return false;
+    primaryConfirmed = true;
+    return true;
   };
 
   const recordListenerErrorImpl = (gen?: number, source: OrdersListenerSource = 'primary'): boolean => {
@@ -374,19 +482,31 @@ export function createOrdersRefreshGuard(): OrdersRefreshGuard {
     }
     primarySubstituted = true;
     primaryState = 'substituting';
+    // A substituição reancora SÓ a confirmação do primary (INV-2, C2.4):
+    // a confirmação pré-substituição era dos primários substituídos; a
+    // do assigned é intocada, nos dois sentidos.
+    primaryConfirmed = false;
     return true;
   };
 
-  const recordDeliveryImpl = (gen?: number, source: OrdersListenerSource = 'primary'): boolean => {
+  const recordDeliveryImpl = (gen?: number, source: OrdersListenerSource = 'primary', options?: { fromCache?: boolean }): boolean => {
     const target = gen ?? attempt?.generation ?? generation;
     if (target !== generation) {
       return false;
     }
+    let moved = false;
     if (source === 'fallback' && primarySubstituted && primaryState === 'substituting') {
       primaryState = 'clean';
-      return true;
+      moved = true;
     }
-    return false;
+    if (options?.fromCache === false) {
+      // Entrega vinda do servidor confirma o conjunto da fonte nesta
+      // geração (metadata-change com fromCache===false inclusive).
+      if (recordServerConfirmationImpl(target, source)) {
+        moved = true;
+      }
+    }
+    return moved;
   };
 
   return {
@@ -428,6 +548,8 @@ export function createOrdersRefreshGuard(): OrdersRefreshGuard {
     recordSuccess: recordPublishImpl,
     recordListenerError: recordListenerErrorImpl,
     recordFailure: recordListenerErrorImpl,
+    recordResolutiveError: recordResolutiveErrorImpl,
+    recordServerConfirmation: recordServerConfirmationImpl,
     recordSubstitution: recordSubstitutionImpl,
     recordDelivery: recordDeliveryImpl,
     isSubstitutionPending(gen) {

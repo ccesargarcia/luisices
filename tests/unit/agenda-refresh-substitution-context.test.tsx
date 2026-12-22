@@ -22,7 +22,12 @@ vi.mock('firebase/firestore', () => ({
   where: () => ({}),
   orderBy: () => ({}),
   limit: () => ({}),
-  onSnapshot: (_q: any, next: any, err: any) => {
+  // Assinatura variádica: os listeners de pedidos assinam com
+  // { includeMetadataChanges: true } (INV-2, PR #411) — (q, options,
+  // next, err); o de perfis segue (q, next, err).
+  onSnapshot: (_q: any, ...rest: any[]) => {
+    const next = rest[rest.length - 2];
+    const err = rest[rest.length - 1];
     listeners.push({ next, err });
     return () => {};
   },
@@ -31,7 +36,7 @@ vi.mock('../../src/lib/firebase', () => ({ db: {} }));
 vi.mock('../../src/contexts/AuthContext', () => {
   const authValue = {
     user: { uid: 'admin1', displayName: 'Admin', email: 'a@example.com' },
-    userProfile: { role: 'admin' },
+    userProfile: { uid: 'admin1', role: 'admin' },
     loading: false,
   };
   return { useAuth: () => authValue };
@@ -42,7 +47,8 @@ import { OrdersProvider, useOrders, type OrdersContextValue } from '../../src/co
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-const emptySnap = { docs: [], docChanges: () => [] };
+// INV-2: entrega vinda do servidor (fromCache===false) confirma o conjunto.
+const emptySnap = { docs: [], docChanges: () => [], metadata: { fromCache: false, hasPendingWrites: false } };
 
 describe('agendaRefresh — absorção na UI por fonte, não por código (contexto real)', () => {
   let container: HTMLDivElement;
@@ -144,6 +150,7 @@ describe('agendaRefresh — absorção na UI por fonte, não por código (contex
         }),
       }],
       docChanges: () => [],
+      metadata: { fromCache: false, hasPendingWrites: false },
     };
     act(() => { listeners[2].next(lateSnap); });
 

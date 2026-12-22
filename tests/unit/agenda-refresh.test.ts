@@ -106,6 +106,8 @@ describe('agendaRefresh — guarda de reassunção (coalescência + falhas)', ()
     // mais a janela de 5s, e sim a tentativa não resolvida.
     expect(guard.tryRequest(now + ORDERS_REFRESH_COALESCE_MS + 1, opts)).toBe(false);
     // Resolvida a tentativa (publish completo), um novo gatilho volta a valer.
+    // INV-2 (PR #411): 'complete' exige confirmação de servidor da geração.
+    guard.recordServerConfirmation();
     expect(guard.recordPublish()).toBe('complete');
     expect(guard.tryRequest(now + ORDERS_REFRESH_COALESCE_MS + 1, opts)).toBe(true);
   });
@@ -133,6 +135,8 @@ describe('agendaRefresh — guarda de reassunção (coalescência + falhas)', ()
     expect(guard.tryRequest(now, { ...opts, manual: true })).toBe(true);
 
     // Sucesso zera o contador e os gatilhos automáticos voltam.
+    // INV-2: sucesso = publish completo, que exige confirmação de servidor.
+    guard.recordServerConfirmation();
     guard.recordSuccess();
     expect(guard.getConsecutiveFailures()).toBe(0);
     now += ORDERS_REFRESH_COALESCE_MS + 1_000;
@@ -159,6 +163,7 @@ describe('agendaRefresh — guarda de reassunção (coalescência + falhas)', ()
     expect(guard.getConsecutiveFailures()).toBe(2);
     now += ORDERS_REFRESH_COALESCE_MS + 1_000;
     expect(guard.tryRequest(now, opts)).toBe(true);
+    guard.recordServerConfirmation();
     expect(guard.recordSuccess()).toBe('complete');
     expect(guard.getConsecutiveFailures()).toBe(0);
   });

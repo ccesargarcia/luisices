@@ -52,6 +52,14 @@ export interface OrdersContextValue {
   forceRefreshOrders: (options?: { manual?: boolean }) => boolean;
   /** Há uma tentativa de reassunção de pedidos ainda não resolvida? */
   ordersRefreshInFlight: boolean;
+  /** Gate de exibição do erro das telas (INV-1e, correção do veto do
+   *  PR #411): true ⟺ P do escopo corrente (houve publish resolutivo)
+   *  ∧ a lista PUBLICADA carimbada do escopo (allOrders do escopo, NÃO
+   *  a lista filtrada por seleção de equipe nem qualquer derivada de
+   *  consumidor) tem length > 0. Calculado sobre o estado carimbado do
+   *  escopo: desencontro de carimbo ⇒ false. As telas usam ESTE
+   *  booleano no ramo de erro — nunca `orders.length` do consumidor. */
+  hasDisplayablePublishedOrders: boolean;
   selectedUserIds: string[];
   setSelectedUserIds: (ids: string[]) => void;
   selectSoloUser: (id: string) => void;
@@ -106,6 +114,7 @@ const OrdersContext = createContext<OrdersContextValue>({
   lastOrdersSnapshotAt: null,
   forceRefreshOrders: () => false,
   ordersRefreshInFlight: false,
+  hasDisplayablePublishedOrders: false,
   selectedUserIds: [],
   setSelectedUserIds: () => {},
   selectSoloUser: () => {},
@@ -122,14 +131,74 @@ const OrdersContext = createContext<OrdersContextValue>({
   convertedCatalogOrderIdsState: 'loading',
 });
 
+/** Carimbo de escopo (uid|role) gravado no MESMO batch da escrita de um
+ * dado: o gate derivado (INV-1c) compara o carimbo com o escopo corrente
+ * na construção do valor exposto — desencontro ⇒ valor vazio neutro,
+ * inclusive no 1º render. */
+interface ScopedStamp { scope: string | null }
+
 export function OrdersProvider({ children }: { children: ReactNode }) {
   const { user, userProfile, loading: authLoading } = useAuth();
-  const [allOrders, setAllOrders] = useState<Order[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [profiles, setProfiles] = useState<UserProfile[]>([]);
-  const [convertedCatalogOrderIds, setConvertedCatalogOrderIds] = useState<ReadonlySet<string>>(EMPTY_CONVERTED_IDS);
-  const [convertedCatalogOrderIdsState, setConvertedCatalogOrderIdsState] = useState<ConvertedCatalogOrderIdsLoadState>('loading');
+  // INV-1/INV-3 (PR #411): dados, erro e marcadores P/R são DO ESCOPO e
+  // carregam o carimbo do escopo em que foram gravados.
+  const [allOrdersStamped, setAllOrdersStamped] = useState<ScopedStamp & { orders: Order[] }>({ scope: null, orders: [] });
+  const [errorStamped, setErrorStamped] = useState<(ScopedStamp & { message: string }) | null>(null);
+  const [profilesStamped, setProfilesStamped] = useState<ScopedStamp & { list: UserProfile[] }>({ scope: null, list: [] });
+  const [convertedStamped, setConvertedStamped] = useState<ScopedStamp & { ids: ReadonlySet<string>; state: ConvertedCatalogOrderIdsLoadState }>({ scope: null, ids: EMPTY_CONVERTED_IDS, state: 'loading' });
+  // Marcadores do escopo: P = houve publish resolutivo; R = houve desfecho
+  // resolutivo (publish resolutivo, erro resolutivo ou timeout
+  // resolutivo). Só "resetam" por desencontro de carimbo (troca de
+  // escopo) ou desmontagem do provider.
+  const [scopeMarks, setScopeMarks] = useState<ScopedStamp & { published: boolean; resolved: boolean }>({ scope: null, published: false, resolved: false });
+  const scopeMarksRef = useRef(scopeMarks);
+  scopeMarksRef.current = scopeMarks;
+  // Escopo corrente: preservação ⟺ user≠null ∧ userProfile≠null ∧
+  // userProfile.uid === user.uid. Descasado ≡ "sem perfil do escopo".
+  const profileMatched = Boolean(user && userProfile && userProfile.uid === user.uid);
+  const currentScope: string | null = profileMatched ? `${user!.uid}|${userProfile!.role}` : null;
+  const currentScopeRef = useRef(currentScope);
+  currentScopeRef.current = currentScope;
+  const setAllOrders = useCallback((orders: Order[]) => {
+    setAllOrdersStamped({ scope: currentScopeRef.current, orders });
+  }, []);
+  const setProfiles = useCallback((list: UserProfile[]) => {
+    setProfilesStamped({ scope: currentScopeRef.current, list });
+  }, []);
+  const setConvertedCatalogOrderIds = useCallback((ids: ReadonlySet<string>) => {
+    setConvertedStamped((prev) => ({ scope: currentScopeRef.current, ids, state: prev.scope === currentScopeRef.current ? prev.state : 'loading' }));
+  }, []);
+  const setConvertedCatalogOrderIdsState = useCallback((state: ConvertedCatalogOrderIdsLoadState) => {
+    setConvertedStamped((prev) => ({ scope: currentScopeRef.current, ids: prev.scope === currentScopeRef.current ? prev.ids : EMPTY_CONVERTED_IDS, state }));
+  }, []);
+  const setError = useCallback((message: string | null) => {
+    setErrorStamped(message === null ? null : { scope: currentScopeRef.current, message });
+  }, []);
+  /** Marca P/R do escopo corrente (batch único). */
+  const markScope = useCallback((patch: { published?: boolean; resolved?: boolean }) => {
+    const scope = currentScopeRef.current;
+    setScopeMarks((prev) => {
+      const base = prev.scope === scope ? prev : { scope, published: false, resolved: false };
+      const next = { scope, published: patch.published ?? base.published, resolved: patch.resolved ?? base.resolved };
+      scopeMarksRef.current = next;
+      return next;
+    });
+  }, []);
+  // Valores expostos com gate derivado de escopo (INV-1c).
+  const allOrdersRaw = allOrdersStamped.scope === currentScope && currentScope !== null ? allOrdersStamped.orders : [];
+  const profiles = profilesStamped.scope === currentScope && currentScope !== null ? profilesStamped.list : [];
+  const error = errorStamped && errorStamped.scope === currentScope && currentScope !== null ? errorStamped.message : null;
+  const convertedCatalogOrderIds = convertedStamped.scope === currentScope && currentScope !== null ? convertedStamped.ids : EMPTY_CONVERTED_IDS;
+  const convertedCatalogOrderIdsState: ConvertedCatalogOrderIdsLoadState = convertedStamped.scope === currentScope && currentScope !== null ? convertedStamped.state : 'loading';
+  const marksForScope = scopeMarks.scope === currentScope && currentScope !== null ? scopeMarks : { published: false, resolved: false };
+  // Gate das telas (INV-1e): P(escopo) ∧ lista publicada do escopo
+  // não-vazia. `allOrdersRaw` já é a lista publicada com gate de
+  // carimbo do escopo corrente ([] sob desencontro), e `published` é o
+  // marcador P carimbado do mesmo escopo — nenhum dos dois lê a lista
+  // filtrada do consumidor (`orders`/`filteredOrders`).
+  const hasDisplayablePublishedOrders = marksForScope.published && allOrdersRaw.length > 0;
+  // INV-1a/b: abrir geração NÃO altera valor exposto; `loading` = true ⟺
+  // escopo corrente (usuário+perfil casados presentes) ainda sem R.
+  const loading = currentScope !== null && !marksForScope.resolved;
   const [selectedUserIds, setSelectedUserIdsState] = useState<string[]>(getInitialSelectedUsers);
   const [reloadToken, setReloadToken] = useState(0);
   const [lastOrdersSnapshotAt, setLastOrdersSnapshotAt] = useState<number | null>(null);
@@ -147,6 +216,16 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     setOrdersRefreshInFlight(refreshGuardRef.current.isInFlight());
   }, []);
 
+  // Tradução de UI da resolução por timeout (M-T2), idêntica no timer do
+  // efeito (T1) e em forceRefreshOrders (T2): escopo ¬P∧¬R ⇒ encerra o
+  // loading (R) e expõe erro visível de tempo-limite; P ligado ⇒
+  // silencioso (só ordersRefreshInFlight→false, via sync do chamador).
+  // Registrada pelo efeito de subscrição, que conhece o escopo vigente.
+  const timeoutTranslationRef = useRef<(() => void) | null>(null);
+  const applyTimeoutTranslation = useCallback(() => {
+    timeoutTranslationRef.current?.();
+  }, []);
+
   const refreshOrders = useCallback(() => {
     setReloadToken((prev) => prev + 1);
   }, []);
@@ -157,19 +236,30 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
    * agendaRefresh permite — ver shouldRequestOrdersRefresh.
    */
   const forceRefreshOrders = useCallback((options?: { manual?: boolean }) => {
-    const allowed = refreshGuardRef.current.tryRequest(Date.now(), {
+    // M-T2 — timeout com dono, dois caminhos, sem mudança de API:
+    // captura `now` UMA vez e executa PRIMEIRO checkTimeout(now).
+    const now = Date.now();
+    if (refreshGuardRef.current.checkTimeout(now)) {
+      // Desfecho A: a tentativa resolveu por timeout NESTE tick — aplica
+      // a tradução de UI do timeout e NÃO chama tryRequest nesta
+      // invocação (gatilho consumido).
+      applyTimeoutTranslation();
+      syncRefreshInFlight();
+      return false;
+    }
+    // Desfecho B: caminho ordinário, com o mesmo `now`.
+    const allowed = refreshGuardRef.current.tryRequest(now, {
       lastSnapshotAt: lastOrdersSnapshotAtRef.current,
       isVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
       manual: options?.manual,
       hasAssigned: userProfile?.role === 'funcionario',
     });
-    // Mesmo negado, o chamado pode ter resolvido uma tentativa por timeout.
     syncRefreshInFlight();
     if (!allowed) return false;
     grantedGenerationRef.current = refreshGuardRef.current.getGeneration();
     setReloadToken((prev) => prev + 1);
     return true;
-  }, [syncRefreshInFlight, userProfile?.role]);
+  }, [syncRefreshInFlight, applyTimeoutTranslation, userProfile?.role]);
 
   // Gatilhos automáticos da rede de segurança: tick de 60s, retorno à aba
   // (visibilitychange/focus) e reconexão (online). Todos passam pela guarda:
@@ -227,7 +317,18 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
   // e, pelo gate fail-closed, sem a seção de avisos nem em pedidos
   // manuais (trade-off aceito pelo dono do produto em 2026-12-21).
   useEffect(() => {
-    if (!user || !userProfile || authLoading) {
+    // Ramo de identidade (INV-1, item 10) — espelho do efeito de
+    // pedidos: authLoading ISOLADO, com perfil CASADO presente
+    // (user≠null ∧ userProfile≠null ∧ userProfile.uid===user.uid),
+    // retorna cedo SEM ESCREVER nada: o estado carimbado vigente de
+    // converted (ids + state) é preservado durante o flicker. A
+    // limpeza (vazio/'loading') só ocorre no ramo (g) de verdade: sem
+    // usuário, sem perfil ou perfil DESCASADO (uid≠) — inclusive sob
+    // authLoading, pois aí não há escopo casado a preservar.
+    if (authLoading && user && userProfile && userProfile.uid === user.uid) {
+      return;
+    }
+    if (!user || !userProfile || userProfile.uid !== user.uid) {
       setConvertedCatalogOrderIds(EMPTY_CONVERTED_IDS);
       setConvertedCatalogOrderIdsState('loading');
       return;
@@ -302,16 +403,28 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
 
   // Listener para pedidos no Firestore
   useEffect(() => {
-    if (!user || !userProfile || authLoading) {
+    // Ramo de identidade (INV-1, item 10): preservação ⟺ user≠null ∧
+    // userProfile≠null ∧ userProfile.uid === user.uid. Descasado (uid≠)
+    // ≡ "sem perfil do escopo" ⇒ ramo (g): limpeza para dados/loading/
+    // error. authLoading ISOLADO, com perfil casado presente, NÃO limpa
+    // (flicker preservado) — apenas adia a subscrição sem tocar valores.
+    if (!user || !userProfile || userProfile.uid !== user.uid) {
       setAllOrders([]);
-      setLoading(false);
       setError(null);
+      // loading é derivado dos marcadores do escopo: sem escopo
+      // corrente, o exposto é false (equivalente ao setLoading(false)
+      // local deste ramo).
+      timeoutTranslationRef.current = null;
       return;
     }
+    if (authLoading) {
+      return;
+    }
+    const effectScope = `${user.uid}|${userProfile.role}`;
 
-    setLoading(true);
-    setError(null);
-
+    // INV-1a: abrir a geração (montagem, reassunção ou refreshOrders
+    // puro) NÃO altera por si só nenhum valor exposto — sem
+    // setLoading(true)/setError(null) incondicionais na abertura.
     // Geração desta subscrição: adota a tentativa concedida pelo
     // forceRefreshOrders que disparou esta remontagem; senão (montagem
     // inicial, troca de usuário/papel) substitui a tentativa anterior,
@@ -325,12 +438,26 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       myGeneration = guard.supersedeAttempt(Date.now(), { hasAssigned: userProfile?.role === 'funcionario' });
     }
     syncRefreshInFlight();
-    // Timeout da tentativa: se nenhum publish completo resolver em 30s
+    // Tradução do timeout (T1 = T2, M-T2): escopo ¬P∧¬R ⇒ loading
+    // encerra (R) + erro visível de tempo-limite; P ligado ⇒ silencioso.
+    timeoutTranslationRef.current = () => {
+      if (currentScopeRef.current !== effectScope) return;
+      const marks = scopeMarksRef.current.scope === effectScope
+        ? scopeMarksRef.current
+        : { published: false, resolved: false };
+      if (!marks.published && !marks.resolved) {
+        markScope({ resolved: true });
+        setError('Tempo limite ao carregar pedidos. Tente atualizar novamente.');
+      }
+    };
+    // Timeout da tentativa: se nenhum publish resolutivo resolver em 30s
     // (listener silencioso, que nem entrega nem erra), a guarda resolve a
-    // tentativa como falha sozinha.
+    // tentativa como falha e ESTE timer (T1) aplica a mesma tradução do
+    // forceRefreshOrders (T2).
     const attemptStartedAt = guard.getAttemptStartedAt() ?? Date.now();
     const attemptTimeoutId = setTimeout(() => {
       if (refreshGuardRef.current.checkTimeout(Date.now())) {
+        applyTimeoutTranslation();
         syncRefreshInFlight();
       }
     }, Math.max(0, attemptStartedAt + ORDERS_REFRESH_ATTEMPT_TIMEOUT_MS - Date.now()) + 50);
@@ -443,6 +570,65 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     let historicalLoaded = false;
     let assignedLoaded = userProfile?.role !== 'funcionario';
 
+    // Erro ARMAZENADO (slot, INV-1 item 8): variável de closure DESTE
+    // efeito/geração (não é estado React; morre na desmontagem/troca de
+    // escopo). FIRST-WINS por geração, com a fonte do ocupante
+    // registrada. Saídas: (1) exposição na resolução; (2) descarte por
+    // troca de geração/escopo; (3) EXCEÇÃO — descarte por substituição
+    // restrito a ocupante 'primary' (ver handleQueryError).
+    let storedError: { source: OrdersListenerSource; message: string } | null = null;
+    const storeError = (source: OrdersListenerSource, message: string) => {
+      if (!storedError) storedError = { source, message };
+    };
+    // O substituto já respondeu (entrega ou erro)?
+    let fallbackResponded = false;
+
+    // Conjuntos responderam? (entrega, erro ou selo por substituição)
+    const allSetsResponded = (): boolean => {
+      const primaryResponded = isFallbackActive
+        ? fallbackResponded
+        : operationalLoaded && historicalLoaded;
+      const assignedResponded = userProfile?.role !== 'funcionario' || assignedLoaded;
+      return primaryResponded && assignedResponded;
+    };
+
+    // Re-julgamento de resolutividade (INV-1 item 6): um erro é
+    // RESOLUTIVO quando, após a ligação da flag do conjunto do callback,
+    // TODOS os conjuntos já responderam E nenhuma subscrição pode
+    // produzir a primeira resolução — em particular, conjunto em
+    // substituting com fallback vivo e não respondido ⇒ NÃO resolutivo.
+    // TODO callback de erro re-julga após ligar sua flag, INCLUINDO o
+    // ramo absorbedBySubstitution. Resolutivo ⇒ expõe o erro armazenado
+    // e invoca recordResolutiveError 1×, sincronamente neste callback;
+    // não-resolutivo ⇒ absorção normal (sem publish, sem exposição).
+    const judgeResolutiveError = (): boolean => {
+      if (!storedError) return false;
+      if (isFallbackActive && refreshGuardRef.current.isSubstitutionPending(myGeneration) && !fallbackResponded) {
+        return false;
+      }
+      if (!allSetsResponded()) return false;
+      if (refreshGuardRef.current.isInFlight()) {
+        setError(storedError.message);
+        markScope({ resolved: true });
+        refreshGuardRef.current.recordResolutiveError(myGeneration);
+        syncRefreshInFlight();
+        return true;
+      }
+      // Estado estacionário (tentativa já resolvida, escopo já com R):
+      // erro de background com todos os conjuntos respondidos é exposto
+      // sem contar falha (INV-1e/e-rev: após publish de lista vazia, o
+      // erro de background é EXPOSTO; com lista não-vazia, quem esconde
+      // a tela de erro é o gate dos consumidores, não o contexto).
+      const marks = scopeMarksRef.current.scope === effectScope
+        ? scopeMarksRef.current
+        : { published: false, resolved: false };
+      if (marks.resolved) {
+        setError(storedError.message);
+        return true;
+      }
+      return false;
+    };
+
     const publish = () => {
       // Enquanto não receber a primeira resposta de todas as consultas ativas,
       // não emite lista parcial na carga inicial para evitar salto visual (ex: 344 -> 373)
@@ -454,27 +640,43 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       const orders = [...ordersById.values()].sort((a, b) =>
         String(b.createdAt).localeCompare(String(a.createdAt))
       );
-      setAllOrders(orders);
-      setLoading(false);
-      setError(null);
       // Frescor honesto: o timestamp só avança quando o publish é COMPLETO
-      // (todos os conjuntos da geração limpos na guarda). Publish degradado
-      // atualiza os dados exibidos, mas NÃO avança o timestamp — e, se
-      // houver conjunto em erro, resolve a tentativa como falha na guarda.
-      // Geração morta ('ignored') não mexe na guarda.
-      if (refreshGuardRef.current.recordPublish(myGeneration) === 'complete') {
+      // (todos os conjuntos da geração limpos E confirmados pelo servidor
+      // na guarda — INV-2). A resolutividade do publish degradado é lida
+      // da tentativa: estava em voo e deixou de estar ⇒ resolutivo.
+      const wasInFlight = refreshGuardRef.current.isInFlight();
+      const outcome = refreshGuardRef.current.recordPublish(myGeneration);
+      if (outcome === 'ignored') {
+        syncRefreshInFlight();
+        return;
+      }
+      setAllOrders(orders);
+      const resolutive = outcome === 'complete' || (wasInFlight && !refreshGuardRef.current.isInFlight());
+      if (outcome === 'complete') {
+        // INV-1d: SÓ publish 'complete' limpa error.
+        setError(null);
         const snapshotAt = Date.now();
         lastOrdersSnapshotAtRef.current = snapshotAt;
         setLastOrdersSnapshotAt(snapshotAt);
+      } else if (resolutive && storedError) {
+        // Degradado-resolutivo: preserva/substitui error pela mensagem
+        // do desfecho (o erro armazenado desta geração).
+        setError(storedError.message);
+      }
+      // Publish degradado NÃO-resolutivo (substituindo/não-confirmado)
+      // não toca error e NÃO encerra o loading (sem P/R).
+      if (resolutive) {
+        markScope({ published: true, resolved: true });
       }
       syncRefreshInFlight();
     };
 
     // Erro de listener desta geração: marca APENAS o conjunto da fonte
     // como em erro na guarda (contabilidade por conjunto — agendaRefresh).
-    // Erro sozinho NÃO resolve a tentativa nem conta falha: a tentativa
-    // resolve no publish (completo ⇒ sucesso; degradado ⇒ falha) ou no
-    // timeout de 30s. Após 3 falhas consecutivas, os gatilhos automáticos
+    // Erro NÃO-resolutivo sozinho não resolve a tentativa nem conta
+    // falha; a tentativa resolve no publish resolutivo, no timeout de
+    // 30s ou no ERRO RESOLUTIVO (recordResolutiveError — EMENDA
+    // INV-2-A). Após 3 falhas consecutivas, os gatilhos automáticos
     // param (o botão manual continua) até um publish COMPLETO zerar o
     // contador. Eventos de geração morta são descartados.
     const noteRefreshFailure = (source: OrdersListenerSource = 'primary') => {
@@ -507,10 +709,22 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         // relógio da tentativa) e a entrega do fallback decide o desfecho.
         if (source === 'assigned') {
           noteRefreshFailure('assigned');
+          storeError('assigned', err?.message || String(err));
         }
+        // O FP disparador (primário) NUNCA ocupa o slot de erro
+        // armazenado. EXCEÇÃO do slot (item 8): no ato de
+        // recordSubstitution, slot ocupado por 'primary' é esvaziado sem
+        // exposição; ocupante 'fallback' (selado) ou 'assigned' NUNCA é
+        // descartado por substituição.
         isFallbackActive = true;
         refreshGuardRef.current.recordSubstitution(myGeneration);
+        if (storedError?.source === 'primary') {
+          storedError = null;
+        }
         syncRefreshInFlight();
+        // Re-julgamento (item 6): com o fallback vivo e não respondido,
+        // a conjunção vinculante diz NÃO resolutivo — nada é exposto.
+        judgeResolutiveError();
         console.warn('OrdersContext: índice composto ausente. Ativando fallback para consulta unificada.');
         const fallbackQuery = userProfile?.role === 'admin'
           ? query(collection(db, 'orders'), where('deletedAt', '==', null), orderBy('createdAt', 'desc'), limit(200))
@@ -518,11 +732,14 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
 
         unsubscribers.push(onSnapshot(
           fallbackQuery,
+          { includeMetadataChanges: true },
           (snapshot) => {
             if (!isCurrentGeneration()) return;
-            // Entrega do substituto: move o conjunto primary para limpo;
-            // o publish() abaixo decide o desfecho pelos conjuntos.
-            refreshGuardRef.current.recordDelivery(myGeneration, 'fallback');
+            // Entrega do substituto: move o conjunto primary para limpo
+            // e, com fromCache===false, CONFIRMA o conjunto nesta
+            // geração (INV-2); o publish() abaixo decide o desfecho.
+            refreshGuardRef.current.recordDelivery(myGeneration, 'fallback', { fromCache: snapshot.metadata?.fromCache });
+            fallbackResponded = true;
             operationalOrders = mapSnapshot(snapshot);
             historicalOrders = [];
             operationalLoaded = true;
@@ -531,12 +748,18 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
           },
           (fallbackErr) => {
             if (!isCurrentGeneration()) return;
-            // Erro do PRÓPRIO substituto: NÃO passa por handleQueryError nem
-            // registra nova substituição — marca o conjunto primary em erro
-            // (selado) e a tentativa resolve no publish/timeout, 1×.
+            // Erro do PRÓPRIO substituto (d4): NÃO passa por
+            // handleQueryError nem registra nova substituição — marca o
+            // conjunto primary em erro na guarda (selado); NÃO marca
+            // flags de loaded (o gate de publish permanece fechado); a
+            // resolutividade é julgada APÓS a transição
+            // substituting→error: demais conjuntos respondidos ⇒
+            // resolutivo (expõe + recordResolutiveError); senão, o erro
+            // fica ARMAZENADO sem exposição terminal.
+            fallbackResponded = true;
             noteRefreshFailure('fallback');
-            setError(fallbackErr.message);
-            setLoading(false);
+            storeError('fallback', fallbackErr?.message || String(fallbackErr));
+            judgeResolutiveError();
           }
         ));
         return;
@@ -544,25 +767,29 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       if (absorbedBySubstitution) {
         // Absorvido também na UI, para QUALQUER código de erro
         // (failed-precondition, unavailable, permission-denied, …):
-        // NÃO chama setError, NÃO mexe em setLoading, NÃO altera estado
-        // visível — só sincroniza o estado de refresh em voo. Sem este
-        // retorno, um erro tardio comum do primário substituído derruba
-        // a agenda inteira para a tela de erro mesmo com o fallback
-        // saudável e a guarda íntegra.
+        // NÃO chama setError, NÃO altera estado visível — erros
+        // 'primary' pós-substituição nunca entram no slot. MAS o ramo
+        // NÃO retorna antes do RE-JULGAMENTO (item 6): o callback ligou
+        // a flag do seu listener (caller) e um erro armazenado de outro
+        // conjunto pode ter se tornado resolutivo neste ato.
+        judgeResolutiveError();
         syncRefreshInFlight();
         return;
       }
       noteRefreshFailure(source);
+      // Erro comum: vai para o SLOT (first-wins) e é re-julgado — NÃO
+      // expõe nem encerra loading enquanto não for resolutivo.
+      storeError(source, err?.message || String(err));
       if (err?.code !== 'permission-denied' && !String(err?.message).includes('insufficient permissions')) {
         console.warn('OrdersContext: aviso ao escutar query no Firestore:', queryName, err?.message || err);
       }
-      setError(err?.message || String(err));
-      setLoading(false);
+      judgeResolutiveError();
     };
 
     // Escuta pedidos operacionais (pendentes / em produção)
     unsubscribers.push(onSnapshot(
       operationalQuery,
+      { includeMetadataChanges: true },
       (snapshot) => {
         if (!isCurrentGeneration()) return;
         // Conjunto primary já substituído: entrega tardia de primário
@@ -570,6 +797,9 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         // (recordDelivery da guarda ignora 'primary' pós-substituição).
         // Mesma regra de absorção dos erros, no caminho de dados.
         if (isFallbackActive) return;
+        // INV-2: a entrega comunica a origem à guarda — com
+        // fromCache===false, confirma o conjunto primary nesta geração.
+        refreshGuardRef.current.recordDelivery(myGeneration, 'primary', { fromCache: snapshot.metadata?.fromCache });
         // Notifica a origem autenticada quando um pedido de integração MCP/API entra após a carga inicial.
         if (operationalLoaded) {
           snapshot.docChanges().forEach((change) => {
@@ -610,12 +840,14 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     // Escuta histórico recente (entregues / cancelados)
     unsubscribers.push(onSnapshot(
       historicalQuery,
+      { includeMetadataChanges: true },
       (snapshot) => {
         if (!isCurrentGeneration()) return;
         // Conjunto primary já substituído: idem ao operacional acima —
         // entrega tardia de primário substituído é absorvida (sem mexer
         // em dados, loading ou erro via publish).
         if (isFallbackActive) return;
+        refreshGuardRef.current.recordDelivery(myGeneration, 'primary', { fromCache: snapshot.metadata?.fromCache });
         historicalOrders = mapSnapshot(snapshot);
         historicalLoaded = true;
         publish();
@@ -655,8 +887,10 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
 
       unsubscribers.push(onSnapshot(
         assignedOperationalQuery,
+        { includeMetadataChanges: true },
         (snapshot) => {
           if (!isCurrentGeneration()) return;
+          refreshGuardRef.current.recordDelivery(myGeneration, 'assigned', { fromCache: snapshot.metadata?.fromCache });
           assignedOperationalOrders = mapSnapshot(snapshot);
           assignedOpLoaded = true;
           publishAssigned();
@@ -670,8 +904,10 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       ));
       unsubscribers.push(onSnapshot(
         assignedHistoricalQuery,
+        { includeMetadataChanges: true },
         (snapshot) => {
           if (!isCurrentGeneration()) return;
+          refreshGuardRef.current.recordDelivery(myGeneration, 'assigned', { fromCache: snapshot.metadata?.fromCache });
           assignedHistoricalOrders = mapSnapshot(snapshot);
           assignedHistLoaded = true;
           publishAssigned();
@@ -687,9 +923,11 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
 
     return () => {
       clearTimeout(attemptTimeoutId);
+      timeoutTranslationRef.current = null;
       unsubscribers.forEach(unsubscribe => unsubscribe());
     };
-  }, [user, userProfile?.role, authLoading, reloadToken]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, userProfile?.role, userProfile?.uid, authLoading, reloadToken]);
 
   // Enriquece pedidos com o nome do criador se disponível nos perfis
   const enrichedOrders = useMemo(() => {
@@ -701,7 +939,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    return allOrders.map((order) => {
+    return allOrdersRaw.map((order) => {
       const existing = order.createdByName;
       if (existing && existing !== 'Usuário proprietário') {
         return order;
@@ -712,7 +950,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       if (!resolved) return order;
       return { ...order, createdByName: resolved };
     });
-  }, [allOrders, profiles, user]);
+  }, [allOrdersRaw, profiles, user]);
 
   // Lista de membros de equipe para o filtro e resolução de nomes
   const teamMembers = useMemo((): TeamMemberOption[] => {
@@ -766,8 +1004,13 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
   }, [profiles, enrichedOrders, userProfile?.role]);
 
   const unassignedCount = useMemo(() => {
+    // INV-1c: unassignedCount exige AMBOS os carimbos (pedidos E perfis)
+    // casando com o escopo corrente; desencontro ⇒ 0.
+    if (allOrdersStamped.scope !== currentScope || profilesStamped.scope !== currentScope || currentScope === null) {
+      return 0;
+    }
     return enrichedOrders.filter(o => !o.assignedTo).length;
-  }, [enrichedOrders]);
+  }, [enrichedOrders, allOrdersStamped.scope, profilesStamped.scope, currentScope]);
 
   const isFilterActive = useMemo(() => {
     if (userProfile?.role !== 'admin') return false;
@@ -888,6 +1131,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         lastOrdersSnapshotAt,
         forceRefreshOrders,
         ordersRefreshInFlight,
+        hasDisplayablePublishedOrders,
         selectedUserIds,
         setSelectedUserIds,
         selectSoloUser,

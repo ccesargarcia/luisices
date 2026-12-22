@@ -117,6 +117,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
     lastOrdersSnapshotAt,
     forceRefreshOrders,
     ordersRefreshInFlight,
+    hasDisplayablePublishedOrders,
   } = useFirebaseOrders();
 
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -384,12 +385,35 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
     );
   }
 
-  if (error) {
+  // INV-1e (PR #411): a tela de erro só aparece quando error≠null E NÃO
+  // há dados exibíveis no escopo — predicado sobre o ESTADO DO ESCOPO
+  // (hasDisplayablePublishedOrders = P ∧ lista PUBLICADA carimbada do
+  // escopo não-vazia), nunca sobre a lista filtrada do consumidor:
+  // publish só de cache (¬P) que populou a lista NÃO esconde o erro
+  // resolutivo, e filtro de equipe que zera a lista filtrada NÃO expõe
+  // a tela de erro quando P ∧ lista publicada não-vazia. Com dados
+  // exibíveis, erro de background não substitui a UI nem desmonta
+  // diálogos; publish completo de lista vazia é UI válida, mas erro
+  // posterior a ele É exposto (lista vazia ⇒ sem dados exibíveis).
+  if (error && !hasDisplayablePublishedOrders) {
     return (
       <div className="flex items-center justify-center h-96 text-center">
         <div>
           <p className="text-lg font-semibold text-destructive">Erro ao carregar pedidos</p>
           <p className="text-sm text-muted-foreground mt-2">{error}</p>
+          {/* INV-3: TODO estado terminal sem dados exibidos por erro
+              (standalone e embutida) traz o AgendaFreshnessIndicator com
+              EXATAMENTE a fiação do cabeçalho. Durante a tentativa
+              disparada daqui, a mensagem de erro permanece visível até o
+              desfecho (a abertura não limpa o erro); tentativa que falha
+              de novo mantém esta tela com o controle reabilitado. */}
+          <div className="mt-4 flex justify-center">
+            <AgendaFreshnessIndicator
+              lastSnapshotAt={lastOrdersSnapshotAt}
+              onRefresh={() => forceRefreshOrders({ manual: true })}
+              refreshInFlight={ordersRefreshInFlight}
+            />
+          </div>
         </div>
       </div>
     );

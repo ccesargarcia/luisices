@@ -49,6 +49,9 @@ function createContextWiring() {
     },
     /** publish() do contexto: dados sempre atualizam; o timestamp, só no completo. */
     publish(generation: number, now: number) {
+      // INV-2 (PR #411): publish é precedido de entregas — a do servidor
+      // (fromCache===false) confirma o conjunto antes do publish.
+      guard.recordServerConfirmation(generation, 'primary');
       const outcome = guard.recordPublish(generation);
       if (outcome === 'complete') {
         lastSnapshotAt = now;
@@ -205,6 +208,7 @@ describe('agendaRefresh — composição guarda + fiação (máquina de tentativ
     expect(guard.getConsecutiveFailures()).toBe(0);
     expect(guard.isInFlight()).toBe(true); // tentativa nova intacta
 
+    guard.recordServerConfirmation(liveGen, 'primary');
     expect(guard.recordPublish(liveGen)).toBe('complete');
     expect(guard.isInFlight()).toBe(false);
   });
