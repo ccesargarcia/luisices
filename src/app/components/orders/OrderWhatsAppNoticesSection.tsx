@@ -740,6 +740,11 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
   // bucket é apagada JUNTO (o caminho é exclusivo do modelo, então a
   // exclusão não consulta nem atinge nenhum outro; a semântica de
   // falha mora no serviço de modelos; decisão do Caio de 2026-12-21).
+  // O serviço recebe o modelo EXIBIDO (este objeto, o mesmo que a
+  // confirmação mostrou): a testemunha da exclusão é a versão que a
+  // operadora viu — se outra aba recriou o modelo sob o mesmo ID
+  // depois que a lista carregou, a exclusão desta tela é descartada
+  // lá dentro em vez de apagar a recriação que ela nunca viu.
   async function handleDeleteTemplate() {
     if (!selectedSavedTemplate || deletingTemplate) return;
     const template = selectedSavedTemplate;
@@ -761,7 +766,7 @@ export function OrderWhatsAppNoticesSection({ order, businessName, templates, di
       deleteTemplateOrderIdRef.current === deleteOrderId
       && deleteTemplateGenerationRef.current === deleteGeneration;
     try {
-      await firebaseNoticeTemplateService.deleteTemplate(deleteOwnerId, template.id);
+      await firebaseNoticeTemplateService.deleteTemplate(deleteOwnerId, template);
       // Geração e dono exibido REVALIDADOS depois do await, antes de
       // qualquer reset e antes de iniciar a recarga — o mesmo desenho
       // da conclusão do salvamento.

@@ -22,10 +22,11 @@
  * nele, sem consultar mais ninguém, e uma exclusão antiga pausada no
  * meio do caminho não alcança a cópia de uma recriação posterior do
  * mesmo nome. A exclusão do DOCUMENTO é transacional e condicionada
- * à versão observada (testemunha `imagePath` + `createdAt` + `text`):
- * como o ID é determinístico pelo nome, uma exclusão atrasada que leu
- * a encarnação antiga não apaga a encarnação recriada sob o mesmo ID
- * — ela é descartada em silêncio, sem tocar objeto nenhum (ver
+ * à versão EXIBIDA (testemunha `imagePath` + `createdAt` + `text` da
+ * versão que a operadora viu e confirmou, passada por quem chama):
+ * como o ID é determinístico pelo nome, uma exclusão da encarnação
+ * antiga não apaga a encarnação recriada sob o mesmo ID — ela é
+ * descartada em silêncio, sem tocar objeto nenhum (ver
  * `deleteTemplate`). (Até 2026-12-21 os modelos compartilhavam o objeto
  * deduplicado por hash do upload avulso, o que exigia um registro
  * transacional de referências para coordenar a limpeza; o Caio achou a
@@ -100,24 +101,31 @@ function templatesCollection(userId: string) {
 interface SavedNoticeTemplateVersionWitness {
   imagePath: string | null;
   text: string;
-  createdAtKey: string | null;
+  /**
+   * Carimbo de criação na forma CANÔNICA EXIBIDA: a mesma string que
+   * `mapTemplateDoc` expõe no modelo (o ISO do Timestamp resolvido, a
+   * string crua quando o documento a guarda como string, ou null). É
+   * nessa forma — comum à lista exibida e ao documento relido na
+   * transação — que as duas testemunhas se comparam.
+   */
+  createdAt: string | null;
 }
 
-/** Forma comparável do carimbo de criação, venha ele como Timestamp
- * resolvido, como string (leituras que o trazem serializado) ou
- * ausente. */
-function createdAtVersionKey(raw: unknown): string | null {
+/** Forma canônica exibida do carimbo de criação, venha ele como
+ * Timestamp resolvido, como string (documentos que o guardam
+ * serializado) ou ausente. */
+function createdAtCanonicalForm(raw: unknown): string | null {
   if (raw && typeof raw === 'object') {
-    const timestamp = raw as { toMillis?: unknown; toDate?: unknown };
-    if (typeof timestamp.toMillis === 'function') {
-      return `ms:${(timestamp.toMillis as () => number).call(raw)}`;
-    }
+    const timestamp = raw as { toDate?: unknown; toMillis?: unknown };
     if (typeof timestamp.toDate === 'function') {
-      return `ms:${(timestamp.toDate as () => Date).call(raw).getTime()}`;
+      return (timestamp.toDate as () => Date).call(raw).toISOString();
+    }
+    if (typeof timestamp.toMillis === 'function') {
+      return new Date((timestamp.toMillis as () => number).call(raw)).toISOString();
     }
     return null;
   }
-  return typeof raw === 'string' ? `raw:${raw}` : null;
+  return typeof raw === 'string' ? raw : null;
 }
 
 function savedNoticeTemplateVersionWitness(
@@ -126,7 +134,26 @@ function savedNoticeTemplateVersionWitness(
   return {
     imagePath: typeof data?.imagePath === 'string' && data.imagePath ? data.imagePath : null,
     text: typeof data?.text === 'string' ? data.text : '',
-    createdAtKey: createdAtVersionKey(data?.createdAt),
+    createdAt: createdAtCanonicalForm(data?.createdAt),
+  };
+}
+
+/**
+ * Testemunha da versão EXIBIDA de um modelo — a que a lista carregou
+ * e a confirmação de exclusão mostrou. Nasce do modelo exibido (o
+ * objeto que `listTemplates` devolveu), NUNCA de uma leitura nova:
+ * entre a exibição e a confirmação, outra aba pode ter excluído a
+ * versão exibida e recriado o modelo sob o mesmo ID, e é a versão
+ * EXIBIDA que a operadora mandou excluir — uma testemunha lida na
+ * hora da exclusão descreveria a recriação que ela nunca viu.
+ */
+function savedNoticeTemplateDisplayedVersionWitness(
+  template: SavedOrderNoticeTemplate,
+): SavedNoticeTemplateVersionWitness {
+  return {
+    imagePath: template.image?.path ?? null,
+    text: typeof template.text === 'string' ? template.text : '',
+    createdAt: template.createdAt ?? null,
   };
 }
 
@@ -134,24 +161,18 @@ function isSameSavedNoticeTemplateVersion(
   a: SavedNoticeTemplateVersionWitness,
   b: SavedNoticeTemplateVersionWitness,
 ): boolean {
-  return a.imagePath === b.imagePath && a.text === b.text && a.createdAtKey === b.createdAtKey;
+  return a.imagePath === b.imagePath && a.text === b.text && a.createdAt === b.createdAt;
 }
 
 function mapTemplateDoc(id: string, data: Record<string, unknown> | undefined): SavedOrderNoticeTemplate {
   const imageUrl = typeof data?.imageUrl === 'string' && data.imageUrl ? data.imageUrl : null;
   const imagePath = typeof data?.imagePath === 'string' && data.imagePath ? data.imagePath : null;
-  const createdAtRaw = data?.createdAt as { toDate?: () => Date } | string | null | undefined;
   return {
     id,
     name: typeof data?.name === 'string' ? data.name : '',
     text: typeof data?.text === 'string' ? data.text : '',
     image: imageUrl && imagePath ? { url: imageUrl, path: imagePath } : null,
-    createdAt:
-      createdAtRaw && typeof createdAtRaw === 'object' && typeof createdAtRaw.toDate === 'function'
-        ? createdAtRaw.toDate().toISOString()
-        : typeof createdAtRaw === 'string'
-          ? createdAtRaw
-          : null,
+    createdAt: createdAtCanonicalForm(data?.createdAt),
   };
 }
 
@@ -244,21 +265,31 @@ export class FirebaseNoticeTemplateService {
    * criado a partir da mesma imagem-fonte tem a cópia dele, intacta,
    * em outro caminho.
    *
-   * A exclusão é TRANSACIONAL E CONDICIONADA À VERSÃO OBSERVADA
+   * A exclusão é TRANSACIONAL E CONDICIONADA À VERSÃO EXIBIDA
    * (achado do Codex no PR #402 — o problema ABA do ID
-   * determinístico): a leitura inicial captura a testemunha de versão
-   * da encarnação que a operadora mandou excluir, e a transação
-   * relê o documento e só apaga se ele ainda for ESSA encarnação.
-   * Sem isso, a exclusão atrasada de uma aba apagava o modelo
-   * RECRIADO com o mesmo nome pela outra aba: as duas leram o
-   * documento antigo, uma concluiu, a operadora recriou (mesmo ID,
-   * documento novo) e o delete pendente da outra derrubava o novo —
-   * o caminho único por tentativa protegia a imagem nova, não o
-   * documento novo. Com a condição, a exclusão cujo alvo foi
-   * substituído é DESCARTADA EM SILÊNCIO (o alvo dela não existe
-   * mais) e nenhum objeto é apagado; a remoção do objeto só acontece
+   * determinístico; reforço no PR #404): quem chama passa o modelo
+   * EXIBIDO — o objeto que a lista carregou e a confirmação mostrou —
+   * e a testemunha de versão nasce DELE, nunca de uma leitura nova
+   * deste serviço. Uma leitura nova enxergaria a encarnação ATUAL do
+   * documento: se outra aba excluiu a versão exibida e recriou o
+   * modelo sob o mesmo ID entre a exibição e a confirmação, a
+   * testemunha nasceria da RECRIAÇÃO e a transação apagaria ela e a
+   * imagem dela — a operadora excluiria uma versão que nunca viu (a
+   * condição anterior só cobria recriações POSTERIORES àquela
+   * leitura). Com a testemunha exibida, a transação relê o documento
+   * e só apaga se ele ainda for ESSA encarnação; substituído, a
+   * exclusão é DESCARTADA EM SILÊNCIO (o alvo dela não existe mais)
+   * e nenhum objeto é apagado; a remoção do objeto só acontece
    * quando a transação de fato apagou, mirando o caminho da versão
    * apagada (que é o da testemunha conferida).
+   *
+   * Caso de borda assumido, no sentido seguro: a cópia local de um
+   * modelo recém-criado cuja recarga falhou carrega o `createdAt`
+   * ainda nulo do retorno da criação, e ela NÃO casa com o documento
+   * já resolvido no servidor — a exclusão dessa exibição é
+   * descartada e a recarga seguinte traz a versão com o carimbo,
+   * sobre a qual excluir funciona. Nunca se apaga o que não foi
+   * exibido; no máximo, exclui-se na segunda tentativa.
    *
    * Semântica de falha: a exclusão do MODELO é a fonte da verdade. O
    * documento é apagado primeiro; se a remoção do objeto falhar, ela
@@ -269,16 +300,18 @@ export class FirebaseNoticeTemplateService {
    * duas abas excluindo o mesmo modelo ao mesmo tempo terminam as
    * duas bem (a segunda transação relê, não acha a versão e descarta).
    */
-  async deleteTemplate(userId: string, templateId: string): Promise<void> {
+  async deleteTemplate(userId: string, displayedTemplate: SavedOrderNoticeTemplate): Promise<void> {
+    const templateId = displayedTemplate?.id;
     if (!userId || !templateId) {
       throw new Error('Não foi possível identificar o modelo para excluir.');
     }
     const docRef = doc(db, 'users', userId, 'whatsappNoticeTemplates', templateId);
+    const expected = savedNoticeTemplateDisplayedVersionWitness(displayedTemplate);
+    // Pré-checagem SÓ de existência — o dado dela NÃO vira testemunha
+    // (a testemunha é a da versão exibida, acima): modelo que já não
+    // existe resolve sem fazer nada, sem nem abrir a transação.
     const snapshot = await getDoc(docRef);
     if (!snapshot.exists()) return;
-    const observed = savedNoticeTemplateVersionWitness(
-      snapshot.data() as Record<string, unknown>,
-    );
 
     let deleted = false;
     await runTransaction(db, async (transaction) => {
@@ -290,7 +323,7 @@ export class FirebaseNoticeTemplateService {
       if (!current.exists()) return;
       if (
         !isSameSavedNoticeTemplateVersion(
-          observed,
+          expected,
           savedNoticeTemplateVersionWitness(current.data() as Record<string, unknown>),
         )
       ) {
@@ -300,9 +333,9 @@ export class FirebaseNoticeTemplateService {
       deleted = true;
     });
 
-    if (!deleted || !observed.imagePath) return;
+    if (!deleted || !expected.imagePath) return;
     try {
-      await firebaseStorageService.deleteNoticeTemplateImage(observed.imagePath);
+      await firebaseStorageService.deleteNoticeTemplateImage(expected.imagePath);
     } catch (error) {
       console.warn('Modelo excluído, mas não foi possível apagar a imagem dele do bucket; o objeto ficou órfão no caminho exclusivo do modelo.', error);
     }

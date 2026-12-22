@@ -106,6 +106,16 @@ function seed(id: string, data: Record<string, unknown>) {
   store.set(`${COLLECTION_PATH}/${id}`, data);
 }
 
+/** O modelo EXIBIDO de um id: o objeto que a lista carregou — é ele
+ * que a tela passa à exclusão, como testemunha da versão que a
+ * operadora viu e confirmou (nunca uma leitura nova do serviço). */
+async function displayedTemplate(id: string) {
+  const list = await firebaseNoticeTemplateService.listTemplates('user-1');
+  const found = list.find((t) => t.id === id);
+  if (!found) throw new Error(`modelo ${id} não está na lista exibida`);
+  return found;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   store.clear();
@@ -318,7 +328,8 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
       bucket.delete(path);
     });
 
-    const deletion = firebaseNoticeTemplateService.deleteTemplate('user-1', 'natal');
+    const displayed = await displayedTemplate('natal');
+    const deletion = firebaseNoticeTemplateService.deleteTemplate('user-1', displayed);
     // A pausa é DEPOIS de o documento sumir: a recriação já pode gravar.
     await vi.waitFor(() => {
       expect(store.has(`${COLLECTION_PATH}/natal`)).toBe(false);
@@ -360,7 +371,7 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
     it('exclui o modelo pelo caminho exato da subcoleção do dono', async () => {
       seed('tpl-1', storedDoc({}));
 
-      await firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1');
+      await firebaseNoticeTemplateService.deleteTemplate('user-1', await displayedTemplate('tpl-1'));
 
       expect(doc).toHaveBeenCalledWith({}, 'users', 'user-1', 'whatsappNoticeTemplates', 'tpl-1');
       // A escrita da exclusão é a transação condicionada à versão —
@@ -372,7 +383,7 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
     it('(a) modelo COM imagem: o objeto da cópia dele é apagado do bucket, pelo caminho guardado', async () => {
       seed('tpl-1', storedDoc({ imageUrl: IMAGE.url, imagePath: IMAGE.path }));
 
-      await firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1');
+      await firebaseNoticeTemplateService.deleteTemplate('user-1', await displayedTemplate('tpl-1'));
 
       expect(store.size).toBe(0);
       expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledTimes(1);
@@ -382,7 +393,7 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
     it('(b) modelo SEM imagem não tenta apagar nada do bucket', async () => {
       seed('tpl-1', storedDoc({}));
 
-      await firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1');
+      await firebaseNoticeTemplateService.deleteTemplate('user-1', await displayedTemplate('tpl-1'));
 
       expect(store.size).toBe(0);
       expect(storageMocks.deleteNoticeTemplateImage).not.toHaveBeenCalled();
@@ -393,7 +404,9 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
       storageMocks.deleteNoticeTemplateImage.mockRejectedValue(new Error('storage indisponível'));
       seed('tpl-1', storedDoc({ imageUrl: IMAGE.url, imagePath: IMAGE.path }));
 
-      await expect(firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1')).resolves.toBeUndefined();
+      await expect(
+        firebaseNoticeTemplateService.deleteTemplate('user-1', await displayedTemplate('tpl-1')),
+      ).resolves.toBeUndefined();
 
       expect(store.size).toBe(0);
       expect(warn).toHaveBeenCalled();
@@ -401,7 +414,15 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
     });
 
     it('excluir um modelo que JÁ NÃO EXISTE resolve sem fazer nada (duas abas, clique duplicado)', async () => {
-      await expect(firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-fantasma')).resolves.toBeUndefined();
+      await expect(
+        firebaseNoticeTemplateService.deleteTemplate('user-1', {
+          id: 'tpl-fantasma',
+          name: 'Fantasma',
+          text: 'Texto do modelo exibido',
+          image: null,
+          createdAt: null,
+        }),
+      ).resolves.toBeUndefined();
 
       expect(runTransaction).not.toHaveBeenCalled();
       expect(storageMocks.deleteNoticeTemplateImage).not.toHaveBeenCalled();
@@ -421,7 +442,10 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
         image: { url: 'https://cdn.example/users/user-1/whatsapp-notices/templates/p_c3_a1scoa-' + 'c'.repeat(32) + '.webp', path: pascoaPath },
       });
 
-      await firebaseNoticeTemplateService.deleteTemplate('user-1', savedOrderNoticeTemplateIdForName('Natal'));
+      await firebaseNoticeTemplateService.deleteTemplate(
+        'user-1',
+        await displayedTemplate(savedOrderNoticeTemplateIdForName('Natal')),
+      );
 
       expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledTimes(1);
       expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledWith(IMAGE_PATH);
@@ -437,7 +461,10 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
 
     it('REGRESSÃO (desenho simplificado): salvar DEPOIS que outro modelo foi excluído funciona normalmente', async () => {
       await firebaseNoticeTemplateService.createTemplate('user-1', { name: 'Natal', text: '', image: IMAGE });
-      await firebaseNoticeTemplateService.deleteTemplate('user-1', savedOrderNoticeTemplateIdForName('Natal'));
+      await firebaseNoticeTemplateService.deleteTemplate(
+        'user-1',
+        await displayedTemplate(savedOrderNoticeTemplateIdForName('Natal')),
+      );
       expect(store.size).toBe(0);
 
       const created = await firebaseNoticeTemplateService.createTemplate('user-1', {
@@ -455,68 +482,83 @@ describe('firebaseNoticeTemplateService — modelos salvos de avisos', () => {
       expect(list.map((t) => t.name)).toEqual(['Ano Novo']);
     });
 
-    it('REGRESSÃO (Codex #402): exclusão ATRASADA que leu o documento ANTIGO não apaga o modelo RECRIADO com o mesmo nome (ABA do ID determinístico)', async () => {
-      // Duas abas excluem o mesmo modelo. A aba B LEU o documento
-      // antigo (a leitura dela é o dado velho, capturado antes de tudo);
-      // a aba A conclui a exclusão dela (documento + objeto); a
-      // operadora RECRIA o modelo com o mesmo nome — mesmo ID
-      // determinístico, documento NOVO, com outra cópia de imagem em
-      // outro caminho. Só então a exclusão da aba B executa a escrita
-      // dela. No desenho anterior, o deleteDoc incondicional da B
-      // apagava o documento NOVO (o caminho único protegia a imagem
-      // nova, não o documento). Com a exclusão transacional
-      // condicionada à versão observada (imagePath + createdAt +
-      // texto), a transação da B enxerga OUTRA encarnação do documento
-      // e é descartada em silêncio: nada é apagado, nenhum objeto é
-      // tocado.
-      const oldData = storedDoc({ imageUrl: IMAGE.url, imagePath: IMAGE.path, text: 'Texto antigo' });
-      seed('natal', oldData);
-      bucket.set(IMAGE_PATH, 'BYTES-DA-VERSÃO-ANTIGA');
+    it('REGRESSÃO (Codex #404): a testemunha é a versão EXIBIDA — confirmar a exclusão da v1 NÃO apaga a v2 recriada por outra aba (nem a imagem dela); sobre a versão atual, apaga documento + objeto', async () => {
+      // A aba A carregou a lista com o "Natal" v1 e a operadora está
+      // vendo ESSA versão — é ela que a confirmação de exclusão
+      // mostra e que a aba A passa ao serviço. A aba B, no meio-tempo,
+      // exclui a v1 por completo (documento + objeto) e RECRIA o
+      // modelo com o mesmo nome: mesmo ID determinístico, documento
+      // v2 — outro texto, outro carimbo e a cópia própria em OUTRO
+      // caminho. Só então a operadora confirma na aba A.
+      //
+      // No desenho anterior, o serviço fazia a própria leitura na
+      // hora da exclusão e construía a testemunha da versão ATUAL —
+      // a v2 —, então a transação apagava a v2 e a imagem dela: a
+      // condição só cobria recriações POSTERIORES àquela leitura.
+      // Com a testemunha nascendo da versão EXIBIDA, a transação
+      // compara a v2 com a v1 exibida, descarta em silêncio e não
+      // toca objeto nenhum.
+      seed('natal', storedDoc({
+        imageUrl: IMAGE.url,
+        imagePath: IMAGE.path,
+        text: 'Texto da v1',
+        createdAt: { toDate: () => new Date('2026-12-01T10:00:00.000Z') },
+      }));
+      bucket.set(IMAGE_PATH, 'BYTES-DA-V1');
+      // O objeto EXIBIDO na aba A: o que a lista carregou da v1.
+      const displayedV1 = await displayedTemplate('natal');
+      expect(displayedV1.text).toBe('Texto da v1');
 
-      // Aba A: exclusão legítima e completa da versão antiga.
-      await firebaseNoticeTemplateService.deleteTemplate('user-1', 'natal');
+      // Aba B: exclusão legítima e completa da v1 (a versão exibida
+      // dela é a mesma v1) e recriação sob o mesmo ID.
+      await firebaseNoticeTemplateService.deleteTemplate('user-1', displayedV1);
       expect(store.has(`${COLLECTION_PATH}/natal`)).toBe(false);
       expect(bucket.has(IMAGE_PATH)).toBe(false);
       expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledTimes(1);
       expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledWith(IMAGE_PATH);
 
-      // A operadora recria o modelo com o mesmo nome: documento novo,
-      // texto novo e a cópia própria dela em OUTRO caminho.
       const newPath = 'users/user-1/whatsapp-notices/templates/natal-' + '7'.repeat(32) + '.webp';
-      bucket.set(newPath, 'BYTES-DA-VERSÃO-NOVA');
+      bucket.set(newPath, 'BYTES-DA-V2');
       await firebaseNoticeTemplateService.createTemplate('user-1', {
         name: 'Natal',
-        text: 'Texto recriado',
+        text: 'Texto da v2',
         image: { url: `https://cdn.example/${newPath}`, path: newPath },
       });
       expect(store.get(`${COLLECTION_PATH}/natal`)?.imagePath).toBe(newPath);
+      storageMocks.deleteNoticeTemplateImage.mockClear();
 
-      // Aba B: a leitura dela é o documento ANTIGO (mockada uma única
-      // vez — é a observação que ela fez antes da exclusão da A e da
-      // recriação); a escrita dela só acontece agora.
-      (getDoc as any).mockImplementationOnce(async () => ({
-        exists: () => true,
-        data: () => oldData,
-      }));
-      await expect(firebaseNoticeTemplateService.deleteTemplate('user-1', 'natal')).resolves.toBeUndefined();
+      // Aba A: a operadora confirma a exclusão DO QUE ESTÁ VENDO (a
+      // v1) — a chamada carrega a testemunha da v1 exibida.
+      await expect(
+        firebaseNoticeTemplateService.deleteTemplate('user-1', displayedV1),
+      ).resolves.toBeUndefined();
 
-      // O modelo recriado e a imagem dele sobrevivem intactos; a
-      // exclusão descartada não apagou objeto nenhum.
+      // A v2 e a imagem dela sobrevivem intactas; a exclusão
+      // descartada não apagou objeto nenhum.
       expect(store.get(`${COLLECTION_PATH}/natal`)?.imagePath).toBe(newPath);
-      expect(store.get(`${COLLECTION_PATH}/natal`)?.text).toBe('Texto recriado');
-      expect(bucket.get(newPath)).toBe('BYTES-DA-VERSÃO-NOVA');
+      expect(store.get(`${COLLECTION_PATH}/natal`)?.text).toBe('Texto da v2');
+      expect(bucket.get(newPath)).toBe('BYTES-DA-V2');
+      expect(storageMocks.deleteNoticeTemplateImage).not.toHaveBeenCalled();
+
+      // Caminho feliz sobre a versão ATUAL: exibir a v2 e confirmar
+      // apaga o documento dela e o objeto dela.
+      const displayedV2 = await displayedTemplate('natal');
+      await firebaseNoticeTemplateService.deleteTemplate('user-1', displayedV2);
+      expect(store.has(`${COLLECTION_PATH}/natal`)).toBe(false);
+      expect(bucket.has(newPath)).toBe(false);
       expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledTimes(1);
-      expect(storageMocks.deleteNoticeTemplateImage).not.toHaveBeenCalledWith(newPath);
+      expect(storageMocks.deleteNoticeTemplateImage).toHaveBeenCalledWith(newPath);
     });
 
     it('duas exclusões SIMULTÂNEAS do mesmo modelo: as duas resolvem, documento e objeto somem, e o objeto é apagado UMA vez só', async () => {
       seed('tpl-1', storedDoc({ imageUrl: IMAGE.url, imagePath: IMAGE.path }));
       bucket.set(IMAGE_PATH, 'BYTES');
+      const displayed = await displayedTemplate('tpl-1');
 
       await expect(
         Promise.all([
-          firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1'),
-          firebaseNoticeTemplateService.deleteTemplate('user-1', 'tpl-1'),
+          firebaseNoticeTemplateService.deleteTemplate('user-1', displayed),
+          firebaseNoticeTemplateService.deleteTemplate('user-1', displayed),
         ]),
       ).resolves.toEqual([undefined, undefined]);
 
