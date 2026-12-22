@@ -7,7 +7,7 @@
  * Suporta filtragem por equipe/responsável para o Admin (individual ou múltipla).
  */
 
-import { createContext, useContext, useEffect, useState, useMemo, useCallback, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef, ReactNode } from 'react';
 import { collection, query, where, orderBy, onSnapshot, QuerySnapshot, DocumentData, QueryDocumentSnapshot, limit, getDocs, startAfter } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from './AuthContext';
@@ -18,6 +18,7 @@ import {
   ConvertedCatalogOrderIdsLoadState,
 } from '../app/utils/convertedCatalogOrderIds';
 import { normalizeOrderItems } from '../app/utils/normalizeOrderItems';
+import { AGENDA_TICK_MS, ORDERS_REFRESH_ATTEMPT_TIMEOUT_MS, createOrdersRefreshGuard, type OrdersListenerSource } from '../app/utils/agendaRefresh';
 import { toast } from 'sonner';
 
 export interface TeamMemberOption {
@@ -36,6 +37,21 @@ export interface OrdersContextValue {
   loading: boolean;
   error: string | null;
   refreshOrders: () => void;
+  /** Timestamp (ms) do último snapshot de pedidos publicado; null = nenhum até agora. */
+  lastOrdersSnapshotAt: number | null;
+  /**
+   * Rede de segurança: reassina os listeners de pedidos, mas só se a guarda
+   * permitir. Cada reassunção concedida abre uma TENTATIVA (geração nova):
+   * enquanto ela não resolve (publish completo, erro de listener ou timeout
+   * de 30s), nenhum outro gatilho — automático ou manual — abre outra.
+   * Automático exige staleness > 120s + aba visível e para após 3 falhas
+   * consecutivas (erro, publish degradado ou timeout). Com { manual: true }
+   * ignora staleness/visibilidade/teto. Retorna true se a reassunção foi
+   * disparada.
+   */
+  forceRefreshOrders: (options?: { manual?: boolean }) => boolean;
+  /** Há uma tentativa de reassunção de pedidos ainda não resolvida? */
+  ordersRefreshInFlight: boolean;
   selectedUserIds: string[];
   setSelectedUserIds: (ids: string[]) => void;
   selectSoloUser: (id: string) => void;
@@ -87,6 +103,9 @@ const OrdersContext = createContext<OrdersContextValue>({
   loading: true,
   error: null,
   refreshOrders: () => {},
+  lastOrdersSnapshotAt: null,
+  forceRefreshOrders: () => false,
+  ordersRefreshInFlight: false,
   selectedUserIds: [],
   setSelectedUserIds: () => {},
   selectSoloUser: () => {},
@@ -113,10 +132,68 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
   const [convertedCatalogOrderIdsState, setConvertedCatalogOrderIdsState] = useState<ConvertedCatalogOrderIdsLoadState>('loading');
   const [selectedUserIds, setSelectedUserIdsState] = useState<string[]>(getInitialSelectedUsers);
   const [reloadToken, setReloadToken] = useState(0);
+  const [lastOrdersSnapshotAt, setLastOrdersSnapshotAt] = useState<number | null>(null);
+
+  // Guarda da rede de segurança (coalescência + falhas consecutivas) e
+  // espelhos em ref para decisões síncronas fora do ciclo de render.
+  const refreshGuardRef = useRef(createOrdersRefreshGuard());
+  const lastOrdersSnapshotAtRef = useRef<number | null>(null);
+  const [ordersRefreshInFlight, setOrdersRefreshInFlight] = useState(false);
+  // Geração concedida por forceRefreshOrders ainda não adotada pelo efeito
+  // de subscrição (que roda logo após o reloadToken mudar).
+  const grantedGenerationRef = useRef(0);
+
+  const syncRefreshInFlight = useCallback(() => {
+    setOrdersRefreshInFlight(refreshGuardRef.current.isInFlight());
+  }, []);
 
   const refreshOrders = useCallback(() => {
     setReloadToken((prev) => prev + 1);
   }, []);
+
+  /**
+   * Reassina os listeners de pedidos incrementando o reloadToken (os efeitos
+   * de pedidos e de perfis dependem dele), mas apenas quando a guarda de
+   * agendaRefresh permite — ver shouldRequestOrdersRefresh.
+   */
+  const forceRefreshOrders = useCallback((options?: { manual?: boolean }) => {
+    const allowed = refreshGuardRef.current.tryRequest(Date.now(), {
+      lastSnapshotAt: lastOrdersSnapshotAtRef.current,
+      isVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
+      manual: options?.manual,
+      hasAssigned: userProfile?.role === 'funcionario',
+    });
+    // Mesmo negado, o chamado pode ter resolvido uma tentativa por timeout.
+    syncRefreshInFlight();
+    if (!allowed) return false;
+    grantedGenerationRef.current = refreshGuardRef.current.getGeneration();
+    setReloadToken((prev) => prev + 1);
+    return true;
+  }, [syncRefreshInFlight, userProfile?.role]);
+
+  // Gatilhos automáticos da rede de segurança: tick de 60s, retorno à aba
+  // (visibilitychange/focus) e reconexão (online). Todos passam pela guarda:
+  // só reassina se o último snapshot estiver velho (> 120s), a aba visível e
+  // sem loop de erro; gatilhos simultâneos coalescem em uma reassunção.
+  useEffect(() => {
+    if (!user) return;
+    const tryAutoRefresh = () => {
+      forceRefreshOrders();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') tryAutoRefresh();
+    };
+    const interval = setInterval(tryAutoRefresh, AGENDA_TICK_MS);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', tryAutoRefresh);
+    window.addEventListener('online', tryAutoRefresh);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', tryAutoRefresh);
+      window.removeEventListener('online', tryAutoRefresh);
+    };
+  }, [user, forceRefreshOrders]);
 
   // Detecção de retomada de segundo plano no mobile (sleep / alternância de apps) e reconexão de rede
   useEffect(() => {
@@ -234,6 +311,29 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
 
     setLoading(true);
     setError(null);
+
+    // Geração desta subscrição: adota a tentativa concedida pelo
+    // forceRefreshOrders que disparou esta remontagem; senão (montagem
+    // inicial, troca de usuário/papel) substitui a tentativa anterior,
+    // abrindo a tentativa desta subscrição.
+    const guard = refreshGuardRef.current;
+    let myGeneration: number;
+    if (grantedGenerationRef.current === guard.getGeneration() && guard.isInFlight()) {
+      myGeneration = grantedGenerationRef.current;
+      grantedGenerationRef.current = 0;
+    } else {
+      myGeneration = guard.supersedeAttempt(Date.now(), { hasAssigned: userProfile?.role === 'funcionario' });
+    }
+    syncRefreshInFlight();
+    // Timeout da tentativa: se nenhum publish completo resolver em 30s
+    // (listener silencioso, que nem entrega nem erra), a guarda resolve a
+    // tentativa como falha sozinha.
+    const attemptStartedAt = guard.getAttemptStartedAt() ?? Date.now();
+    const attemptTimeoutId = setTimeout(() => {
+      if (refreshGuardRef.current.checkTimeout(Date.now())) {
+        syncRefreshInFlight();
+      }
+    }, Math.max(0, attemptStartedAt + ORDERS_REFRESH_ATTEMPT_TIMEOUT_MS - Date.now()) + 50);
 
     const operationalQuery = userProfile?.role === 'admin'
       ? query(
@@ -357,17 +457,60 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       setAllOrders(orders);
       setLoading(false);
       setError(null);
+      // Frescor honesto: o timestamp só avança quando o publish é COMPLETO
+      // (todos os conjuntos da geração limpos na guarda). Publish degradado
+      // atualiza os dados exibidos, mas NÃO avança o timestamp — e, se
+      // houver conjunto em erro, resolve a tentativa como falha na guarda.
+      // Geração morta ('ignored') não mexe na guarda.
+      if (refreshGuardRef.current.recordPublish(myGeneration) === 'complete') {
+        const snapshotAt = Date.now();
+        lastOrdersSnapshotAtRef.current = snapshotAt;
+        setLastOrdersSnapshotAt(snapshotAt);
+      }
+      syncRefreshInFlight();
     };
+
+    // Erro de listener desta geração: marca APENAS o conjunto da fonte
+    // como em erro na guarda (contabilidade por conjunto — agendaRefresh).
+    // Erro sozinho NÃO resolve a tentativa nem conta falha: a tentativa
+    // resolve no publish (completo ⇒ sucesso; degradado ⇒ falha) ou no
+    // timeout de 30s. Após 3 falhas consecutivas, os gatilhos automáticos
+    // param (o botão manual continua) até um publish COMPLETO zerar o
+    // contador. Eventos de geração morta são descartados.
+    const noteRefreshFailure = (source: OrdersListenerSource = 'primary') => {
+      refreshGuardRef.current.recordListenerError(myGeneration, source);
+      syncRefreshInFlight();
+    };
+    const isCurrentGeneration = () => refreshGuardRef.current.isGenerationCurrent(myGeneration);
 
     const unsubscribers: Array<() => void> = [];
 
-    const handleQueryError = (queryName: string, err: any) => {
-      if (err?.code !== 'permission-denied' && !String(err?.message).includes('insufficient permissions')) {
-        console.warn('OrdersContext: aviso ao escutar query no Firestore:', queryName, err?.message || err);
-      }
-      // Se houver erro de índice (ex: failed-precondition) em ambiente novo, ativa fallback unificado
-      if (err?.code === 'failed-precondition' && !isFallbackActive) {
+    // source distingue quem o fallback unificado substitui: ele escreve
+    // operationalOrders/historicalOrders (primários), mas NÃO substitui os
+    // listeners de atribuídos (assignedOrders/assignedLoaded) — ver abaixo.
+    const handleQueryError = (queryName: string, err: any, source: 'primary' | 'assigned' = 'primary') => {
+      const willActivateFallback = err?.code === 'failed-precondition' && !isFallbackActive;
+      // Erro de listener PRIMÁRIO com o fallback já ativo: o primário faz
+      // parte do conjunto SUBSTITUÍDO — a guarda ignora eventos 'primary'
+      // pós-substituição (absorvido por construção, em qualquer instante:
+      // antes ou depois do primeiro publish do fallback). REGRA DE
+      // ABSORÇÃO DA UI, idêntica à da guarda: absorção é pela FONTE
+      // (conjunto substituído), nunca pelo código do erro.
+      const absorbedBySubstitution = !willActivateFallback && source === 'primary' && isFallbackActive;
+      if (willActivateFallback) {
+        // O FP de um listener de ATRIBUÍDOS também ativa o fallback
+        // (comportamento pré-existente da fiação), mas atribuídos NUNCA
+        // são substituídos por ele: o erro de assigned marca o conjunto
+        // assigned e o publish sai degradado. Já o erro de PRIMÁRIO que
+        // dispara a substituição NÃO é marcado: recordSubstitution move
+        // o conjunto primary para 'substituting' (sem reiniciar o
+        // relógio da tentativa) e a entrega do fallback decide o desfecho.
+        if (source === 'assigned') {
+          noteRefreshFailure('assigned');
+        }
         isFallbackActive = true;
+        refreshGuardRef.current.recordSubstitution(myGeneration);
+        syncRefreshInFlight();
         console.warn('OrdersContext: índice composto ausente. Ativando fallback para consulta unificada.');
         const fallbackQuery = userProfile?.role === 'admin'
           ? query(collection(db, 'orders'), where('deletedAt', '==', null), orderBy('createdAt', 'desc'), limit(200))
@@ -376,6 +519,10 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         unsubscribers.push(onSnapshot(
           fallbackQuery,
           (snapshot) => {
+            if (!isCurrentGeneration()) return;
+            // Entrega do substituto: move o conjunto primary para limpo;
+            // o publish() abaixo decide o desfecho pelos conjuntos.
+            refreshGuardRef.current.recordDelivery(myGeneration, 'fallback');
             operationalOrders = mapSnapshot(snapshot);
             historicalOrders = [];
             operationalLoaded = true;
@@ -383,11 +530,31 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
             publish();
           },
           (fallbackErr) => {
+            if (!isCurrentGeneration()) return;
+            // Erro do PRÓPRIO substituto: NÃO passa por handleQueryError nem
+            // registra nova substituição — marca o conjunto primary em erro
+            // (selado) e a tentativa resolve no publish/timeout, 1×.
+            noteRefreshFailure('fallback');
             setError(fallbackErr.message);
             setLoading(false);
           }
         ));
         return;
+      }
+      if (absorbedBySubstitution) {
+        // Absorvido também na UI, para QUALQUER código de erro
+        // (failed-precondition, unavailable, permission-denied, …):
+        // NÃO chama setError, NÃO mexe em setLoading, NÃO altera estado
+        // visível — só sincroniza o estado de refresh em voo. Sem este
+        // retorno, um erro tardio comum do primário substituído derruba
+        // a agenda inteira para a tela de erro mesmo com o fallback
+        // saudável e a guarda íntegra.
+        syncRefreshInFlight();
+        return;
+      }
+      noteRefreshFailure(source);
+      if (err?.code !== 'permission-denied' && !String(err?.message).includes('insufficient permissions')) {
+        console.warn('OrdersContext: aviso ao escutar query no Firestore:', queryName, err?.message || err);
       }
       setError(err?.message || String(err));
       setLoading(false);
@@ -397,6 +564,12 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     unsubscribers.push(onSnapshot(
       operationalQuery,
       (snapshot) => {
+        if (!isCurrentGeneration()) return;
+        // Conjunto primary já substituído: entrega tardia de primário
+        // NÃO move mais os dados — só o fallback move o conjunto
+        // (recordDelivery da guarda ignora 'primary' pós-substituição).
+        // Mesma regra de absorção dos erros, no caminho de dados.
+        if (isFallbackActive) return;
         // Notifica a origem autenticada quando um pedido de integração MCP/API entra após a carga inicial.
         if (operationalLoaded) {
           snapshot.docChanges().forEach((change) => {
@@ -428,6 +601,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         publish();
       },
       (err) => {
+        if (!isCurrentGeneration()) return;
         operationalLoaded = true;
         handleQueryError('pedidos operacionais', err);
       }
@@ -437,11 +611,17 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     unsubscribers.push(onSnapshot(
       historicalQuery,
       (snapshot) => {
+        if (!isCurrentGeneration()) return;
+        // Conjunto primary já substituído: idem ao operacional acima —
+        // entrega tardia de primário substituído é absorvida (sem mexer
+        // em dados, loading ou erro via publish).
+        if (isFallbackActive) return;
         historicalOrders = mapSnapshot(snapshot);
         historicalLoaded = true;
         publish();
       },
       (err) => {
+        if (!isCurrentGeneration()) return;
         historicalLoaded = true;
         handleQueryError('histórico recente', err);
       }
@@ -476,32 +656,39 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       unsubscribers.push(onSnapshot(
         assignedOperationalQuery,
         (snapshot) => {
+          if (!isCurrentGeneration()) return;
           assignedOperationalOrders = mapSnapshot(snapshot);
           assignedOpLoaded = true;
           publishAssigned();
         },
         (err) => {
+          if (!isCurrentGeneration()) return;
           assignedOpLoaded = true;
           assignedLoaded = assignedOpLoaded && assignedHistLoaded;
-          handleQueryError('pedidos atribuídos em andamento', err);
+          handleQueryError('pedidos atribuídos em andamento', err, 'assigned');
         }
       ));
       unsubscribers.push(onSnapshot(
         assignedHistoricalQuery,
         (snapshot) => {
+          if (!isCurrentGeneration()) return;
           assignedHistoricalOrders = mapSnapshot(snapshot);
           assignedHistLoaded = true;
           publishAssigned();
         },
         (err) => {
+          if (!isCurrentGeneration()) return;
           assignedHistLoaded = true;
           assignedLoaded = assignedOpLoaded && assignedHistLoaded;
-          handleQueryError('histórico de pedidos atribuídos', err);
+          handleQueryError('histórico de pedidos atribuídos', err, 'assigned');
         }
       ));
     }
 
-    return () => unsubscribers.forEach(unsubscribe => unsubscribe());
+    return () => {
+      clearTimeout(attemptTimeoutId);
+      unsubscribers.forEach(unsubscribe => unsubscribe());
+    };
   }, [user, userProfile?.role, authLoading, reloadToken]);
 
   // Enriquece pedidos com o nome do criador se disponível nos perfis
@@ -698,6 +885,9 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         loading,
         error,
         refreshOrders,
+        lastOrdersSnapshotAt,
+        forceRefreshOrders,
+        ordersRefreshInFlight,
         selectedUserIds,
         setSelectedUserIds,
         selectSoloUser,

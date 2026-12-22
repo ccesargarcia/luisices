@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
+import { useTickingToday } from '../../hooks/useTickingToday';
+import { AgendaFreshnessIndicator } from '../components/agenda/AgendaFreshnessIndicator';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
@@ -112,6 +114,9 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
     selectedFilterLabel,
     clearUserFilter,
     teamMembers,
+    lastOrdersSnapshotAt,
+    forceRefreshOrders,
+    ordersRefreshInFlight,
   } = useFirebaseOrders();
 
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -208,12 +213,15 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
     return () => observer.disconnect();
   }, [viewMode, loading, error]);
 
-  // Hoje no horário local
-  const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
+  // Hoje no horário local — tick de 60s: o valor só muda na virada do dia.
+  // A semana exibida é (semana corrente + currentWeekOffset): com offset 0 a
+  // vista acompanha a virada; com offset ≠ 0 mantém o mesmo deslocamento
+  // relativo à nova semana corrente (o offset do usuário nunca é resetado).
+  const todayStr = useTickingToday();
 
   // Calcula os 7 dias da semana (Segunda a Domingo) no fuso local
   const weekDays = useMemo((): WeekDay[] => {
-    const today = new Date();
+    const today = parseLocalDate(todayStr);
     // Normaliza para meio-dia para neutralizar qualquer DST ou drift de meia-noite
     today.setHours(12, 0, 0, 0);
 
@@ -232,7 +240,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
         orders: orders.filter((o) => o.deliveryDate === dateStr && !o.isArchived),
       };
     });
-  }, [orders, currentWeekOffset]);
+  }, [orders, currentWeekOffset, todayStr]);
 
   // Se o usuário estiver na semana atual, foca no dia de hoje por padrão na visão mobile
   const activeDayIndex = useMemo(() => {
@@ -400,6 +408,12 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
 
         {/* Controles de Semana e Filtro de Equipe */}
         <div className="flex flex-wrap items-center gap-2">
+          <AgendaFreshnessIndicator
+            lastSnapshotAt={lastOrdersSnapshotAt}
+            onRefresh={() => forceRefreshOrders({ manual: true })}
+            refreshInFlight={ordersRefreshInFlight}
+          />
+
           <AdminTeamFilter variant="inline" />
 
           {/* Navegador de Semanas ou Horizonte Próximos */}
