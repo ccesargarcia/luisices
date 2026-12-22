@@ -97,6 +97,7 @@ export function Dashboard() {
     orders,
     loading,
     error,
+    hasDisplayablePublishedOrders,
     refreshOrders,
     isFilterActive,
     selectedFilterLabel,
@@ -837,7 +838,13 @@ export function Dashboard() {
     );
   }
 
-  if (error) {
+  // INV-1e (PR #411): tela de erro só quando error≠null E NÃO há dados
+  // exibíveis no escopo — predicado sobre o ESTADO DO ESCOPO
+  // (hasDisplayablePublishedOrders = P ∧ lista PUBLICADA carimbada do
+  // escopo não-vazia), nunca sobre a lista filtrada do consumidor. O
+  // retry deste painel segue via refreshOrders() (fiação própria, fora
+  // da rodada da Agenda — só o gate de exibição se aplica aqui).
+  if (error && !hasDisplayablePublishedOrders) {
     return (
       <div className="flex items-center justify-center min-h-[50vh] p-4">
         <div className="flex flex-col items-center justify-center max-w-md p-6 sm:p-8 rounded-2xl bg-card border border-destructive/20 text-center shadow-lg backdrop-blur-md animate-in fade-in">
