@@ -349,6 +349,191 @@ describe('Copiloto: análise financeira comparável', () => {
     );
   });
 
+  it('datas numéricas não representadas caem no Gemini em vez de virar ano isolado (Codex #406)', () => {
+    const now = new Date('2026-12-15T15:00:00-03:00');
+    // Caso literal do achado: MM/AAAA não é reconhecido e o "2026" solto
+    // virava comparação anual (year × previous_year_same_period).
+    expect(planFinancialAnalysis(
+      'compare o faturamento de 09/2026 com 10/2026', [], now,
+    )).toBeNull();
+
+    const rejected = [
+      'compare o faturamento de 9/2026 com 10/2026', // M/AAAA
+      'analisa o faturamento de 15/09/2026', // DD/MM/AAAA: o dia não é representável
+      'analisa o faturamento de 15/09/26', // DD/MM/AA
+      'compare o faturamento de 09/26 com 10/26', // MM/AA
+      'analisa o faturamento de 2026-09-15', // AAAA-MM-DD: o dia seria descartado
+      'analisa o faturamento de 15-09-2026', // DD-MM-AAAA
+      'compare o faturamento de 09.2026 com 10.2026', // MM.AAAA (ponto vira espaço na normalização)
+      'analisa o faturamento de 15.09.2026', // DD.MM.AAAA
+      'analisa o faturamento de 15.09.26', // DD.MM.AA
+      'analisa o faturamento de 15/09', // DD/MM sem ano
+      'compare o faturamento de setembro de 2026 com 09/2026', // suportada + não suportada: rejeita
+      'compara o faturamento de 2026/13', // mês inválido colado no ano
+      'analisa o faturamento de 1999', // ano fora da faixa representada (20xx)
+      'analisa o faturamento de09/2026', // data colada em palavra
+    ];
+    for (const message of rejected) {
+      expect(planFinancialAnalysis(message, [], now), message).toBeNull();
+    }
+
+    // Herança de período do histórico segue a mesma regra: turno financeiro
+    // com data não representada não vira período da análise seguinte.
+    expect(planFinancialAnalysis('e por que caiu?', [
+      { role: 'user', text: 'compare o faturamento de 09/2026 com 10/2026' },
+    ], now)).toBeNull();
+  });
+
+  it('controles: formatos fiéis e números que não são data seguem determinísticos', () => {
+    const now = new Date('2026-12-15T15:00:00-03:00');
+    // Ano isolado legítimo continua comparação anual.
+    const annual = planFinancialAnalysis('compara o financeiro de 2026 com 2025', [], now);
+    expect(annual.currentArgs).toEqual({ period: 'year' });
+    expect(annual.previousArgs).toEqual({ period: 'previous_year_same_period' });
+
+    // AAAA-MM / AAAA-M ano-primeiro é o formato numérico representado.
+    const yearMonth = planFinancialAnalysis('analisa o financeiro de 2026-09', [], now);
+    expect(yearMonth.currentArgs).toEqual({ period: '2026-09' });
+    const yearMonthShort = planFinancialAnalysis('analisa o financeiro de 2026-9', [], now);
+    expect(yearMonthShort.currentArgs).toEqual({ period: '2026-09' });
+    const twoMonths = planFinancialAnalysis(
+      'compara o financeiro de 2026-09 com 2026-10', [], now,
+    );
+    expect(twoMonths.currentArgs).toEqual({ period: '2026-10' });
+    expect(twoMonths.previousArgs).toEqual({ period: '2026-09' });
+
+    // Quantia com milhar em ponto e percentual não são data: o plano segue
+    // no padrão (mês atual × mesmo intervalo do mês anterior).
+    const money = planFinancialAnalysis(
+      'analisa por que o faturamento caiu de 2.500 para 1.800', [], now,
+    );
+    expect(money.currentArgs).toEqual({ period: 'month' });
+    expect(money.previousArgs).toEqual({ period: 'last_month_same_period' });
+    const percent = planFinancialAnalysis(
+      'analisa por que o faturamento caiu 10,5%', [], now,
+    );
+    expect(percent.currentArgs).toEqual({ period: 'month' });
+    const percentDot = planFinancialAnalysis(
+      'analisa por que o faturamento caiu 10.5%', [], now,
+    );
+    expect(percentDot.currentArgs).toEqual({ period: 'month' });
+
+    // Mensagem com período próprio válido ignora data inválida de um turno
+    // antigo que não é o período consumido.
+    const ownPeriod = planFinancialAnalysis('analisa o financeiro de setembro de 2026', [
+      { role: 'user', text: 'compare o faturamento de 09/2026 com 10/2026' },
+    ], now);
+    expect(ownPeriod.currentArgs).toEqual({ period: '2026-09' });
+  });
+
+  it('veto da re-review: separador espaçado/duplicado e ano de qualquer século rejeitam', () => {
+    const now = new Date('2026-12-15T15:00:00-03:00');
+    const rejected = [
+      // Item 1: separador com espaços ao redor — a normalização apaga a
+      // forma do texto normalizado e o ano dela virava comparação anual.
+      'compare o faturamento de 09 / 2026 com 10 / 2026',
+      'compare o faturamento de 09/ 2026 com 10/ 2026',
+      'compare o faturamento de 09 /2026 com 10 /2026',
+      // Item 1, espelho: a forma fiel ESPAÇADA não é representada —
+      // rejeita, não passa a suportar.
+      'analisa o financeiro de 2026 - 09',
+      'analisa o financeiro de 2026/ 09',
+      'analisa o financeiro de 2026 /09',
+      // Item 2: ano de 4 dígitos fora de 19xx/20xx colado a outro grupo
+      // escapava pelo retorno antecipado de "grupo > 2 dígitos".
+      'compare o faturamento de 09/2100 com 10/2100',
+      'analisa o faturamento de 2100/09',
+      'compare o faturamento de 09/1899 com 10/1899',
+      'analisa o faturamento de 09/0000',
+      // Item 2, isolado: ano fora da faixa representada 20xx sozinho
+      // caía no plano mensal padrão.
+      'analisa o faturamento de 2100',
+      'analisa o faturamento de 1899',
+      'analisa o faturamento de 9900',
+      'analisa o faturamento de 1800',
+      // Item 3: separador duplicado colado.
+      'compare o faturamento de 09//2026 com 10//2026',
+      'analisa o financeiro de 2026//09',
+      // Julgamentos declarados da mesma regra: duplicado espaçado,
+      // duplicado com hífen, separador repetido com espaço entre eles,
+      // tab ao redor do separador e datas completas espaçadas são a
+      // mesma silhueta com espaçamento/duplicação.
+      'compare o faturamento de 09 / / 2026 com 10 / / 2026',
+      'compare o faturamento de 09--2026 com 10--2026',
+      'compare o faturamento de 09 - - 2026 com 10 - - 2026',
+      'compare o faturamento de 09\t/\t2026 com 10\t/\t2026',
+      'analisa o faturamento de 15 / 09 / 2026',
+      'analisa o faturamento de 2026 - 09 - 15',
+      // Ano de qualquer século em silhueta pura com ponto (os demais
+      // grupos curtos): "09.2100" escapava pela varredura com ponto só
+      // reconhecer DD.MM.AA e ano 19xx/20xx.
+      'analisa o faturamento de 09.2100',
+      'analisa o faturamento de 21.09.2100',
+      // Perda declarada: quantia nua de 4 dígitos, sem unidade nem
+      // marca, lê como ano nesta rota (a distinção posição de período ×
+      // valor só existe com marca explícita) — cai no Gemini, que
+      // responde por valor sem a rota determinística.
+      'analisa o faturamento de 2500',
+    ];
+    for (const message of rejected) {
+      expect(planFinancialAnalysis(message, [], now), message).toBeNull();
+    }
+
+    // Herança: turno financeiro com a forma espaçada É selecionado como
+    // período (o "2026" dele casa a menção de período) e a guarda sobre o
+    // período herdado rejeita a análise seguinte.
+    expect(planFinancialAnalysis('e por que caiu?', [
+      { role: 'user', text: 'compare o faturamento de 09 / 2026 com 10 / 2026' },
+    ], now)).toBeNull();
+
+    // Julgamento declarado: turno com ano isolado fora de 20xx NÃO é
+    // selecionado como contexto de período (a menção de período só
+    // reconhece 20xx), então nada é herdado nem reinterpretado — o
+    // follow-up anafórico cai no padrão MTD documentado.
+    const defaulted = planFinancialAnalysis('e por que caiu?', [
+      { role: 'user', text: 'analisa o faturamento de 2100' },
+    ], now);
+    expect(defaulted.currentArgs).toEqual({ period: 'month' });
+    expect(defaulted.previousArgs).toEqual({ period: 'last_month_same_period' });
+  });
+
+  it('veto da re-review: controles vizinhos das novas varreduras seguem determinísticos', () => {
+    const now = new Date('2026-12-15T15:00:00-03:00');
+    // Número de 4 dígitos marcado como valor/quantia/identificador não é
+    // período: unidade depois, "R$" antes ou rótulo de identificador.
+    const money = planFinancialAnalysis(
+      'compara o faturamento com a meta de 2500 reais', [], now,
+    );
+    expect(money.currentArgs).toEqual({ period: 'month' });
+    const moneyYear = planFinancialAnalysis('analisa o faturamento de 2100 reais', [], now);
+    expect(moneyYear.currentArgs).toEqual({ period: 'month' });
+    const quantity = planFinancialAnalysis('analisa o faturamento de 2500 pedidos', [], now);
+    expect(quantity.currentArgs).toEqual({ period: 'month' });
+    const prefixed = planFinancialAnalysis('analisa o faturamento de R$ 2100', [], now);
+    expect(prefixed.currentArgs).toEqual({ period: 'month' });
+    const identified = planFinancialAnalysis('analisa o faturamento do pedido 2100', [], now);
+    // Só o período é pinado aqui: "pedido" também casa o extrator de
+    // identificador de colaborador (comportamento pré-existente, fora
+    // desta regra) e entra nos args; o ponto do controle é a guarda não
+    // rejeitar o número marcado com rótulo.
+    expect(identified.currentArgs.period).toEqual('month');
+    // Decimal com vírgula colada e número de 5 dígitos não são ano
+    // isolado de 4 dígitos.
+    const decimal = planFinancialAnalysis('analisa o faturamento de 2500,00', [], now);
+    expect(decimal.currentArgs).toEqual({ period: 'month' });
+    const fiveDigits = planFinancialAnalysis('analisa o faturamento de 12026', [], now);
+    expect(fiveDigits.currentArgs).toEqual({ period: 'month' });
+    // Faixa de anos com separador espaçado não é silhueta de data: os
+    // dois anos 20xx seguem como comparação anual explícita.
+    const range = planFinancialAnalysis('compara o faturamento de 2020 - 2026', [], now);
+    expect(range.currentArgs).toEqual({ period: 'year' });
+    expect(range.previousArgs).toEqual({ period: '2020' });
+    // "1234.500" não é silhueta de data com ponto (grupo de 3 dígitos
+    // depois do ano candidato): destino preservado da rodada anterior.
+    const dottedNumber = planFinancialAnalysis('analisa o faturamento de 1234.500', [], now);
+    expect(dottedNumber.currentArgs).toEqual({ period: 'month' });
+  });
+
   it('período mesmo intervalo termina no mesmo dia/hora do mês anterior', () => {
     const interval = getPeriodInterval(
       'last_month_same_period',

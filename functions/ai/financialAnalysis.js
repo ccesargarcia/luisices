@@ -75,6 +75,155 @@ function extractExplicitMonths(text, now = new Date()) {
   return found.sort((a, b) => a.key.localeCompare(b.key));
 }
 
+/**
+ * Regra de rejeição de datas numéricas não representadas (achado do Codex
+ * no PR #406, decisão de rejeitar em vez de suportar MM/AAAA):
+ * a rota só representa fielmente, entre as formas numéricas, o mês
+ * ano-primeiro COLADO `AAAA-MM`/`AAAA/MM` (consumido por
+ * extractExplicitMonths) e o ano isolado `20xx` como período anual.
+ * Qualquer outra expressão numérica com silhueta de data faz a rota
+ * devolver null (→ Gemini) ANTES de o fallback de ano isolado
+ * reinterpretar o ano dela como comparação anual ou de o plano padrão
+ * responder por outro período em silêncio:
+ * - silhuetas coladas MM/AAAA, DD/MM/AAAA, DD/MM/AA, MM/AA, AAAA-MM-DD,
+ *   DD/MM sem ano, inclusive com separador "." ou coladas em palavra;
+ * - as mesmas silhuetas com ESPAÇAMENTO ou DUPLICAÇÃO ao redor do
+ *   separador ("09 / 2026", "2026 - 09", "09//2026", "09 / / 2026"): a
+ *   normalização apaga essas formas do texto normalizado, então a
+ *   varredura delas é no texto cru — e a forma fiel espaçada NÃO passa a
+ *   ser suportada: rejeita igual;
+ * - ano de 4 dígitos de QUALQUER século colado a outro grupo numérico
+ *   ("09/2100", "2100/09") ou isolado ("faturamento de 2100"): fora da
+ *   faixa representada 20xx, é ano não representado. Isolado, só escapa
+ *   o número marcado como valor/quantia/identificador (unidade depois —
+ *   "2500 reais", "2500 pedidos" —, "R$" ou rótulo de identificador
+ *   antes); quantia nua de 4 dígitos, sem marca, lê como ano nesta rota
+ *   e também rejeita.
+ * Não é data: quantia com milhar em ponto (grupos de 3 dígitos, ex.
+ * "1.500", "1.500,00"), decimal/percentual ("10,5%", "3.14"), razões
+ * fora das silhuetas brasileiras ("20/30") e faixa só de anos com
+ * separador espaçado ("2020 - 2026": não é silhueta de data; cada ano é
+ * julgado pela regra do ano isolado).
+ */
+const REPRESENTED_YEAR_MONTH_TOKEN = /^20\d{2}[-/](?:0?[1-9]|1[0-2])$/;
+
+function numericGroupsAreUnrepresentedDate(groups, dotted) {
+  // Ano 19xx/20xx colado a outro grupo nunca é a forma representada: o
+  // ano seria capturado isolado e o resto descartado. (Vale também para
+  // tokens com ".", como desde a primeira versão da guarda.)
+  if (groups.some((group) => /^(?:19|20)\d{2}$/.test(group))) return true;
+  if (dotted) {
+    // Com ".", milhar e decimal dividem a forma. Ano de 4 dígitos de
+    // qualquer século só lê como ano na silhueta pura de data — demais
+    // grupos curtos ("09.2100", "21.09.2100"); havendo grupo de milhar
+    // (3 dígitos), a leitura de quantia vence ("1.500", "2.500.000").
+    const hasYearGroup = groups.some((group) => /^\d{4}$/.test(group));
+    if (hasYearGroup
+      && groups.every((group) => group.length <= 2 || /^\d{4}$/.test(group))) return true;
+    // Fora isso, só é data a silhueta completa DD.MM.AA, sem grupo de
+    // milhar (3 dígitos).
+    if (groups.length !== 3 || groups.some((group) => group.length === 3)) return false;
+    const day = Number(groups[0]);
+    const month = Number(groups[1]);
+    return day >= 1 && day <= 31 && month >= 1 && month <= 12;
+  }
+  // Com "-" ou "/", que em pt-BR nunca separam quantia/decimal, grupo de
+  // 4 dígitos de qualquer século colado a outro grupo é ano candidato:
+  // fora da forma fiel já isentada pelo chamador, é data não representada
+  // (18xx/21xx/99xx escapavam pelo antigo retorno antecipado de "grupo
+  // com mais de 2 dígitos").
+  if (groups.some((group) => /^\d{4}$/.test(group))) return true;
+  if (groups.some((group) => group.length > 2)) return false;
+  if (groups.length === 3) {
+    const day = Number(groups[0]);
+    const month = Number(groups[1]);
+    return day >= 1 && day <= 31 && month >= 1 && month <= 12;
+  }
+  if (groups.length !== 2) return false;
+  const first = Number(groups[0]);
+  const second = Number(groups[1]);
+  // DD/MM (dia 1–31, mês 1–12) ou MM/AA (mês 1–12, ano de 2 dígitos).
+  return (first >= 1 && first <= 31 && second >= 1 && second <= 12)
+    || (first >= 1 && first <= 12 && second >= 13 && second <= 99);
+}
+
+function numericTokenIsUnrepresentedDate(token, dotted) {
+  if (!dotted && REPRESENTED_YEAR_MONTH_TOKEN.test(token)) return false;
+  return numericGroupsAreUnrepresentedDate(token.split(/[-/.]/), dotted);
+}
+
+/**
+ * Silhueta de data com espaçamento ou duplicação ao redor do separador,
+ * varrida no texto cru: a normalização converte o separador não colado
+ * dígito-a-dígito em espaço ("09 / 2026" vira "09 2026") e some com a
+ * duplicação ("09//2026" idem), então essas formas nunca aparecem como
+ * token no texto normalizado. Aqui NÃO há isenção da forma fiel: a forma
+ * espaçada/duplicada não é representada e rejeita como qualquer outra.
+ */
+function hasLooseNumericDate(raw) {
+  for (const match of raw.matchAll(/\d+(?:(?:\s*[-/])+\s*\d+)+/g)) {
+    const token = match[0];
+    // Sem espaço e sem separador duplicado, é o token colado já varrido
+    // no texto normalizado (com a isenção da forma fiel).
+    if (!/\s/.test(token) && !/[-/]{2}/.test(token)) continue;
+    const groups = token.match(/\d+/g);
+    // Só anos de 4 dígitos ligados pelo separador espaçado é faixa ou
+    // lista de anos ("2020 - 2026"), não silhueta de data: cada ano é
+    // julgado pela varredura de ano isolado.
+    if (groups.every((group) => group.length === 4)) continue;
+    if (numericGroupsAreUnrepresentedDate(groups, false)) return true;
+  }
+  return false;
+}
+
+/**
+ * Ano isolado de 4 dígitos fora da faixa representada (20xx). A varredura
+ * é no texto cru, com lookarounds que respeitam milhar/decimal colados
+ * ("1.500", "2500,00" não casam). Número marcado como valor, quantia ou
+ * identificador não é período e não rejeita: unidade monetária/de
+ * quantidade depois ("2500 reais", "2500 pedidos"), "R$" antes ou
+ * rótulo de identificador antes ("pedido 2500"). O ano 19xx isolado já
+ * rejeita pela regra anterior em hasUnrepresentedNumericDate, inclusive
+ * marcado como valor — comportamento preservado; esta varredura cobre
+ * os demais séculos.
+ */
+function hasUnrepresentedIsolatedYear(raw) {
+  for (const match of raw.matchAll(/(?<!\d)(?<!\d[.,])(\d{4})(?!\d)(?![.,]\d)(?!%)/g)) {
+    const year = Number(match[1]);
+    if (year >= 2000 && year <= 2099) continue;
+    const before = raw.slice(0, match.index);
+    const after = raw.slice(match.index + match[0].length);
+    if (/r\$\s*$/i.test(before)) continue;
+    if (/\b(pedidos?|numero|codigo)$/.test(normalizeMessage(before))) continue;
+    if (/^(reais|real|rs|pedidos?|unidades?|itens?|pecas)\b/.test(normalizeMessage(after))) continue;
+    return true;
+  }
+  return false;
+}
+
+function hasUnrepresentedNumericDate(text = '') {
+  const raw = String(text);
+  const normalized = normalizeMessage(raw);
+  // Ano 19xx isolado também é período não representado (a faixa do
+  // extrator é 20xx): sem a guarda, ele cairia no plano padrão em silêncio.
+  if (/\b19\d{2}\b/.test(normalized)) return true;
+  // "/" e "-" entre dígitos sobrevivem à normalização e não têm uso de
+  // quantia/percentual em pt-BR: todo token assim é candidato a data.
+  for (const match of normalized.matchAll(/\d+(?:[-/]\d+)+/g)) {
+    if (numericTokenIsUnrepresentedDate(match[0], false)) return true;
+  }
+  // "." é apagado pela normalização, então a varredura com ponto usa o
+  // texto cru, com os cortes de quantia/decimal da regra acima.
+  for (const match of raw.matchAll(/\d+(?:\.\d+)+/g)) {
+    if (numericTokenIsUnrepresentedDate(match[0], true)) return true;
+  }
+  // Separador com espaçamento/duplicação e ano isolado de qualquer
+  // século só existem no texto cru (a normalização apaga os dois).
+  if (hasLooseNumericDate(raw)) return true;
+  if (hasUnrepresentedIsolatedYear(raw)) return true;
+  return false;
+}
+
 const NON_IDENTIFIER_WORDS = new Set([
   ...MONTHS.map(([name]) => name),
   'mes', 'ano', 'semana', 'hoje', 'ontem', 'loja', 'atelie', 'empresa',
@@ -191,6 +340,10 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
   if (/\b(trimestre|semestre|quinzena|ultimos \d+ dias|desde)\b/.test(normalizeMessage(message))) return null;
   if (/\b(entregas|agenda|clientes|galeria|whatsapp|orcamento|resumo do dia)\b/.test(normalizeMessage(message))
     || /\be (lista|listar|mostra|mostrar|traz|trazer|quais)\b/.test(normalizeMessage(message))) return null;
+  // Data numérica que o extrator não representa fielmente rejeita a rota
+  // inteira (regra em hasUnrepresentedNumericDate): sem isto, o fallback
+  // de ano isolado abaixo reinterpretaria "09/2026" como ano de 2026.
+  if (hasUnrepresentedNumericDate(message)) return null;
 
   const normalized = normalizeMessage(message);
   const userHistory = historyUserTexts(history);
@@ -207,6 +360,9 @@ function planFinancialAnalysis(message = '', history = [], now = new Date()) {
     || /\b20\d{2}\b/.test(normalized)
     ? message
     : contextText;
+  // O período herdado do histórico passa pela mesma regra: um turno
+  // financeiro com data não representada não vira período desta análise.
+  if (periodText !== message && hasUnrepresentedNumericDate(periodText)) return null;
   const periodNormalized = normalizeMessage(periodText);
   const explicitMonths = extractExplicitMonths(periodText, now);
   const { year, month } = businessYearMonth(now);
