@@ -23,9 +23,31 @@ beforeAll(async () => {
 
 afterAll(async () => { await env?.cleanup(); });
 
+// env.clearStorage() NÃO serve aqui: na versão atual do
+// @firebase/rules-unit-testing ele lista só os itens da RAIZ do bucket
+// (ref().listAll() sem recursão nos prefixes), e todos os objetos desta
+// suíte vivem sob users/{userId}/... — nada era apagado entre testes.
+// Como os testes compartilham o HASH_PATH, o objeto criado pelo primeiro
+// teste sobrevivia e todo upload seguinte no mesmo caminho virava
+// re-upload sobre objeto existente, avaliado como create — e a regra de
+// create exige resource == null, negando até o dono (storage/unauthorized).
+// Limpeza recursiva de verdade, com as regras desligadas:
+async function clearStorageRecursively() {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const deleteTree = async (ref: any): Promise<void> => {
+      const { items, prefixes } = await ref.listAll();
+      await Promise.all([
+        ...items.map((item: any) => item.delete()),
+        ...prefixes.map((prefix: any) => deleteTree(prefix)),
+      ]);
+    };
+    await deleteTree((context.storage() as any).ref());
+  });
+}
+
 beforeEach(async () => {
   await env.clearFirestore();
-  await env.clearStorage();
+  await clearStorageRecursively();
   await env.withSecurityRulesDisabled(async (context) => {
     const firestore = context.firestore();
     await firestore.doc('userProfiles/owner').set({

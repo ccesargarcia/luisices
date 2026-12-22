@@ -743,8 +743,8 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
       stored = [...stored, created];
       return created;
     });
-    templateServiceMocks.deleteTemplate.mockImplementation(async (_userId: string, id: string) => {
-      stored = stored.filter((t) => t.id !== id);
+    templateServiceMocks.deleteTemplate.mockImplementation(async (_userId: string, template: any) => {
+      stored = stored.filter((t) => t.id !== template.id);
     });
     return () => stored;
   }
@@ -1072,7 +1072,7 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     await clickEl(confirm);
     await flush();
 
-    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', 'tpl-natal');
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', SAVED_NATAL);
     expect(kindTrigger().textContent).toContain('Pedido pronto');
     const items = await listKindMenuItems();
     expect(items).not.toContain('Natal');
@@ -1194,7 +1194,7 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
       image: { url: UPLOADED_URL, path: 'users/user-1/whatsapp-notices/templates/natal-' + '0'.repeat(31) + '1.webp' },
     });
     expect(kindTrigger().textContent).toContain('Natal');
-    const natalId = getStored()[0].id;
+    const natalDisplayed = getStored()[0];
 
     // A operadora EXCLUI esse modelo (a exclusão apaga a cópia dele —
     // semântica provada na suíte do serviço)…
@@ -1206,7 +1206,7 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     )!;
     await clickEl(confirm);
     await flush();
-    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', natalId);
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', natalDisplayed);
     expect(getStored()).toHaveLength(0);
 
     // …e salva OUTRO modelo a partir da MESMA imagem-fonte: funciona
@@ -1424,7 +1424,7 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     await clickEl(confirm);
     await flush();
     expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledTimes(1);
-    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', 'tpl-natal');
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', SAVED_NATAL);
 
     // A operadora TROCA de pedido com a exclusão em voo e começa a
     // compor outro aviso no pedido 2.
@@ -1477,7 +1477,7 @@ describe('Seção Avisos de WhatsApp — modelos salvos do Personalizado', () =>
     )!;
     await clickEl(confirm);
     await flush();
-    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', 'tpl-natal');
+    expect(templateServiceMocks.deleteTemplate).toHaveBeenCalledWith('user-1', SAVED_NATAL);
 
     // MESMO pedido, outro tenant (userId muda, o id do pedido não): a
     // geração da exclusão não avança — quem barra a conclusão é a
