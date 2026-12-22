@@ -181,7 +181,8 @@ test.describe.serial('E2E: Edição de Valor Pago e Reconciliação Financeira',
     });
     await expect(toastError).toHaveCount(0);
 
-    // Modal volta para modo de leitura com dados parciais
+    // Modal volta para modo de leitura com dados parciais (na aba Pagamentos)
+    await detailsDialog.getByRole('tab', { name: 'Pagamentos' }).click();
     await expect(detailsDialog.getByText(/Parcial/i).first()).toBeVisible({ timeout: 5000 });
     await expect(detailsDialog.getByText(/R\$\s*40,00/i).first()).toBeVisible({ timeout: 5000 });
     await expect(detailsDialog.getByText(/R\$\s*60,00/i).first()).toBeVisible({ timeout: 5000 });
@@ -202,6 +203,9 @@ test.describe.serial('E2E: Edição de Valor Pago e Reconciliação Financeira',
     // Confirmação de ausência de erro de permissão
     await expect(toastError).toHaveCount(0);
 
+    // A aba ativa não sobrevive ao salvar: reabrir a aba Pagamentos
+    await detailsDialog.getByRole('tab', { name: 'Pagamentos' }).click();
+
     // Modal exibe status Pago e R$ 100,00
     await expect(detailsDialog.getByText(/Pago/i).first()).toBeVisible({ timeout: 5000 });
     await expect(detailsDialog.getByText(/R\$\s*100,00/i).first()).toBeVisible({ timeout: 5000 });
@@ -209,15 +213,20 @@ test.describe.serial('E2E: Edição de Valor Pago e Reconciliação Financeira',
     // ==========================================
     // ETAPA 5: Cleanup (Excluir pedido de teste)
     // ==========================================
-    const deleteBtn = detailsDialog.getByRole('button', { name: /Excluir Pedido/i });
-    if (await deleteBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await deleteBtn.scrollIntoViewIfNeeded();
-      await deleteBtn.click();
+    const moreActionsBtn = detailsDialog.getByRole('button', { name: /Mais ações/i });
+    if (await moreActionsBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await moreActionsBtn.scrollIntoViewIfNeeded();
+      await moreActionsBtn.click();
 
-      const alertDialog = page.locator('[role="alertdialog"]');
-      await expect(alertDialog).toBeVisible({ timeout: 5000 });
-      await alertDialog.getByRole('button', { name: /Excluir/i }).click();
-      await expect(alertDialog).not.toBeVisible({ timeout: 10000 });
+      const deleteMenuItem = page.getByRole('menuitem', { name: 'Excluir Pedido' });
+      if (await deleteMenuItem.isVisible().catch(() => false)) {
+        await deleteMenuItem.click();
+
+        const alertDialog = page.locator('[role="alertdialog"]');
+        await expect(alertDialog).toBeVisible({ timeout: 5000 });
+        await alertDialog.getByRole('button', { name: /Excluir/i }).click();
+        await expect(alertDialog).not.toBeVisible({ timeout: 10000 });
+      }
     }
   });
 });
