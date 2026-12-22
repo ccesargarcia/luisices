@@ -538,3 +538,58 @@ describe('Fase 3B: handler ponta a ponta — FAQ de equipe', () => {
     expect(classifyIntent('qualquer', { deterministicRoute: 'team_help' })).toMatchObject({ intentDomain: 'equipe', intentKind: 'ajuda', routeTaken: 'faq' });
   });
 });
+
+describe('Fase 3B × gramática fechada de pedidos (E8): supersessão de contexto após os flips clarify→null', () => {
+  // A gramática fechada do planner de pedidos transformou 3 frases de
+  // clarify incidental em null (inventário E8). Como isOtherRouteContext
+  // usa parseOrderQuery como reconhecedor, frase que virou null NÃO
+  // aposenta mais o contexto da equipe. Posição registrada: ACEITO
+  // como comportamento pinado — a supersessão rastreia contextos
+  // DETERMINÍSTICOS de outra rota; mensagem que nenhuma rota
+  // determinística reivindica (destino Gemini) nunca aposentou
+  // contexto, nem antes da gramática ("qual o prazo médio de
+  // produção?" entre a consulta de equipe e o "mostra mais" já
+  // paginava a equipe). O clarify antigo de "pedidos de aniversário"
+  // era incidental ao catch-all do parser, não um marcador de contexto
+  // projetado; tratá-lo como aposentadoria criava a assimetria de uma
+  // frase sem plano aposentar contexto enquanto perguntas livres não.
+  const equipe = { role: 'user', text: 'Quem é a equipe?' };
+
+  it('flip pinado: "pedidos de aniversário" no histórico não aposenta a equipe — "mostra mais" pagina o plano', () => {
+    const history = [equipe, { role: 'user', text: 'pedidos de aniversário' }];
+    expect(parseTeamFollowUp('mostra mais', history, null)).toMatchObject({
+      kind: 'team_list', offset: 10,
+    });
+  });
+
+  it('flip pinado: "Mostra os pedidos recentes" no histórico não aposenta a equipe', () => {
+    const history = [equipe, { role: 'user', text: 'Mostra os pedidos recentes' }];
+    expect(parseTeamFollowUp('mostra mais', history, null)).toMatchObject({
+      kind: 'team_list', offset: 10,
+    });
+  });
+
+  it('flip sem efeito cruzado: "quais são os pedidos da lojinha?" continua aposentando — pela rota de CLIENTES', () => {
+    // O flip foi só no planner de pedidos (clarify→null). No histórico
+    // da equipe o destino NÃO muda: quem aposenta o contexto é o
+    // reconhecedor de clientes, que lê a frase como customer_lookup
+    // ("lojinha") independentemente do planner de pedidos.
+    const history = [equipe, { role: 'user', text: 'quais são os pedidos da lojinha?' }];
+    expect(parseTeamFollowUp('mostra mais', history, null)).toBeNull();
+  });
+
+  it('controles: plano de pedidos e clarifies SOBREVIVENTES da gramática continuam aposentando a equipe', () => {
+    // Plano de verdade da rota de pedidos.
+    expect(parseTeamFollowUp('mostra mais', [
+      equipe, { role: 'user', text: 'pedidos atrasados' },
+    ], null)).toBeNull();
+    // Clarify que a gramática preservou (sem filtro).
+    expect(parseTeamFollowUp('mostra mais', [
+      equipe, { role: 'user', text: 'pedidos' },
+    ], null)).toBeNull();
+    // Clarify que a gramática preservou (dois status).
+    expect(parseTeamFollowUp('mostra mais', [
+      equipe, { role: 'user', text: 'pedidos atrasados e concluídos' },
+    ], null)).toBeNull();
+  });
+});

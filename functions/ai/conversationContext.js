@@ -144,23 +144,36 @@ function sanitizeClientContext(raw, now = new Date()) {
   return { screen, focusedEntity, references };
 }
 
-/** Espelha requireMcpModuleReadPermission de tools.js para orçamentos. */
-function canReadQuotes(scope) {
+/**
+ * Espelha requireMcpModuleReadPermission de tools.js, como gate booleano
+ * (sem lançar): admin passa; não-funcionário sem permissão explícita do
+ * módulo passa (restrito ao próprio escopo); senão exige
+ * permissions[modulo] === true ou .view === true.
+ */
+function canReadModule(scope, module) {
   if (!scope?.uid) return false;
   if (scope.isAdmin) return true;
   const hasExplicitModulePerm = Boolean(
-    scope.permissions && Object.prototype.hasOwnProperty.call(scope.permissions, 'quotes'),
+    scope.permissions && Object.prototype.hasOwnProperty.call(scope.permissions, module),
   );
   if (!scope.isEmployee && !hasExplicitModulePerm) return true;
-  const permission = scope.permissions?.quotes;
+  const permission = scope.permissions?.[module];
   return permission === true
     || (permission && typeof permission === 'object' && permission.view === true);
+}
+
+function canReadQuotes(scope) {
+  return canReadModule(scope, 'quotes');
 }
 
 async function resolveEntity(entity, scope, repositories) {
   if (!entity || !repositories) return null;
   try {
     if (entity.kind === 'order') {
+      // Posse/escopo não basta: sem leitura do módulo de pedidos, o
+      // resumo (cliente, total, saldo, entrega) não pode ser resolvido —
+      // nem como foco, nem como referência/desambiguação.
+      if (!canReadModule(scope, 'orders')) return null;
       if (typeof repositories.getScopedOrderSummary !== 'function') return null;
       const order = await repositories.getScopedOrderSummary(scope, entity.id);
       if (!order) return null;
@@ -176,6 +189,9 @@ async function resolveEntity(entity, scope, repositories) {
       };
     }
     if (entity.kind === 'customer') {
+      // Mesmo gate no módulo de clientes: o nome do cliente resolvido
+      // aqui alimenta contexto e desambiguação.
+      if (!canReadModule(scope, 'customers')) return null;
       if (typeof repositories.getScopedCustomerDocument !== 'function') return null;
       const customer = await repositories.getScopedCustomerDocument(scope, entity.id);
       if (!customer) return null;
@@ -346,5 +362,6 @@ module.exports = {
   buildContextLines,
   findAmbiguousReference,
   canReadQuotes,
+  canReadModule,
   formatDisambiguation,
 };
