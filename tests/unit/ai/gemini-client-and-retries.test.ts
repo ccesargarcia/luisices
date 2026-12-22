@@ -1,7 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
-const { GeminiClient } = require('../../../functions/ai/geminiClient');
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+const { GeminiClient, resetModelFailures } = require('../../../functions/ai/geminiClient');
 
 describe('IA-06: Cliente Gemini, Resiliência e Política de Tentativas', () => {
+  // Circuit breaker é estado compartilhado do processo: isola cada teste
+  // para o fail-fast não vazar entre casos.
+  beforeEach(() => resetModelFailures());
   it('deve falhar imediatamente se a chave de API não for informada', async () => {
     const client = new GeminiClient({ apiKey: '' });
     await expect(client.generateContent({ contents: [] })).rejects.toThrow('Chave GEMINI_API_KEY não configurada');
@@ -21,7 +24,7 @@ describe('IA-06: Cliente Gemini, Resiliência e Política de Tentativas', () => 
     const client = new GeminiClient({
       apiKey: 'test-key',
       primaryModel: 'gemini-3.8-flash',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.6-flash',
       fetchFn: mockFetch,
     });
 
@@ -54,7 +57,7 @@ describe('IA-06: Cliente Gemini, Resiliência e Política de Tentativas', () => 
       apiKey: 'test-key',
       primaryModel: 'gemini-3.8-flash',
       fallbackModel: 'gemini-3.6-flash',
-      fallbackModels: ['gemini-3.6-flash', 'gemini-3.1-flash-lite'],
+      fallbackModels: ['gemini-3.6-flash'],
       fetchFn: mockFetch,
     });
 
@@ -88,13 +91,13 @@ describe('IA-06: Cliente Gemini, Resiliência e Política de Tentativas', () => 
     const client = new GeminiClient({
       apiKey: 'test-key',
       primaryModel: 'gemini-3.8-flash',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.6-flash',
       fetchFn: mockFetch,
     });
 
     const res = await client.generateContent({ contents: [] });
     expect(callCount).toBe(2);
-    expect(res.modelUsed).toBe('gemini-3.1-flash-lite');
+    expect(res.modelUsed).toBe('gemini-3.6-flash');
     expect(res.tokens.totalTokens).toBe(150);
   });
 
@@ -108,7 +111,7 @@ describe('IA-06: Cliente Gemini, Resiliência e Política de Tentativas', () => 
     const client = new GeminiClient({
       apiKey: 'test-key',
       primaryModel: 'gemini-3.8-flash',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.6-flash',
       fetchFn: mockFetch,
     });
 
@@ -120,16 +123,16 @@ describe('IA-06: Cliente Gemini, Resiliência e Política de Tentativas', () => 
     expect(client.isModelHealthy('gemini-3.8-flash')).toBe(false);
   });
 
-  it('deve rejeitar modelos fora da família Gemini 3.x antes de chamar o provedor', async () => {
+  it('deve rejeitar modelos pré-3 e Flash-Lite antes de chamar o provedor', async () => {
     const mockFetch = vi.fn();
     const client = new GeminiClient({
       apiKey: 'test-key',
       primaryModel: 'gemini-2.5-flash',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.6-flash',
       fetchFn: mockFetch,
     });
 
-    await expect(client.generateContent({ contents: [] })).rejects.toThrow('Modelos fora da família Gemini 3.x');
+    await expect(client.generateContent({ contents: [] })).rejects.toThrow('Modelos Gemini não utilizáveis no Luisices');
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

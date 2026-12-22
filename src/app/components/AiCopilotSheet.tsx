@@ -29,10 +29,12 @@ import {
   X,
   ChevronDown,
   Minimize2,
+  ThumbsUp,
+  ThumbsDown,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOrders } from '../../contexts/OrdersContext';
-import { firebaseAiAgentService } from '../../services/firebaseAiAgentService';
+import { firebaseAiAgentService, CopilotFeedbackReason } from '../../services/firebaseAiAgentService';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import {
   AiChatMessage,
@@ -51,6 +53,9 @@ import { confirmAiWhatsAppSend, isAiSendFailureConfirmed } from '../utils/aiOper
 import { AiPricingDetails } from './AiPricingDetails';
 import { optimizeImageForAi } from '../utils/imageOptimizer';
 import { GalleryImage } from './gallery/GalleryImage';
+import { buildCopilotClientContext } from '../utils/copilotContext';
+import { COPILOT_SUGGESTIONS, COPILOT_DETERMINISTIC_SUGGESTIONS } from '../utils/copilotSuggestions';
+import { buildErrorFeedbackContext } from '../utils/copilotFeedback';
 
 export type { AiCopilotSheetProps };
 
@@ -68,23 +73,16 @@ function cleanHumanText(text: string): string {
     .replace(/[`'"]?(calculate_pricing_estimate|query_orders_view|extract_order_draft|generate_whatsapp_message|daily_briefing|get_financial_summary|get_user_summary|query_customers|search_gallery_portfolio)[`'"]?/gi, 'assistente');
 }
 
-const PROGRESS_STEPS = [
-  'Analisando sua solicitação...',
-  'Consultando pedidos e acervo do ateliê...',
-  'Calculando prazos e valores...',
-  'Formatando resposta...',
-];
+function copilotWaitingMessage(elapsedSeconds: number): string {
+  // Status honesto: o backend ainda não transmite a etapa real. Só o tempo
+  // decorrido é conhecido no cliente.
+  return elapsedSeconds >= 8
+    ? 'Ainda processando sua solicitação. Consultas ao ateliê podem levar alguns segundos...'
+    : 'Consultando o Copiloto...';
+}
 
-const SUGGESTIONS = [
-  '📋 Resumo do Dia (Prazos e produção)',
-  '🎙️ Como criar pedidos e vincular minha voz pela Alexa?',
-  '📸 Como publicar produtos em lote por fotos na lojinha?',
-  '👥 Quais pedidos estão atribuídos à minha equipe?',
-  '💬 Gerar mensagem de cobrança amigável para cliente',
-  '💰 Quanto cobrar por 30 camisetas pretas silk 1 cor?',
-  '🖼️ Buscar fotos e modelos de camisetas na nossa galeria',
-  '⚠️ Quais pedidos correm risco de atraso?',
-];
+// Chips vivem em utils/copilotSuggestions: label com emoji para exibição,
+// prompt limpo alinhado aos matchers determinísticos do backend.
 
 interface WhatsAppComposerProps {
   draft: AiWhatsAppDraft;
@@ -346,8 +344,14 @@ export function AiCopilotSheet({
   const [input, setInput] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [cooldownSeconds, setCooldownSeconds] = useState(0);
-  const [progressStepIndex, setProgressStepIndex] = useState(0);
+  const [lastFailure, setLastFailure] = useState<{ errorId: string; userMsgId: string; text: string; image: { base64: string; mimeType: string } | null; chipId?: string | null } | null>(null);
+  // Feedback (Fase B): rascunho do painel de motivo por mensagem. O opt-in
+  // de enviar a pergunta para revisão nasce desmarcado, sempre.
+  const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, { reason: CopilotFeedbackReason | null; includeQuestion: boolean; sending: boolean }>>({});
+  // Bloqueio compartilhado de envio: enquanto um veredito está a caminho,
+  // nenhum dos dois botões aceita novo clique (evita voto duplicado).
+  const [feedbackSending, setFeedbackSending] = useState<Record<string, boolean>>({});
+  const [waitingSeconds, setWaitingSeconds] = useState(0);
   const [selectedOrderForDetails, setSelectedOrderForDetails] = useState<Order | null>(null);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
   const [attachedImage, setAttachedImage] = useState<{
@@ -392,28 +396,15 @@ export function AiCopilotSheet({
     }
   }, [messages, storageKey]);
 
-  // Cooldown de 3 segundos decrementado a cada segundo
-  useEffect(() => {
-    if (cooldownSeconds <= 0) return;
-
-    const timer = setInterval(() => {
-      setCooldownSeconds((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [cooldownSeconds]);
-
-  // Alterna mensagens de progresso a cada 1.5s enquanto carrega
   useEffect(() => {
     if (!loading) {
-      setProgressStepIndex(0);
+      setWaitingSeconds(0);
       return;
     }
-
+    const startedAt = Date.now();
     const interval = setInterval(() => {
-      setProgressStepIndex((prev) => (prev + 1) % PROGRESS_STEPS.length);
-    }, 1500);
-
+      setWaitingSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
     return () => clearInterval(interval);
   }, [loading]);
 
@@ -486,24 +477,30 @@ export function AiCopilotSheet({
     }
   };
 
-  const handleSend = async (textToSend?: string) => {
-    if (loading || cooldownSeconds > 0) return;
+  const handleSend = async (textToSend?: string, retry?: { errorId: string; userMsgId: string; image?: { base64: string; mimeType: string } | null; chipId?: string | null }, chipId?: string | null) => {
+    if (loading) return;
 
     const messageText = (textToSend || input).trim();
     if ((!messageText && !attachedImage) || loading) return;
 
-    const currentImage = attachedImage;
+    const currentImage = retry ? (retry.image ? { preview: retry.image.base64, base64: retry.image.base64, mimeType: retry.image.mimeType, name: 'imagem' } : null) : attachedImage;
     const finalMessageText = messageText || 'Analise detalhadamente esta imagem enviada: identifique o tipo de produto, cores, detalhes visuais, materiais e possíveis técnicas de personalização.';
 
     const userMsg: AiChatMessage = {
-      id: `user-${Date.now()}`,
+      id: retry?.userMsgId || `user-${Date.now()}`,
       role: 'user',
       text: finalMessageText,
       timestamp: new Date().toISOString(),
       imageUrl: currentImage?.preview,
     };
 
-    setMessages(prev => [...prev, userMsg]);
+    if (retry) {
+      // Tentar de novo não duplica a pergunta: só remove a bolha de erro.
+      setMessages(prev => prev.filter(m => m.id !== retry.errorId));
+      setLastFailure(null);
+    } else {
+      setMessages(prev => [...prev, userMsg]);
+    }
     setInput('');
     setAttachedImage(null);
     setShowSuggestions(false);
@@ -511,7 +508,7 @@ export function AiCopilotSheet({
 
     try {
       const history = messages
-        .filter(m => m.id !== 'init-1' && !m.id.startsWith('assistant-err-') && Boolean(m.text?.trim()))
+        .filter(m => m.id !== 'init-1' && !m.id.startsWith('assistant-err-') && m.id !== retry?.userMsgId && Boolean(m.text?.trim()))
         .slice(-6)
         .map(m => ({
           role: m.role,
@@ -522,7 +519,16 @@ export function AiCopilotSheet({
         ? { base64: currentImage.base64, mimeType: currentImage.mimeType }
         : null;
 
-      const response = await firebaseAiAgentService.sendMessage(finalMessageText, history, imagePayload);
+      // Contexto estruturado (PR 2): tela por allowlist, pedido em foco
+      // quando o detalhe está aberto e referências recentes enxutas. O
+      // backend revalida tudo contra o escopo antes de usar.
+      const clientContext = buildCopilotClientContext({
+        pathname: typeof window !== 'undefined' ? window.location.pathname : '',
+        focusedOrderId: orderDetailsOpen ? selectedOrderForDetails?.id : null,
+        messages,
+      });
+
+      const response = await firebaseAiAgentService.sendMessage(finalMessageText, history, imagePayload, clientContext, chipId || retry?.chipId || null);
 
       const assistantMsg: AiChatMessage = {
         id: `assistant-${Date.now()}`,
@@ -533,27 +539,109 @@ export function AiCopilotSheet({
         whatsappDraft: response.whatsappDraft || null,
         pricingEstimate: response.pricingEstimate || null,
         galleryItems: response.galleryItems || null,
+        references: response.references || null,
+        feedback: null,
+        feedbackContext: {
+          question: finalMessageText,
+          deterministicRoute: response.deterministicRoute ?? null,
+          chipId: chipId || retry?.chipId || null,
+        },
       };
 
       setMessages(prev => [...prev, assistantMsg]);
     } catch (err: any) {
       console.error('[AiCopilot] Erro ao enviar mensagem:', err);
-      toast.error(err.message || 'Erro ao comunicar com o Copiloto de IA.');
+      const errorId = `assistant-err-${Date.now()}`;
+      // Erros acionáveis (cota diária, permissão, validação) mantêm a
+      // explicação do backend; só indisponibilidade vira mensagem genérica.
+      const actionableCodes = ['resource-exhausted', 'permission-denied', 'invalid-argument', 'failed-precondition', 'unauthenticated'];
+      const errorText = actionableCodes.includes(err?.code) && err?.message
+        ? err.message
+        : 'O Copiloto não conseguiu responder agora — o serviço de IA está lento ou indisponível neste momento. Você pode tentar de novo ou usar um dos atalhos abaixo, que respondem na hora.';
       const errorMsg: AiChatMessage = {
-        id: `assistant-err-${Date.now()}`,
+        id: errorId,
         role: 'assistant',
-        text: 'Desculpe, ocorreu um erro ao processar sua solicitação. Verifique se a chave de IA está configurada ou tente novamente em instantes.',
+        text: errorText,
         timestamp: new Date().toISOString(),
+        // A bolha de erro também recebe feedback (Fase B): é o caso em
+        // que o voto "lento/indisponível" mais importa, e o opt-in
+        // permite gravar a pergunta mascarada mesmo sem resposta do
+        // modelo. O contexto carrega a pergunta da troca e a
+        // classificação de erro (rota 'erro' + motivo da allowlist).
+        feedback: null,
+        feedbackContext: buildErrorFeedbackContext({
+          question: finalMessageText,
+          chipId: chipId || retry?.chipId || null,
+          errorCode: typeof err?.code === 'string' ? err.code : null,
+        }),
       };
+      setLastFailure({
+        errorId,
+        userMsgId: userMsg.id,
+        text: finalMessageText,
+        image: currentImage ? { base64: currentImage.base64, mimeType: currentImage.mimeType } : null,
+        chipId: chipId || retry?.chipId || null,
+      });
       setMessages(prev => [...prev, errorMsg]);
     } finally {
       setLoading(false);
-      setCooldownSeconds(3);
+    }
+  };
+
+  // Feedback da Fase B: um envio por mensagem; 👍 registra direto, 👎 pede
+  // motivo e oferece (desmarcado) enviar a pergunta mascarada para revisão.
+  const handleFeedbackUp = async (msg: AiChatMessage) => {
+    if (msg.feedback || feedbackSending[msg.id]) return;
+    setFeedbackSending(prev => ({ ...prev, [msg.id]: true }));
+    try {
+      await firebaseAiAgentService.submitCopilotFeedback({
+        rating: 'up',
+        deterministicRoute: msg.feedbackContext?.deterministicRoute || null,
+        chipId: msg.feedbackContext?.chipId || null,
+        routeTaken: msg.feedbackContext?.routeTaken || null,
+        fallbackReason: msg.feedbackContext?.fallbackReason || null,
+      });
+      setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, feedback: 'up' as const } : m)));
+    } catch {
+      toast.error('Não foi possível registrar o feedback agora.');
+    } finally {
+      setFeedbackSending(prev => ({ ...prev, [msg.id]: false }));
+    }
+  };
+
+  const handleFeedbackDownSubmit = async (msg: AiChatMessage) => {
+    const draft = feedbackDrafts[msg.id];
+    if (msg.feedback || !draft?.reason || draft.sending || feedbackSending[msg.id]) return;
+    setFeedbackSending(prev => ({ ...prev, [msg.id]: true }));
+    setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...draft, sending: true } }));
+    try {
+      await firebaseAiAgentService.submitCopilotFeedback({
+        rating: 'down',
+        reason: draft.reason,
+        includeQuestion: draft.includeQuestion,
+        question: draft.includeQuestion ? (msg.feedbackContext?.question || null) : null,
+        deterministicRoute: msg.feedbackContext?.deterministicRoute || null,
+        chipId: msg.feedbackContext?.chipId || null,
+        routeTaken: msg.feedbackContext?.routeTaken || null,
+        fallbackReason: msg.feedbackContext?.fallbackReason || null,
+      });
+      setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, feedback: 'down' as const } : m)));
+      setFeedbackDrafts(prev => {
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+    } catch {
+      setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...draft, sending: false } }));
+      toast.error('Não foi possível registrar o feedback agora.');
+    } finally {
+      setFeedbackSending(prev => ({ ...prev, [msg.id]: false }));
     }
   };
 
   const handleClearHistory = () => {
     setMessages([INITIAL_MESSAGE]);
+    setLastFailure(null);
     setShowSuggestions(true);
     try {
       localStorage.removeItem(storageKey);
@@ -756,6 +844,105 @@ export function AiCopilotSheet({
                     {msg.role === 'assistant' ? renderMessageTextWithOrderLinks(cleanHumanText(msg.text)) : msg.text}
                   </div>
 
+                  {lastFailure && msg.id === lastFailure.errorId && !loading && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSend(lastFailure.text, { errorId: lastFailure.errorId, userMsgId: lastFailure.userMsgId, image: lastFailure.image, chipId: lastFailure.chipId })}
+                        className="text-xs px-3 py-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-foreground font-medium transition-colors cursor-pointer"
+                      >
+                        Tentar de novo
+                      </button>
+                      {COPILOT_DETERMINISTIC_SUGGESTIONS.map((sug) => (
+                        <button
+                          key={sug.prompt}
+                          type="button"
+                          onClick={() => handleSend(sug.prompt, undefined, sug.id)}
+                          className="text-xs px-3 py-1.5 rounded-full border border-border/70 bg-card hover:bg-primary/5 hover:border-primary/30 text-foreground/90 transition-colors cursor-pointer"
+                        >
+                          {sug.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Feedback da resposta (Fase B do aprendizado). A bolha
+                      de erro (assistant-err-) também entra: sem isso, a
+                      pergunta que caiu na indisponibilidade do modelo —
+                      justamente o feedback "lento" — ficava sem voto e sem
+                      opt-in de pergunta mascarada. */}
+                  {msg.role === 'assistant' && msg.id !== 'init-1' && msg.feedbackContext && (
+                    msg.feedback ? (
+                      <div className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+                        <Check className="size-3.5" />
+                        Feedback registrado. Obrigado!
+                      </div>
+                    ) : (
+                      <div className="pt-1">
+                        <div className="flex items-center gap-1">
+                          <span className="text-[11px] text-muted-foreground mr-0.5">Esta resposta foi útil?</span>
+                          <button
+                            type="button"
+                            aria-label="Resposta útil"
+                            disabled={Boolean(feedbackSending[msg.id])}
+                            onClick={() => handleFeedbackUp(msg)}
+                            className="p-1.5 rounded-full border border-border/60 hover:bg-primary/5 hover:border-primary/30 text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <ThumbsUp className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Resposta errada"
+                            disabled={Boolean(feedbackSending[msg.id])}
+                            onClick={() => setFeedbackDrafts(prev => (prev[msg.id] ? prev : { ...prev, [msg.id]: { reason: null, includeQuestion: false, sending: false } }))}
+                            className="p-1.5 rounded-full border border-border/60 hover:bg-destructive/5 hover:border-destructive/30 text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <ThumbsDown className="size-3.5" />
+                          </button>
+                        </div>
+                        {feedbackDrafts[msg.id] && (
+                          <div className="mt-2 space-y-2 rounded-xl border border-border/60 bg-card/60 p-2.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {([
+                                ['resposta_errada', 'Resposta errada'],
+                                ['dado_desatualizado', 'Dado desatualizado'],
+                                ['nao_entendeu', 'Não entendeu'],
+                                ['lento', 'Foi lento'],
+                                ['outro', 'Outro'],
+                              ] as Array<[CopilotFeedbackReason, string]>).map(([value, label]) => (
+                                <button
+                                  key={value}
+                                  type="button"
+                                  onClick={() => setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...prev[msg.id], reason: value } }))}
+                                  className={`text-[11px] px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${feedbackDrafts[msg.id].reason === value ? 'border-primary/50 bg-primary/10 text-foreground font-medium' : 'border-border/70 bg-card text-foreground/80 hover:border-primary/30'}`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                            <label className="flex items-start gap-2 text-[11px] text-muted-foreground cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={feedbackDrafts[msg.id].includeQuestion}
+                                onChange={(e) => setFeedbackDrafts(prev => ({ ...prev, [msg.id]: { ...prev[msg.id], includeQuestion: e.target.checked } }))}
+                                className="mt-0.5 accent-primary"
+                              />
+                              <span>Enviar minha pergunta para revisão. Nomes, telefones e valores são removidos automaticamente antes de salvar.</span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={!feedbackDrafts[msg.id].reason || feedbackDrafts[msg.id].sending}
+                              onClick={() => handleFeedbackDownSubmit(msg)}
+                              className="text-[11px] px-3 py-1.5 rounded-full bg-primary text-primary-foreground font-medium disabled:opacity-50 transition-opacity cursor-pointer"
+                            >
+                              {feedbackDrafts[msg.id].sending ? 'Enviando…' : 'Enviar feedback'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  )}
+
                   {/* Card 1: Central Interativa de WhatsApp com Edição e Envio */}
                   {msg.whatsappDraft && (
                     <WhatsAppComposer
@@ -945,10 +1132,10 @@ export function AiCopilotSheet({
               <div className="rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm bg-muted/80 text-foreground border rounded-tl-none flex items-center gap-2.5 shadow-xs">
                 <Loader2 className="size-4 animate-spin text-amber-500 shrink-0" />
                 <span
-                  key={progressStepIndex}
+                  key={waitingSeconds >= 8 ? 'long-wait' : 'waiting'}
                   className="animate-in fade-in duration-300 font-medium text-foreground/90 transition-all"
                 >
-                  {PROGRESS_STEPS[progressStepIndex]}
+                  {copilotWaitingMessage(waitingSeconds)}
                 </span>
               </div>
             </div>
@@ -976,18 +1163,18 @@ export function AiCopilotSheet({
               </button>
             </div>
             <div className="flex gap-1.5 overflow-x-auto scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-0.5 pb-1 items-center">
-              {SUGGESTIONS.map((sug, idx) => (
+              {COPILOT_SUGGESTIONS.map((sug) => (
                 <button
-                  key={idx}
+                  key={sug.prompt}
                   type="button"
                   onClick={() => {
                     setShowSuggestions(false);
-                    handleSend(sug);
+                    handleSend(sug.prompt, undefined, sug.id);
                   }}
-                  disabled={loading || cooldownSeconds > 0}
+                  disabled={loading}
                   className="text-left text-xs whitespace-nowrap px-3 py-1.5 rounded-full border border-border/70 bg-card hover:bg-primary/5 hover:border-primary/30 text-foreground/90 transition-colors shrink-0 shadow-2xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {sug}
+                  {sug.label}
                 </button>
               ))}
             </div>
@@ -997,7 +1184,7 @@ export function AiCopilotSheet({
         {/* Input Footer */}
         <div className="p-3 border-t bg-card/70 flex-shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {/* Opção discreta para reabrir sugestões se o usuário desejar */}
-          {!showSuggestions && messages.length <= 3 && !loading && cooldownSeconds <= 0 && !input.trim() && (
+          {!showSuggestions && messages.length <= 3 && !loading && !input.trim() && (
             <div className="mb-2 flex items-center justify-start">
               <button
                 type="button"
@@ -1061,7 +1248,7 @@ export function AiCopilotSheet({
               className="shrink-0 h-[40px] w-[40px] text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
               title="Anexar foto ou referência para a IA analisar"
-              disabled={loading || cooldownSeconds > 0}
+              disabled={loading}
             >
               <Paperclip className="size-4" />
             </Button>
@@ -1073,7 +1260,7 @@ export function AiCopilotSheet({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  if (!loading && cooldownSeconds <= 0) {
+                  if (!loading) {
                     handleSend();
                   }
                 }
@@ -1082,26 +1269,22 @@ export function AiCopilotSheet({
               placeholder={
                 loading
                   ? "Processando resposta..."
-                  : cooldownSeconds > 0
-                  ? `Aguarde ${cooldownSeconds}s para nova mensagem...`
                   : attachedImage
                   ? "Adicione instruções sobre a foto ou aperte Enter para analisar..."
                   : "Digite sua dúvida, cole texto ou anexe/cole uma foto... (Enter envia)"
               }
               className="text-xs sm:text-sm bg-background min-h-[40px] max-h-24 resize-none py-2.5 leading-tight"
-              disabled={loading || cooldownSeconds > 0}
+              disabled={loading}
             />
             <Button
               type="submit"
               size="icon"
-              disabled={(!input.trim() && !attachedImage) || loading || cooldownSeconds > 0}
+              disabled={(!input.trim() && !attachedImage) || loading}
               className="shrink-0 h-[40px] min-w-[40px] px-2"
-              title={cooldownSeconds > 0 ? `Aguarde ${cooldownSeconds}s...` : 'Enviar mensagem'}
+              title='Enviar mensagem'
             >
               {loading ? (
                 <Loader2 className="size-4 animate-spin" />
-              ) : cooldownSeconds > 0 ? (
-                <span className="text-[11px] font-mono font-semibold">{cooldownSeconds}s</span>
               ) : (
                 <Send className="size-4" />
               )}

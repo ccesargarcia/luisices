@@ -127,10 +127,7 @@ const ENTRY_DURATION_MS = 220;
 const SETTLE_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 export interface TabSwipeNavigation {
-  // Tipagem compatível com @types/react 18 (produção): lá, RefObject<T> já
-  // tem `current: T | null`; a forma `RefObject<T | null>` dos types do
-  // React 19 não é atribuível ao `ref` de um elemento. Runtime idêntico.
-  regionRef: React.RefObject<HTMLDivElement>;
+  regionRef: React.RefObject<HTMLDivElement | null>;
   handlers: {
     onPointerDown: React.PointerEventHandler<HTMLDivElement>;
     onPointerMove: React.PointerEventHandler<HTMLDivElement>;

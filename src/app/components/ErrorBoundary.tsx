@@ -7,6 +7,21 @@ import { useRouteError, isRouteErrorResponse, Link } from 'react-router';
 import { useEffect } from 'react';
 import { captureException } from '../../lib/sentry';
 
+/** Textos em pt-BR para os códigos de erro de rota (o statusText do roteador vem em inglês). */
+const ROUTE_ERROR_TEXT_PT: Record<number, string> = {
+  400: 'Requisição inválida.',
+  401: 'É necessário entrar na sua conta para acessar esta página.',
+  403: 'Você não tem permissão para acessar esta página.',
+  404: 'Página não encontrada.',
+  405: 'Ação não permitida nesta página.',
+  408: 'A requisição demorou demais. Tente novamente.',
+  429: 'Muitas requisições em sequência. Aguarde um pouco e tente novamente.',
+  500: 'Erro interno do servidor.',
+  502: 'Serviço temporariamente indisponível.',
+  503: 'Serviço temporariamente indisponível.',
+  504: 'O servidor demorou demais para responder. Tente novamente.',
+};
+
 export function ErrorBoundary() {
   const error = useRouteError();
 
@@ -62,9 +77,9 @@ export function ErrorBoundary() {
         padding: '2rem',
         textAlign: 'center'
       }}>
-        <h1>Oops!</h1>
+        <h1>Ops!</h1>
         <p>Código do erro: {error.status}</p>
-        <p>{error.statusText}</p>
+        <p>{ROUTE_ERROR_TEXT_PT[error.status] || 'Ocorreu um erro inesperado ao carregar esta página.'}</p>
         {error.data?.message && <p>{error.data.message}</p>}
         <Link
           to="/"

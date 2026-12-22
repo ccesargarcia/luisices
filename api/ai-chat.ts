@@ -39,6 +39,8 @@ function resolveErrorResponse(err: unknown): { status: number; code: string; mes
       return { status: 429, code, message };
     case 'deadline-exceeded':
       return { status: 504, code, message };
+    case 'unavailable':
+      return { status: 503, code, message };
     default:
       return { status: anyErr?.statusCode || 500, code, message };
   }
@@ -102,6 +104,11 @@ export default async function handler(
         apiKey,
         { vertexAi },
       ).handlers.enrichStoreProductWithAi(request),
+      feedback: (request) => createAiServices(
+        { firestore: () => firestore, auth: () => auth },
+        apiKey,
+        { vertexAi },
+      ).handlers.submitCopilotFeedback(request),
       getUsage: (request) => createGetAiUsageHandler({ db: firestore })(request),
     });
     return res.status(200).json(result);

@@ -6,7 +6,7 @@
  * extração sanitizada de tokens.
  */
 
-const { TIMEOUTS, MODEL_CONFIG } = require('./config');
+const { TIMEOUTS, MODEL_CONFIG, isSupportedGeminiModel } = require('./config');
 
 // Estado compartilhado de falhas dos modelos no processo Node
 const SHARED_MODEL_FAILURES = new Map(); // model -> { count, lastFailedAt }
@@ -17,9 +17,18 @@ function isTransientStatus(status) {
   return status === 408 || status === 429 || status >= 500;
 }
 
-function isGemini3Model(model) {
-  return typeof model === 'string' && /^gemini-3(?:[.-])/.test(model);
+// Localizações Vertex documentadas para os modelos atuais. southamerica-east1
+// não consta para 3.8/3.6 Flash; tentar ali só consome a janela da tentativa
+// antes do fallback para a Gemini Developer API.
+const VERTEX_SUPPORTED_LOCATIONS = {
+  'gemini-3.8-flash': new Set(['global', 'us', 'eu', 'northamerica-northeast1', 'asia-northeast1']),
+  'gemini-3.6-flash': new Set(['global', 'us', 'eu']),
+};
+
+function isVertexLocationSupported(model, location) {
+  return VERTEX_SUPPORTED_LOCATIONS[model]?.has(location) === true;
 }
+
 
 function getFallbackDelayMs(baseMs, attempts, totalTimeoutMs, startTime) {
   const remainingBudget = Math.max(0, totalTimeoutMs - (Date.now() - startTime) - 1000);
@@ -32,7 +41,7 @@ class GeminiClient {
   constructor(options = {}) {
     this.apiKey = options.apiKey !== undefined ? options.apiKey : (process.env.GEMINI_API_KEY || '');
     this.primaryModel = options.primaryModel || MODEL_CONFIG.PRIMARY_CHAT_MODEL;
-    this.fallbackModels = options.fallbackModels || (options.fallbackModel ? [options.fallbackModel] : (Array.isArray(MODEL_CONFIG.FALLBACK_CHAT_MODELS) ? MODEL_CONFIG.FALLBACK_CHAT_MODELS : [MODEL_CONFIG.FALLBACK_CHAT_MODEL, 'gemini-3.1-flash-lite'].filter(Boolean)));
+    this.fallbackModels = options.fallbackModels || (options.fallbackModel ? [options.fallbackModel] : (Array.isArray(MODEL_CONFIG.FALLBACK_CHAT_MODELS) ? MODEL_CONFIG.FALLBACK_CHAT_MODELS : [MODEL_CONFIG.FALLBACK_CHAT_MODEL].filter(Boolean)));
     this.fallbackModel = options.fallbackModel || this.fallbackModels[0] || MODEL_CONFIG.FALLBACK_CHAT_MODEL;
     this.modelFailures = SHARED_MODEL_FAILURES;
     this.fetchFn = options.fetchFn || globalThis.fetch;
@@ -99,19 +108,25 @@ class GeminiClient {
       options.primaryModel || this.primaryModel,
       ...(options.fallbackModels || this.fallbackModels || [this.fallbackModel]),
     ].filter((m, i, arr) => Boolean(m) && arr.indexOf(m) === i);
-    const unsupportedModels = configuredModels.filter((model) => !isGemini3Model(model));
+    const unsupportedModels = configuredModels.filter((model) => !isSupportedGeminiModel(model));
     if (unsupportedModels.length > 0) {
-      const err = new Error(`Modelos fora da família Gemini 3.x não são permitidos: ${unsupportedModels.join(', ')}.`);
+      const err = new Error(`Modelos Gemini não utilizáveis no Luisices (somente Flash 3.x, sem Flash-Lite): ${unsupportedModels.join(', ')}.`);
       err.code = 'failed-precondition';
       err.isNonRetryable = true;
       throw err;
     }
-    let candidateModels = configuredModels.filter((model) => this.isModelHealthy(model));
+    const candidateModels = configuredModels.filter((model) => this.isModelHealthy(model));
 
     if (candidateModels.length === 0) {
-      // Se todos estiverem suspensos, faz uma tentativa controlada na ordem
-      // configurada em vez de deixar a lista vazia ou duplicar modelos.
-      candidateModels = configuredModels;
+      // Fail-fast: com todos os modelos suspensos pelo circuit breaker,
+      // repetir as tentativas só cobra do usuário a espera inteira de novo
+      // num provedor já degradado. Erro imediato, sem fetch.
+      const err = new Error('O Copiloto está temporariamente indisponível. Tente novamente em instantes.');
+      err.code = 'unavailable';
+      err.isNonRetryable = true;
+      err.attempts = [];
+      err.providerAttempted = false;
+      throw err;
     }
 
     let lastError = null;
@@ -142,10 +157,21 @@ class GeminiClient {
         'Content-Type': 'application/json',
       };
       let usingVertex = false;
-      if (vertexCfg && vertexCfg.projectId && typeof vertexCfg.getAccessToken === 'function') {
+      const vertexLocation = vertexCfg?.location || 'southamerica-east1';
+      const vertexSupported = Boolean(vertexCfg && vertexCfg.projectId && typeof vertexCfg.getAccessToken === 'function' && isVertexLocationSupported(model, vertexLocation));
+      if (vertexCfg && !vertexSupported && !key) {
+        const err = new Error(`Vertex AI não suporta ${model} em ${vertexLocation} e GEMINI_API_KEY não está configurada.`);
+        err.code = 'failed-precondition';
+        err.isNonRetryable = true;
+        err.attempts = attemptLog;
+        err.providerAttempted = attemptLog.length > 0;
+        clearTimeout(timeoutId);
+        throw err;
+      }
+      if (vertexSupported) {
         try {
           const accessToken = await vertexCfg.getAccessToken();
-          const loc = vertexCfg.location || 'southamerica-east1';
+          const loc = vertexLocation;
           const hostPrefix = loc === 'global' ? 'aiplatform.googleapis.com' : `${loc}-aiplatform.googleapis.com`;
           url = `https://${hostPrefix}/v1/projects/${encodeURIComponent(vertexCfg.projectId)}/locations/${encodeURIComponent(loc)}/publishers/google/models/${model}:generateContent`;
           reqHeaders.Authorization = `Bearer ${accessToken}`;
@@ -173,6 +199,7 @@ class GeminiClient {
         // Se o Vertex AI regional rejeitar (ex.: API não habilitada ou modelo indisponível na região) e houver GEMINI_API_KEY, faz fallback imediato para a Gemini Developer API.
         if (usingVertex && !resp.ok && [401, 403, 404].includes(resp.status) && key) {
           attempt.vertexFallbackStatus = resp.status;
+          attempt.provider = 'gemini-api';
           resp = await this.fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
             method: 'POST',
             headers: {
@@ -252,11 +279,15 @@ class GeminiClient {
         const promptTokens = meta.promptTokenCount || meta.promptTokens || 0;
         const candidatesTokens = meta.candidatesTokenCount || meta.candidatesTokens || 0;
         const reasoningTokens = meta.thoughtsTokenCount || meta.candidatesTokenDetails?.[0]?.thoughtsTokenCount || 0;
+        const cachedContentTokens = Math.min(
+          promptTokens,
+          Math.max(0, Number(meta.cachedContentTokenCount || meta.cachedContentTokens || 0) || 0),
+        );
         const totalTokens = meta.totalTokenCount || meta.totalTokens || (promptTokens + candidatesTokens + reasoningTokens);
         attempt.status = isTruncated ? 'truncated' : 'success';
         attempt.durationMs = Date.now() - attemptStartedAt;
         attempt.usageKnown = Boolean(meta.totalTokenCount || meta.totalTokens || promptTokens || candidatesTokens || reasoningTokens);
-        Object.assign(attempt, { promptTokens, candidatesTokens, reasoningTokens, totalTokens });
+        Object.assign(attempt, { promptTokens, cachedContentTokens, candidatesTokens, reasoningTokens, totalTokens });
         attemptRecorded = true;
         attemptLog.push({ ...attempt });
 
@@ -266,6 +297,7 @@ class GeminiClient {
           durationMs: Date.now() - startTime,
           tokens: {
             promptTokens,
+            cachedContentTokens,
             candidatesTokens,
             reasoningTokens,
             totalTokens,
@@ -290,6 +322,7 @@ class GeminiClient {
         const isTimeout = err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
         if (isTimeout) {
           const timeoutErr = new Error(`Modelo ${model} excedeu timeout de ${perAttemptTimeout}ms`);
+          timeoutErr.code = 'deadline-exceeded';
           this.recordModelFailure(model, timeoutErr);
           lastError = timeoutErr;
         } else {
@@ -314,6 +347,13 @@ class GeminiClient {
   }
 }
 
+function resetModelFailures() {
+  SHARED_MODEL_FAILURES.clear();
+}
+
 module.exports = {
   GeminiClient,
+  isSupportedGeminiModel,
+  isVertexLocationSupported,
+  resetModelFailures,
 };

@@ -38,6 +38,7 @@ export const DOMAIN_FUNCTIONS = {
   ],
   ai: [
     'aiAgentChat',
+    'aiCopilotFeedback',
     'getAiUsage',
     'enrichGalleryItemWithAi',
     'enrichStoreProductWithAi',

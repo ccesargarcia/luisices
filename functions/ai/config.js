@@ -7,11 +7,11 @@ const PROVIDER_TIMEZONE = 'America/Los_Angeles'; // Fuso de reset das cotas da A
 
 // Orçamento de tempo por operação (ms)
 const TIMEOUTS = {
-  // Conversa interativa: limita o tempo gasto numa tentativa lenta antes de
-  // avançar para um modelo alternativo, mantendo margem para fallback.
+  // Conversa interativa: usa o orçamento total de 30s em duas janelas
+  // equilibradas (15s + 250ms + 14s = 29,25s no pior caso).
   CHAT_TOTAL_MS: 30000,
-  CHAT_ATTEMPT_MS: 12000,
-  CHAT_FALLBACK_ATTEMPT_MS: 9000,
+  CHAT_ATTEMPT_MS: 15000,
+  CHAT_FALLBACK_ATTEMPT_MS: 14000,
   CHAT_FALLBACK_DELAY_MS: 250,
   VISION_TOTAL_MS: 60000,
   STORE_COPY_TOTAL_MS: 40000,
@@ -20,32 +20,66 @@ const TIMEOUTS = {
   DB_QUERY_MS: 5000,
 };
 
-// Modelos Gemini suportados exclusivamente da Geração 3
+// Modelos Gemini utilizáveis no Luisices: somente Flash da geração 3.
+// Flash-Lite não está disponível para o projeto e versões anteriores ao
+// Gemini 3 não devem ser usadas nem como fallback.
+function isSupportedGeminiModel(model) {
+  return typeof model === 'string'
+    && /^gemini-3\.\d+-flash(?:-|$)/.test(model)
+    && !model.includes('flash-lite');
+}
+
+const requestedPrimaryModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const PRIMARY_GEMINI_MODEL = isSupportedGeminiModel(requestedPrimaryModel)
+  ? requestedPrimaryModel
+  : 'gemini-3.8-flash';
+
 const MODEL_CONFIG = {
-  PRIMARY_CHAT_MODEL: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-  FALLBACK_CHAT_MODELS: [
-    'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
-  ],
-  FALLBACK_CHAT_MODEL: 'gemini-3.1-flash-lite',
+  PRIMARY_CHAT_MODEL: PRIMARY_GEMINI_MODEL,
+  FALLBACK_CHAT_MODELS: ['gemini-3.6-flash'],
+  FALLBACK_CHAT_MODEL: 'gemini-3.6-flash',
   CHAT_THINKING_LEVEL: 'LOW',
-  PRIMARY_VISION_MODEL: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-  FALLBACK_VISION_MODEL: 'gemini-3.1-flash-lite',
-  MAX_FALLBACK_ATTEMPTS: 3, // Percorre as variantes da Geração 3 em caso de falha
+  PRIMARY_VISION_MODEL: PRIMARY_GEMINI_MODEL,
+  FALLBACK_VISION_MODEL: 'gemini-3.6-flash',
+  MAX_FALLBACK_ATTEMPTS: 1,
   CIRCUIT_BREAKER_FAIL_THRESHOLD: 3,
   CIRCUIT_BREAKER_COOLDOWN_MS: 60000,
 };
 
-// Tarifas oficiais de referência por milhão de tokens da Geração 3 (USD)
-const MODEL_PRICING_USD = {
-  'gemini-3.8-flash': { promptPerMillion: 0.75, candidatesPerMillion: 3.75 },
-  'gemini-3.1-flash-lite': { promptPerMillion: 0.25, candidatesPerMillion: 1.50 },
-  'gemini-3.5-flash-lite': { promptPerMillion: 0.25, candidatesPerMillion: 1.50 },
-  'gemini-3-flash-preview': { promptPerMillion: 0.75, candidatesPerMillion: 3.75 },
-  'gemini-3.8-pro': { promptPerMillion: 1.25, candidatesPerMillion: 5.00 },
-  'default': { promptPerMillion: 0.75, candidatesPerMillion: 3.75 },
+// Tarifas oficiais de referência por milhão de tokens (USD). O 3.8/3.6 Flash
+// dobra em 2027-01-01; cachedContentTokenCount é subconjunto do prompt e tem
+// tarifa própria de cache implícito.
+const MODEL_PRICING_SCHEDULES_USD = {
+  'gemini-3.8-flash': [
+    { effectiveFrom: '2026-01-01T00:00:00.000Z', promptPerMillion: 0.75, cachedPromptPerMillion: 0.075, candidatesPerMillion: 3.75 },
+    { effectiveFrom: '2027-01-01T00:00:00.000Z', promptPerMillion: 1.50, cachedPromptPerMillion: 0.15, candidatesPerMillion: 7.50 },
+  ],
+  'gemini-3.6-flash': [
+    { effectiveFrom: '2026-01-01T00:00:00.000Z', promptPerMillion: 0.75, cachedPromptPerMillion: 0.075, candidatesPerMillion: 3.75 },
+    { effectiveFrom: '2027-01-01T00:00:00.000Z', promptPerMillion: 1.50, cachedPromptPerMillion: 0.15, candidatesPerMillion: 7.50 },
+  ],
+  default: [
+    { effectiveFrom: '2026-01-01T00:00:00.000Z', promptPerMillion: 0.75, cachedPromptPerMillion: 0.075, candidatesPerMillion: 3.75 },
+    { effectiveFrom: '2027-01-01T00:00:00.000Z', promptPerMillion: 1.50, cachedPromptPerMillion: 0.15, candidatesPerMillion: 7.50 },
+  ],
 };
+
+function getModelPricingUsd(model = 'default', at = new Date()) {
+  const schedule = MODEL_PRICING_SCHEDULES_USD[model] || MODEL_PRICING_SCHEDULES_USD.default;
+  const timestamp = at instanceof Date ? at.getTime() : new Date(at).getTime();
+  const effectiveTimestamp = Number.isFinite(timestamp) ? timestamp : Date.now();
+  let selected = schedule[0];
+  for (const entry of schedule) {
+    if (effectiveTimestamp >= new Date(entry.effectiveFrom).getTime()) selected = entry;
+  }
+  return selected;
+}
+
+// Compatibilidade para consumidores que ainda leem um mapa simples. O cálculo
+// de custo deve usar getModelPricingUsd para respeitar a data de vigência.
+const MODEL_PRICING_USD = Object.fromEntries(
+  Object.keys(MODEL_PRICING_SCHEDULES_USD).map((model) => [model, getModelPricingUsd(model)]),
+);
 
 // Limites de entrada e segurança
 const INPUT_LIMITS = {
@@ -75,7 +109,10 @@ const TOOL_LIMITS = {
 
 // Configurações de Cache
 const CACHE_CONFIG = {
-  DEFAULT_TTL_MS: 3 * 60 * 1000, // 3 minutos
+  DEFAULT_TTL_MS: 3 * 60 * 1000, // respostas estáticas: 3 minutos
+  CATALOG_TTL_MS: 60 * 1000, // catálogo/insumos: janela curta e explícita
+  PRICING_SETTINGS_TTL_MS: 60 * 1000,
+  REPOSITORY_MAX_ENTRIES: 100,
   MAX_ENTRIES: 200,
   MAX_MEMORY_BYTES: 5 * 1024 * 1024, // 5MB
 };
@@ -93,6 +130,9 @@ module.exports = {
   TIMEOUTS,
   MODEL_CONFIG,
   MODEL_PRICING_USD,
+  MODEL_PRICING_SCHEDULES_USD,
+  getModelPricingUsd,
+  isSupportedGeminiModel,
   INPUT_LIMITS,
   TOOL_LIMITS,
   CACHE_CONFIG,

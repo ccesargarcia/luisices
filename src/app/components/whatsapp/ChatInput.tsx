@@ -10,7 +10,7 @@ interface ChatInputProps {
   sending: boolean;
   onSend: () => void;
   activeCustomerName?: string;
-  textareaRef: React.RefObject<HTMLTextAreaElement>;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
 }
 
 export function ChatInput({

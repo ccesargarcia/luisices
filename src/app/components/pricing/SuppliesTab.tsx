@@ -805,7 +805,7 @@ export function SuppliesTab({
                           </span>
                           <span className="text-[10px] text-muted-foreground">
                             {item.shippingCost && item.shippingCost > 0
-                              ? `${formatCurrency(item.purchasePrice)} + ${formatCurrency(item.shippingCost)} fr.`
+                              ? `${formatCurrency(item.purchasePrice)} + ${formatCurrency(item.shippingCost)} de frete.`
                               : 'Frete grátis / R$ 0'}
                           </span>
                         </div>

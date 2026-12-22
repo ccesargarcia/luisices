@@ -1,6 +1,7 @@
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
-import { AiOrderDraft, AiWhatsAppDraft, AiPricingEstimate } from '../app/types';
+import { AiOrderDraft, AiWhatsAppDraft, AiPricingEstimate, AiCopilotReference } from '../app/types';
+import type { AiCopilotClientContext } from '../app/utils/copilotContext';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 import { getVercelApiUrl } from '../app/utils/betaHost';
 
@@ -21,6 +22,35 @@ export interface AiAgentChatResponse {
     tags?: string[];
     aiTags?: string[];
   }> | null;
+  references?: AiCopilotReference[] | null;
+  synthesisUsed?: boolean;
+  contextApplied?: boolean;
+  deterministicRoute?: string | null;
+  modelUsed?: string | null;
+  catalogLoaded?: boolean;
+}
+
+export type CopilotFeedbackReason =
+  | 'resposta_errada'
+  | 'dado_desatualizado'
+  | 'nao_entendeu'
+  | 'lento'
+  | 'outro';
+
+export interface CopilotFeedbackPayload {
+  rating: 'up' | 'down';
+  reason?: CopilotFeedbackReason | null;
+  // Opt-in desligado por padrão: a pergunta só é enviada quando o usuário
+  // marca explicitamente o envio para revisão (backend mascara antes de
+  // gravar; sem opt-in, nenhum texto de pergunta sai neste payload).
+  includeQuestion?: boolean;
+  question?: string | null;
+  deterministicRoute?: string | null;
+  chipId?: string | null;
+  // Contexto de erro (bolha de indisponibilidade): o backend valida
+  // contra as allowlists de telemetria; fora delas, vira null.
+  routeTaken?: string | null;
+  fallbackReason?: string | null;
 }
 
 export class FirebaseAiAgentService {
@@ -55,6 +85,16 @@ export class FirebaseAiAgentService {
       ) {
         throw new VercelInfraError('A solicitação excede 4 MiB no gateway. Reduza a imagem ou habilite o fallback GCP.', 413);
       }
+      if (response.status === 504 && payload?.error?.code === 'deadline-exceeded') {
+        const err = new Error(payload?.error?.message || `Tempo limite excedido no ${errorLabel}.`);
+        Object.assign(err, { code: 'deadline-exceeded', status: response.status });
+        throw err;
+      }
+      if (response.status === 503 && payload?.error?.code === 'unavailable') {
+        const err = new Error(payload?.error?.message || `O ${errorLabel} está temporariamente indisponível.`);
+        Object.assign(err, { code: 'unavailable', status: response.status });
+        throw err;
+      }
       if (response.status >= 500) {
         throw new VercelInfraError(`Erro no ${errorLabel} (${response.status}).`, response.status);
       }
@@ -73,13 +113,15 @@ export class FirebaseAiAgentService {
   async sendMessage(
     message: string,
     history?: Array<{ role: 'user' | 'assistant'; text: string }>,
-    image?: { base64: string; mimeType: string } | null
+    image?: { base64: string; mimeType: string } | null,
+    context?: AiCopilotClientContext | null,
+    chipId?: string | null
   ): Promise<AiAgentChatResponse> {
     return executeWithGcpFallback(
       'aiChat',
       () => this.postVercelJson<AiAgentChatResponse>(
         '/api/ai-chat',
-        { message, history, image },
+        { message, history, image, context, chipId: chipId || null },
         'Copiloto',
         { signal: AbortSignal.timeout(65000), fallbackOnPayloadTooLarge: true },
       ),
@@ -89,13 +131,54 @@ export class FirebaseAiAgentService {
             message: string;
             history?: Array<{ role: 'user' | 'assistant'; text: string }>;
             image?: { base64: string; mimeType: string } | null;
+            context?: AiCopilotClientContext | null;
+            chipId?: string | null;
           },
           AiAgentChatResponse
         >(functions, 'aiAgentChat', { timeout: 120000 });
 
-        const result = await callable({ message, history, image });
+        const result = await callable({ message, history, image, context, chipId: chipId || null });
         return result.data;
       },
+    );
+  }
+
+  /**
+   * Envia o feedback (👍/👎) de uma resposta do Copiloto — Fase B do
+   * aprendizado. O backend valida o schema fechado, aplica rate limit e
+   * mascara a pergunta quando o envio para revisão foi autorizado.
+   */
+  async submitCopilotFeedback(
+    payload: CopilotFeedbackPayload,
+  ): Promise<{ success: boolean; feedbackId?: string | null }> {
+    const body: Record<string, unknown> = {
+      rating: payload.rating,
+      reason: payload.reason || null,
+      includeQuestion: payload.includeQuestion === true,
+      deterministicRoute: payload.deterministicRoute || null,
+      chipId: payload.chipId || null,
+      routeTaken: payload.routeTaken || null,
+      fallbackReason: payload.fallbackReason || null,
+    };
+    if (body.includeQuestion && payload.question) {
+      body.question = payload.question;
+    }
+    return executeWithGcpFallback(
+      'aiChat',
+      () => this.postVercelJson<{ success: boolean; feedbackId?: string | null }>(
+        '/api/ai-chat',
+        { action: 'feedback', ...body },
+        'feedback do Copiloto',
+      ),
+      async () => {
+        const callable = httpsCallable<
+          Record<string, unknown>,
+          { success: boolean; feedbackId?: string | null }
+        >(functions, 'aiCopilotFeedback', { timeout: 30000 });
+        const result = await callable(body);
+        return result.data;
+      },
+      'submitCopilotFeedback',
     );
   }
 

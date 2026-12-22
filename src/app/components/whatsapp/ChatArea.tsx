@@ -42,9 +42,9 @@ interface ChatAreaProps {
   onSendMessage: () => void;
   onSetInputText: (val: string) => void;
   onNewChatOpen: () => void;
-  messagesContainerRef?: React.RefObject<HTMLDivElement>;
-  messagesEndRef: React.RefObject<HTMLDivElement>;
-  textareaRef: React.RefObject<HTMLTextAreaElement>;
+  messagesContainerRef?: React.RefObject<HTMLDivElement | null>;
+  messagesEndRef: React.RefObject<HTMLDivElement | null>;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   onLoadMore?: () => void;
   hasMore?: boolean;
   isSelectionMode: boolean;

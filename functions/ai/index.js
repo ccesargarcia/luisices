@@ -12,6 +12,7 @@ const geminiClient = require('./geminiClient');
 const repositories = require('./repositories');
 const tools = require('./tools');
 const handlers = require('./handlers');
+const feedback = require('./feedback');
 
 /**
  * Fábrica de serviços de IA para ambiente de produção
@@ -64,6 +65,9 @@ function createAiServices(adminInstance, apiKey, options = {}) {
       }),
       generateStoreCustomizationCopy: handlers.createStoreCustomizationCopyHandler({
         geminiClient: client,
+      }),
+      submitCopilotFeedback: feedback.createCopilotFeedbackHandler({
+        db,
       }),
     },
   };

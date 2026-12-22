@@ -1,0 +1,157 @@
+name: Cloudflare - Zona via Pipeline (Plan/Apply)
+
+# Fonte da verdade da zona luisices.com.br: cloudflare/zone/zone.config.mjs
+# - PR: roda SOMENTE os testes (sem secrets). O script do PR nunca executa
+#   com CLOUDFLARE_API_TOKEN no ambiente.
+# - Plan real (com token): SOMENTE via workflow_dispatch (mode=plan) —
+#   dispare da branch do PR, antes do merge, para conferir o plano.
+# - Apply: SOMENTE via workflow_dispatch manual, mode=apply,
+#   confirm=APLICAR e branch main ou develop. Nunca há apply
+#   automático em push/merge.
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'cloudflare/zone/**'
+      - 'scripts/cloudflare-zone.mjs'
+      - 'scripts/cloudflare-zone.test.mjs'
+      - 'scripts/cloudflare-zone.review.test.mjs'
+      - '.github/workflows/cloudflare-zone.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Modo de execução'
+        required: true
+        type: choice
+        options: [plan, apply]
+        default: plan
+      confirm:
+        description: 'Para aplicar, digite exatamente APLICAR'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Testes do script da zona (sem secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+
+      - name: Sintaxe do script
+        run: node --check scripts/cloudflare-zone.mjs
+
+      - name: Testes (node:test, transporte mock)
+        run: node --test scripts/cloudflare-zone.test.mjs scripts/cloudflare-zone.review.test.mjs
+
+  plan:
+    name: Plan da zona (somente leitura)
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'plan'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+
+      - name: Gerar plano
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/cloudflare-zone.mjs plan | tee plan.txt
+
+      - name: Publicar plano no resumo do job
+        shell: bash
+        run: |
+          {
+            echo '## Plano da zona Cloudflare (luisices.com.br)'
+            echo ''
+            echo '```text'
+            cat plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir artefato do plano
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cloudflare-zone-plan
+          path: plan.txt
+          retention-days: 7
+
+  apply:
+    name: Apply da zona (manual, com confirmação)
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'apply' && inputs.confirm == 'APLICAR' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cloudflare-zone-apply
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+
+      - name: Plano antes do apply
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/cloudflare-zone.mjs plan | tee plan-before.txt
+
+      - name: Aplicar mudanças
+        run: node scripts/cloudflare-zone.mjs apply
+
+      - name: Plano depois do apply (verificação)
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/cloudflare-zone.mjs plan | tee plan-after.txt
+
+      - name: Publicar verificação no resumo do job
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '## Apply da zona Cloudflare (luisices.com.br)'
+            echo ''
+            echo '### Plano antes'
+            echo ''
+            echo '```text'
+            cat plan-before.txt || true
+            echo '```'
+            echo ''
+            echo '### Plano depois (esperado: 0 diferenças)'
+            echo ''
+            echo '```text'
+            cat plan-after.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir artefatos do apply
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cloudflare-zone-apply
+          path: |
+            plan-before.txt
+            plan-after.txt
+          retention-days: 7

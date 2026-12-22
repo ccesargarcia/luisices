@@ -893,6 +893,14 @@ export interface AiPricingEstimate {
   };
 }
 
+export interface AiCopilotReference {
+  kind: 'customer' | 'order' | 'quote' | 'draft' | 'period' | 'order_query' | 'customer_query' | 'catalog_query' | 'team_query';
+  id?: string;
+  period?: string;
+  query?: Record<string, unknown> | null;
+  capturedAt: string;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -913,6 +921,24 @@ export interface AiChatMessage {
     tags?: string[];
     aiTags?: string[];
   }> | null;
+  references?: AiCopilotReference[] | null;
+  // Feedback da Fase B do aprendizado: veredito já enviado para esta
+  // mensagem (null/ausente = ainda não avaliou). Um feedback por mensagem.
+  feedback?: 'up' | 'down' | null;
+  // Contexto mínimo para o feedback: a pergunta que gerou a resposta, a
+  // rota determinística e o chip de origem. A pergunta só sai do aparelho
+  // se o usuário optar por enviá-la para revisão (mascarada no backend).
+  feedbackContext?: {
+    question: string;
+    deterministicRoute: string | null;
+    chipId: string | null;
+    // Só a bolha de erro preenche: rota 'erro' e o motivo de fallback
+    // derivado do código do erro (allowlist do backend). Nas respostas
+    // normais ficam ausentes e o backend deriva rota/intenção da rota
+    // determinística, como na Fase B original.
+    routeTaken?: string | null;
+    fallbackReason?: string | null;
+  } | null;
 }
 
 export interface AiCopilotSheetProps {

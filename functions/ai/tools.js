@@ -4,10 +4,11 @@
 
 const { BUSINESS_TIMEZONE, TOOL_LIMITS } = require('./config');
 const { calculateRecipePricing, calculateHourlyRate, DEFAULT_PRICING_SETTINGS } = require('./pricing/pricingCalculator');
-const { sanitizeCollaboratorInfo, filterOrdersByScope } = require('./authorization');
+const { sanitizeCollaboratorInfo, filterOrdersByScope, hasModuleReadPermission } = require('./authorization');
 const { resolvePaymentAmounts, sumPaymentCents, normalizePaymentMethod } = require('./financialMath');
 const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
 const catalogTools = require('./catalogTools');
+const { CATALOG_LIST_LIMIT } = require('./catalogLimits');
 
 function getBusinessDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -162,6 +163,23 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
     };
   }
 
+  if (cleanPeriod === 'two_days_ago' || cleanPeriod === 'anteontem') {
+    const targetDate = new Date(d.getTime() - 2 * 24 * 60 * 60 * 1000);
+    const tParts = formatter.formatToParts(targetDate);
+    const tYear = Number(tParts.find((p) => p.type === 'year')?.value || currentYear);
+    const tMonth = Number(tParts.find((p) => p.type === 'month')?.value || currentMonth);
+    const tDay = Number(tParts.find((p) => p.type === 'day')?.value || currentDay);
+    const start = new Date(`${tYear}-${pad(tMonth)}-${pad(tDay)}T00:00:00.000${spOffset}`);
+    const end = new Date(`${tYear}-${pad(tMonth)}-${pad(tDay)}T23:59:59.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Anteontem (${formatBr(start)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
   if (cleanPeriod === 'yesterday' || cleanPeriod === 'ontem') {
     const yestDate = new Date(d.getTime() - 24 * 60 * 60 * 1000);
     const yParts = formatter.formatToParts(yestDate);
@@ -191,6 +209,52 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
     };
   }
 
+  if (cleanPeriod === 'previous_7_days' || cleanPeriod === 'semana_anterior') {
+    const end = new Date(d.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const start = new Date(d.getTime() - 14 * 24 * 60 * 60 * 1000);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `7 dias anteriores (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
+  if (cleanPeriod === 'seven_days_before_previous') {
+    const end = new Date(d.getTime() - 14 * 24 * 60 * 60 * 1000);
+    const start = new Date(d.getTime() - 21 * 24 * 60 * 60 * 1000);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `7 dias antes da semana passada (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
+  if (cleanPeriod === 'last_month_same_period' || cleanPeriod === 'mes_anterior_mesmo_periodo') {
+    const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+    const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+    const lastDayOfPrevMonth = new Date(prevYear, prevMonth, 0).getDate();
+    const comparableDay = Math.min(currentDay, lastDayOfPrevMonth);
+    const start = new Date(`${prevYear}-${pad(prevMonth)}-01T00:00:00.000${spOffset}`);
+    const timeParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: BUSINESS_TIMEZONE, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }).formatToParts(d);
+    const timePart = (type) => timeParts.find((p) => p.type === type)?.value || '00';
+    const end = comparableDay < currentDay
+      ? new Date(`${prevYear}-${pad(prevMonth)}-${pad(comparableDay)}T23:59:59.999${spOffset}`)
+      : new Date(`${prevYear}-${pad(prevMonth)}-${pad(comparableDay)}T${timePart('hour')}:${timePart('minute')}:${timePart('second')}.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Mês Anterior, mesmo período (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
   if (cleanPeriod === 'last_month' || cleanPeriod === 'previous_month' || cleanPeriod === 'mes_passado' || cleanPeriod === 'mes_anterior') {
     const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
     const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
@@ -214,6 +278,35 @@ function getPeriodInterval(period = 'month', baseDate = new Date()) {
       periodLabel: `Mês Atual (${formatBr(start)} a ${formatBr(d)})`,
       startFormatted: formatBr(start),
       endFormatted: formatBr(d),
+    };
+  }
+
+  if (cleanPeriod === 'previous_year_same_period' || cleanPeriod === 'ano_anterior_mesmo_periodo') {
+    const start = new Date(`${currentYear - 1}-01-01T00:00:00.000${spOffset}`);
+    const end = new Date(d.getTime());
+    end.setUTCFullYear(end.getUTCFullYear() - 1);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Ano Anterior, mesmo período (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
+    };
+  }
+
+  const specificYearMatch = cleanPeriod.match(/^(20\d{2})$/);
+  if (specificYearMatch) {
+    const targetYear = Number(specificYearMatch[1]);
+    const start = new Date(`${targetYear}-01-01T00:00:00.000${spOffset}`);
+    const end = targetYear === currentYear
+      ? d
+      : new Date(`${targetYear}-12-31T23:59:59.999${spOffset}`);
+    return {
+      startDate: start,
+      endDate: end,
+      periodLabel: `Ano ${targetYear} (${formatBr(start)} a ${formatBr(end)})`,
+      startFormatted: formatBr(start),
+      endFormatted: formatBr(end),
     };
   }
 
@@ -557,6 +650,14 @@ class AiToolsExecutor {
       : validOrders.length > 0
         ? grossIssuedVolume / validOrders.length
         : 0;
+    const largestValidOrderValue = validOrders.reduce(
+      (largest, order) => Math.max(largest, order.isExchange ? 0 : (Number(order.totalPrice) || 0)),
+      0,
+    );
+    const cancelledVolume = cancelledOrders.reduce(
+      (sum, order) => sum + (order.isExchange ? 0 : (Number(order.totalPrice) || 0)),
+      0,
+    );
 
     const conversionRate = validOrders.length > 0 ? (completedOrders.length / validOrders.length) * 100 : 0;
 
@@ -584,6 +685,11 @@ class AiToolsExecutor {
       pedidosPendentes: pendingOrders.length,
       pedidosCancelados: cancelledOrders.length,
       totalPedidosValidos: validOrders.length,
+      maiorPedidoValido: Number(largestValidOrderValue.toFixed(2)),
+      concentracaoMaiorPedidoPercent: grossIssuedVolume > 0
+        ? Number(((largestValidOrderValue / grossIssuedVolume) * 100).toFixed(1))
+        : 0,
+      volumeCancelado: Number(cancelledVolume.toFixed(2)),
     };
   }
 
@@ -752,16 +858,56 @@ class AiToolsExecutor {
       });
     }
 
+    const sortBy = args.sortBy == null ? null : String(args.sortBy).trim();
+    if (sortBy && !['remainingAmount', 'totalPrice', 'deliveryDate'].includes(sortBy)) {
+      const error = new Error('Ordenação inválida para consulta de pedidos.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const sortDirection = args.sortDirection === 'asc' ? 1 : -1;
+    if (sortBy) {
+      const numericValue = (order) => {
+        if (sortBy === 'remainingAmount') {
+          return Number(order?.remainingAmount ?? order?.payment?.remainingAmount ?? 0) || 0;
+        }
+        return Number(order?.totalPrice ?? order?.price ?? order?.payment?.totalAmount ?? 0) || 0;
+      };
+      filtered = [...filtered].sort((a, b) => {
+        if (sortBy === 'deliveryDate') {
+          const aDate = String(a.deliveryDate || '9999-12-31');
+          const bDate = String(b.deliveryDate || '9999-12-31');
+          return sortDirection * aDate.localeCompare(bDate)
+            || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
+        }
+        return sortDirection * (numericValue(a) - numericValue(b))
+          || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
+      });
+    }
+    const offset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
+    // Uso interno do Copiloto (fora do schema MCP): teto ampliado para
+    // UMA leitura em lote (agregações), em vez de repetir a varredura
+    // completa a cada página. O conjunto já passou pelos mesmos filtros
+    // de escopo/pagamento; o corte continua declarado em hasMore.
+    const bulkLimit = args.maxResults == null
+      ? null
+      : Math.min(Math.max(Number(args.maxResults) || 0, 0), 500);
+    const sliceLimit = bulkLimit != null && bulkLimit > 0 ? bulkLimit : limit;
     return {
-      orders: filtered.slice(0, limit),
+      orders: filtered.slice(offset, offset + sliceLimit),
       totalFound: filtered.length,
-      hasMore: filtered.length > limit,
+      hasMore: filtered.length > offset + sliceLimit,
+      // Com filtro, a leitura vai até 5000 e estoura em vez de truncar;
+      // sem filtro a janela pode ser parcial e isso precisa ser declarado.
+      isPartial: !hasHistoryFilter && orders.length >= maxLimit,
     };
   }
 
   /** Agenda limitada por janela e por propriedade do pedido para reduzir leituras. */
   async executeQueryDeliverySchedule(args = {}, scope) {
-    requireMcpModulePermission(scope, 'orders', 'view', 'consultar a agenda de entregas');
+    // Leitura: mesmo gate leniente das demais leituras (pricing/quotes).
+    // No MCP, o escopo orders:read já exigiu o módulo; aqui o Copiloto
+    // pré-checa a permissão e o isolamento por dono continua valendo.
+    requireMcpModuleReadPermission(scope, 'orders', 'consultar a agenda de entregas');
     const startDate = String(args.startDate || '').trim();
     const endDate = String(args.endDate || '').trim();
     if (!isValidDateOnly(startDate) || !isValidDateOnly(endDate)) {
@@ -777,20 +923,65 @@ class AiToolsExecutor {
     }
     const status = args.status || 'all';
     const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
-    const queryLimit = 100;
+    const requestedOffset = Math.min(Math.max(Number(args.offset) || 0, 0), 5000);
+    const statusAliases = { pending: 'pending', pendente: 'pending', received: 'pending', recebido: 'pending', in_contact: 'pending', 'in-progress': 'in-progress', in_progress: 'in-progress', em_producao: 'in-progress', 'em produção': 'in-progress', 'em producao': 'in-progress', 'em-andamento': 'in-progress', em_andamento: 'in-progress', producao: 'in-progress', produção: 'in-progress', completed: 'completed', concluido: 'completed', concluído: 'completed', delivered: 'completed', entregue: 'completed', pronto: 'completed', finished: 'completed', cancelled: 'cancelled', canceled: 'cancelled', cancelado: 'cancelled', cancelada: 'cancelled' };
+    // Exclusão opt-in de status: só se aplica quando o chamador pede
+    // (planner do Copiloto oculta cancelados em "entregas da semana",
+    // como o daily_briefing). Sem o argumento, o comportamento é o de
+    // sempre — o default 'all' do MCP/Gemini continua mostrando todos
+    // os status, cancelados inclusive.
+    const canonicalStatuses = new Set(['pending', 'in-progress', 'completed', 'cancelled']);
+    const excludeStatuses = Array.isArray(args.excludeStatuses)
+      ? [...new Set(args.excludeStatuses
+        .map((value) => statusAliases[String(value ?? '').toLowerCase().trim()] || String(value ?? '').toLowerCase().trim())
+        .filter((value) => canonicalStatuses.has(value)))]
+      : [];
+    // A leitura avança com a paginação: buscar sempre os primeiros 100
+    // tornava itens além do 100 inalcançáveis via "mostra mais". Com
+    // ordenação por valor/saldo, a janela completa (teto explícito de
+    // 5000, declarado em isPartial) é buscada antes de ordenar, para a
+    // sequência ser estável entre páginas. Com exclusão de status ativa
+    // vale o mesmo: a janela completa é buscada até o teto, senão
+    // registros excluídos ocupando as primeiras leituras esconderiam
+    // entregas válidas além delas.
+    const sortsByValue = args.sortBy === 'remainingAmount' || args.sortBy === 'totalPrice';
+    const queryLimit = sortsByValue || excludeStatuses.length
+      ? 5000
+      : Math.min(5000, Math.max(100, requestedOffset + limit + 1));
     const fetched = await this.repos.getScopedOrdersByDeliveryDate(scope, {
       startDate,
       endDate,
       limit: queryLimit,
     });
-    const statusAliases = { pending: 'pending', pendente: 'pending', received: 'pending', recebido: 'pending', in_contact: 'pending', 'in-progress': 'in-progress', in_progress: 'in-progress', em_producao: 'in-progress', 'em produção': 'in-progress', 'em producao': 'in-progress', 'em-andamento': 'in-progress', em_andamento: 'in-progress', producao: 'in-progress', produção: 'in-progress', completed: 'completed', concluido: 'completed', concluído: 'completed', delivered: 'completed', entregue: 'completed', pronto: 'completed', finished: 'completed', cancelled: 'cancelled', canceled: 'cancelled', cancelado: 'cancelled', cancelada: 'cancelled' };
     const authorized = filterOrdersByScope(fetched, scope)
       .filter((order) => !order.isDeleted)
       .filter((order) => String(order.deliveryDate || '').slice(0, 10) >= startDate && String(order.deliveryDate || '').slice(0, 10) <= endDate)
       .filter((order) => status === 'all' || statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] === status)
+      .filter((order) => !excludeStatuses.includes(statusAliases[String(order.rawStatus ?? order.status ?? 'pending').toLowerCase().trim()] || 'unknown'))
       .sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)) || String(a.orderNumber).localeCompare(String(b.orderNumber)));
-    const canReadPayments = scope.mcpScopes?.includes('payments:read') || scope.mcpScopes?.includes('financial:read');
-    const orders = authorized.slice(0, limit).map((order) => ({
+    // Chamador interno (Copiloto) já passou pelo gate estrito de
+    // orders.view acima; no MCP, saldo exige escopo de pagamento.
+    const canReadPayments = scope.mcpScopes?.includes('payments:read')
+      || scope.mcpScopes?.includes('financial:read')
+      || !Array.isArray(scope.mcpScopes);
+    const sortBy = args.sortBy == null ? null : String(args.sortBy).trim();
+    if (sortBy && !['remainingAmount', 'totalPrice', 'deliveryDate'].includes(sortBy)) {
+      const error = new Error('Ordenação inválida para agenda de entregas.');
+      error.code = 'invalid-argument';
+      throw error;
+    }
+    const sortDirection = args.sortDirection === 'asc' ? 1 : -1;
+    const sorted = sortBy && sortBy !== 'deliveryDate'
+      ? [...authorized].sort((a, b) => {
+        const value = (order) => (sortBy === 'remainingAmount'
+          ? Number(order.remainingAmount ?? 0) || 0
+          : Number(order.totalPrice ?? 0) || 0);
+        return sortDirection * (value(a) - value(b))
+          || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
+      })
+      : authorized;
+    const offset = requestedOffset;
+    const orders = sorted.slice(offset, offset + limit).map((order) => ({
       orderNumber: order.orderNumber,
       customerName: order.customerName,
       productName: order.productName,
@@ -804,13 +995,24 @@ class AiToolsExecutor {
       endDate,
       orders,
       totalFound: authorized.length,
-      hasMore: authorized.length > limit || fetched.length >= queryLimit,
+      hasMore: authorized.length > offset + limit || fetched.length >= queryLimit,
+      isPartial: fetched.length >= queryLimit,
     };
   }
 
   /** Histórico restrito ao cliente autorizado e aos pedidos visíveis ao usuário. */
   async executeGetCustomerHistory(args = {}, scope) {
-    requireMcpModulePermission(scope, 'customers', 'view', 'consultar o histórico do cliente');
+    // MCP: permissão estrita de módulo, como sempre. Interno (Copiloto):
+    // a leitura leniente de módulo — proprietário (role user) sem a chave
+    // do módulo consulta os próprios clientes (isolamento por dono segue
+    // valendo); funcionário continua deny-by-default sem a permissão.
+    if (Array.isArray(scope.mcpScopes)) {
+      requireMcpModulePermission(scope, 'customers', 'view', 'consultar o histórico do cliente');
+    } else if (!hasModuleReadPermission(scope, 'customers')) {
+      const error = new Error('Você não possui permissão para consultar o histórico do cliente.');
+      error.code = 'permission-denied';
+      throw error;
+    }
     const customer = await this.repos.getScopedCustomerDocument(scope, String(args.customerId || ''));
     if (!customer || customer.data.deletedAt || customer.data.isDeleted) {
       const error = new Error('Cliente não encontrado ou sem permissão para consultá-lo.');
@@ -820,7 +1022,15 @@ class AiToolsExecutor {
     const db = this.repos.db;
     const customerName = String(customer.data.name || customer.data.fullName || '').trim();
     const customerPhone = String(customer.data.phone || customer.data.whatsapp || '').replace(/\D/g, '');
-    const canReadOrders = scope.isAdmin || scope.mcpScopes?.includes('orders:read');
+    // Chamador MCP: autorização vem dos escopos OAuth. Chamador interno
+    // (Copiloto) não tem mcpScopes: a autorização vem das permissões de
+    // módulo do perfil, como nas demais rotas internas — sem isso, até o
+    // admin recebia o histórico sem valores e o funcionário com
+    // orders.view caía em ordersPermissionRequired.
+    const isMcpCaller = Array.isArray(scope.mcpScopes);
+    const canReadOrders = isMcpCaller
+      ? scope.mcpScopes.includes('*') || scope.mcpScopes.includes('orders:read')
+      : scope.isAdmin || hasModuleReadPermission(scope, 'orders');
     if (!canReadOrders) {
       return {
         customer: { id: customer.id, name: customerName, phone: customer.data.phone || customer.data.whatsapp || '', city: customer.data.city || '' },
@@ -845,7 +1055,9 @@ class AiToolsExecutor {
       ))
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 20);
-    const canReadPayments = scope.mcpScopes?.includes('payments:read') || scope.mcpScopes?.includes('financial:read');
+    const canReadPayments = isMcpCaller
+      ? scope.mcpScopes.includes('*') || scope.mcpScopes.includes('payments:read') || scope.mcpScopes.includes('financial:read')
+      : canReadOrders;
     return {
       customer: { id: customer.id, name: customerName, phone: customer.data.phone || customer.data.whatsapp || '', city: customer.data.city || '' },
       orders: visible.slice(0, limit).map((order) => ({
@@ -3651,25 +3863,44 @@ class AiToolsExecutor {
 
   async executeListSupplies(args = {}, scope) {
     requireMcpModuleReadPermission(scope, 'pricing', 'visualizar insumos');
-    const supplies = await this.repos.getSupplies(scope);
+    // Metadado de completude da query bruta de insumos, quando o
+    // repositório expõe a variante com metadados (getSuppliesWithMeta):
+    // campo ADITIVO no resultado, como o queryTruncated de
+    // listProducts. Repositório sem a variante (mocks e consumidores
+    // antigos) segue no contrato de array puro de getSupplies e o
+    // campo sai false — nenhum consumidor atual muda de formato.
+    const suppliesMeta = typeof this.repos.getSuppliesWithMeta === 'function'
+      ? await this.repos.getSuppliesWithMeta(scope)
+      : null;
+    const supplies = suppliesMeta ? suppliesMeta.supplies : await this.repos.getSupplies(scope);
     const searchTerm = String(args.searchTerm || '').toLowerCase().trim();
     let filtered = supplies;
     if (searchTerm) {
       filtered = supplies.filter((s) => s.name.toLowerCase().includes(searchTerm) || s.category.toLowerCase().includes(searchTerm));
     }
-    const limit = Math.min(100, Math.max(1, Number(args.limit) || 50));
+    const limit = Math.min(CATALOG_LIST_LIMIT, Math.max(1, Number(args.limit) || 50));
     const resultList = filtered.slice(0, limit);
     return {
       success: true,
       totalCount: filtered.length,
       supplies: resultList,
+      queryTruncated: suppliesMeta ? suppliesMeta.queryTruncated === true : false,
       formattedSummary: `📦 Encontrados ${resultList.length} insumos de estoque:\n` + resultList.map((s) => `• ${s.name}: R$ ${s.unitCost.toFixed(2)}/un | Estoque: ${s.currentStock || 0}`).join('\n'),
     };
   }
 
   async executeListPricingModels(args = {}, scope) {
     requireMcpModuleReadPermission(scope, 'pricing', 'visualizar modelos de precificação');
-    const recipes = await this.repos.getPricingRecipes(scope, { limit: args.limit || 20 });
+    // Metadado de completude da query bruta de modelos, quando o
+    // repositório expõe a variante com metadados
+    // (getPricingRecipesWithMeta): campo ADITIVO no resultado, como o
+    // queryTruncated de listProducts/listSupplies. Repositório sem a
+    // variante (mocks e consumidores antigos) segue no contrato de
+    // array puro de getPricingRecipes e o campo sai false.
+    const recipesMeta = typeof this.repos.getPricingRecipesWithMeta === 'function'
+      ? await this.repos.getPricingRecipesWithMeta(scope, { limit: args.limit || 20 })
+      : null;
+    const recipes = recipesMeta ? recipesMeta.recipes : await this.repos.getPricingRecipes(scope, { limit: args.limit || 20 });
     const searchTerm = String(args.searchTerm || '').toLowerCase().trim();
     let filtered = recipes;
     if (searchTerm) {
@@ -3679,6 +3910,7 @@ class AiToolsExecutor {
       success: true,
       totalCount: filtered.length,
       models: filtered,
+      queryTruncated: recipesMeta ? recipesMeta.queryTruncated === true : false,
       formattedSummary: `📋 Encontrados ${filtered.length} modelos de precificação salvos:\n` + filtered.map((r) => `• ${r.productName} (R$ ${r.suggestedUnitPrice.toFixed(2)})`).join('\n'),
     };
   }

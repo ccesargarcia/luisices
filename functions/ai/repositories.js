@@ -3,7 +3,13 @@
  */
 
 const { filterOrdersByScope, filterCustomersByScope, filterGalleryByScope } = require('./authorization');
-const { TOOL_LIMITS } = require('./config');
+const { TOOL_LIMITS, CACHE_CONFIG } = require('./config');
+const {
+  SUPPLIES_RAW_LIMIT_PRIVILEGED,
+  SUPPLIES_RAW_LIMIT_OWNER,
+  STORE_PRODUCTS_RAW_LIMIT,
+  PRICING_RECIPES_DEFAULT_LIMIT,
+} = require('./catalogLimits');
 let traceMcpStep = (_phase, work) => work();
 try {
   ({ traceMcpStep } = require('../mcp/tracing'));
@@ -83,6 +89,14 @@ function orderOrdersByCreationDate(query) {
     : query;
 }
 
+/** Normalização de busca: minúsculas sem acentos, aplicada aos dois lados. */
+function normalizeSearchText(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 function sanitizeCustomerForAi(id, data = {}) {
   return {
     id,
@@ -156,6 +170,7 @@ function sanitizeOrderForAi(id, data = {}) {
   return {
     orderId: id,
     orderNumber: data.orderNumber || (id ? `#${id.slice(-5)}` : 'S/N'),
+    customerId: String(data.customerId || ''),
     customerName: data.customerName || data.clientName || 'Cliente não informado',
     customerPhone: data.customerPhone || data.phone || '',
     productName: pName,
@@ -228,14 +243,76 @@ async function readAllPages(queryFactory, { pageSize = 250, maxDocs = 5000, allo
   }
 }
 
-// Cache volátil em memória para evitar leituras repetidas do Firestore em interações contínuas
+// Cache volátil em memória para evitar leituras repetidas do Firestore em interações contínuas.
+// Pedidos/status/pagamento mantêm somente a janela curta já existente (20s);
+// nenhum cache novo é aplicado a financeiro ou status neste módulo.
 const SCOPED_ORDERS_CACHE = new Map();
 const SCOPED_ORDERS_TTL_MS = 20 * 1000; // 20 segundos
+
+function repositoryScopeKey(scope = {}) {
+  return JSON.stringify({
+    uid: scope.uid || 'anon',
+    role: scope.role || '',
+    isAdmin: scope.isAdmin === true,
+    isEmployee: scope.isEmployee === true,
+    canViewPricing: scope.canViewPricing === true,
+    tenantId: scope.tenantId || scope.ownerId || '',
+  });
+}
+
+function cloneCacheValue(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value));
+}
+
+// Os entrypoints criam AiDataRepositories por requisição. O cache precisa
+// sobreviver entre requisições do mesmo processo, mas nunca cruzar Firestore/
+// ambiente: WeakMap pela identidade do db + chave de escopo dentro dele.
+const REPOSITORY_CACHES_BY_DB = new WeakMap();
+
+function repositoryCachesFor(db) {
+  if (!db || (typeof db !== 'object' && typeof db !== 'function')) {
+    return { catalogKnowledgeCache: new Map(), pricingSettingsCache: new Map() };
+  }
+  let caches = REPOSITORY_CACHES_BY_DB.get(db);
+  if (!caches) {
+    caches = { catalogKnowledgeCache: new Map(), pricingSettingsCache: new Map() };
+    REPOSITORY_CACHES_BY_DB.set(db, caches);
+  }
+  return caches;
+}
+
+function pruneBoundedCache(cache, maxEntries) {
+  const now = Date.now();
+  for (const [key, entry] of cache.entries()) {
+    if (!entry || entry.expiresAt <= now) cache.delete(key);
+  }
+  while (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
 
 class AiDataRepositories {
   constructor(firestoreInstance, authInstance = null) {
     this.db = firestoreInstance;
     this.auth = authInstance;
+    const caches = repositoryCachesFor(firestoreInstance);
+    this.catalogKnowledgeCache = caches.catalogKnowledgeCache;
+    this.pricingSettingsCache = caches.pricingSettingsCache;
+  }
+
+  clearCopilotCaches(scope = null) {
+    if (!scope) {
+      this.catalogKnowledgeCache.clear();
+      this.pricingSettingsCache.clear();
+      return;
+    }
+    const scopeKey = repositoryScopeKey(scope);
+    this.catalogKnowledgeCache.delete(scopeKey);
+    this.pricingSettingsCache.delete(scopeKey);
   }
 
   /**
@@ -261,7 +338,7 @@ class AiDataRepositories {
     const useCache = options.skipCache !== true;
     const rangeKey = hasCreatedAtRange ? `:${rangeStart.toISOString()}..${rangeEnd.toISOString()}` : '';
     const missingKey = includeMissingCreatedAt ? ':with-missing' : '';
-    const cacheKey = `${scope?.isAdmin ? 'admin' : (scope?.uid || 'anon')}:${options.maxLimit || 'full'}:${isPartialAllowed ? 'partial' : 'complete'}${rangeKey}${missingKey}`;
+    const cacheKey = `${repositoryScopeKey(scope)}:${options.maxLimit || 'full'}:${isPartialAllowed ? 'partial' : 'complete'}${rangeKey}${missingKey}`;
     const cached = SCOPED_ORDERS_CACHE.get(cacheKey);
     if (useCache && cached && cached.expiresAt > Date.now()) {
       return cached.data;
@@ -419,6 +496,7 @@ class AiDataRepositories {
           return includeMissingCreatedAt && o.status !== 'cancelled';
         });
         if (useCache) {
+          pruneBoundedCache(SCOPED_ORDERS_CACHE, CACHE_CONFIG.REPOSITORY_MAX_ENTRIES);
           SCOPED_ORDERS_CACHE.set(cacheKey, {
             data: filteredFallback,
             expiresAt: Date.now() + SCOPED_ORDERS_TTL_MS,
@@ -439,6 +517,7 @@ class AiDataRepositories {
     });
 
     if (useCache) {
+      pruneBoundedCache(SCOPED_ORDERS_CACHE, CACHE_CONFIG.REPOSITORY_MAX_ENTRIES);
       SCOPED_ORDERS_CACHE.set(cacheKey, {
         data: filtered,
         expiresAt: Date.now() + SCOPED_ORDERS_TTL_MS,
@@ -455,7 +534,7 @@ class AiDataRepositories {
   async getScopedOrdersByDeliveryDate(scope, { startDate, endDate, limit } = {}) {
     if (!this.db) return [];
 
-    const queryLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const queryLimit = Math.min(Math.max(Number(limit) || 100, 1), 5000);
     const sortOrders = (list) => list.sort((a, b) =>
       String(a.deliveryDate || '').localeCompare(String(b.deliveryDate || '')) ||
       String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''))
@@ -466,6 +545,11 @@ class AiDataRepositories {
       .where('deliveryDate', '>=', startDate)
       .where('deliveryDate', '<=', endDate)
       .orderBy('deliveryDate', 'asc')
+      // Desempate na própria consulta, antes do limite: sem ele, páginas
+      // seguintes recortam uma sequência diferente quando muitos pedidos
+      // compartilham a mesma data. Índices compostos em firestore.indexes.json;
+      // enquanto não estiverem prontos, o fallback em memória mantém a ordem.
+      .orderBy('orderNumber', 'asc')
       .limit(queryLimit);
 
     try {
@@ -593,15 +677,18 @@ class AiDataRepositories {
     const totalScoped = scoped.length;
 
     let filtered = scoped;
-    const searchTerm = (options.searchTerm || '').trim().toLowerCase();
+    const searchTerm = normalizeSearchText((options.searchTerm || '').trim());
     const isFiltered = Boolean(searchTerm);
 
     if (isFiltered) {
       const cleanPhoneSearch = searchTerm.replace(/\D/g, '');
       filtered = scoped.filter((c) => {
-        const nameMatch = c.name && c.name.toLowerCase().includes(searchTerm);
-        const cityMatch = c.city && c.city.toLowerCase().includes(searchTerm);
-        const emailMatch = c.email && c.email.toLowerCase().includes(searchTerm);
+        // Acentos normalizados dos dois lados: buscar "jose" encontra
+        // "José" e a grafia exata "josé" não some no filtro antes da
+        // resolução de nome do chamador.
+        const nameMatch = c.name && normalizeSearchText(c.name).includes(searchTerm);
+        const cityMatch = c.city && normalizeSearchText(c.city).includes(searchTerm);
+        const emailMatch = c.email && normalizeSearchText(c.email).includes(searchTerm);
         const phoneMatch = cleanPhoneSearch && c.phone && c.phone.replace(/\D/g, '').includes(cleanPhoneSearch);
         return nameMatch || cityMatch || emailMatch || phoneMatch;
       });
@@ -635,17 +722,38 @@ class AiDataRepositories {
    * Busca insumos cadastrados na coleção real 'supplies' com blindagem de escopo (R05)
    */
   async getSupplies(scope) {
-    if (!this.db) return [];
+    const { supplies } = await this.getSuppliesWithMeta(scope);
+    return supplies;
+  }
+
+  /**
+   * Variante de getSupplies com o metadado de completude da query
+   * BRUTA: queryTruncated diz se a janela da query (limit 100 p/
+   * admin/precificação, 50 p/ proprietário) saturou ANTES do filtro
+   * de active/escopo. Sem esse sinal, insumos inativos dentro da
+   * janela encolhem o retorno abaixo do teto e o consumidor conclui
+   * "não truncado" sobre uma amostra cortada — item ativo fora da
+   * janela some sem rastro e a rota responde match único errado ou
+   * "não encontrei" confiante (mesma classe do queryTruncated de
+   * listProducts; regressão revisor interno PR #377). getSupplies
+   * segue devolvendo o array puro de sempre: esta variante é o canal
+   * ADITIVO para quem precisa do metadado (executeListSupplies), e
+   * nenhum consumidor atual muda de contrato.
+   */
+  async getSuppliesWithMeta(scope) {
+    if (!this.db) return { supplies: [], queryTruncated: false };
     try {
       // Coleção oficial: 'supplies'
+      const privileged = scope.isAdmin || scope.canViewPricing;
+      const rawLimit = privileged ? SUPPLIES_RAW_LIMIT_PRIVILEGED : SUPPLIES_RAW_LIMIT_OWNER;
       let snap;
-      if (scope.isAdmin || scope.canViewPricing) {
-        snap = await this.db.collection('supplies').limit(100).get();
+      if (privileged) {
+        snap = await this.db.collection('supplies').limit(rawLimit).get();
       } else {
-        snap = await this.db.collection('supplies').where('userId', '==', scope.uid).limit(50).get();
+        snap = await this.db.collection('supplies').where('userId', '==', scope.uid).limit(rawLimit).get();
       }
 
-      return snap.docs.map((d) => {
+      const supplies = snap.docs.map((d) => {
         const data = d.data() || {};
         return {
           id: d.id,
@@ -663,6 +771,7 @@ class AiDataRepositories {
           userId: String(data.userId || ''),
         };
       }).filter((s) => s.active && (scope.isAdmin || scope.canViewPricing || s.userId === scope.uid));
+      return { supplies, queryTruncated: snap.docs.length >= rawLimit };
     } catch (err) {
       console.warn('[getSupplies] Erro ao consultar supplies:', err.message);
       throw new Error(`Falha ao consultar insumos: ${err.message}`);
@@ -672,13 +781,31 @@ class AiDataRepositories {
   /**
    * Busca produtos da lojinha
    */
-  async getStoreProducts({ includeInactive = false } = {}) {
-    if (!this.db) return [];
+  async getStoreProducts(options = {}) {
+    const { products } = await this.getStoreProductsWithMeta(options);
+    return products;
+  }
+
+  /**
+   * Variante de getStoreProducts com o metadado de completude da query
+   * BRUTA: queryTruncated diz se a janela da query (limit
+   * STORE_PRODUCTS_RAW_LIMIT) saturou. A query já filtra `active` no
+   * Firestore quando includeInactive é falso, mas o consumidor da rota
+   * (listStoreProducts com includeInactive: true) recebe a coleção
+   * inteira sem filtro nenhum — saturação da janela é o único sinal de
+   * que pode haver produto fora da amostra, e inferir do array
+   * retornado falha quando o executor fatia/filtra depois (mesma
+   * classe dos queryTruncated de produtos e insumos). getStoreProducts
+   * segue devolvendo o array puro de sempre: esta variante é o canal
+   * ADITIVO para quem precisa do metadado (listStoreProducts).
+   */
+  async getStoreProductsWithMeta({ includeInactive = false } = {}) {
+    if (!this.db) return { products: [], queryTruncated: false };
     try {
       const collection = this.db.collection('storeProducts');
       const query = includeInactive ? collection : collection.where('active', '!=', false);
-      const snap = await query.limit(50).get();
-      return snap.docs.map((d) => {
+      const snap = await query.limit(STORE_PRODUCTS_RAW_LIMIT).get();
+      const products = snap.docs.map((d) => {
         const data = d.data() || {};
         return {
           id: d.id,
@@ -694,6 +821,7 @@ class AiDataRepositories {
           internalProductId: typeof data.internalProductId === "string" ? data.internalProductId : null,
         };
       });
+      return { products, queryTruncated: snap.docs.length >= STORE_PRODUCTS_RAW_LIMIT };
     } catch (err) {
       console.warn('[getStoreProducts] Erro ao consultar storeProducts:', err.message);
       throw new Error(`Falha ao consultar produtos: ${err.message}`);
@@ -819,9 +947,20 @@ class AiDataRepositories {
    */
   async getPricingSettings(scope) {
     if (!this.db || !scope || scope.isEmployee === true || scope.role === 'funcionario') return null;
+    const cacheKey = repositoryScopeKey(scope);
+    const cached = this.pricingSettingsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cloneCacheValue(cached.data);
     try {
       const doc = await this.db.doc(`pricingSettings/${scope.uid}`).get();
-      if (doc.exists) return doc.data();
+      if (doc.exists) {
+        const data = doc.data();
+        pruneBoundedCache(this.pricingSettingsCache, CACHE_CONFIG.REPOSITORY_MAX_ENTRIES);
+        this.pricingSettingsCache.set(cacheKey, {
+          data: cloneCacheValue(data),
+          expiresAt: Date.now() + CACHE_CONFIG.PRICING_SETTINGS_TTL_MS,
+        });
+        return data;
+      }
     } catch (err) {
       console.warn('[getPricingSettings] Erro ao ler pricingSettings:', err.message);
     }
@@ -832,6 +971,9 @@ class AiDataRepositories {
    * Carrega contexto resumido autorizado do catálogo (R05)
    */
   async getCatalogKnowledge(scope) {
+    const cacheKey = repositoryScopeKey(scope);
+    const cached = this.catalogKnowledgeCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.data;
     try {
       // A galeria tem ferramenta de busca sob demanda. Carregar uma amostra em
       // toda conversa acrescentava até três consultas sem melhorar perguntas
@@ -858,7 +1000,15 @@ class AiDataRepositories {
         });
       }
 
-      return lines.length > 0 ? `\n\n--- DADOS DE CATÁLOGO & INSUMOS AUTORIZADOS ---\n${lines.join('\n')}\n--- FIM DOS DADOS ---` : '';
+      const catalogKnowledge = lines.length > 0 ? `\n\n--- DADOS DE CATÁLOGO & INSUMOS AUTORIZADOS ---\n${lines.join('\n')}\n--- FIM DOS DADOS ---` : '';
+      if (catalogKnowledge) {
+        pruneBoundedCache(this.catalogKnowledgeCache, CACHE_CONFIG.REPOSITORY_MAX_ENTRIES);
+        this.catalogKnowledgeCache.set(cacheKey, {
+          data: catalogKnowledge,
+          expiresAt: Date.now() + CACHE_CONFIG.CATALOG_TTL_MS,
+        });
+      }
+      return catalogKnowledge;
     } catch (err) {
       console.warn('[getCatalogKnowledge] Erro ao compilar resumo:', err.message);
       return '\n\n[AVISO DE DADOS] Não foi possível consultar todo o contexto de catálogo/insumos/galeria. Não afirme que uma busca foi completa nem que um item inexiste; peça nova tentativa ou confirmação manual.\n';
@@ -869,15 +1019,33 @@ class AiDataRepositories {
    * Busca receitas/modelos de precificação salvos
    */
   async getPricingRecipes(scope, options = {}) {
-    if (!this.db) return [];
+    const { recipes } = await this.getPricingRecipesWithMeta(scope, options);
+    return recipes;
+  }
+
+  /**
+   * Variante de getPricingRecipes com o metadado de completude da
+   * query BRUTA: queryTruncated diz se a janela da query (o limit
+   * pedido, ou PRICING_RECIPES_DEFAULT_LIMIT) saturou ANTES do filtro
+   * de escopo em memória. Sem esse sinal, o consumidor só enxerga o
+   * array pós-filtro/pós-fatia e conclui "não truncado" sobre uma
+   * amostra cortada — modelo acessível fora da janela some sem rastro
+   * (mesma classe dos queryTruncated de produtos, insumos e lojinha).
+   * getPricingRecipes segue devolvendo o array puro de sempre: esta
+   * variante é o canal ADITIVO para quem precisa do metadado
+   * (executeListPricingModels).
+   */
+  async getPricingRecipesWithMeta(scope, options = {}) {
+    if (!this.db) return { recipes: [], queryTruncated: false };
     try {
+      const rawLimit = options.limit || PRICING_RECIPES_DEFAULT_LIMIT;
       let snap;
       if (scope.isAdmin || scope.canViewPricing) {
-        snap = await this.db.collection('pricingRecipes').limit(options.limit || 50).get();
+        snap = await this.db.collection('pricingRecipes').limit(rawLimit).get();
       } else {
-        snap = await this.db.collection('pricingRecipes').where('userId', '==', scope.uid).limit(options.limit || 50).get();
+        snap = await this.db.collection('pricingRecipes').where('userId', '==', scope.uid).limit(rawLimit).get();
       }
-      return snap.docs.map((d) => {
+      const recipes = snap.docs.map((d) => {
         const data = d.data() || {};
         return {
           id: d.id,
@@ -893,9 +1061,10 @@ class AiDataRepositories {
           userId: String(data.userId || ''),
         };
       }).filter((r) => scope.isAdmin || scope.canViewPricing || r.userId === scope.uid);
+      return { recipes, queryTruncated: snap.docs.length >= rawLimit };
     } catch (err) {
       console.warn('[getPricingRecipes] Erro ao consultar modelos:', err.message);
-      return [];
+      return { recipes: [], queryTruncated: false };
     }
   }
 

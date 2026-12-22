@@ -73,6 +73,7 @@ expose('getPublicOrderTracking', () => require('./orders/tracking').getPublicOrd
 
 // ─── Inteligência Artificial (Google Gemini) ────────────────────────────────
 expose('aiAgentChat', () => require('./ai/callables').aiAgentChat);
+expose('aiCopilotFeedback', () => require('./ai/callables').aiCopilotFeedback);
 expose('getAiUsage', () => require('./ai/usageCallable').getAiUsage);
 expose('enrichGalleryItemWithAi', () => require('./ai/enrichmentCallables').enrichGalleryItemWithAi);
 expose('enrichStoreProductWithAi', () => require('./ai/enrichmentCallables').enrichStoreProductWithAi);
