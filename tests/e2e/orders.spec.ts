@@ -79,12 +79,16 @@ test.describe('Pedidos - CRUD', () => {
     await orderCard.click();
     const detailsDialog = page.getByRole('dialog').first();
     await expect(detailsDialog.getByText('Detalhes do Pedido')).toBeVisible();
-    const deleteButton = detailsDialog.getByRole('button', { name: /Excluir Pedido/i });
-    if (await deleteButton.isVisible().catch(() => false)) {
-      await deleteButton.click();
-      const alertDialog = page.getByRole('alertdialog');
-      await expect(alertDialog).toBeVisible();
-      await alertDialog.getByRole('button', { name: /Excluir/i }).click();
+    const moreActionsButton = detailsDialog.getByRole('button', { name: /Mais ações/i });
+    if (await moreActionsButton.isVisible().catch(() => false)) {
+      await moreActionsButton.click();
+      const deleteMenuItem = page.getByRole('menuitem', { name: 'Excluir Pedido' });
+      if (await deleteMenuItem.isVisible().catch(() => false)) {
+        await deleteMenuItem.click();
+        const alertDialog = page.getByRole('alertdialog');
+        await expect(alertDialog).toBeVisible();
+        await alertDialog.getByRole('button', { name: /Excluir/i }).click();
+      }
     }
   });
 
@@ -132,16 +136,22 @@ test.describe('Pedidos - CRUD', () => {
     await detailsDialog.getByRole('button', { name: 'Salvar Alterações' }).click();
 
     await expect(detailsDialog.getByText('Valor Total').locator('..')).toContainText('92,19');
+    // 'Valor Pago' fica na aba Pagamentos do modal novo ('Valor Total' segue no Resumo)
+    await detailsDialog.getByRole('tab', { name: 'Pagamentos' }).click();
     await expect(detailsDialog.getByText('Valor Pago:').locator('..')).toContainText('92,19');
     await expect(detailsDialog.locator('[data-slot="badge"]').filter({ hasText: 'Concluído' })).toBeVisible();
 
-    const deleteButton = detailsDialog.getByRole('button', { name: /Excluir Pedido/i });
-    if (await deleteButton.isVisible().catch(() => false)) {
-      await deleteButton.click();
-      const alertDialog = page.getByRole('alertdialog');
-      await expect(alertDialog).toBeVisible();
-      await alertDialog.getByRole('button', { name: /Excluir/i }).click();
-      await expect(alertDialog).not.toBeVisible();
+    const moreActionsButton = detailsDialog.getByRole('button', { name: /Mais ações/i });
+    if (await moreActionsButton.isVisible().catch(() => false)) {
+      await moreActionsButton.click();
+      const deleteMenuItem = page.getByRole('menuitem', { name: 'Excluir Pedido' });
+      if (await deleteMenuItem.isVisible().catch(() => false)) {
+        await deleteMenuItem.click();
+        const alertDialog = page.getByRole('alertdialog');
+        await expect(alertDialog).toBeVisible();
+        await alertDialog.getByRole('button', { name: /Excluir/i }).click();
+        await expect(alertDialog).not.toBeVisible();
+      }
     }
   });
 
@@ -202,16 +212,22 @@ test.describe('Pedidos - CRUD', () => {
     await detailsDialog.getByRole('button', { name: 'Salvar Alterações' }).click();
 
     await expect(detailsDialog.getByText('Valor Total').locator('..')).toContainText('300,00');
+    // 'Valor Pago' fica na aba Pagamentos do modal novo ('Valor Total' segue no Resumo)
+    await detailsDialog.getByRole('tab', { name: 'Pagamentos' }).click();
     await expect(detailsDialog.getByText('Valor Pago:').locator('..')).toContainText('300,00');
     await expect(detailsDialog.locator('[data-slot="badge"]').filter({ hasText: 'Concluído' })).toBeVisible();
 
-    const deleteButton = detailsDialog.getByRole('button', { name: /Excluir Pedido/i });
-    if (await deleteButton.isVisible().catch(() => false)) {
-      await deleteButton.click();
-      const alertDialog = page.getByRole('alertdialog');
-      await expect(alertDialog).toBeVisible();
-      await alertDialog.getByRole('button', { name: /Excluir/i }).click();
-      await expect(alertDialog).not.toBeVisible();
+    const moreActionsButton = detailsDialog.getByRole('button', { name: /Mais ações/i });
+    if (await moreActionsButton.isVisible().catch(() => false)) {
+      await moreActionsButton.click();
+      const deleteMenuItem = page.getByRole('menuitem', { name: 'Excluir Pedido' });
+      if (await deleteMenuItem.isVisible().catch(() => false)) {
+        await deleteMenuItem.click();
+        const alertDialog = page.getByRole('alertdialog');
+        await expect(alertDialog).toBeVisible();
+        await alertDialog.getByRole('button', { name: /Excluir/i }).click();
+        await expect(alertDialog).not.toBeVisible();
+      }
     }
   });
 
@@ -382,15 +398,20 @@ test.describe('Pedidos - CRUD', () => {
       const detailsDialog = page.locator('[role="dialog"]').first();
       await expect(detailsDialog).toBeVisible({ timeout: 10000 });
 
-      const deleteBtn = detailsDialog.getByRole('button', { name: /Excluir Pedido/i });
-      if (await deleteBtn.isVisible({ timeout: 5000 })) {
-        await deleteBtn.scrollIntoViewIfNeeded();
-        await deleteBtn.click();
+      const moreActionsBtn = detailsDialog.getByRole('button', { name: /Mais ações/i });
+      if (await moreActionsBtn.isVisible({ timeout: 5000 })) {
+        await moreActionsBtn.scrollIntoViewIfNeeded();
+        await moreActionsBtn.click();
 
-        const alertDialog = page.locator('[role="alertdialog"]');
-        await expect(alertDialog).toBeVisible({ timeout: 5000 });
-        await alertDialog.getByRole('button', { name: /Excluir/i }).click();
-        await expect(alertDialog).not.toBeVisible({ timeout: 10000 });
+        const deleteMenuItem = page.getByRole('menuitem', { name: 'Excluir Pedido' });
+        if (await deleteMenuItem.isVisible().catch(() => false)) {
+          await deleteMenuItem.click();
+
+          const alertDialog = page.locator('[role="alertdialog"]');
+          await expect(alertDialog).toBeVisible({ timeout: 5000 });
+          await alertDialog.getByRole('button', { name: /Excluir/i }).click();
+          await expect(alertDialog).not.toBeVisible({ timeout: 10000 });
+        }
       }
     }
   });

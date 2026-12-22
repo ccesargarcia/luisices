@@ -186,13 +186,17 @@ test.describe('Fluxos Críticos de Negócio', () => {
           await expect(orderDetails.getByText('R$ 270,00')).toBeVisible();
           await expect(orderDetails.getByText(new RegExp(`${productName} \\(2x\\)`))).toBeVisible();
           await expect(orderDetails.getByText(/Total: 2 unidades/i)).toBeVisible();
-          const deleteOrderBtn = orderDetails.getByRole('button', { name: /Excluir Pedido/i });
-          if (await deleteOrderBtn.isVisible({ timeout: 3000 })) {
-            await deleteOrderBtn.click();
-            const alertDlg = page.locator('[role="alertdialog"]');
-            if (await alertDlg.isVisible({ timeout: 3000 })) {
-              await alertDlg.getByRole('button', { name: /Excluir/i }).click();
-              await expect(alertDlg).not.toBeVisible({ timeout: 10000 });
+          const moreActionsBtn = orderDetails.getByRole('button', { name: /Mais ações/i });
+          if (await moreActionsBtn.isVisible({ timeout: 3000 })) {
+            await moreActionsBtn.click();
+            const deleteMenuItem = page.getByRole('menuitem', { name: 'Excluir Pedido' });
+            if (await deleteMenuItem.isVisible({ timeout: 3000 }).catch(() => false)) {
+              await deleteMenuItem.click();
+              const alertDlg = page.locator('[role="alertdialog"]');
+              if (await alertDlg.isVisible({ timeout: 3000 })) {
+                await alertDlg.getByRole('button', { name: /Excluir/i }).click();
+                await expect(alertDlg).not.toBeVisible({ timeout: 10000 });
+              }
             }
           }
         }
