@@ -139,7 +139,7 @@ test.describe('Pedidos - CRUD', () => {
     // 'Valor Pago' fica na aba Pagamentos do modal novo ('Valor Total' segue no Resumo)
     await detailsDialog.getByRole('tab', { name: 'Pagamentos' }).click();
     await expect(detailsDialog.getByText('Valor Pago:').locator('..')).toContainText('92,19');
-    await expect(detailsDialog.locator('[data-slot="badge"]').filter({ hasText: 'Concluído' })).toBeVisible();
+    await expect(detailsDialog.getByRole('combobox', { name: 'Atualizar status do pedido' })).toContainText('Concluído');
 
     const moreActionsButton = detailsDialog.getByRole('button', { name: /Mais ações/i });
     if (await moreActionsButton.isVisible().catch(() => false)) {
@@ -215,7 +215,7 @@ test.describe('Pedidos - CRUD', () => {
     // 'Valor Pago' fica na aba Pagamentos do modal novo ('Valor Total' segue no Resumo)
     await detailsDialog.getByRole('tab', { name: 'Pagamentos' }).click();
     await expect(detailsDialog.getByText('Valor Pago:').locator('..')).toContainText('300,00');
-    await expect(detailsDialog.locator('[data-slot="badge"]').filter({ hasText: 'Concluído' })).toBeVisible();
+    await expect(detailsDialog.getByRole('combobox', { name: 'Atualizar status do pedido' })).toContainText('Concluído');
 
     const moreActionsButton = detailsDialog.getByRole('button', { name: /Mais ações/i });
     if (await moreActionsButton.isVisible().catch(() => false)) {
