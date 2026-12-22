@@ -152,6 +152,11 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
   const [scopeMarks, setScopeMarks] = useState<ScopedStamp & { published: boolean; resolved: boolean }>({ scope: null, published: false, resolved: false });
   const scopeMarksRef = useRef(scopeMarks);
   scopeMarksRef.current = scopeMarks;
+  // Espelho síncrono do carimbo de converted: o efeito de carga lê o
+  // conjunto prévio para decidir se uma recarga é de MESMO escopo com
+  // conjunto válido (preservável) ou primeira carga/troca de escopo.
+  const convertedStampedRef = useRef(convertedStamped);
+  convertedStampedRef.current = convertedStamped;
   // Escopo corrente: preservação ⟺ user≠null ∧ userProfile≠null ∧
   // userProfile.uid === user.uid. Descasado ≡ "sem perfil do escopo".
   const profileMatched = Boolean(user && userProfile && userProfile.uid === user.uid);
@@ -316,6 +321,22 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
   // lojinha (regras exigem canManageCatalogOrders) fica em `denied` —
   // e, pelo gate fail-closed, sem a seção de avisos nem em pedidos
   // manuais (trade-off aceito pelo dono do produto em 2026-12-21).
+  //
+  // PRESERVAÇÃO sob recarga de MESMO escopo (classe do P1 do PR #411,
+  // rodada 2): o reloadToken é compartilhado com a subscrição de
+  // pedidos, então TODO refresh — automático (guarda), manual
+  // (forceRefreshOrders) ou refreshOrders() puro — reexecuta este
+  // efeito. Rebaixar o estado exposto para 'loading' e limpar os ids
+  // nessa reexecução desmontava, via gate fail-closed do modal
+  // (OrderDetailsDialog), a seção de Avisos de WhatsApp JÁ MONTADA e
+  // destruía o rascunho local dela. Regra: recarga de mesmo escopo
+  // (uid|role) com conjunto prévio `ready` NÃO rebaixa o estado
+  // exposto nem limpa os ids — os valores carimbados do escopo seguem
+  // expostos até a recarga RESOLVER; na resolução, sucesso troca pelo
+  // conjunto novo e erro/denied assumem o estado final (fail-closed
+  // preservado na resolução; só o transitório 'loading' é suprimido).
+  // Primeira carga do escopo (sem conjunto prévio `ready`) e troca de
+  // escopo seguem em 'loading' normalmente.
   useEffect(() => {
     // Ramo de identidade (INV-1, item 10) — espelho do efeito de
     // pedidos: authLoading ISOLADO, com perfil CASADO presente
@@ -334,8 +355,18 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       return;
     }
     let cancelled = false;
-    setConvertedCatalogOrderIds(EMPTY_CONVERTED_IDS);
-    setConvertedCatalogOrderIdsState('loading');
+    // Recarga de mesmo escopo com conjunto prévio `ready`: preserva os
+    // valores expostos durante a recarga (ver regra acima). Sem
+    // conjunto prévio válido do MESMO escopo, é primeira carga (ou o
+    // estado prévio já era não-ready, sem UI montada a preservar):
+    // limpa e volta a 'loading' como sempre.
+    const effectScope = `${user.uid}|${userProfile.role}`;
+    const priorConverted = convertedStampedRef.current;
+    const preservePriorReady = priorConverted.scope === effectScope && priorConverted.state === 'ready';
+    if (!preservePriorReady) {
+      setConvertedCatalogOrderIds(EMPTY_CONVERTED_IDS);
+      setConvertedCatalogOrderIdsState('loading');
+    }
     (async () => {
       const result = await loadAllConvertedCatalogOrderIds(async (cursor) => {
         const catalogRef = collection(db, 'catalogOrders');
@@ -369,8 +400,18 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       if (result.state === 'error') {
         console.warn('OrdersContext: falha ao carregar vínculos da lojinha; avisos de WhatsApp ocultos (fail-closed).');
       }
-      setConvertedCatalogOrderIds(result.ids);
-      setConvertedCatalogOrderIdsState(result.state);
+      if (result.state === 'ready') {
+        setConvertedCatalogOrderIds(result.ids);
+        setConvertedCatalogOrderIdsState(result.state);
+      } else {
+        // Resolução não-ready (error/denied): o estado final assume
+        // PRIMEIRO e o conjunto é esvaziado em seguida — na ordem
+        // inversa, o setter de ids preservaria o conjunto prévio sob
+        // o estado final, violando o contrato de que fora de `ready`
+        // o conjunto exposto é vazio.
+        setConvertedCatalogOrderIdsState(result.state);
+        setConvertedCatalogOrderIds(result.ids);
+      }
     })();
     return () => { cancelled = true; };
   }, [user?.uid, userProfile?.role, authLoading, reloadToken]);
