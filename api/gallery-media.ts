@@ -28,6 +28,6 @@ export default async function handler(req: unknown, res: {
       return res.status(error.statusCode).send(error.message);
     }
     console.error('[vercel/gallery-media] Initialization error:', error);
-    return res.status(500).send('Unable to initialize gallery media handler');
+    return res.status(500).send('Não foi possível inicializar o serviço de mídia da galeria');
   }
 }

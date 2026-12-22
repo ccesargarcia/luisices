@@ -216,7 +216,7 @@ function ProductFormDialog({ open, onOpenChange, editing, existingCategories, us
             <div className="flex items-center gap-3">
               <div className="size-20 rounded-lg border-2 border-dashed border-muted-foreground/30 overflow-hidden flex items-center justify-center bg-muted/30 flex-shrink-0">
                 {photoPreview ? (
-                  <SafeImg src={photoPreview} alt="preview" className="size-full object-cover" />
+                  <SafeImg src={photoPreview} alt="Pré-visualização" className="size-full object-cover" />
                 ) : (
                   <ImageIcon className="size-6 text-muted-foreground/40" />
                 )}

@@ -171,7 +171,7 @@ export function OrderGallerySection({
             {sanitizeImagePreviewUrl(galleryUploadPreview) && (
               <img
                 src={sanitizeImagePreviewUrl(galleryUploadPreview) ?? undefined}
-                alt="preview"
+                alt="Pré-visualização"
                 className="w-full max-h-44 object-contain rounded-lg border bg-muted/30"
               />
             )}
