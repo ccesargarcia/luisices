@@ -125,33 +125,36 @@ describe('Onda 3: clientes e pagamentos', () => {
 
   it.each([
     {
-      name: 'origem MCP externa, remove Aguardando Sinal no primeiro pagamento e mantém aprovação abaixo de 30%',
+      name: 'origem MCP externa, mantém Aguardando Sinal e aprovação abaixo de 30%',
       orderSource: 'mcp-external',
       totalAmount: 2000,
       paidAmount: 0,
       amount: 100,
       expectedSource: 'mcp-external',
       expectedApproval: true,
+      expectedTagsRemoved: false,
     },
     {
-      name: 'origem ChatGPT e limpa aprovação ao atingir 30% acumulado',
+      name: 'origem ChatGPT, remove Aguardando Sinal e limpa aprovação ao atingir 30% acumulado',
       orderSource: 'chatgpt-mcp',
       totalAmount: 2000,
       paidAmount: 500,
       amount: 100,
       expectedSource: 'chatgpt-mcp',
       expectedApproval: false,
+      expectedTagsRemoved: true,
     },
     {
-      name: 'limpa aprovação ao quitar o pedido',
+      name: 'remove Aguardando Sinal e limpa aprovação ao quitar o pedido',
       orderSource: 'mcp-api-key',
       totalAmount: 100,
       paidAmount: 0,
       amount: 100,
       expectedSource: 'mcp-api-key',
       expectedApproval: false,
+      expectedTagsRemoved: true,
     },
-  ])('$name', async ({ orderSource, totalAmount, paidAmount, amount, expectedSource, expectedApproval }) => {
+  ])('$name', async ({ orderSource, totalAmount, paidAmount, amount, expectedSource, expectedApproval, expectedTagsRemoved }) => {
     const data = {
       status: 'pending',
       price: totalAmount,
@@ -183,7 +186,11 @@ describe('Onda 3: clientes e pagamentos', () => {
     const orderWrite = writes.find((w) => w.name === 'orders')?.data;
     expect(orderWrite.payment.history.at(-1)).toMatchObject({ source: expectedSource });
     expect(writes.find((w) => w.name === 'orders/o1/paymentEvents')?.data).toMatchObject({ source: expectedSource });
-    expect(orderWrite.tags.map((tag: any) => tag.name)).toEqual(['MCP externo', 'teste']);
+    if (expectedTagsRemoved) {
+      expect(orderWrite.tags.map((tag: any) => tag.name)).toEqual(['MCP externo', 'teste']);
+    } else {
+      expect(orderWrite.tags).toBeUndefined();
+    }
     expect(orderWrite.requiresFinancialApproval).toBe(expectedApproval);
   });
 

@@ -2864,7 +2864,9 @@ class AiToolsExecutor {
         version: (Number.isSafeInteger(current.version) && current.version > 0 ? current.version : 1) + 1,
         updatedAt: now,
       };
-      if (Array.isArray(current.tags)) {
+      const minimumDepositCents = Math.round(liveTotalCents * 0.3);
+      const hasMetMinimumDeposit = newPaidCents >= minimumDepositCents || newPaidCents >= liveTotalCents;
+      if (hasMetMinimumDeposit && Array.isArray(current.tags)) {
         const remainingTags = current.tags.filter((tag) => {
           const tagName = typeof tag === 'string' ? tag : tag?.name;
           return String(tagName || '').trim().toLowerCase() !== 'aguardando sinal';
@@ -2872,8 +2874,7 @@ class AiToolsExecutor {
         if (remainingTags.length !== current.tags.length) orderUpdate.tags = remainingTags;
       }
       if (current.requiresFinancialApproval === true) {
-        const minimumDepositCents = Math.round(liveTotalCents * 0.3);
-        orderUpdate.requiresFinancialApproval = !(newPaidCents >= minimumDepositCents || newPaidCents >= liveTotalCents);
+        orderUpdate.requiresFinancialApproval = !hasMetMinimumDeposit;
       }
       transaction.update(orderRef, orderUpdate);
       const eventRef = typeof orderRef.collection === 'function'
@@ -3250,9 +3251,17 @@ class AiToolsExecutor {
     if (isZeroDeposit && cleanTotalPrice > 0) {
       tags.push({ name: 'Aguardando Sinal', color: '#f59e0b' });
     }
+    const reservedTags = new Set([
+      'chatgpt',
+      'api externa',
+      'mcp externo',
+      sourceLabel.toLowerCase(),
+      'prazo urgente',
+      'aguardando sinal',
+    ]);
     if (Array.isArray(args.tags)) {
       for (const t of args.tags) {
-        if (typeof t === 'string' && t.trim() && t.trim().toLowerCase() !== 'chatgpt' && t.trim().toLowerCase() !== 'prazo urgente' && t.trim().toLowerCase() !== 'aguardando sinal') {
+        if (typeof t === 'string' && t.trim() && !reservedTags.has(t.trim().toLowerCase())) {
           tags.push({ name: t.trim(), color: '#6366f1' });
         }
       }
