@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
 import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
+import { useTickingToday } from '../../hooks/useTickingToday';
+import { AgendaFreshnessIndicator } from '../components/agenda/AgendaFreshnessIndicator';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
 import { openWhatsAppForOrder } from '../utils/whatsapp';
@@ -112,6 +114,10 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
     selectedFilterLabel,
     clearUserFilter,
     teamMembers,
+    lastOrdersSnapshotAt,
+    forceRefreshOrders,
+    ordersRefreshInFlight,
+    hasDisplayablePublishedOrders,
   } = useFirebaseOrders();
 
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -208,12 +214,15 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
     return () => observer.disconnect();
   }, [viewMode, loading, error]);
 
-  // Hoje no horário local
-  const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
+  // Hoje no horário local — tick de 60s: o valor só muda na virada do dia.
+  // A semana exibida é (semana corrente + currentWeekOffset): com offset 0 a
+  // vista acompanha a virada; com offset ≠ 0 mantém o mesmo deslocamento
+  // relativo à nova semana corrente (o offset do usuário nunca é resetado).
+  const todayStr = useTickingToday();
 
   // Calcula os 7 dias da semana (Segunda a Domingo) no fuso local
   const weekDays = useMemo((): WeekDay[] => {
-    const today = new Date();
+    const today = parseLocalDate(todayStr);
     // Normaliza para meio-dia para neutralizar qualquer DST ou drift de meia-noite
     today.setHours(12, 0, 0, 0);
 
@@ -232,7 +241,7 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
         orders: orders.filter((o) => o.deliveryDate === dateStr && !o.isArchived),
       };
     });
-  }, [orders, currentWeekOffset]);
+  }, [orders, currentWeekOffset, todayStr]);
 
   // Se o usuário estiver na semana atual, foca no dia de hoje por padrão na visão mobile
   const activeDayIndex = useMemo(() => {
@@ -376,12 +385,35 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
     );
   }
 
-  if (error) {
+  // INV-1e (PR #411): a tela de erro só aparece quando error≠null E NÃO
+  // há dados exibíveis no escopo — predicado sobre o ESTADO DO ESCOPO
+  // (hasDisplayablePublishedOrders = P ∧ lista PUBLICADA carimbada do
+  // escopo não-vazia), nunca sobre a lista filtrada do consumidor:
+  // publish só de cache (¬P) que populou a lista NÃO esconde o erro
+  // resolutivo, e filtro de equipe que zera a lista filtrada NÃO expõe
+  // a tela de erro quando P ∧ lista publicada não-vazia. Com dados
+  // exibíveis, erro de background não substitui a UI nem desmonta
+  // diálogos; publish completo de lista vazia é UI válida, mas erro
+  // posterior a ele É exposto (lista vazia ⇒ sem dados exibíveis).
+  if (error && !hasDisplayablePublishedOrders) {
     return (
       <div className="flex items-center justify-center h-96 text-center">
         <div>
           <p className="text-lg font-semibold text-destructive">Erro ao carregar pedidos</p>
           <p className="text-sm text-muted-foreground mt-2">{error}</p>
+          {/* INV-3: TODO estado terminal sem dados exibidos por erro
+              (standalone e embutida) traz o AgendaFreshnessIndicator com
+              EXATAMENTE a fiação do cabeçalho. Durante a tentativa
+              disparada daqui, a mensagem de erro permanece visível até o
+              desfecho (a abertura não limpa o erro); tentativa que falha
+              de novo mantém esta tela com o controle reabilitado. */}
+          <div className="mt-4 flex justify-center">
+            <AgendaFreshnessIndicator
+              lastSnapshotAt={lastOrdersSnapshotAt}
+              onRefresh={() => forceRefreshOrders({ manual: true })}
+              refreshInFlight={ordersRefreshInFlight}
+            />
+          </div>
         </div>
       </div>
     );
@@ -400,6 +432,12 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
 
         {/* Controles de Semana e Filtro de Equipe */}
         <div className="flex flex-wrap items-center gap-2">
+          <AgendaFreshnessIndicator
+            lastSnapshotAt={lastOrdersSnapshotAt}
+            onRefresh={() => forceRefreshOrders({ manual: true })}
+            refreshInFlight={ordersRefreshInFlight}
+          />
+
           <AdminTeamFilter variant="inline" />
 
           {/* Navegador de Semanas ou Horizonte Próximos */}
