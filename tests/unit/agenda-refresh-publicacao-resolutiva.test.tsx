@@ -60,6 +60,10 @@ function serverSnap(ids: string[] = []) {
   };
 }
 
+function cacheSnap(ids: string[] = []) {
+  return { ...serverSnap(ids), metadata: { fromCache: true, hasPendingWrites: false } };
+}
+
 describe('INV-PUB — publicação degradada e julgamento terminal no OrdersContext', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -116,6 +120,23 @@ describe('INV-PUB — publicação degradada e julgamento terminal no OrdersCont
     expect(ctx!.error).toBe(ERROR);
     expect(ctx!.allOrders.map((order) => order.id)).toContain('late-assigned-order');
     expect(ctx!.hasDisplayablePublishedOrders).toBe(true);
+  });
+
+  it('snapshot final somente de cache reavalia erro atribuído anterior sem marcar P', () => {
+    render();
+    act(() => { listeners[3].err({ code: 'unavailable', message: ERROR }); });
+    act(() => { listeners[4].next(cacheSnap()); });
+    act(() => { listeners[1].next(cacheSnap(['cached-primary-order'])); });
+    act(() => { listeners[2].next(cacheSnap()); });
+
+    expect(ctx!.error).toBe(ERROR);
+    expect(ctx!.loading).toBe(false);
+    expect(ctx!.ordersRefreshInFlight).toBe(false);
+    expect(ctx!.hasDisplayablePublishedOrders).toBe(false);
+    expect(ctx!.allOrders.map((order) => order.id)).toContain('cached-primary-order');
+    act(() => { vi.advanceTimersByTime(31_000); });
+    expect(ctx!.error).toBe(ERROR);
+    expect(ctx!.ordersRefreshInFlight).toBe(false);
   });
 
   it('erro comum primário como última resposta publica os pedidos atribuídos antes de julgar o erro', () => {

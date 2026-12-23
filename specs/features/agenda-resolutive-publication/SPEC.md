@@ -22,7 +22,7 @@ O estado da guarda, e não a ordem incidental de chegada, decide o resultado: `p
 
 | Caminho em `OrdersContext` | Evento que pode completar a geração | Gate de `publish()` | Ordem/resultado exigido |
 | --- | --- | --- | --- |
-| Snapshot operacional ou histórico primário, sem fallback | A última entrega limpa ou confirmação de servidor | Aberto quando os dois listeners primários e `assigned` responderam | `publish()` determina `complete` ou `degraded`; publicação resolutiva marca P/R. Sem erro armazenado, não há julgamento adicional necessário. |
+| Snapshot operacional ou histórico primário, sem fallback | A última entrega limpa ou confirmação de servidor | Aberto quando os dois listeners primários e `assigned` responderam | `publish()` determina `complete` ou `degraded`; publicação resolutiva marca P/R. Sem erro armazenado, não há julgamento adicional necessário. Se houver erro armazenado e só respostas de cache, `publish()` preserva dados mas reavalia erro, permitindo resolver sem P. |
 | Erro comum de listener primário, sem ativar fallback | Erro pode ser a última resposta; o chamador já marca seu listener como carregado | Aberto se os demais listeners/conjuntos responderam | `publish()` antes do julgamento. Se degradado e resolutivo, preserva dados sobreviventes, marca P/R e mantém a mensagem armazenada. |
 | Snapshot operacional/histórico de atribuídos | A segunda entrega atribuída pode ser a última resposta | Aberto se os listeners primários já responderam | `publishAssigned()` publica antes do julgamento. Abrange o P2: primário em erro, fallback não ativado, atribuídos por último. P vem da publicação; a mensagem continua visível. |
 | Erro comum de listener atribuído | A segunda resposta atribuída pode ser um erro | Aberto se o conjunto primário respondeu; caso contrário fechado | `handleQueryError()` comum tenta `publish()` antes do julgamento. Com gate aberto, P/R vêm da publicação degradada; com gate fechado, o julgamento só termina se todos responderam. |
@@ -43,6 +43,7 @@ O estado da guarda, e não a ordem incidental de chegada, decide o resultado: `p
 | Não ativado | Erro armazenado | Snapshot(s) com dados | `assigned` | Aberto | Publicação degradada primeiro; P/R verdadeiros; erro real preservado; dados sobreviventes exibidos. |
 | Não ativado | Erro armazenado | Snapshot(s) vazios confirmados pelo servidor | `assigned` | Aberto | Publicação degradada primeiro; P/R verdadeiros; erro real exposto; lista vazia mantém `hasDisplayablePublishedOrders=false`. Entrega atribuída posterior pode exibir dados porque P já veio da publicação. |
 | Não ativado | Cache sem confirmação | Erro comum | Listener primário | Gate carregado, mas sem confirmação | Preservar os dados em cache e resolver pelo julgamento; P permanece falso (célula protegida pelo veto do PR #411). |
+| Não ativado | Cache sem confirmação | Erro atribuído anterior | Snapshot primário responde por último | Gate carregado, sem confirmação | O ramo de publish somente-cache reavalia o erro; R verdadeiro, P falso, mensagem do listener preservada e sem aguardar timeout. |
 | Não ativado | Limpo/responde depois | Erro atribuído armazenado | Primário | Aberto | Publicação degradada primeiro; P/R verdadeiros; erro atribuído preservado. |
 | Não ativado | Erro é última resposta | Atribuídos já responderam | Primário | Aberto | Publicação degradada primeiro; P/R verdadeiros; erro primário preservado. |
 | Ativado e pendente | Substituição em curso | Snapshot atribuído | `assigned` | Fechado | Publish no-op; tentativa segue em voo aguardando fallback. |
@@ -61,7 +62,7 @@ O estado da guarda, e não a ordem incidental de chegada, decide o resultado: `p
 3. Erro atribuído é a última resposta com o primário já respondido: o caminho comum também precisa publicar degradado antes de julgar.
 4. Erro primário comum é a última resposta com atribuídos já respondidos: o caminho comum precisa manter P da publicação degradada.
 5. Preservar os dois ordenamentos de erro/snapshot da regressão do PR #413. Esses casos já são verdes no baseline abf7a818; sua finalidade é provar que a correção não reabre o bug anterior, portanto não se deve afirmar que esses casos isolados falharam antes desta correção.
-6. Cobrir gate aberto e fechado, fallback pendente, erro próprio do fallback com gate aberto e fechado, geração morta, timeout sem respostas, contagem única por tentativa e callbacks tardios.
+6. Cobrir gate aberto e fechado, fallback pendente, erro próprio do fallback com gate aberto e fechado, erro anterior seguido por snapshot cache-only final, geração morta, timeout sem respostas, contagem única por tentativa e callbacks tardios.
 
 ## Limites da mudança
 

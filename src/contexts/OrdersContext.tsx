@@ -688,7 +688,10 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       if (storedError && !hasServerConfirmedData) {
         // Preserve a lista em cache para o estado de fundo, mas deixe o
         // julgamento do erro resolver sem afirmar publicação displayable.
+        // Este publish pode ser o callback final da geração; sem julgar
+        // aqui, um erro anterior ficaria aguardando o timeout.
         setAllOrders(orders);
+        judgeResolutiveError();
         return;
       }
       // Frescor honesto: o timestamp só avança quando o publish é COMPLETO
