@@ -610,6 +610,10 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     let operationalLoaded = false;
     let historicalLoaded = false;
     let assignedLoaded = userProfile?.role !== 'funcionario';
+    // Um publish degradado diante de erro pode ser terminal apenas se a
+    // geração recebeu ao menos um snapshot confirmado pelo servidor. Cache
+    // isolado continua sem P, mesmo quando o erro armazenado é terminal.
+    let hasServerConfirmedData = false;
 
     // Erro ARMAZENADO (slot, INV-1 item 8): variável de closure DESTE
     // efeito/geração (não é estado React; morre na desmontagem/troca de
@@ -681,6 +685,15 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       const orders = [...ordersById.values()].sort((a, b) =>
         String(b.createdAt).localeCompare(String(a.createdAt))
       );
+      if (storedError && !hasServerConfirmedData) {
+        // Preserve a lista em cache para o estado de fundo, mas deixe o
+        // julgamento do erro resolver sem afirmar publicação displayable.
+        // Este publish pode ser o callback final da geração; sem julgar
+        // aqui, um erro anterior ficaria aguardando o timeout.
+        setAllOrders(orders);
+        judgeResolutiveError();
+        return;
+      }
       // Frescor honesto: o timestamp só avança quando o publish é COMPLETO
       // (todos os conjuntos da geração limpos E confirmados pelo servidor
       // na guarda — INV-2). A resolutividade do publish degradado é lida
@@ -781,6 +794,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
             // geração (INV-2); o publish() abaixo decide o desfecho.
             refreshGuardRef.current.recordDelivery(myGeneration, 'fallback', { fromCache: snapshot.metadata?.fromCache });
             fallbackResponded = true;
+            hasServerConfirmedData ||= snapshot.metadata?.fromCache === false;
             operationalOrders = mapSnapshot(snapshot);
             historicalOrders = [];
             operationalLoaded = true;
@@ -794,12 +808,14 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
             // conjunto primary em erro na guarda (selado); NÃO marca
             // flags de loaded (o gate de publish permanece fechado); a
             // resolutividade é julgada APÓS a transição
-            // substituting→error: demais conjuntos respondidos ⇒
-            // resolutivo (expõe + recordResolutiveError); senão, o erro
-            // fica ARMAZENADO sem exposição terminal.
+            // substituting→error. Tente primeiro publicar dados
+            // sobreviventes quando o gate local já estiver aberto; se
+            // estiver fechado, publish é no-op e o julgamento preserva
+            // a regra do PR #413.
             fallbackResponded = true;
             noteRefreshFailure('fallback');
             storeError('fallback', fallbackErr?.message || String(fallbackErr));
+            publish();
             judgeResolutiveError();
           }
         ));
@@ -824,6 +840,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       if (err?.code !== 'permission-denied' && !String(err?.message).includes('insufficient permissions')) {
         console.warn('OrdersContext: aviso ao escutar query no Firestore:', queryName, err?.message || err);
       }
+      publish();
       judgeResolutiveError();
     };
 
@@ -868,6 +885,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         }
 
         operationalOrders = mapSnapshot(snapshot);
+        hasServerConfirmedData ||= snapshot.metadata?.fromCache === false;
         operationalLoaded = true;
         publish();
       },
@@ -890,6 +908,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
         if (isFallbackActive) return;
         refreshGuardRef.current.recordDelivery(myGeneration, 'primary', { fromCache: snapshot.metadata?.fromCache });
         historicalOrders = mapSnapshot(snapshot);
+        hasServerConfirmedData ||= snapshot.metadata?.fromCache === false;
         historicalLoaded = true;
         publish();
       },
@@ -908,16 +927,12 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       const publishAssigned = () => {
         assignedOrders = [...assignedOperationalOrders, ...assignedHistoricalOrders];
         assignedLoaded = assignedOpLoaded && assignedHistLoaded;
-        // P2 do PR #412 (classe "resolução de erro armazenado", SPEC §1.2):
-        // este caminho muda a completude do conjunto assigned e deve
-        // julgar o erro armazenado sincronamente, após a sua mudança de
-        // estado — sem delegar a publish(), cujo gate pode estar fechado
-        // justamente aqui (erro do fallback não liga as flags dos
-        // primários, d4). A garantia 1× é do EFEITO TERMINAL (a guarda
-        // torna recordResolutiveError no-op após a resolução), não do
-        // número de invocações do julgamento.
-        judgeResolutiveError();
+        // A publicação e o julgamento formam o ato terminal da geração:
+        // se o gate estiver aberto, a publicação degradada marca P antes
+        // de o erro armazenado poder resolver; com gate fechado, publish
+        // é no-op e judge preserva a resolução por erro da #413.
         publish();
+        judgeResolutiveError();
       };
 
       const assignedOperationalQuery = query(
@@ -942,6 +957,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
           if (!isCurrentGeneration()) return;
           refreshGuardRef.current.recordDelivery(myGeneration, 'assigned', { fromCache: snapshot.metadata?.fromCache });
           assignedOperationalOrders = mapSnapshot(snapshot);
+          hasServerConfirmedData ||= snapshot.metadata?.fromCache === false;
           assignedOpLoaded = true;
           publishAssigned();
         },
@@ -959,6 +975,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
           if (!isCurrentGeneration()) return;
           refreshGuardRef.current.recordDelivery(myGeneration, 'assigned', { fromCache: snapshot.metadata?.fromCache });
           assignedHistoricalOrders = mapSnapshot(snapshot);
+          hasServerConfirmedData ||= snapshot.metadata?.fromCache === false;
           assignedHistLoaded = true;
           publishAssigned();
         },
