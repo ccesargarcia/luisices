@@ -29,6 +29,9 @@ const ALLOWED_USER_PATHS = new Set([
   'metadata/quoteCounters',
   'metadata/counters',
 ]);
+const ALLOWED_USER_SUBCOLLECTIONS = new Set([
+  'whatsappNoticeTemplates',
+]);
 
 // ---------------------------------------------------------------------------
 // Helpers puros (exportados para teste)
@@ -464,6 +467,9 @@ export async function auditUserPaths(db, report) {
         const path = `${sub.id}/${docRef.id}`;
         if (ALLOWED_USER_PATHS.has(path)) {
           section.allowedPathsFound[path] = (section.allowedPathsFound[path] || 0) + 1;
+        } else if (ALLOWED_USER_SUBCOLLECTIONS.has(sub.id)) {
+          const wildcardKey = `${sub.id}/*`;
+          section.allowedPathsFound[wildcardKey] = (section.allowedPathsFound[wildcardKey] || 0) + 1;
         } else {
           hit(section.unexpectedPaths, `${uid}/${path}`);
         }

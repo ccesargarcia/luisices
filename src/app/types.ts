@@ -146,7 +146,10 @@ export interface OrderItem {
 export interface ExchangeItem {
   name: string;
   quantity: number;
-  value?: number; // valor estimado
+  value?: number; // valor estimado (combinado ou recebido)
+  /** 'promised' = combinado/previsto; 'received' = efetivamente recebido. Ausente em registros legados (tratado como combinado). */
+  status?: 'promised' | 'received';
+  receivedAt?: string | null;
 }
 
 export interface OrderAttachment {
@@ -210,6 +213,7 @@ export interface Quote {
   rejectionReason?: string;        // Motivo da rejeição
   orderId?: string;         // Preenchido após aprovação → conversão em pedido
   orderNumber?: string;     // Número do pedido gerado
+  version?: number;         // Versão otimista, só anda pela callable updateQuote
   createdAt: string;
   sentAt?: string;          // Data de envio ao cliente
   approvedAt?: string;      // Data de aprovação
@@ -476,6 +480,7 @@ export interface SupplyItem {
   currentStock?: number;          // Estoque atual
   minStock?: number;              // Estoque mínimo
   needsReorder?: boolean;         // "Comprar novamente?" (Status de reposição)
+  lastPurchaseId?: string | null; // ID da última compra ativa que definiu o custo atual
   createdAt: string;
   updatedAt?: string;
 }
@@ -502,6 +507,16 @@ export interface PurchaseHistoryItem {
   cancellationReason?: string | null;
   revertedQuantity?: number;
   unreversedQuantity?: number;
+  previousSupplyState?: {
+    unitCost: number;
+    purchasePrice: number;
+    shippingCost: number;
+    totalPrice: number;
+    packageQuantity: number;
+    supplier?: string | null;
+    lastPurchaseDate?: string | null;
+    sourcePurchaseId?: string | null;
+  } | null;
 }
 
 export interface RecipeItem {

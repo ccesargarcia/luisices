@@ -61,7 +61,9 @@
     "submitPublicCatalogOrder",
     "updateComplexOrder",
     "backfillSalesLedger",
-    "createOrder"
+    "createOrder",
+    "createQuote",
+    "updateQuote"
   ],
   "./orders/softDeleteOrder": [
     "softDeleteOrder"

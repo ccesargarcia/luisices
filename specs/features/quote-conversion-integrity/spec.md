@@ -5,6 +5,7 @@
 - **Responsável:** Luisices
 - **Atualizado em:** 2026-11-12
 - **Baseline:** [Conversão de orçamento em pedido](../quote-to-order/spec.md)
+- **Nota de superação (Alternativa B — limite de 20 itens):** esta spec está concluída e seu texto registra a implementação da época. O RF-11/CA-10 e a menção à "Rule atual de matemática" descrevem a família CEL `isValidQuoteMath`, que **não existe mais**: orçamentos migraram para criação/edição via Functions `createQuote`/`updateQuote` (teto de 20 itens), a criação direta foi negada nas Rules e o update direto ficou restrito ao status. O estado vigente está em [Segurança de pedidos e orçamentos](../../../docs/SEGURANCA_LIMITE_CEL_PEDIDOS.md); os trechos históricos desta spec não foram reescritos.
 - **Referências:** `functions/orders/index.js`; `src/app/components/quotes/QuoteDetailsDialog.tsx`; `src/app/components/quotes/quoteHelpers.ts`; `firestore.rules`; `tests/integration/create-order-function.test.ts`; `tests/integration/quotes-backend-validation.test.ts`; `tests/unit/quote-conversion-pricing.test.ts`; `tests/unit/quote-conversion-idempotency.test.ts`.
 
 ## Problema e contexto

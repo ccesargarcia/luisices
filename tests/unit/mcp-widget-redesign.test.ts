@@ -109,8 +109,8 @@ describe('widgets MCP Luisices mobile', () => {
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_order_payment_form')).toMatchObject({ scope: 'payments:write' });
     expect(TOOL_SCOPE_MAP.get_quote_form).toBe('quotes:write');
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
-    expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v4.html');
-    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v6.html');
+    expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v5.html');
+    expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v7.html');
     expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v5.html');
     expect(ORDER_LIST_WIDGET_URI).toBe('ui://luisices/order-list/v2.html');
   });

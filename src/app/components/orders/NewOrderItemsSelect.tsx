@@ -8,6 +8,7 @@ import { Checkbox } from '../ui/checkbox';
 import { Plus, Trash2, BookOpen, Gift } from 'lucide-react';
 import type { ProductItem } from './OrderEditForm';
 import { parseDecimalMoneyInput } from '../../utils/parseDecimalMoneyInput';
+import { MAX_ORDER_ITEMS } from '../../utils/orderLimits';
 import { formatDecimalMoneyInput } from '../../utils/formatDecimalMoneyInput';
 
 interface NewOrderItemsSelectProps {
@@ -42,12 +43,12 @@ export function NewOrderItemsSelect({
           <Label>Produtos *</Label>
           <span
             className={
-              products.length >= 10
+              products.length >= MAX_ORDER_ITEMS
                 ? 'text-xs text-amber-600 dark:text-amber-400 font-medium'
                 : 'text-xs text-muted-foreground'
             }
           >
-            {products.length}/10 itens (máx. 10)
+            {products.length}/{MAX_ORDER_ITEMS} itens (máx. {MAX_ORDER_ITEMS})
           </span>
         </div>
       </div>
@@ -265,8 +266,8 @@ export function NewOrderItemsSelect({
           variant="outline"
           size="sm"
           className="gap-1 min-h-11 text-xs"
-          disabled={products.length >= 10}
-          title={products.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
+          disabled={products.length >= MAX_ORDER_ITEMS}
+          title={products.length >= MAX_ORDER_ITEMS ? `Limite máximo de ${MAX_ORDER_ITEMS} itens atingido` : undefined}
           onClick={() =>
             onProductsChange((prev) => [...prev, { name: '', quantity: '1', unitPrice: '' }])
           }

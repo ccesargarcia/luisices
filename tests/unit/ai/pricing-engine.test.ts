@@ -157,8 +157,8 @@ describe('IA-04: Paridade e Correção do Motor de Precificação (Backend & Fro
     expect(nodeRes.netProfitAmount).toBeCloseTo(tsRes.netProfitAmount, 2);
   });
 
-  it('mantém paridade quando custos e percentuais negativos são saneados para zero', () => {
-    const params = {
+  it('mantém paridade saneando custos/tempos negativos e bloqueando taxa/margem negativas', () => {
+    const baseParams = {
       items: [
         { name: 'Insumo inválido', unit: 'unidade' as const, unitCost: 25, quantityUsed: 2, totalCost: -10 },
         { name: 'Insumo sem total', unit: 'unidade' as const, unitCost: -3, quantityUsed: 4 },
@@ -167,13 +167,13 @@ describe('IA-04: Paridade e Correção do Motor de Precificação (Backend & Fro
       setupTimeMinutes: -20,
       productionTimeMinutes: -10,
       proportionalPercent: -50,
-      profitMarginPercent: -30,
-      paymentFeePercent: -4,
+      profitMarginPercent: 0,
+      paymentFeePercent: 0,
       settings: sampleSettings,
     };
 
-    const backend = nodePricing.calculateRecipePricing(params);
-    const frontend = tsPricing.calculateRecipePricing(params);
+    const backend = nodePricing.calculateRecipePricing(baseParams);
+    const frontend = tsPricing.calculateRecipePricing(baseParams);
 
     expect(backend.materialsCost).toBe(0);
     expect(backend.totalLaborMinutes).toBe(0);
@@ -187,5 +187,9 @@ describe('IA-04: Paridade e Correção do Motor de Precificação (Backend & Fro
       expect(tier.unitPrice).toBeCloseTo(backend.batchTiers[index].unitPrice, 8);
       expect(tier.totalPrice).toBeCloseTo(backend.batchTiers[index].totalPrice, 8);
     });
+
+    const negativePercentParams = { ...baseParams, profitMarginPercent: -30, paymentFeePercent: -4 };
+    expect(() => nodePricing.calculateRecipePricing(negativePercentParams)).toThrow(/negativo/);
+    expect(() => tsPricing.calculateRecipePricing(negativePercentParams)).toThrow(/negativo/);
   });
 });

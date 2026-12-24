@@ -308,22 +308,32 @@ export function OrderTable({
 
                   {/* Status de Pagamento */}
                   <td className="px-3 py-3 text-center whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1">
+                    {order.isExchange ? (
                       <Badge
                         variant="outline"
-                        className={cn('text-[11px] font-medium px-1.5 py-0.2 border', payConfig.className)}
+                        className="text-[11px] font-medium px-1.5 py-0.2 border border-primary/30 bg-primary/5 text-primary"
+                        title="Permuta — sem cobrança monetária"
                       >
-                        {payConfig.label}
+                        Permuta
                       </Badge>
-                      {order.payment?.method && (
-                        <span
-                          className="text-muted-foreground"
-                          title={`Método: ${order.payment.method}`}
+                    ) : (
+                      <div className="inline-flex items-center gap-1">
+                        <Badge
+                          variant="outline"
+                          className={cn('text-[11px] font-medium px-1.5 py-0.2 border', payConfig.className)}
                         >
-                          {getPaymentIcon(order.payment.method)}
-                        </span>
-                      )}
-                    </div>
+                          {payConfig.label}
+                        </Badge>
+                        {order.payment?.method && (
+                          <span
+                            className="text-muted-foreground"
+                            title={`Método: ${order.payment.method}`}
+                          >
+                            {getPaymentIcon(order.payment.method)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </td>
 
                   {/* Ações */}

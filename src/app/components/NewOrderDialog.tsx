@@ -32,7 +32,7 @@ import { AiOrderDraft, OrderItem, Order } from '../types';
 import { secureRandomId } from '../utils/random';
 import { parseDecimalMoneyInput } from '../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
-import { MAX_ORDER_TAGS } from '../utils/orderLimits';
+import { MAX_ORDER_ITEMS, MAX_ORDER_TAGS } from '../utils/orderLimits';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { derivePaymentStatus } from '../utils/financialMath';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
@@ -396,7 +396,7 @@ export function NewOrderDialog({
         return !item.name.trim() || item.name.trim().length > 200 || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000 ||
           (item.unitPrice.trim() && (value === null || value < 0 || value > 1000000));
       });
-      if (enteredItems.length > 10 || hasInvalidItem) {
+      if (enteredItems.length > MAX_ORDER_ITEMS || hasInvalidItem) {
         toast.error('Confira os itens recebidos: informe um nome, quantidade inteira e valor válido.');
         return;
       }
@@ -484,8 +484,8 @@ export function NewOrderDialog({
         }
 
         const validProducts = products.filter(p => p.name.trim());
-        if (validProducts.length > 10) {
-          toast.error('O pedido não pode ter mais de 10 produtos.');
+        if (validProducts.length > MAX_ORDER_ITEMS) {
+          toast.error(`O pedido não pode ter mais de ${MAX_ORDER_ITEMS} produtos.`);
           return;
         }
         const hasGiftItem = validProducts.some(p => Boolean(p.isGift));
@@ -559,6 +559,7 @@ export function NewOrderDialog({
                 name: item.name.trim(),
                 quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
                 value: item.unitPrice.trim() ? (parseDecimalMoneyInput(item.unitPrice) ?? undefined) : undefined,
+                status: 'promised' as const,
               } as ExchangeItem))
             : undefined,
           payment: formData.isExchange ? {
@@ -830,7 +831,7 @@ export function NewOrderDialog({
                   <Label>O que você recebe</Label>
                   <p className="text-xs text-muted-foreground">Registre os itens e o valor estimado da parceria.</p>
                 </div>
-                <Button type="button" variant="outline" size="sm" disabled={exchangeItems.length >= 10}
+                <Button type="button" variant="outline" size="sm" disabled={exchangeItems.length >= MAX_ORDER_ITEMS}
                   onClick={() => setExchangeItems(items => [...items, { name: '', quantity: '1', unitPrice: '' }])}>
                   <Plus className="size-3.5" /> Item
                 </Button>

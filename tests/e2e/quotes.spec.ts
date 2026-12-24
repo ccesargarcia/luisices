@@ -140,15 +140,15 @@ test.describe('Orçamentos - CRUD', () => {
     await expect(alert).not.toBeVisible();
   });
 
-  test('limita a interface aos 10 itens aceitos pelo backend', async ({ page }) => {
+  test('limita a interface aos 20 itens aceitos pelo backend', async ({ page }) => {
     await page.getByRole('button', { name: /Novo Orçamento/i }).click();
     const dialog = page.locator('[role="dialog"]').first();
     const addItem = dialog.getByRole('button', { name: /Adicionar item/i });
-    for (let i = 0; i < 9; i += 1) await addItem.click();
-    await expect(dialog.getByPlaceholder(/Ex: Camiseta personalizada/i)).toHaveCount(10);
+    for (let i = 0; i < 19; i += 1) await addItem.click();
+    await expect(dialog.getByPlaceholder(/Ex: Camiseta personalizada/i)).toHaveCount(20);
     await addItem.click();
-    await expect(page.getByText(/máximo 10 itens/i)).toBeVisible();
-    await expect(dialog.getByPlaceholder(/Ex: Camiseta personalizada/i)).toHaveCount(10);
+    await expect(page.getByText(/máximo 20 itens/i)).toBeVisible();
+    await expect(dialog.getByPlaceholder(/Ex: Camiseta personalizada/i)).toHaveCount(20);
   });
 
   test('deve criar um novo orçamento', async ({ page }) => {

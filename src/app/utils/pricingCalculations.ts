@@ -115,6 +115,52 @@ export interface CalculateRecipeParams {
   settings?: Partial<StudioPricingSettings>;
 }
 
+function parseStrictNonNegativePercent(value: unknown, label: string): number {
+  if (typeof value === 'string' && value.trim() === '') {
+    throw new Error(`${label} deve ser um número válido.`);
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    throw new Error(`${label} deve ser um número válido.`);
+  }
+  if (num < 0) {
+    throw new Error(`${label} não pode ser negativo(a).`);
+  }
+  return num;
+}
+
+/**
+ * Valida taxas e margem/markup antes do cálculo ou salvamento.
+ * Bloqueia explicitamente margem + taxa >= 100% no método margem sobre venda (sem clamp silencioso).
+ */
+export function validatePricingPercentages(params: {
+  pricingMethod?: 'margin_on_sale' | 'markup_on_cost';
+  paymentFeePercent: unknown;
+  profitMarginPercent: unknown;
+}): { safeFeePercent: number; safeProfitPercent: number } {
+  const pricingMethod = params.pricingMethod ?? 'margin_on_sale';
+  const safeFeePercent = parseStrictNonNegativePercent(params.paymentFeePercent, 'A taxa de venda');
+  const safeProfitPercent = parseStrictNonNegativePercent(
+    params.profitMarginPercent,
+    pricingMethod === 'markup_on_cost' ? 'O markup sobre custo' : 'A margem sobre venda'
+  );
+
+  if (safeFeePercent >= 100) {
+    throw new Error(`A taxa de venda (${safeFeePercent}%) deve ser inferior a 100%.`);
+  }
+
+  if (pricingMethod === 'margin_on_sale') {
+    const totalDeductionsPercent = safeFeePercent + safeProfitPercent;
+    if (totalDeductionsPercent >= 100) {
+      throw new Error(
+        `A soma da margem sobre venda (${safeProfitPercent}%) e das taxas (${safeFeePercent}%) atingiu ${totalDeductionsPercent.toFixed(1)}%. Deve ser inferior a 100%.`
+      );
+    }
+  }
+
+  return { safeFeePercent, safeProfitPercent };
+}
+
 /**
  * Calcula a precificação detalhada de um produto de papelaria personalizada
  * com base nos insumos, rendimento de folha, tempo de setup por encomenda,
@@ -136,9 +182,13 @@ export function calculateRecipePricing(
     settings = {},
   } = params;
 
+  const { safeFeePercent, safeProfitPercent } = validatePricingPercentages({
+    pricingMethod,
+    paymentFeePercent,
+    profitMarginPercent,
+  });
+
   const safeWastePercent = Math.max(0, Number(wasteMarginPercent) || 0);
-  const safeFeePercent = Math.max(0, Number(paymentFeePercent) || 0);
-  const safeProfitPercent = Math.max(0, Number(profitMarginPercent) || 0);
   const safeSetupMinutes = Math.max(0, Number(setupTimeMinutes) || 0);
   const safeProdMinutes = Math.max(0, Number(productionTimeMinutes) || 0);
   const safeProportionalPercent = Math.max(0, Number(proportionalPercent) || 0);
@@ -193,24 +243,20 @@ export function calculateRecipePricing(
 
   // 4. Preço de Ponto de Equilíbrio (Custo Total + Taxas de Venda, Lucro Zero)
   const feeDecimal = safeFeePercent / 100;
-  const breakevenPrice = feeDecimal < 0.99 ? totalUnitCost / (1 - feeDecimal) : totalUnitCost;
+  const breakevenPrice = totalUnitCost / (1 - feeDecimal);
 
   // 5. Formação do Preço Sugerido
   let suggestedUnitPrice = 0;
 
   if (pricingMethod === 'markup_on_cost') {
-    // Markup multiplicador sobre o custo: Custo * (1 + Margem) / (1 - Taxa)
+    // Markup multiplicador sobre o custo: Custo * (1 + Markup) / (1 - Taxa)
     const costWithMarkup = totalUnitCost * (1 + safeProfitPercent / 100);
-    suggestedUnitPrice = feeDecimal < 0.99 ? costWithMarkup / (1 - feeDecimal) : costWithMarkup;
+    suggestedUnitPrice = costWithMarkup / (1 - feeDecimal);
   } else {
     // Margem sobre a Venda (Divisor): Preço = Custo / (1 - (Taxas + Margem))
     const totalDeductionsPercent = safeFeePercent + safeProfitPercent;
-    const rawDivisor = 1 - totalDeductionsPercent / 100;
-
-    // Garantir monotonicidade estrita: se as deduções somadas atingirem >= 98%,
-    // limitar o divisor a 0.02 para que pedir mais margem NUNCA diminua o preço sugerido.
-    const safeDivisor = Math.max(0.02, rawDivisor);
-    suggestedUnitPrice = totalUnitCost / safeDivisor;
+    const divisor = 1 - totalDeductionsPercent / 100;
+    suggestedUnitPrice = totalUnitCost / divisor;
   }
 
   const effectivePrice = params.manualUnitPrice && params.manualUnitPrice > 0
@@ -266,11 +312,11 @@ export function calculateRecipePricing(
     let batchUnitPrice = 0;
     if (pricingMethod === 'markup_on_cost') {
       const costWithMarkup = batchUnitCost * (1 + safeProfitPercent / 100);
-      batchUnitPrice = feeDecimal < 0.99 ? costWithMarkup / (1 - feeDecimal) : costWithMarkup;
+      batchUnitPrice = costWithMarkup / (1 - feeDecimal);
     } else {
       const totalDeductionsPercent = safeFeePercent + safeProfitPercent;
-      const safeDivisor = Math.max(0.02, 1 - totalDeductionsPercent / 100);
-      batchUnitPrice = batchUnitCost / safeDivisor;
+      const divisor = 1 - totalDeductionsPercent / 100;
+      batchUnitPrice = batchUnitCost / divisor;
     }
 
     const roundedUnitPrice = Math.round(batchUnitPrice * 100) / 100;

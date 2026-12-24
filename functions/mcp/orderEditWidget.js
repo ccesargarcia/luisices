@@ -176,7 +176,13 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const quantity = Number(row.querySelector('[data-field="quantity"]').value);
         const rawUnit = row.querySelector('[data-field="unitPrice"]').value;
         const unitPrice = rawUnit.trim() === '' ? null : parsePrice(rawUnit);
-        return { name, quantity, unitPrice, rawUnitPrice: rawUnit };
+        const status = row.getAttribute('data-exchange-status') || '';
+        const receivedAt = row.getAttribute('data-exchange-received-at') || '';
+        return {
+          name, quantity, unitPrice, rawUnitPrice: rawUnit,
+          ...(status === 'promised' || status === 'received' ? { status } : {}),
+          ...(receivedAt ? { receivedAt } : {}),
+        };
       });
     }
     function sameItems(left, right) {
@@ -247,9 +253,13 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const qty = Number(item.quantity) || 1;
         const val = item.value ?? item.unitPrice ?? '';
         const numVal = parsePrice(val) ?? 0;
-        return '<article class="item-row">' +
-          '<div class="item-head"><strong>Item recebido ' + (index + 1) + '</strong><button class="ghost remove-exchange-item" type="button">Remover</button></div>' +
-          '<div class="item-fields"><label>Item recebido<input data-field="name" maxlength="200" value="' + escapeHtml(item.name || '') + '" placeholder="Ex.: Artes para redes sociais"></label>' +
+        const exStatus = item.status === 'promised' || item.status === 'received' ? item.status : '';
+        const exReceivedAt = typeof item.receivedAt === 'string' ? item.receivedAt : '';
+        return '<article class="item-row"' +
+          (exStatus ? ' data-exchange-status="' + escapeHtml(exStatus) + '"' : '') +
+          (exReceivedAt ? ' data-exchange-received-at="' + escapeHtml(exReceivedAt) + '"' : '') + '>' +
+          '<div class="item-head"><strong>' + (exStatus === 'received' ? 'Item recebido ' : 'Item combinado ') + (index + 1) + '</strong><button class="ghost remove-exchange-item" type="button">Remover</button></div>' +
+          '<div class="item-fields"><label>Item da permuta<input data-field="name" maxlength="200" value="' + escapeHtml(item.name || '') + '" placeholder="Ex.: Artes para redes sociais"></label>' +
           '<label>Quantidade<input data-field="quantity" type="number" min="1" max="10000" step="1" value="' + escapeHtml(qty) + '"></label>' +
           '<label>Valor est. (R$)<input data-field="unitPrice" inputmode="decimal" autocomplete="off" value="' + escapeHtml(val === '' ? '' : formatPrice(val)) + '" placeholder="0,00"></label></div>' +
           '<div class="item-footer"><span></span><div class="item-subtotal">Subtotal est.: <span data-ex-subtotal>' + money(qty * numVal) + '</span></div></div></article>';
@@ -257,12 +267,16 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       list.querySelectorAll('.remove-exchange-item').forEach((button) => button.addEventListener('click', () => {
         const rows = readExchangeRows();
         rows.splice(Array.from(list.children).indexOf(button.closest('.item-row')), 1);
-        renderExchangeItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice })));
+        renderExchangeItems(rows.map((r) => ({
+          name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,
+          ...(r.status ? { status: r.status } : {}),
+          ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}),
+        })));
         updateExchangeSummary();
       }));
       list.querySelectorAll('input').forEach((input) => input.addEventListener('input', updateExchangeSummary));
       const addExBtn = document.getElementById('add-exchange-item');
-      if (addExBtn) addExBtn.disabled = items.length >= 10;
+      if (addExBtn) addExBtn.disabled = items.length >= 20;
       updateExchangeSummary();
     }
     function updateExchangeSummary() {
@@ -312,8 +326,8 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       const delta = document.getElementById('items-delta');
       delta.textContent = change === 0 ? 'Sem alteração no total atual' : (change > 0 ? 'Aumento de ' : 'Redução de ') + money(Math.abs(change));
       delta.className = change > 0 ? 'delta-up' : change < 0 ? 'delta-down' : '';
-      document.getElementById('item-validation').textContent = rows.length > 10
-        ? 'O pedido aceita no máximo 10 produtos.'
+      document.getElementById('item-validation').textContent = rows.length > 20
+        ? 'O pedido aceita no máximo 20 produtos.'
         : quantity > 100000 ? 'A soma das quantidades não pode passar de 100.000.'
           : !Number.isSafeInteger(totalCents) || totalCents > 1000000000 ? 'O total do pedido não pode ultrapassar R$ 10.000.000,00.'
           : giftOnlyBlocked ? 'Pedidos com brinde devem ter pelo menos um item cobrado.'
@@ -323,7 +337,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         total,
         quantity,
         giftOnlyBlocked,
-        valid: valid && !giftOnlyBlocked && Number.isSafeInteger(totalCents) && totalCents <= 1000000000 && rows.length > 0 && rows.length <= 10 && quantity <= 100000,
+        valid: valid && !giftOnlyBlocked && Number.isSafeInteger(totalCents) && totalCents <= 1000000000 && rows.length > 0 && rows.length <= 20 && quantity <= 100000,
       };
     }
     function renderForm(order) {
@@ -390,14 +404,14 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       renderExchangeItems(initialExchangeItems);
       document.getElementById('add-item').onclick = () => {
         const rows = readItemRows();
-        if (rows.length >= 10) return showError(new Error('O pedido aceita no máximo 10 produtos.'));
+        if (rows.length >= 20) return showError(new Error('O pedido aceita no máximo 20 produtos.'));
         rows.push({ name: '', quantity: 1, unitPrice: 0, isGift: false });
         renderItems(rows);
         document.querySelector('#items-list .item-row:last-child [data-field="name"]').focus();
       };
       document.getElementById('add-exchange-item').onclick = () => {
         const rows = readExchangeRows();
-        if (rows.length >= 10) return showError(new Error('A permuta aceita no máximo 10 itens.'));
+        if (rows.length >= 20) return showError(new Error('A permuta aceita no máximo 20 itens.'));
         rows.push({ name: '', quantity: 1, unitPrice: null, rawUnitPrice: '' });
         renderExchangeItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice })));
         document.querySelector('#exchange-items-list .item-row:last-child [data-field="name"]').focus();
@@ -488,11 +502,13 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const exchangeRows = isExchange ? readExchangeRows().filter((r) => r.name.length > 0) : [];
         if (isExchange) {
           const invalidEx = readExchangeRows().some((r) => (r.name || r.rawUnitPrice.trim()) && (!r.name || !Number.isSafeInteger(r.quantity) || r.quantity < 1 || r.quantity > 10000 || (r.rawUnitPrice.trim() && r.unitPrice === null)));
-          if (invalidEx || exchangeRows.length > 10) return showError(new Error('Confira os itens recebidos na permuta.'));
+          if (invalidEx || exchangeRows.length > 20) return showError(new Error('Confira os itens recebidos na permuta.'));
           if (!sameExchangeItems(exchangeRows, baselineExchangeItems) || isExchange !== initialIsExchange) {
             args.exchangeItems = exchangeRows.map((ex) => ({
               name: ex.name, quantity: ex.quantity,
               ...(ex.unitPrice !== null ? { value: ex.unitPrice } : {}),
+              ...(ex.status ? { status: ex.status } : {}),
+              ...(ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
             }));
           }
           const exNotes = value('exchangeNotes');
@@ -619,7 +635,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       }
     });
     rpc('ui/initialize', {
-      appInfo: { name: 'luisices-order-edit', version: '4.0.0' },
+      appInfo: { name: 'luisices-order-edit', version: '5.0.0' },
       appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
       protocolVersion: '2026-01-26',
     }).then(async (initResult) => {

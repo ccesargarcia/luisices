@@ -38,6 +38,7 @@ import { OrderInfoView } from './orders/OrderInfoView';
 import { OrderWhatsAppNoticesSection } from './orders/OrderWhatsAppNoticesSection';
 import { shouldShowOrderWhatsAppNoticesFailClosed } from '../utils/whatsappNotices';
 import { OrderEditForm, ProductItem, OrderEditState } from './orders/OrderEditForm';
+import { MAX_ORDER_ITEMS } from '../utils/orderLimits';
 import { OrderAttachmentsSection } from './orders/OrderAttachmentsSection';
 import { OrderGallerySection } from './orders/OrderGallerySection';
 import { Input } from './ui/input';
@@ -324,7 +325,9 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   const [editProducts, setEditProducts] = useState<ProductItem[]>([{ name: '', quantity: '1', unitPrice: '' }]);
   const [editProductsBaseline, setEditProductsBaseline] = useState<ProductItem[]>([]);
   const [editTags, setEditTags] = useState<Tag[]>([]);
-  const [editExchangeItems, setEditExchangeItems] = useState<ProductItem[]>([{ name: '', quantity: '1', unitPrice: '' }]);
+  const [editExchangeItems, setEditExchangeItems] = useState<
+    Array<ProductItem & { exchangeStatus?: 'promised' | 'received'; receivedAt?: string | null }>
+  >([{ name: '', quantity: '1', unitPrice: '' }]);
   const [editData, setEditData] = useState<OrderEditState>({
     customerName: '',
     customerPhone: '',
@@ -619,7 +622,13 @@ Equipe ${settings?.businessName || 'Luisices'}`;
     setEditTags(order.tags ? [...order.tags] : []);
     setEditExchangeItems(
       order.exchangeItems && order.exchangeItems.length > 0
-        ? order.exchangeItems.map(i => ({ name: i.name, quantity: String(i.quantity), unitPrice: i.value != null ? String(i.value) : '' }))
+        ? order.exchangeItems.map(i => ({
+            name: i.name,
+            quantity: String(i.quantity),
+            unitPrice: i.value != null ? String(i.value) : '',
+            exchangeStatus: i.status,
+            receivedAt: i.receivedAt ?? null,
+          }))
         : [{ name: '', quantity: '1', unitPrice: '' }]
     );
     setEditData({
@@ -694,8 +703,8 @@ Equipe ${settings?.businessName || 'Luisices'}`;
         toast.error('Informe pelo menos um produto para o pedido.');
         return;
       }
-      if (validProducts.length > 10) {
-        toast.error('O pedido não pode ter mais de 10 produtos.');
+      if (validProducts.length > MAX_ORDER_ITEMS) {
+        toast.error(`O pedido não pode ter mais de ${MAX_ORDER_ITEMS} produtos.`);
         return;
       }
       const hasGiftItem = validProducts.some(p => Boolean(p.isGift));
@@ -875,6 +884,8 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     name: i.name.trim(),
                     quantity: parseInt(i.quantity) || 1,
                     value: value ?? undefined,
+                    ...(i.exchangeStatus ? { status: i.exchangeStatus } : {}),
+                    ...(i.receivedAt ? { receivedAt: i.receivedAt } : {}),
                   } as ExchangeItem;
                 })
             : [],

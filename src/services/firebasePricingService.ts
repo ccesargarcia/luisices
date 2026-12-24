@@ -30,6 +30,7 @@ import {
   ProductionTrackingRecord,
 } from '../app/types';
 import { DEFAULT_PRICING_SETTINGS } from '../app/utils/pricingCalculations';
+import { resolveCostSnapshotOnCancel } from '../app/utils/supplyHelpers';
 
 const SUPPLIES_COLLECTION = 'supplies';
 const RECIPES_COLLECTION = 'pricingRecipes';
@@ -285,6 +286,7 @@ class FirebasePricingService {
       currentStock: data.currentStock != null ? Number(data.currentStock) : undefined,
       minStock: data.minStock != null ? Number(data.minStock) : undefined,
       needsReorder: Boolean(data.needsReorder),
+      lastPurchaseId: data.lastPurchaseId || null,
       createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt || new Date().toISOString(),
       updatedAt: data.updatedAt?.toDate?.()?.toISOString() || data.updatedAt || undefined,
     };
@@ -445,6 +447,7 @@ class FirebasePricingService {
       cancellationReason: data.cancellationReason || null,
       revertedQuantity: data.revertedQuantity != null ? Number(data.revertedQuantity) : undefined,
       unreversedQuantity: data.unreversedQuantity != null ? Number(data.unreversedQuantity) : undefined,
+      previousSupplyState: data.previousSupplyState || null,
     };
   }
 
@@ -480,6 +483,129 @@ class FirebasePricingService {
     return snap.docs
       .map((d) => this.mapPurchaseHistoryDoc(d.id, d.data()))
       .sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  /**
+   * Cria um novo insumo E registra sua compra inicial na mesma transação atômica,
+   * garantindo que o estoque NÃO seja duplicado e que retries sejam idempotentes.
+   */
+  async createSupplyWithInitialPurchase(params: {
+    idempotencyKey?: string;
+    supply: Omit<SupplyItem, 'id' | 'userId' | 'createdAt' | 'updatedAt'>;
+    purchase?: {
+      date?: string;
+      store?: string;
+      quantity?: number;
+      price?: number;
+      shippingCost?: number;
+      notes?: string | null;
+    };
+  }): Promise<{ supply: SupplyItem; purchase: PurchaseHistoryItem }> {
+    this.validateSupplyPayload(params.supply, true);
+    const userId = this.getCurrentUserId();
+
+    const price = Number(params.purchase?.price ?? params.supply.purchasePrice);
+    const shippingCost = Number(params.purchase?.shippingCost ?? params.supply.shippingCost) || 0;
+    const quantity = Number(params.purchase?.quantity ?? params.supply.packageQuantity);
+
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error('A quantidade da compra deve ser um número positivo.');
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error('O valor pago da compra não pode ser negativo.');
+    }
+    if (!Number.isFinite(shippingCost) || shippingCost < 0) {
+      throw new Error('O frete não pode ser negativo.');
+    }
+
+    const totalPrice = price + shippingCost;
+    const calculatedUnitCost = quantity > 0 ? Math.round((totalPrice / quantity) * 10000) / 10000 : 0;
+    const purchaseDate = params.purchase?.date || params.supply.lastPurchaseDate || new Date().toISOString().slice(0, 10);
+    const store = (params.purchase?.store ?? params.supply.supplier ?? '').trim() || 'Não especificado';
+
+    const scopedDocId = params.idempotencyKey
+      ? (params.idempotencyKey.startsWith(`${userId}_`) ? params.idempotencyKey : `${userId}_${params.idempotencyKey}`)
+      : undefined;
+
+    const purchaseDocRef = scopedDocId
+      ? doc(db, PURCHASE_HISTORY_COLLECTION, scopedDocId)
+      : doc(collection(db, PURCHASE_HISTORY_COLLECTION));
+
+    const newSupplyDocRef = doc(collection(db, SUPPLIES_COLLECTION));
+
+    return await runTransaction(db, async (transaction) => {
+      const existingPurchaseSnap = await transaction.get(purchaseDocRef);
+      if (existingPurchaseSnap.exists()) {
+        const existingPurchase = this.mapPurchaseHistoryDoc(existingPurchaseSnap.id, existingPurchaseSnap.data());
+        let existingSupply: SupplyItem | null = null;
+        if (existingPurchase.supplyId) {
+          const existingSupplySnap = await transaction.get(doc(db, SUPPLIES_COLLECTION, existingPurchase.supplyId));
+          if (existingSupplySnap.exists()) {
+            existingSupply = this.mapSupplyDoc(existingSupplySnap.id, existingSupplySnap.data());
+          }
+        }
+        return {
+          supply: existingSupply || this.mapSupplyDoc(existingPurchase.supplyId || newSupplyDocRef.id, {
+            ...params.supply,
+            userId,
+            currentStock: quantity,
+          }),
+          purchase: existingPurchase,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const minStock = Number(params.supply.minStock) || 0;
+      const isReorder = (minStock > 0 && quantity <= minStock) || Boolean(params.supply.needsReorder);
+
+      const supplyPayload = sanitizeForFirestore({
+        ...params.supply,
+        name: params.supply.name.trim(),
+        purchasePrice: price,
+        shippingCost,
+        totalPrice,
+        packageQuantity: quantity,
+        unitCost: calculatedUnitCost,
+        supplier: params.supply.supplier || (store !== 'Não especificado' ? store : null),
+        lastPurchaseDate: purchaseDate,
+        notes: params.supply.notes || null,
+        currentStock: quantity,
+        minStock: params.supply.minStock,
+        needsReorder: isReorder,
+        lastPurchaseId: purchaseDocRef.id,
+        userId,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const purchasePayload = sanitizeForFirestore({
+        idempotencyKey: params.idempotencyKey || purchaseDocRef.id,
+        supplyId: newSupplyDocRef.id,
+        supplyName: params.supply.name.trim(),
+        category: params.supply.category,
+        date: purchaseDate,
+        store,
+        quantity,
+        unit: params.supply.unit,
+        price,
+        shippingCost,
+        totalPrice,
+        unitCost: calculatedUnitCost,
+        notes: params.purchase?.notes ?? params.supply.notes ?? null,
+        userId,
+        status: 'active' as const,
+        previousSupplyState: null,
+        createdAt: now,
+      });
+
+      transaction.set(newSupplyDocRef, supplyPayload);
+      transaction.set(purchaseDocRef, purchasePayload);
+
+      return {
+        supply: { id: newSupplyDocRef.id, ...supplyPayload },
+        purchase: { id: purchaseDocRef.id, ...purchasePayload },
+      };
+    });
   }
 
   /**
@@ -522,6 +648,9 @@ class FirebasePricingService {
         return this.mapPurchaseHistoryDoc(existingSnap.id, existingSnap.data());
       }
 
+      let previousSupplyState: PurchaseHistoryItem['previousSupplyState'] = null;
+      let effectiveOwnerUserId = userId;
+
       // 2. Se houver um insumo vinculado, lê e atualiza estoque e custos atomicamente
       if (record.supplyId) {
         const supplyDocRef = doc(db, SUPPLIES_COLLECTION, record.supplyId);
@@ -529,6 +658,32 @@ class FirebasePricingService {
 
         if (supplySnap.exists()) {
           const currentSupplyData = supplySnap.data();
+          if (currentSupplyData.userId) {
+            effectiveOwnerUserId = String(currentSupplyData.userId);
+          }
+          const prevPurchasePrice = Number(currentSupplyData.purchasePrice) || 0;
+          const prevShippingCost = Number(currentSupplyData.shippingCost) || 0;
+          const prevPackageQuantity = Number(currentSupplyData.packageQuantity) || 1;
+          const prevTotalPrice =
+            currentSupplyData.totalPrice != null
+              ? Number(currentSupplyData.totalPrice)
+              : prevPurchasePrice + prevShippingCost;
+          const prevUnitCost =
+            currentSupplyData.unitCost != null
+              ? Number(currentSupplyData.unitCost)
+              : (prevPackageQuantity > 0 ? prevTotalPrice / prevPackageQuantity : 0);
+
+          previousSupplyState = {
+            unitCost: prevUnitCost,
+            purchasePrice: prevPurchasePrice,
+            shippingCost: prevShippingCost,
+            totalPrice: prevTotalPrice,
+            packageQuantity: prevPackageQuantity,
+            supplier: currentSupplyData.supplier || null,
+            lastPurchaseDate: currentSupplyData.lastPurchaseDate || null,
+            sourcePurchaseId: currentSupplyData.lastPurchaseId || null,
+          };
+
           const oldStock = Number(currentSupplyData.currentStock) || 0;
           const newStock = oldStock + quantity;
           const minStock = Number(currentSupplyData.minStock) || 0;
@@ -538,6 +693,7 @@ class FirebasePricingService {
             supplyDocRef,
             sanitizeForFirestore({
               lastPurchaseDate: record.date,
+              lastPurchaseId: purchaseDocRef.id,
               supplier: record.store,
               purchasePrice: price,
               shippingCost: shippingCost,
@@ -552,7 +708,7 @@ class FirebasePricingService {
         }
       }
 
-      // 3. Grava o histórico de compras na mesma transação atômica
+      // 3. Grava o histórico de compras na mesma transação atômica com escopo consistente ao insumo
       const payload = sanitizeForFirestore({
         ...record,
         idempotencyKey: record.idempotencyKey || purchaseDocRef.id,
@@ -560,8 +716,9 @@ class FirebasePricingService {
         shippingCost,
         totalPrice,
         unitCost: calculatedUnitCost,
-        userId,
+        userId: effectiveOwnerUserId,
         status: 'active' as const,
+        previousSupplyState,
         createdAt: new Date().toISOString(),
       });
 
@@ -579,93 +736,280 @@ class FirebasePricingService {
    * - Preserva o registro histórico como 'cancelled' para auditoria.
    * - Suporta cancelamento repetido idempotente.
    * - Trata estoques parcialmente consumidos: estorna até o limite disponível sem deixar saldo negativo.
-   * - Não restaura nem corrompe custos unitários de fichas em uso cegamente.
+   * - Restaura/recalcula o custo do insumo pela política de último custo de compra ativo,
+   *   tratando estornos fora de ordem cronológica e preservando o custo em registros legados
+   *   sem previousSupplyState e sem outra compra ativa.
    */
   async cancelPurchaseRecord(
     id: string,
     options?: { reason?: string }
-  ): Promise<{ success: boolean; purchase: PurchaseHistoryItem; revertedQuantity: number; unreversedQuantity: number }> {
+  ): Promise<{
+    success: boolean;
+    purchase: PurchaseHistoryItem;
+    revertedQuantity: number;
+    unreversedQuantity: number;
+    costRestored: boolean;
+  }> {
     const purchaseDocRef = doc(db, PURCHASE_HISTORY_COLLECTION, id);
 
-    return await runTransaction(db, async (transaction) => {
-      const purchaseSnap = await transaction.get(purchaseDocRef);
-      if (!purchaseSnap.exists()) {
-        throw new Error('Registro de compra não encontrado.');
-      }
+    const MAX_ATTEMPTS = 3;
+    const STALE_CANDIDATES_ERROR = '__STALE_PURCHASE_CANDIDATES__';
 
-      const purchaseData = purchaseSnap.data();
-
-      // Idempotência: se já foi cancelado anteriormente, retorna sem alterar saldo novamente
-      if (purchaseData.status === 'cancelled') {
-        return {
-          success: true,
-          purchase: this.mapPurchaseHistoryDoc(purchaseSnap.id, purchaseData),
-          revertedQuantity: Number(purchaseData.revertedQuantity) || 0,
-          unreversedQuantity: Number(purchaseData.unreversedQuantity) || 0,
-        };
-      }
-
-      const purchaseQuantity = Number(purchaseData.quantity) || 0;
-      let revertedQuantity = 0;
-      let unreversedQuantity = 0;
-
-      // Se houver insumo vinculado, ajusta o estoque atomicamente
-      if (purchaseData.supplyId) {
-        const supplyDocRef = doc(db, SUPPLIES_COLLECTION, purchaseData.supplyId);
-        const supplySnap = await transaction.get(supplyDocRef);
-
-        if (supplySnap.exists()) {
-          const supplyData = supplySnap.data();
-          const currentStock = Number(supplyData.currentStock) || 0;
-
-          // Se a compra foi consumida total ou parcialmente, estorna apenas a quantidade ainda disponível
-          revertedQuantity = Math.min(Math.max(0, currentStock), purchaseQuantity);
-          unreversedQuantity = purchaseQuantity - revertedQuantity;
-          const newStock = Math.max(0, currentStock - revertedQuantity);
-
-          const minStock = Number(supplyData.minStock) || 0;
-          const isReorder = minStock > 0 ? newStock <= minStock : (supplyData.needsReorder || false);
-
-          transaction.update(
-            supplyDocRef,
-            sanitizeForFirestore({
-              currentStock: newStock,
-              needsReorder: isReorder,
-              updatedAt: new Date().toISOString(),
-            })
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      // Leitura prévia fora da transação (Web SDK não aceita query dentro de runTransaction)
+      // para descobrir compras candidatas do mesmo insumo e usuário; todas serão relidas atomicamente na tx.
+      let candidateIds: string[] = [];
+      const preSnap = await getDoc(purchaseDocRef);
+      if (preSnap.exists()) {
+        const preData = preSnap.data();
+        if (preData.supplyId && preData.userId && preData.status !== 'cancelled') {
+          const siblingsQuery = query(
+            collection(db, PURCHASE_HISTORY_COLLECTION),
+            where('userId', '==', preData.userId),
+            where('supplyId', '==', preData.supplyId)
           );
+          const siblingsSnap = await getDocs(siblingsQuery);
+          candidateIds = siblingsSnap.docs
+            .map((d) => d.id)
+            .filter((docId) => docId !== id);
         }
       }
 
-      const updatedPurchase = {
-        ...purchaseData,
-        status: 'cancelled' as const,
-        cancelledAt: new Date().toISOString(),
-        cancellationReason: options?.reason || 'Cancelamento/estorno de compra',
-        revertedQuantity,
-        unreversedQuantity,
-        updatedAt: new Date().toISOString(),
-      };
+      try {
+        return await runTransaction(db, async (transaction) => {
+          const purchaseSnap = await transaction.get(purchaseDocRef);
+          if (!purchaseSnap.exists()) {
+            throw new Error('Registro de compra não encontrado.');
+          }
 
-      transaction.update(purchaseDocRef, sanitizeForFirestore(updatedPurchase));
+          const purchaseData = purchaseSnap.data();
 
-      return {
-        success: true,
-        purchase: this.mapPurchaseHistoryDoc(purchaseSnap.id, updatedPurchase),
-        revertedQuantity,
-        unreversedQuantity,
-      };
-    });
+          // Idempotência: se já foi cancelado anteriormente, retorna sem alterar saldo novamente
+          if (purchaseData.status === 'cancelled') {
+            return {
+              success: true,
+              purchase: this.mapPurchaseHistoryDoc(purchaseSnap.id, purchaseData),
+              revertedQuantity: Number(purchaseData.revertedQuantity) || 0,
+              unreversedQuantity: Number(purchaseData.unreversedQuantity) || 0,
+              costRestored: Boolean(purchaseData.costRestored),
+            };
+          }
+
+          const purchaseQuantity = Number(purchaseData.quantity) || 0;
+          let revertedQuantity = 0;
+          let unreversedQuantity = 0;
+          let costRestored = false;
+
+          // Lê atomicamente as compras irmãs do mesmo insumo para decisão consistente de custo
+          const allPurchasesForSupply: PurchaseHistoryItem[] = [
+            this.mapPurchaseHistoryDoc(purchaseSnap.id, purchaseData),
+          ];
+          const knownIds = new Set<string>([purchaseSnap.id]);
+          for (const candidateId of candidateIds) {
+            const sibSnap = await transaction.get(doc(db, PURCHASE_HISTORY_COLLECTION, candidateId));
+            if (sibSnap.exists()) {
+              allPurchasesForSupply.push(this.mapPurchaseHistoryDoc(sibSnap.id, sibSnap.data()));
+              knownIds.add(sibSnap.id);
+            }
+          }
+
+          // Se houver insumo vinculado, ajusta o estoque e o custo atomicamente
+          if (purchaseData.supplyId) {
+            const supplyDocRef = doc(db, SUPPLIES_COLLECTION, purchaseData.supplyId);
+            const supplySnap = await transaction.get(supplyDocRef);
+
+            if (supplySnap.exists()) {
+              const supplyData = supplySnap.data();
+
+              // Revalidação de concorrência (Codex P1 + P2): se lastPurchaseId não está em knownIds,
+              // verifica se o documento realmente existe (compra concorrente real) ou se foi excluído fisicamente.
+              if (supplyData.lastPurchaseId && !knownIds.has(String(supplyData.lastPurchaseId))) {
+                const lastRef = doc(db, PURCHASE_HISTORY_COLLECTION, String(supplyData.lastPurchaseId));
+                const lastSnap = await transaction.get(lastRef);
+                if (lastSnap.exists()) {
+                  throw new Error(STALE_CANDIDATES_ERROR);
+                }
+              }
+
+              const currentStock = Number(supplyData.currentStock) || 0;
+
+              // Se a compra foi consumida total ou parcialmente, estorna apenas a quantidade ainda disponível
+              revertedQuantity = Math.min(Math.max(0, currentStock), purchaseQuantity);
+              unreversedQuantity = purchaseQuantity - revertedQuantity;
+              const newStock = Math.max(0, currentStock - revertedQuantity);
+
+              const minStock = Number(supplyData.minStock) || 0;
+              const isReorder = minStock > 0 ? newStock <= minStock : (supplyData.needsReorder || false);
+
+              const supplyUpdates: Record<string, any> = {
+                currentStock: newStock,
+                needsReorder: isReorder,
+                updatedAt: new Date().toISOString(),
+              };
+
+              const resolvedCost = resolveCostSnapshotOnCancel(id, allPurchasesForSupply);
+              if (resolvedCost) {
+                supplyUpdates.unitCost = resolvedCost.unitCost;
+                supplyUpdates.purchasePrice = resolvedCost.purchasePrice;
+                supplyUpdates.shippingCost = resolvedCost.shippingCost;
+                supplyUpdates.totalPrice = resolvedCost.totalPrice;
+                supplyUpdates.packageQuantity = resolvedCost.packageQuantity;
+                supplyUpdates.supplier = resolvedCost.supplier ?? null;
+                supplyUpdates.lastPurchaseDate = resolvedCost.lastPurchaseDate ?? null;
+                supplyUpdates.lastPurchaseId = resolvedCost.sourcePurchaseId ?? null;
+                costRestored = true;
+              }
+
+              transaction.update(supplyDocRef, sanitizeForFirestore(supplyUpdates));
+            }
+          }
+
+          const updatedPurchase = {
+            ...purchaseData,
+            status: 'cancelled' as const,
+            cancelledAt: new Date().toISOString(),
+            cancellationReason: options?.reason || 'Cancelamento/estorno de compra',
+            revertedQuantity,
+            unreversedQuantity,
+            costRestored,
+            updatedAt: new Date().toISOString(),
+          };
+
+          transaction.update(purchaseDocRef, sanitizeForFirestore(updatedPurchase));
+
+          return {
+            success: true,
+            purchase: this.mapPurchaseHistoryDoc(purchaseSnap.id, updatedPurchase),
+            revertedQuantity,
+            unreversedQuantity,
+            costRestored,
+          };
+        });
+      } catch (err: any) {
+        if (err?.message === STALE_CANDIDATES_ERROR && attempt < MAX_ATTEMPTS - 1) {
+          continue;
+        }
+        if (err?.message === STALE_CANDIDATES_ERROR) {
+          throw new Error('Uma nova compra concorrente foi registrada para este insumo. Tente estornar novamente.');
+        }
+        throw err;
+      }
+    }
+
+    throw new Error('Não foi possível concluir o estorno da compra.');
   }
 
   /**
    * Exclusão física de registro de compra (com opção de estornar estoque antes caso ainda esteja ativo).
+   * - Todas as leituras ocorrem antes de qualquer escrita (requisito do Firestore Web SDK).
+   * - Preserva a cadeia de restauração de custo reapontando dependentes e lastPurchaseId do insumo.
    */
   async deletePurchaseRecord(id: string, options?: { revertStock?: boolean }): Promise<void> {
     if (options?.revertStock) {
       await this.cancelPurchaseRecord(id);
     }
-    await deleteDoc(doc(db, PURCHASE_HISTORY_COLLECTION, id));
+
+    const MAX_ATTEMPTS = 3;
+    const STALE_CANDIDATES_ERROR = '__STALE_DELETE_CANDIDATES__';
+    const purchaseDocRef = doc(db, PURCHASE_HISTORY_COLLECTION, id);
+
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const targetSnap = await getDoc(purchaseDocRef);
+      let siblingIds: string[] = [];
+
+      if (targetSnap.exists()) {
+        const targetData = targetSnap.data();
+        if (targetData.userId && targetData.supplyId) {
+          const siblingsQuery = query(
+            collection(db, PURCHASE_HISTORY_COLLECTION),
+            where('userId', '==', targetData.userId),
+            where('supplyId', '==', targetData.supplyId)
+          );
+          const siblingsSnap = await getDocs(siblingsQuery);
+          siblingIds = siblingsSnap.docs
+            .map((d) => d.id)
+            .filter((docId) => docId !== id);
+        }
+      }
+
+      try {
+        await runTransaction(db, async (transaction) => {
+          // 1. Fase de leituras (antes de qualquer update/delete)
+          const txTargetSnap = await transaction.get(purchaseDocRef);
+          if (!txTargetSnap.exists()) return;
+
+          const targetData = txTargetSnap.data();
+          const targetPrevState = targetData.previousSupplyState || null;
+
+          const supplyDocRef = targetData.supplyId ? doc(db, SUPPLIES_COLLECTION, targetData.supplyId) : null;
+          const supplySnap = supplyDocRef ? await transaction.get(supplyDocRef) : null;
+
+          const knownIds = new Set<string>([id, ...siblingIds]);
+          if (supplySnap?.exists()) {
+            const supplyData = supplySnap.data();
+            if (supplyData.lastPurchaseId && !knownIds.has(String(supplyData.lastPurchaseId))) {
+              const lastRef = doc(db, PURCHASE_HISTORY_COLLECTION, String(supplyData.lastPurchaseId));
+              const lastSnap = await transaction.get(lastRef);
+              if (lastSnap.exists()) {
+                throw new Error(STALE_CANDIDATES_ERROR);
+              }
+            }
+          }
+
+          const dependentRefs: Array<ReturnType<typeof doc>> = [];
+          for (const siblingId of siblingIds) {
+            const siblingRef = doc(db, PURCHASE_HISTORY_COLLECTION, siblingId);
+            const siblingSnap = await transaction.get(siblingRef);
+            if (!siblingSnap.exists()) continue;
+            const siblingData = siblingSnap.data();
+            if (siblingData.previousSupplyState?.sourcePurchaseId === id) {
+              dependentRefs.push(siblingRef);
+            }
+          }
+
+          // 2. Fase de escritas (só atualiza insumo/dependentes se houver referência real a esta compra)
+          const now = new Date().toISOString();
+          if (supplyDocRef && supplySnap?.exists()) {
+            const supplyData = supplySnap.data();
+            if (supplyData.lastPurchaseId === id) {
+              transaction.update(
+                supplyDocRef,
+                sanitizeForFirestore({
+                  lastPurchaseId: targetPrevState?.sourcePurchaseId ?? null,
+                  updatedAt: now,
+                })
+              );
+            }
+          }
+
+          for (const depRef of dependentRefs) {
+            transaction.update(
+              depRef,
+              sanitizeForFirestore({
+                previousSupplyState: targetPrevState,
+                updatedAt: now,
+              })
+            );
+          }
+
+          transaction.delete(purchaseDocRef);
+        });
+        return;
+      } catch (err: any) {
+        if (err?.message === STALE_CANDIDATES_ERROR && attempt < MAX_ATTEMPTS - 1) {
+          continue;
+        }
+        if (err?.message === STALE_CANDIDATES_ERROR) {
+          throw new Error('Uma nova compra concorrente foi registrada para este insumo. Tente excluir novamente.');
+        }
+        if (err?.code === 'permission-denied') {
+          throw new Error(
+            'Esta compra integra o histórico de custos de um insumo. É necessária permissão de edição em Precificação para excluí-la preservando a integridade dos custos.'
+          );
+        }
+        throw err;
+      }
+    }
   }
 
   /**

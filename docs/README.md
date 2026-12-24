@@ -22,7 +22,7 @@ Este diretório consolida a documentação técnica oficial, arquitetura viva e 
 | **[Operação e recuperação](OPERACAO_E_RECUPERACAO.md)** | Auditoria de pedidos, validação E2E, diagnóstico de falhas e recuperação de deploy ou dados. |
 | **[Recuperação HTTPS do GitHub Pages](GITHUB_PAGES_CERT_RECOVERY.md)** | Runbook para renovação do certificado de `luisices.com.br` e `www` atrás da Cloudflare. |
 | **[Monitoramento TLS do GitHub Pages](GITHUB_PAGES_ORIGIN_TLS_MONITORING.md)** | Verificação diária do certificado de origem do GitHub Pages e integração com monitor Push do Uptime Kuma. |
-| **[Segurança de pedidos e limite CEL](SEGURANCA_LIMITE_CEL_PEDIDOS.md)** | Limite de avaliações do Firestore, separação entre gravação direta e Function, autorização e testes de regressão para pedidos com 1–10 itens. |
+| **[Segurança de pedidos e limite CEL](SEGURANCA_LIMITE_CEL_PEDIDOS.md)** | Limite de avaliações do Firestore, separação entre gravação direta e Function, autorização e testes de regressão para pedidos e orçamentos com 1–20 itens. |
 | **[Modelagem de ameaças](MODELAGEM_AMEACAS_SEGURANCA.md)** | Ativos, atores, limites de confiança, controles observados, ameaças STRIDE, riscos residuais e prioridades de mitigação. |
 | **[Autorização de escrita financeira](../specs/features/security-financial-write-authorization/spec.md)** | Prova local, escopo das novas regras, soft delete transacional, critérios de aceitação e limites de publicação. |
 | **[Métricas de pedidos removidos](../specs/features/soft-delete-financial-metrics/spec.md)** | Classificação de soft deletes não pagos, métricas e validação Dev/Beta. |

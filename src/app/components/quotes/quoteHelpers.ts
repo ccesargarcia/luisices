@@ -1,5 +1,6 @@
 import { OrderItem, Quote, QuoteItem, QuoteStatus } from '../../types';
 import { formatCurrency } from '../../utils/currency';
+import { MAX_ORDER_ITEMS } from '../../utils/orderLimits';
 
 export const STATUS_LABELS: Record<QuoteStatus, string> = {
   draft: 'Rascunho',
@@ -141,8 +142,8 @@ export function buildQuoteOrderPricing(
 }
 
 export function validateQuoteMath(items: QuoteItem[], discount = 0, discountType: 'percent' | 'fixed' = 'percent') {
-  if (!Array.isArray(items) || items.length < 1 || items.length > 10) {
-    throw new Error('O orçamento deve ter entre 1 e 10 itens.');
+  if (!Array.isArray(items) || items.length < 1 || items.length > MAX_ORDER_ITEMS) {
+    throw new Error(`O orçamento deve ter entre 1 e ${MAX_ORDER_ITEMS} itens.`);
   }
   for (const item of items) {
     if (!item || typeof item.name !== 'string' || !item.name.trim() || item.name.trim().length > 300

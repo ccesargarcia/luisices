@@ -378,8 +378,8 @@ const TOOLS_METADATA = [
         items: {
           type: 'array',
           minItems: 1,
-          maxItems: 10,
-          description: 'Lista de itens do pedido (até 10 itens). Quando informada, calcula automaticamente quantidade total, resumo do produto e valor total.',
+          maxItems: 20,
+          description: 'Lista de itens do pedido (até 20 itens). Quando informada, calcula automaticamente quantidade total, resumo do produto e valor total.',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -397,8 +397,8 @@ const TOOLS_METADATA = [
         },
         exchangeItems: {
           type: 'array',
-          maxItems: 10,
-          description: 'Itens recebidos em troca na permuta (até 10 itens).',
+          maxItems: 20,
+          description: 'Itens recebidos em troca na permuta (até 20 itens).',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -487,8 +487,8 @@ const TOOLS_METADATA = [
         items: {
           type: 'array',
           minItems: 1,
-          maxItems: 10,
-          description: 'Substitui a lista de itens do pedido (até 10 itens). Use sempre este campo para adicionar itens a um pedido ou editar produtos individuais. Para adicionar um item a um pedido existente: consulte get_order_edit_form, inclua os itens existentes (mantendo seu existingIndex, name, quantity e unitPrice) e adicione o novo item com seu name, quantity e unitPrice (sem existingIndex). Não combine com quantidade geral, totalPrice ou unitPrice.',
+          maxItems: 20,
+          description: 'Substitui a lista de itens do pedido (até 20 itens). Use sempre este campo para adicionar itens a um pedido ou editar produtos individuais. Para adicionar um item a um pedido existente: consulte get_order_edit_form, inclua os itens existentes (mantendo seu existingIndex, name, quantity e unitPrice) e adicione o novo item com seu name, quantity e unitPrice (sem existingIndex). Não combine com quantidade geral, totalPrice ou unitPrice.',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -498,15 +498,15 @@ const TOOLS_METADATA = [
               unitPrice: moneyInput('Preço unitário deste item em reais (0 para brinde).', { minimum: 0, maximum: 1000000 }),
               price: moneyInput('Opcional: subtotal exato deste item em reais. Se informado, preserva centavos exatos de itens legados.', { minimum: 0, maximum: 10000000 }),
               isGift: { type: 'boolean', description: 'Se true, marca o item como brinde (preço unitário R$ 0,00).' },
-              existingIndex: { type: 'integer', minimum: 0, maximum: 9, description: 'Campo interno: índice do item carregado por get_order_edit_form. Preserve ao editar um item existente; omita para item novo.' },
+              existingIndex: { type: 'integer', minimum: 0, maximum: 19, description: 'Campo interno: índice do item carregado por get_order_edit_form. Preserve ao editar um item existente; omita para item novo.' },
             },
           },
         },
         isExchange: { type: 'boolean', description: 'Se true, define o pedido como permuta/parceria (zera cobrança e sinal); se false, reverte para pedido comum.' },
         exchangeItems: {
           type: 'array',
-          maxItems: 10,
-          description: 'Itens recebidos em troca na permuta (até 10 itens).',
+          maxItems: 20,
+          description: 'Itens recebidos em troca na permuta (até 20 itens).',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -901,7 +901,7 @@ const TOOLS_METADATA = [
     name: 'create_quote',
     scope: 'quotes:write',
     summary: 'Criar Novo Orçamento Formal',
-    description: 'Gera e registra um orçamento formal com número sequencial (#ORC-0001), múltiplos itens (1 a 10, com suporte a brinde isGift), desconto (fixo ou percentual), permuta (isExchange), prazo/forma de entrega e condições de pagamento.',
+    description: 'Gera e registra um orçamento formal com número sequencial (#ORC-0001), múltiplos itens (1 a 20, com suporte a brinde isGift), desconto (fixo ou percentual), permuta (isExchange), prazo/forma de entrega e condições de pagamento.',
     requestBody: {
       type: 'object',
       required: ['customerName', 'idempotencyKey'],
@@ -912,8 +912,8 @@ const TOOLS_METADATA = [
         items: {
           type: 'array',
           minItems: 1,
-          maxItems: 10,
-          description: 'Lista de itens do orçamento (1 a 10 itens, com suporte a brinde isGift).',
+          maxItems: 20,
+          description: 'Lista de itens do orçamento (1 a 20 itens, com suporte a brinde isGift).',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -956,7 +956,7 @@ const TOOLS_METADATA = [
     name: 'update_quote',
     scope: 'quotes:write',
     summary: 'Editar Orçamento Existente',
-    description: 'Edita dados comerciais, itens (1 a 10, com suporte a brinde isGift), desconto, permuta, prazo/endereço de entrega, tags e validade de um orçamento ainda não convertido ou cancelado. Exige prévia e confirmação explícita.',
+    description: 'Edita dados comerciais, itens (1 a 20, com suporte a brinde isGift), desconto, permuta, prazo/endereço de entrega, tags e validade de um orçamento ainda não convertido ou cancelado. Exige prévia e confirmação explícita.',
     requestBody: {
       type: 'object',
       required: ['quoteNumber', 'idempotencyKey'],
@@ -968,8 +968,8 @@ const TOOLS_METADATA = [
         items: {
           type: 'array',
           minItems: 1,
-          maxItems: 10,
-          description: 'Substitui a lista de itens do orçamento (1 a 10 itens, com suporte a brinde isGift).',
+          maxItems: 20,
+          description: 'Substitui a lista de itens do orçamento (1 a 20 itens, com suporte a brinde isGift).',
           items: {
             type: 'object',
             required: ['name', 'quantity'],

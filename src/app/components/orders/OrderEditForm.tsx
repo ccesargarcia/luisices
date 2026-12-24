@@ -16,7 +16,7 @@ import { OrderStatus, PaymentStatus, PaymentMethod, Tag, Product } from '../../t
 import { Plus, Trash2, Repeat2, X, Save, Sparkles } from 'lucide-react';
 import { parseDecimalMoneyInput } from '../../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../../utils/formatDecimalMoneyInput';
-import { MAX_ORDER_TAGS } from '../../utils/orderLimits';
+import { MAX_ORDER_ITEMS, MAX_ORDER_TAGS } from '../../utils/orderLimits';
 import { NewOrderItemsSelect } from './NewOrderItemsSelect';
 
 export interface ProductItem {
@@ -292,8 +292,8 @@ export function OrderEditForm({
                 variant="outline"
                 size="sm"
                 className="gap-1 min-h-11 text-xs"
-                disabled={editExchangeItems.length >= 10}
-                title={editExchangeItems.length >= 10 ? 'Limite máximo de 10 itens atingido' : undefined}
+                disabled={editExchangeItems.length >= MAX_ORDER_ITEMS}
+                title={editExchangeItems.length >= MAX_ORDER_ITEMS ? `Limite máximo de ${MAX_ORDER_ITEMS} itens atingido` : undefined}
                 onClick={() =>
                   onEditExchangeItemsChange((prev) => [
                     ...prev,

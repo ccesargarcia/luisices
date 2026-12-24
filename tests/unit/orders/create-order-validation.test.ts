@@ -18,6 +18,33 @@ const baseRequest = (orderData: Record<string, any>) => ({
   data: { orderData },
 });
 
+// Banco em memória capaz de concluir a criação (mesmo modelo do bloco da
+// lojinha abaixo): perfil ativo com orders:create e transações funcionais.
+function makeItemsSuccessDb() {
+  const records = new Map<string, any>();
+  const writes = new Map<string, any>();
+  const ref = (path: string): any => ({
+    path,
+    id: path.split('/').pop(),
+    get: async () => ({
+      exists: true,
+      data: () => ({ active: true, displayName: 'Equipe', permissions: { orders: { create: true }, store: true } }),
+    }),
+    collection: (name: string) => ({ doc: (id?: string) => ref(`${path}/${name}/${id || 'auto'}`) }),
+  });
+  const db: any = {
+    doc: ref,
+    collection: (name: string) => ({ doc: (id?: string) => ref(`${name}/${id || 'generated-1'}`) }),
+    runTransaction: async (fn: any) => fn({
+      get: async (r: any) => ({ exists: records.has(r.path), data: () => records.get(r.path) }),
+      set: (r: any, data: any) => { writes.set(r.path, data); records.set(r.path, data); },
+      update: (r: any, data: any) => { writes.set(r.path, { ...records.get(r.path), ...data }); records.set(r.path, { ...records.get(r.path), ...data }); },
+      create: (r: any, data: any) => { writes.set(r.path, data); },
+    }),
+  };
+  return { db, writes, records };
+}
+
 describe('Unit tests: validação de criação de pedidos (handleCreateOrder)', () => {
   const validOrder = {
     customerName: 'Cliente Teste',
@@ -188,11 +215,11 @@ describe('Unit tests: validação de criação de pedidos (handleCreateOrder)', 
   });
 
   describe('Validações de Itens Estruturados (items)', () => {
-    it('rejeita array de itens vazio ou com mais de 10 itens', async () => {
+    it('rejeita array de itens vazio ou com mais de 20 itens', async () => {
       await expect(handleCreateOrder(baseRequest({ ...validOrder, items: [] }), mockDb))
-        .rejects.toThrow('O pedido deve ter de 1 a 10 itens.');
+        .rejects.toThrow('O pedido deve ter de 1 a 20 itens.');
 
-      const elevenItems = Array.from({ length: 11 }, (_, i) => ({
+      const twentyOneItems = Array.from({ length: 21 }, (_, i) => ({
         name: `Item ${i + 1}`,
         quantity: 1,
         unitPrice: 10,
@@ -200,10 +227,29 @@ describe('Unit tests: validação de criação de pedidos (handleCreateOrder)', 
       }));
       await expect(handleCreateOrder(baseRequest({
         ...validOrder,
-        quantity: 11,
-        price: 110,
-        items: elevenItems,
-      }), mockDb)).rejects.toThrow('O pedido deve ter de 1 a 10 itens.');
+        quantity: 21,
+        price: 210,
+        items: twentyOneItems,
+      }), mockDb)).rejects.toThrow('O pedido deve ter de 1 a 20 itens.');
+    });
+
+    it.each([10, 11, 20])('aceita pedido com %i itens (fronteira do novo teto de 20)', async (count) => {
+      const { db, writes } = makeItemsSuccessDb();
+      const items = Array.from({ length: count }, (_, i) => ({
+        name: `Item ${i + 1}`,
+        quantity: 1,
+        unitPrice: 10,
+        price: 10,
+      }));
+      const result = await handleCreateOrder({
+        auth: { uid: 'user-unit-1', token: { auth_time: 1 } },
+        data: {
+          orderData: { ...validOrder, quantity: count, price: count * 10, items },
+          idempotencyKey: `items-${count}-key`,
+        },
+      }, db);
+      expect(result).toMatchObject({ success: true });
+      expect(writes.get(`orders/items-${count}-key`)?.items).toHaveLength(count);
     });
 
     it('rejeita item com preço unitário negativo, acima de 1.000.000 ou com frações de centavos', async () => {
@@ -270,11 +316,11 @@ describe('Unit tests: validação de criação de pedidos (handleCreateOrder)', 
   });
 
   describe('Validações de Permuta (isExchange e exchangeItems)', () => {
-    it('rejeita permuta com mais de 10 itens recebidos', async () => {
+    it('rejeita permuta com mais de 20 itens recebidos', async () => {
       const exchangeOrder = {
         ...validOrder,
         isExchange: true,
-        exchangeItems: Array.from({ length: 11 }, (_, i) => ({
+        exchangeItems: Array.from({ length: 21 }, (_, i) => ({
           name: `Item Permuta ${i + 1}`,
           quantity: 1,
           value: 10,
@@ -283,6 +329,27 @@ describe('Unit tests: validação de criação de pedidos (handleCreateOrder)', 
 
       await expect(handleCreateOrder(baseRequest(exchangeOrder), mockDb))
         .rejects.toThrow('Itens recebidos na permuta são inválidos.');
+    });
+
+    it.each([11, 20])('aceita permuta com %i itens recebidos (fronteira do novo teto de 20)', async (count) => {
+      const { db, writes } = makeItemsSuccessDb();
+      const result = await handleCreateOrder({
+        auth: { uid: 'user-unit-1', token: { auth_time: 1 } },
+        data: {
+          orderData: {
+            ...validOrder,
+            isExchange: true,
+            exchangeItems: Array.from({ length: count }, (_, i) => ({
+              name: `Item Permuta ${i + 1}`,
+              quantity: 1,
+              value: 10,
+            })),
+          },
+          idempotencyKey: `exchange-${count}-key`,
+        },
+      }, db);
+      expect(result).toMatchObject({ success: true });
+      expect(writes.get(`orders/exchange-${count}-key`)?.exchangeItems).toHaveLength(count);
     });
 
     it('rejeita item de permuta com quantidade zero ou valor negativo', async () => {

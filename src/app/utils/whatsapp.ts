@@ -1,5 +1,11 @@
 import { Order } from '../types';
-import { formatExchangeItems, getExchangeItemsValue } from './exchanges';
+import {
+  formatExchangeItems,
+  getExchangePromisedItems,
+  getExchangePromisedItemsValue,
+  getExchangeReceivedItems,
+  getExchangeReceivedItemsValue,
+} from './exchanges';
 
 /**
  * Normaliza número de telefone brasileiro para envio ao WhatsApp (E.164 sem o sinal de +).
@@ -297,9 +303,23 @@ export function generateExchangeMessage(order: Order, businessName = 'Papelaria 
   msg += `📊 Status: ${statusLabels[order.status] || order.status}\n`;
 
   if (order.exchangeItems?.length) {
-    msg += `\n📦 *Itens recebidos*\n`;
-    msg += `${formatExchangeItems(order.exchangeItems, formatCurrency)}\n`;
-    msg += `Valor estimado: ${formatCurrency(getExchangeItemsValue(order.exchangeItems))}\n`;
+    const promised = getExchangePromisedItems(order.exchangeItems);
+    const received = getExchangeReceivedItems(order.exchangeItems);
+    if (promised.length > 0) {
+      msg += `\n🕒 *Contrapartida combinada*\n`;
+      msg += `${formatExchangeItems(promised, formatCurrency)}\n`;
+      const promisedVal = getExchangePromisedItemsValue(order.exchangeItems);
+      if (promisedVal > 0) {
+        msg += `Valor combinado: ${formatCurrency(promisedVal)}\n`;
+      }
+    }
+    if (received.length > 0) {
+      msg += `\n📦 *Itens recebidos*\n`;
+      msg += `${formatExchangeItems(received, formatCurrency)}\n`;
+      msg += `Valor recebido: ${formatCurrency(getExchangeReceivedItemsValue(order.exchangeItems))}\n`;
+    } else {
+      msg += `\nValor recebido: ${formatCurrency(0)}\n`;
+    }
   }
 
   if (order.exchangeNotes) {
@@ -347,8 +367,21 @@ export function generateExchangeSummaryMessage(
     msg += `   📅 ${formatDate(o.deliveryDate)}\n`;
     msg += `   💰 Custo: ${formatCurrency(o.price || 0)}\n`;
     if (o.exchangeItems?.length) {
-      msg += `   📦 Recebido: ${formatExchangeItems(o.exchangeItems, formatCurrency).replace(/\n/g, '; ')}\n`;
-      msg += `   📊 Valor recebido: ${formatCurrency(getExchangeItemsValue(o.exchangeItems))}\n`;
+      const promised = getExchangePromisedItems(o.exchangeItems);
+      const received = getExchangeReceivedItems(o.exchangeItems);
+      if (promised.length > 0) {
+        msg += `   🕒 Combinado: ${formatExchangeItems(promised, formatCurrency).replace(/\n/g, '; ')}\n`;
+        const promisedVal = getExchangePromisedItemsValue(o.exchangeItems);
+        if (promisedVal > 0) {
+          msg += `   📊 Valor combinado: ${formatCurrency(promisedVal)}\n`;
+        }
+      }
+      if (received.length > 0) {
+        msg += `   📦 Recebido: ${formatExchangeItems(received, formatCurrency).replace(/\n/g, '; ')}\n`;
+        msg += `   📊 Valor recebido: ${formatCurrency(getExchangeReceivedItemsValue(o.exchangeItems))}\n`;
+      } else {
+        msg += `   📊 Valor recebido: ${formatCurrency(0)}\n`;
+      }
     }
     msg += `   📊 ${statusLabels[o.status] || o.status}\n`;
     if (o.exchangeNotes) msg += `   📝 ${o.exchangeNotes}\n`;

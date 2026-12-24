@@ -35,7 +35,7 @@ function orderWithItems(count: number) {
 }
 
 describe('validação de edição complexa de pedido no servidor', () => {
-  it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
+  it.each(Array.from({ length: 20 }, (_, index) => index + 1))(
     'aceita total e quantidade exatos com %i item(ns)',
     (count) => {
       const order = orderWithItems(count);
@@ -51,7 +51,7 @@ describe('validação de edição complexa de pedido no servidor', () => {
     },
   );
 
-  it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
+  it.each(Array.from({ length: 20 }, (_, index) => index + 1))(
     'rejeita total adulterado com %i item(ns)',
     (count) => {
       const order = orderWithItems(count);
@@ -64,7 +64,7 @@ describe('validação de edição complexa de pedido no servidor', () => {
     },
   );
 
-  it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
+  it.each(Array.from({ length: 20 }, (_, index) => index + 1))(
     'rejeita quantidade adulterada com %i item(ns)',
     (count) => {
       const order = orderWithItems(count);
@@ -76,6 +76,34 @@ describe('validação de edição complexa de pedido no servidor', () => {
       }, order, 'owner', ownerProfile)).toThrow(/quantidade e o total/);
     },
   );
+
+  it('rejeita 21 itens na edição complexa (novo teto de 20)', () => {
+    const order = orderWithItems(5);
+    const tooMany = orderWithItems(21);
+    expect(() => validateComplexOrderUpdate({
+      items: tooMany.items,
+      quantity: tooMany.quantity,
+      price: tooMany.price,
+      payment: tooMany.payment,
+    }, order, 'owner', ownerProfile)).toThrow(/de 1 a 20 itens/);
+  });
+
+  it('aceita permuta com 20 itens recebidos e rejeita com 21 na edição complexa', () => {
+    const order = orderWithItems(5);
+    const base = {
+      items: order.items,
+      quantity: order.quantity,
+      price: order.price,
+      payment: order.payment,
+    };
+    const exchange = (count: number) => Array.from({ length: count }, (_, i) => ({
+      name: `Recebido ${i + 1}`, quantity: 1, value: 10,
+    }));
+    expect(validateComplexOrderUpdate({ ...base, exchangeItems: exchange(20) }, order, 'owner', ownerProfile)
+      .exchangeItems).toHaveLength(20);
+    expect(() => validateComplexOrderUpdate({ ...base, exchangeItems: exchange(21) }, order, 'owner', ownerProfile))
+      .toThrow(/permuta são inválidos/);
+  });
 
   it('nega usuário sem permissão, perfil inativo e alteração de campo privilegiado', () => {
     const order = orderWithItems(5);

@@ -136,10 +136,38 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     expect(records.get('catalogOrders/c1').customerNotes).toHaveLength(1000);
   });
 
-  it('recusa converter mais de 10 itens antes de gravar ou vincular o pedido', async () => {
+  it('converte pedido da lojinha com 20 itens (novo teto de conversão)', async () => {
+    const records = new Map([
+      ['catalogOrders/c1', {
+        status: 'received', verifiedByServer: true, subtotal: 20,
+        items: Array.from({ length: 20 }, (_, index) => ({ productId: `p${index}`, productName: `Item ${index}`, quantity: 1, price: 1 })),
+      }],
+      ['users/u1/metadata/counters', { orderCounter: 0 }],
+    ]);
+    const ref = (path) => ({ path, id: path.split('/').pop() });
+    const db = {
+      doc: ref,
+      collection: (name) => ({ doc: (id) => ref(`${name}/${id || 'order1'}`) }),
+      runTransaction: async (fn) => fn({
+        get: async (r) => ({ exists: records.has(r.path), data: () => records.get(r.path) }),
+        set: (r, data) => records.set(r.path, data),
+        update: (r, data) => records.set(r.path, { ...records.get(r.path), ...data }),
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
+    const scope = { uid: 'u1', active: true, mcpScopes: ['store:write', 'orders:create'], permissions: { store: true, orders: { create: true } } };
+    const result = await executor.executeConvertCatalogOrderToOrder({
+      catalogOrderId: 'c1', customerName: 'Cliente', deliveryDate: '2099-01-01', idempotencyKey: 'catalog-convert-20', confirmed: true,
+    }, scope);
+    expect(result).toMatchObject({ success: true });
+    expect(records.get('orders/order1').items).toHaveLength(20);
+    expect(records.get('catalogOrders/c1')).toMatchObject({ status: 'converted', convertedOrderId: 'order1' });
+  });
+
+  it('recusa converter mais de 20 itens antes de gravar ou vincular o pedido', async () => {
     const records = new Map([['catalogOrders/c1', {
-      status: 'received', verifiedByServer: true, subtotal: 11,
-      items: Array.from({ length: 11 }, (_, index) => ({ productId: `p${index}`, productName: `Item ${index}`, quantity: 1, price: 1 })),
+      status: 'received', verifiedByServer: true, subtotal: 21,
+      items: Array.from({ length: 21 }, (_, index) => ({ productId: `p${index}`, productName: `Item ${index}`, quantity: 1, price: 1 })),
     }]]);
     const writes = [];
     const ref = (path) => ({ path, id: path.split('/').pop() });
