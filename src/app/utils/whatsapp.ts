@@ -303,9 +303,23 @@ export function generateExchangeMessage(order: Order, businessName = 'Papelaria 
   msg += `📊 Status: ${statusLabels[order.status] || order.status}\n`;
 
   if (order.exchangeItems?.length) {
-    msg += `\n📦 *Itens recebidos*\n`;
-    msg += `${formatExchangeItems(order.exchangeItems, formatCurrency)}\n`;
-    msg += `Valor estimado: ${formatCurrency(getExchangeItemsValue(order.exchangeItems))}\n`;
+    const promised = getExchangePromisedItems(order.exchangeItems);
+    const received = getExchangeReceivedItems(order.exchangeItems);
+    if (promised.length > 0) {
+      msg += `\n🕒 *Contrapartida combinada*\n`;
+      msg += `${formatExchangeItems(promised, formatCurrency)}\n`;
+      const promisedVal = getExchangePromisedItemsValue(order.exchangeItems);
+      if (promisedVal > 0) {
+        msg += `Valor combinado: ${formatCurrency(promisedVal)}\n`;
+      }
+    }
+    if (received.length > 0) {
+      msg += `\n📦 *Itens recebidos*\n`;
+      msg += `${formatExchangeItems(received, formatCurrency)}\n`;
+      msg += `Valor recebido: ${formatCurrency(getExchangeReceivedItemsValue(order.exchangeItems))}\n`;
+    } else {
+      msg += `\nValor recebido: ${formatCurrency(0)}\n`;
+    }
   }
 
   if (order.exchangeNotes) {

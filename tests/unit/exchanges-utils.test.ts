@@ -16,6 +16,10 @@ import {
   stripExchangeSettledMarker,
 } from '../../src/app/utils/exchanges';
 import type { Order } from '../../src/app/types';
+import {
+  generateExchangeMessage,
+  generateExchangeSummaryMessage,
+} from '../../src/app/utils/whatsapp';
 
 describe('utilitários de permutas (Frente C: P1-4 e P1-5)', () => {
   it('escapa HTML que veio de dados do pedido antes da impressão', () => {
@@ -200,5 +204,48 @@ describe('utilitários de permutas (Frente C: P1-4 e P1-5)', () => {
       compensationStatus: 'settled',
       settlementType: 'by_value',
     });
+  });
+
+  it('separa contrapartida combinada e recebida nas mensagens de WhatsApp (individual e resumo)', () => {
+    const order: Order = {
+      id: 'ex-wa-1',
+      customerId: 'p1',
+      customerName: 'Parceiro WA',
+      customerPhone: '11999999999',
+      productName: 'Kit Cartões',
+      quantity: 1,
+      price: 100,
+      deliveryDate: '2026-12-20',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      status: 'in-progress',
+      isExchange: true,
+      exchangeItems: [
+        { name: 'Reels pendente', quantity: 1, value: 60, status: 'promised' },
+        { name: 'Papel entregue', quantity: 1, value: 40, status: 'received' },
+      ],
+    };
+
+    const singleMsg = generateExchangeMessage(order, 'Luisices');
+    expect(singleMsg).toContain('Contrapartida combinada');
+    expect(singleMsg).toContain('Reels pendente');
+    expect(singleMsg).toContain('Valor combinado: R$\u00a060,00');
+    expect(singleMsg).toContain('Itens recebidos');
+    expect(singleMsg).toContain('Papel entregue');
+    expect(singleMsg).toContain('Valor recebido: R$\u00a040,00');
+
+    const summaryMsg = generateExchangeSummaryMessage('Parceiro WA', [order], 'Luisices');
+    expect(summaryMsg).toContain('Combinado: 1 × Reels pendente');
+    expect(summaryMsg).toContain('Recebido: 1 × Papel entregue');
+    expect(summaryMsg).toContain('Valor recebido: R$\u00a040,00');
+
+    const legacyOnly: Order = {
+      ...order,
+      exchangeItems: [{ name: 'Promessa antiga', quantity: 1, value: 50 }],
+    };
+    const legacyMsg = generateExchangeMessage(legacyOnly, 'Luisices');
+    expect(legacyMsg).toContain('Contrapartida combinada');
+    expect(legacyMsg).toContain('Valor recebido: R$\u00a00,00');
+    expect(legacyMsg).not.toContain('*Itens recebidos*');
   });
 });
