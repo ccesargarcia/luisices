@@ -66,6 +66,7 @@ interface PurchaseHistoryTabProps {
   canDelete?: boolean;
   onRefresh?: () => void;
   openAddPurchaseTrigger?: number;
+  onAddPurchaseTriggerConsumed?: () => void;
 }
 
 const CATEGORY_LABELS: Record<SupplyCategory, string> = {
@@ -105,6 +106,7 @@ export function PurchaseHistoryTab({
   canDelete = true,
   onRefresh,
   openAddPurchaseTrigger,
+  onAddPurchaseTriggerConsumed,
 }: PurchaseHistoryTabProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -174,6 +176,7 @@ export function PurchaseHistoryTab({
   useEffect(() => {
     if (openAddPurchaseTrigger && openAddPurchaseTrigger > 0) {
       openAddDialog();
+      onAddPurchaseTriggerConsumed?.();
     }
   }, [openAddPurchaseTrigger]);
 

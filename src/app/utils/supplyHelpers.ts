@@ -1,6 +1,6 @@
 import type { PurchaseHistoryItem, SupplyItem } from '../types';
 
-export type SupplyStockStatus = 'out_of_stock' | 'low_stock' | 'ok';
+export type SupplyStockStatus = 'out_of_stock' | 'low_stock' | 'ok' | 'not_configured';
 
 export interface SupplyCostSnapshot {
   unitCost: number;
@@ -23,7 +23,7 @@ export interface PurchaseHistoryTotals {
 
 /**
  * Classifica o status de estoque de um insumo sem confundir estoque zerado com "Em dia"
- * quando não houver estoque mínimo configurado.
+ * quando não houver estoque mínimo configurado, e diferenciando insumos legados sem controle de estoque.
  */
 export function getSupplyStockStatus(
   item: Pick<SupplyItem, 'currentStock' | 'minStock' | 'needsReorder'>
@@ -31,10 +31,13 @@ export function getSupplyStockStatus(
   const current = item.currentStock;
   const min = Number(item.minStock) || 0;
 
-  if (current !== undefined && Number(current) <= 0) {
+  if (current === undefined || current === null) {
+    return Boolean(item.needsReorder) ? 'low_stock' : 'not_configured';
+  }
+  if (Number(current) <= 0) {
     return 'out_of_stock';
   }
-  if ((current !== undefined && min > 0 && Number(current) <= min) || Boolean(item.needsReorder)) {
+  if ((min > 0 && Number(current) <= min) || Boolean(item.needsReorder)) {
     return 'low_stock';
   }
   return 'ok';
@@ -46,7 +49,8 @@ export function getSupplyStockStatus(
 export function supplyNeedsAttention(
   item: Pick<SupplyItem, 'currentStock' | 'minStock' | 'needsReorder'>
 ): boolean {
-  return getSupplyStockStatus(item) !== 'ok';
+  const status = getSupplyStockStatus(item);
+  return status === 'out_of_stock' || status === 'low_stock';
 }
 
 /**

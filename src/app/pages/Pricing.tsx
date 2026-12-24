@@ -374,6 +374,7 @@ export function Pricing() {
             canEdit={canEdit}
             canDelete={canDelete}
             openAddSupplyTrigger={openAddSupplyTrigger}
+            onAddSupplyTriggerConsumed={() => setOpenAddSupplyTrigger(0)}
           />
         </TabsContent>
 
@@ -387,6 +388,7 @@ export function Pricing() {
             canEdit={canEdit}
             canDelete={canDelete}
             openAddPurchaseTrigger={openAddPurchaseTrigger}
+            onAddPurchaseTriggerConsumed={() => setOpenAddPurchaseTrigger(0)}
           />
         </TabsContent>
 
@@ -403,6 +405,7 @@ export function Pricing() {
             canDelete={canDelete}
             onProductSynced={refreshProducts}
             openAddRecipeTrigger={openAddRecipeTrigger}
+            onAddRecipeTriggerConsumed={() => setOpenAddRecipeTrigger(0)}
           />
         </TabsContent>
 
