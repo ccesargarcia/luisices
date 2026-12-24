@@ -1,5 +1,11 @@
 import { Order } from '../types';
-import { formatExchangeItems, getExchangeItemsValue } from './exchanges';
+import {
+  formatExchangeItems,
+  getExchangePromisedItems,
+  getExchangePromisedItemsValue,
+  getExchangeReceivedItems,
+  getExchangeReceivedItemsValue,
+} from './exchanges';
 
 /**
  * Normaliza número de telefone brasileiro para envio ao WhatsApp (E.164 sem o sinal de +).
@@ -347,8 +353,21 @@ export function generateExchangeSummaryMessage(
     msg += `   📅 ${formatDate(o.deliveryDate)}\n`;
     msg += `   💰 Custo: ${formatCurrency(o.price || 0)}\n`;
     if (o.exchangeItems?.length) {
-      msg += `   📦 Recebido: ${formatExchangeItems(o.exchangeItems, formatCurrency).replace(/\n/g, '; ')}\n`;
-      msg += `   📊 Valor recebido: ${formatCurrency(getExchangeItemsValue(o.exchangeItems))}\n`;
+      const promised = getExchangePromisedItems(o.exchangeItems);
+      const received = getExchangeReceivedItems(o.exchangeItems);
+      if (promised.length > 0) {
+        msg += `   🕒 Combinado: ${formatExchangeItems(promised, formatCurrency).replace(/\n/g, '; ')}\n`;
+        const promisedVal = getExchangePromisedItemsValue(o.exchangeItems);
+        if (promisedVal > 0) {
+          msg += `   📊 Valor combinado: ${formatCurrency(promisedVal)}\n`;
+        }
+      }
+      if (received.length > 0) {
+        msg += `   📦 Recebido: ${formatExchangeItems(received, formatCurrency).replace(/\n/g, '; ')}\n`;
+        msg += `   📊 Valor recebido: ${formatCurrency(getExchangeReceivedItemsValue(o.exchangeItems))}\n`;
+      } else {
+        msg += `   📊 Valor recebido: ${formatCurrency(0)}\n`;
+      }
     }
     msg += `   📊 ${statusLabels[o.status] || o.status}\n`;
     if (o.exchangeNotes) msg += `   📝 ${o.exchangeNotes}\n`;

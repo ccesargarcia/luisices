@@ -1983,8 +1983,14 @@ class AiToolsExecutor {
           const exQty = Number(exItem?.quantity);
           const hasValue = exItem?.value !== undefined && exItem?.value !== null;
           const exVal = hasValue ? Number(exItem.value) : undefined;
+          const hasStatus = exItem?.status !== undefined && exItem?.status !== null && exItem?.status !== '';
+          const exStatus = hasStatus ? String(exItem.status) : undefined;
+          const exReceivedAt = typeof exItem?.receivedAt === 'string' && exItem.receivedAt.trim()
+            ? exItem.receivedAt.trim()
+            : undefined;
           if (!exName || exName.length > 200 || !Number.isSafeInteger(exQty) || exQty < 1 || exQty > 10000
-            || (hasValue && (!Number.isFinite(exVal) || exVal < 0 || exVal > 1000000))) {
+            || (hasValue && (!Number.isFinite(exVal) || exVal < 0 || exVal > 1000000))
+            || (hasStatus && exStatus !== 'promised' && exStatus !== 'received')) {
             const error = new Error('Confira os itens recebidos na permuta: nome, quantidade e valor precisam ser válidos.');
             error.code = 'invalid-argument';
             throw error;
@@ -1993,6 +1999,8 @@ class AiToolsExecutor {
             name: exName,
             quantity: exQty,
             ...(hasValue ? { value: roundMoney(exVal) } : {}),
+            ...(hasStatus ? { status: exStatus } : {}),
+            ...(exReceivedAt ? { receivedAt: exReceivedAt } : {}),
           };
         });
       }
