@@ -1,4 +1,4 @@
-const ORDER_CREATE_WIDGET_URI = 'ui://luisices/order-create/v4.html';
+const ORDER_CREATE_WIDGET_URI = 'ui://luisices/order-create/v5.html';
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
 const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
@@ -694,7 +694,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
     renderForm();
 
     rpc('ui/initialize', {
-      appInfo: { name: 'luisices-order-create', version: '4.0.0' },
+      appInfo: { name: 'luisices-order-create', version: '5.0.0' },
       appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
       protocolVersion: '2026-01-26',
     }).then(async (initResult) => {
