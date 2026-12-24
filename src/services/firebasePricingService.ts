@@ -905,74 +905,107 @@ class FirebasePricingService {
       await this.cancelPurchaseRecord(id);
     }
 
+    const MAX_ATTEMPTS = 3;
+    const STALE_CANDIDATES_ERROR = '__STALE_DELETE_CANDIDATES__';
     const purchaseDocRef = doc(db, PURCHASE_HISTORY_COLLECTION, id);
-    const targetSnap = await getDoc(purchaseDocRef);
-    let siblingIds: string[] = [];
 
-    if (targetSnap.exists()) {
-      const targetData = targetSnap.data();
-      if (targetData.userId && targetData.supplyId) {
-        const siblingsQuery = query(
-          collection(db, PURCHASE_HISTORY_COLLECTION),
-          where('userId', '==', targetData.userId),
-          where('supplyId', '==', targetData.supplyId)
-        );
-        const siblingsSnap = await getDocs(siblingsQuery);
-        siblingIds = siblingsSnap.docs
-          .map((d) => d.id)
-          .filter((docId) => docId !== id);
-      }
-    }
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const targetSnap = await getDoc(purchaseDocRef);
+      let siblingIds: string[] = [];
 
-    await runTransaction(db, async (transaction) => {
-      // 1. Fase de leituras (antes de qualquer update/delete)
-      const txTargetSnap = await transaction.get(purchaseDocRef);
-      if (!txTargetSnap.exists()) return;
-
-      const targetData = txTargetSnap.data();
-      const targetPrevState = targetData.previousSupplyState || null;
-
-      const supplyDocRef = targetData.supplyId ? doc(db, SUPPLIES_COLLECTION, targetData.supplyId) : null;
-      const supplySnap = supplyDocRef ? await transaction.get(supplyDocRef) : null;
-
-      const dependentRefs: Array<ReturnType<typeof doc>> = [];
-      for (const siblingId of siblingIds) {
-        const siblingRef = doc(db, PURCHASE_HISTORY_COLLECTION, siblingId);
-        const siblingSnap = await transaction.get(siblingRef);
-        if (!siblingSnap.exists()) continue;
-        const siblingData = siblingSnap.data();
-        if (siblingData.previousSupplyState?.sourcePurchaseId === id) {
-          dependentRefs.push(siblingRef);
+      if (targetSnap.exists()) {
+        const targetData = targetSnap.data();
+        if (targetData.userId && targetData.supplyId) {
+          const siblingsQuery = query(
+            collection(db, PURCHASE_HISTORY_COLLECTION),
+            where('userId', '==', targetData.userId),
+            where('supplyId', '==', targetData.supplyId)
+          );
+          const siblingsSnap = await getDocs(siblingsQuery);
+          siblingIds = siblingsSnap.docs
+            .map((d) => d.id)
+            .filter((docId) => docId !== id);
         }
       }
 
-      // 2. Fase de escritas
-      const now = new Date().toISOString();
-      if (supplyDocRef && supplySnap?.exists()) {
-        const supplyData = supplySnap.data();
-        if (supplyData.lastPurchaseId === id) {
-          transaction.update(
-            supplyDocRef,
-            sanitizeForFirestore({
-              lastPurchaseId: targetPrevState?.sourcePurchaseId ?? null,
-              updatedAt: now,
-            })
+      try {
+        await runTransaction(db, async (transaction) => {
+          // 1. Fase de leituras (antes de qualquer update/delete)
+          const txTargetSnap = await transaction.get(purchaseDocRef);
+          if (!txTargetSnap.exists()) return;
+
+          const targetData = txTargetSnap.data();
+          const targetPrevState = targetData.previousSupplyState || null;
+
+          const supplyDocRef = targetData.supplyId ? doc(db, SUPPLIES_COLLECTION, targetData.supplyId) : null;
+          const supplySnap = supplyDocRef ? await transaction.get(supplyDocRef) : null;
+
+          const knownIds = new Set<string>([id, ...siblingIds]);
+          if (supplySnap?.exists()) {
+            const supplyData = supplySnap.data();
+            if (supplyData.lastPurchaseId && !knownIds.has(String(supplyData.lastPurchaseId))) {
+              const lastRef = doc(db, PURCHASE_HISTORY_COLLECTION, String(supplyData.lastPurchaseId));
+              const lastSnap = await transaction.get(lastRef);
+              if (lastSnap.exists()) {
+                throw new Error(STALE_CANDIDATES_ERROR);
+              }
+            }
+          }
+
+          const dependentRefs: Array<ReturnType<typeof doc>> = [];
+          for (const siblingId of siblingIds) {
+            const siblingRef = doc(db, PURCHASE_HISTORY_COLLECTION, siblingId);
+            const siblingSnap = await transaction.get(siblingRef);
+            if (!siblingSnap.exists()) continue;
+            const siblingData = siblingSnap.data();
+            if (siblingData.previousSupplyState?.sourcePurchaseId === id) {
+              dependentRefs.push(siblingRef);
+            }
+          }
+
+          // 2. Fase de escritas (só atualiza insumo/dependentes se houver referência real a esta compra)
+          const now = new Date().toISOString();
+          if (supplyDocRef && supplySnap?.exists()) {
+            const supplyData = supplySnap.data();
+            if (supplyData.lastPurchaseId === id) {
+              transaction.update(
+                supplyDocRef,
+                sanitizeForFirestore({
+                  lastPurchaseId: targetPrevState?.sourcePurchaseId ?? null,
+                  updatedAt: now,
+                })
+              );
+            }
+          }
+
+          for (const depRef of dependentRefs) {
+            transaction.update(
+              depRef,
+              sanitizeForFirestore({
+                previousSupplyState: targetPrevState,
+                updatedAt: now,
+              })
+            );
+          }
+
+          transaction.delete(purchaseDocRef);
+        });
+        return;
+      } catch (err: any) {
+        if (err?.message === STALE_CANDIDATES_ERROR && attempt < MAX_ATTEMPTS - 1) {
+          continue;
+        }
+        if (err?.message === STALE_CANDIDATES_ERROR) {
+          throw new Error('Uma nova compra concorrente foi registrada para este insumo. Tente excluir novamente.');
+        }
+        if (err?.code === 'permission-denied') {
+          throw new Error(
+            'Esta compra integra o histórico de custos de um insumo. É necessária permissão de edição em Precificação para excluí-la preservando a integridade dos custos.'
           );
         }
+        throw err;
       }
-
-      for (const depRef of dependentRefs) {
-        transaction.update(
-          depRef,
-          sanitizeForFirestore({
-            previousSupplyState: targetPrevState,
-            updatedAt: now,
-          })
-        );
-      }
-
-      transaction.delete(purchaseDocRef);
-    });
+    }
   }
 
   /**

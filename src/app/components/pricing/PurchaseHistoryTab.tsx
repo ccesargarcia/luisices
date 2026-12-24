@@ -62,6 +62,7 @@ interface PurchaseHistoryTabProps {
   supplies: SupplyItem[];
   loading: boolean;
   canCreate?: boolean;
+  canEdit?: boolean;
   canDelete?: boolean;
   onRefresh?: () => void;
   openAddPurchaseTrigger?: number;
@@ -100,6 +101,7 @@ export function PurchaseHistoryTab({
   supplies,
   loading,
   canCreate = true,
+  canEdit = true,
   canDelete = true,
   onRefresh,
   openAddPurchaseTrigger,
@@ -309,9 +311,9 @@ export function PurchaseHistoryTab({
       setDeleteConfirmOpen(false);
       setItemToDelete(null);
       if (onRefresh) onRefresh();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      toast.error('Erro ao excluir registro');
+      toast.error(err?.message || 'Erro ao excluir registro');
     } finally {
       setDeleting(false);
     }

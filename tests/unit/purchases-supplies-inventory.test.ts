@@ -896,4 +896,94 @@ describe('Frente B (P0-2): Estorno de compra com restauração de custo e histó
     expect(cancelA.success).toBe(true);
     expect(inMemoryStore.get('supplies/supp-del-last').unitCost).toBe(5);
   });
+
+  it('Codex P2: deletePurchaseRecord revalida compras dependentes concorrentes antes de excluir A', async () => {
+    inMemoryStore.set('supplies/supp-del-conc', {
+      name: 'Papel Delete Conc',
+      category: 'papeis',
+      supplier: 'Loja A',
+      lastPurchaseDate: '2026-12-01',
+      lastPurchaseId: 'del-conc-a',
+      packageQuantity: 10,
+      purchasePrice: 60,
+      shippingCost: 0,
+      totalPrice: 60,
+      unitCost: 6,
+      currentStock: 10,
+      unit: 'folha',
+      userId: 'user-123',
+    });
+
+    inMemoryStore.set('purchaseHistory/del-conc-a', {
+      supplyId: 'supp-del-conc',
+      supplyName: 'Papel Delete Conc',
+      category: 'papeis',
+      date: '2026-12-01',
+      store: 'Loja A',
+      quantity: 10,
+      price: 60,
+      shippingCost: 0,
+      totalPrice: 60,
+      unitCost: 6,
+      status: 'cancelled',
+      userId: 'user-123',
+      previousSupplyState: {
+        unitCost: 5,
+        purchasePrice: 50,
+        shippingCost: 0,
+        totalPrice: 50,
+        packageQuantity: 10,
+        supplier: 'Base',
+        lastPurchaseDate: '2026-11-01',
+        sourcePurchaseId: null,
+      },
+    });
+
+    const { getDocs } = await import('firebase/firestore');
+    const origImpl = vi.mocked(getDocs).getMockImplementation()!;
+    let injected = false;
+    vi.mocked(getDocs).mockImplementationOnce(async (q: any) => {
+      const res = await origImpl(q);
+      if (!injected) {
+        injected = true;
+        inMemoryStore.set('purchaseHistory/del-conc-b', {
+          supplyId: 'supp-del-conc',
+          supplyName: 'Papel Delete Conc',
+          category: 'papeis',
+          date: '2026-12-15',
+          store: 'Loja B',
+          quantity: 5,
+          price: 40,
+          shippingCost: 0,
+          totalPrice: 40,
+          unitCost: 8,
+          status: 'active',
+          userId: 'user-123',
+          previousSupplyState: {
+            unitCost: 6,
+            purchasePrice: 60,
+            shippingCost: 0,
+            totalPrice: 60,
+            packageQuantity: 10,
+            supplier: 'Loja A',
+            lastPurchaseDate: '2026-12-01',
+            sourcePurchaseId: 'del-conc-a',
+          },
+        });
+        inMemoryStore.set('supplies/supp-del-conc', {
+          ...inMemoryStore.get('supplies/supp-del-conc'),
+          currentStock: 15,
+          unitCost: 8,
+          lastPurchaseId: 'del-conc-b',
+        });
+      }
+      return res;
+    });
+
+    await firebasePricingService.deletePurchaseRecord('del-conc-a');
+    expect(inMemoryStore.has('purchaseHistory/del-conc-a')).toBe(false);
+    // B deve ter sido reapontada para Base (R$ 5), não para A (R$ 6)
+    expect(inMemoryStore.get('purchaseHistory/del-conc-b').previousSupplyState.unitCost).toBe(5);
+    expect(inMemoryStore.get('purchaseHistory/del-conc-b').previousSupplyState.sourcePurchaseId).toBeNull();
+  });
 });
