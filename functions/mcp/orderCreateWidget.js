@@ -254,8 +254,8 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
       list.querySelectorAll('input:not([type="checkbox"])').forEach((input) => {
         input.addEventListener('input', updateSummary);
       });
-      document.getElementById('items-count-badge').textContent = items.length + '/10 itens (máx. 10)';
-      document.getElementById('add-item').disabled = items.length >= 10;
+      document.getElementById('items-count-badge').textContent = items.length + '/20 itens (máx. 20)';
+      document.getElementById('add-item').disabled = items.length >= 20;
       updateSummary();
     }
     function renderExchangeItems(items) {
@@ -285,7 +285,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
         });
       });
       list.querySelectorAll('input').forEach((input) => input.addEventListener('input', updateExchangeSummary));
-      document.getElementById('add-exchange-item').disabled = items.length >= 10;
+      document.getElementById('add-exchange-item').disabled = items.length >= 20;
       updateExchangeSummary();
     }
     function updateExchangeSummary() {
@@ -333,7 +333,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
       document.getElementById('items-total').textContent = isExchange ? 'R$ 0,00 (Permuta)' : money(total);
 
       const validationEl = document.getElementById('item-validation');
-      if (rows.length > 10) validationEl.textContent = 'O pedido aceita no máximo 10 produtos.';
+      if (rows.length > 20) validationEl.textContent = 'O pedido aceita no máximo 20 produtos.';
       else if (quantity > 100000) validationEl.textContent = 'A soma das quantidades não pode passar de 100.000.';
       else if (!Number.isSafeInteger(totalCents) || totalCents > 1000000000) validationEl.textContent = 'O total do pedido não pode ultrapassar R$ 10.000.000,00.';
       else if (giftOnlyBlocked) validationEl.textContent = 'Pedidos com brinde devem ter pelo menos um item cobrado.';
@@ -346,7 +346,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
         total,
         quantity,
         giftOnlyBlocked,
-        valid: valid && !giftOnlyBlocked && Number.isSafeInteger(totalCents) && totalCents <= 1000000000 && rows.length > 0 && rows.length <= 10 && quantity <= 100000,
+        valid: valid && !giftOnlyBlocked && Number.isSafeInteger(totalCents) && totalCents <= 1000000000 && rows.length > 0 && rows.length <= 20 && quantity <= 100000,
       };
     }
     function updatePaymentDisplay(total) {
@@ -384,7 +384,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
         '<label>Nome do cliente *<input name="customerName" maxlength="200" required value="' + escapeHtml(formState.customerName) + '" placeholder="Ex.: Maria Silva"></label>' +
         '<label>Telefone / WhatsApp<input name="customerPhone" maxlength="50" value="' + escapeHtml(formState.customerPhone) + '" placeholder="(11) 99999-9999"></label>' +
         '<section class="wide section">' +
-          '<div class="section-heading"><div><h3>Produtos *</h3><p id="items-count-badge">1/10 itens (máx. 10)</p></div><button class="add" id="add-item" type="button">＋ Adicionar item</button></div>' +
+          '<div class="section-heading"><div><h3>Produtos *</h3><p id="items-count-badge">1/20 itens (máx. 20)</p></div><button class="add" id="add-item" type="button">＋ Adicionar item</button></div>' +
           '<div id="items-list"></div>' +
           '<div id="item-validation" role="alert" class="hint" style="margin-top:10px"></div>' +
           '<div class="summary"><span>Produtos</span><strong id="items-count"></strong><span>Quantidade total</span><strong id="items-quantity"></strong><span>Total do pedido</span><strong id="items-total" class="grand-total"></strong></div>' +
@@ -429,14 +429,14 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
 
       document.getElementById('add-item').onclick = () => {
         const rows = readItemRows();
-        if (rows.length >= 10) return showError(new Error('O pedido aceita no máximo 10 produtos.'));
+        if (rows.length >= 20) return showError(new Error('O pedido aceita no máximo 20 produtos.'));
         rows.push({ name: '', quantity: 1, unitPrice: 0, isGift: false, rawUnitPrice: '' });
         renderItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, unitPrice: r.rawUnitPrice, isGift: r.isGift })));
         document.querySelector('#items-list .item-row:last-child [data-field="name"]').focus();
       };
       document.getElementById('add-exchange-item').onclick = () => {
         const rows = readExchangeRows();
-        if (rows.length >= 10) return showError(new Error('A permuta aceita no máximo 10 itens.'));
+        if (rows.length >= 20) return showError(new Error('A permuta aceita no máximo 20 itens.'));
         rows.push({ name: '', quantity: 1, unitPrice: null, rawUnitPrice: '' });
         renderExchangeItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, unitPrice: r.rawUnitPrice })));
         document.querySelector('#exchange-items-list .item-row:last-child [data-field="name"]').focus();
@@ -493,7 +493,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
         const exchangeRows = isExchange ? readExchangeRows().filter((r) => r.name.length > 0) : [];
         if (isExchange) {
           const invalidEx = readExchangeRows().some((r) => (r.name || r.rawUnitPrice.trim()) && (!r.name || !Number.isSafeInteger(r.quantity) || r.quantity < 1 || r.quantity > 10000 || (r.rawUnitPrice.trim() && r.unitPrice === null)));
-          if (invalidEx || exchangeRows.length > 10) {
+          if (invalidEx || exchangeRows.length > 20) {
             return showError(new Error('Confira os itens recebidos na permuta: nome, quantidade inteira e valor válido.'));
           }
         }
@@ -653,7 +653,7 @@ const ORDER_CREATE_WIDGET_HTML = `<!doctype html>
         formState.tagsText = src.tags.map((t) => typeof t === 'string' ? t : t?.name).filter(Boolean).join(', ');
       }
       if (Array.isArray(src.items) && src.items.length) {
-        formState.items = src.items.slice(0, 10).map((it) => ({
+        formState.items = src.items.slice(0, 20).map((it) => ({
           name: String(it.name || ''),
           quantity: Number(it.quantity) || 1,
           unitPrice: it.isGift ? '0,00' : formatPrice(it.unitPrice ?? 0),
