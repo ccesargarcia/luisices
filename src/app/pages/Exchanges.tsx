@@ -534,7 +534,7 @@ export function Exchanges() {
           <div class="stat">
             <div class="stat-label">Saldo</div>
             <div class="stat-value ${stats.balance >= 0 ? 'positive' : 'negative'}">
-              ${stats.balance >= 0 ? '+' : ''}R$ ${Math.abs(stats.balance).toFixed(2).replace('.', ',')}
+              ${stats.balance >= 0 ? '+' : ''}${formatCurrency(stats.balance)}
             </div>
           </div>
         </div>

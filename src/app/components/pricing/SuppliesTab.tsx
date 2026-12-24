@@ -69,6 +69,7 @@ interface SuppliesTabProps {
   canDelete?: boolean;
   onRefresh?: () => void;
   openAddSupplyTrigger?: number;
+  onAddSupplyTriggerConsumed?: () => void;
 }
 
 const CATEGORY_MAP: Record<SupplyCategory, { label: string; color: string }> = {
@@ -110,6 +111,7 @@ export function SuppliesTab({
   canDelete = true,
   onRefresh,
   openAddSupplyTrigger,
+  onAddSupplyTriggerConsumed,
 }: SuppliesTabProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -210,6 +212,7 @@ export function SuppliesTab({
   useEffect(() => {
     if (openAddSupplyTrigger && openAddSupplyTrigger > 0) {
       openAddDialog();
+      onAddSupplyTriggerConsumed?.();
     }
   }, [openAddSupplyTrigger]);
 
@@ -595,6 +598,7 @@ export function SuppliesTab({
             const stockStatus = getSupplyStockStatus(item);
             const isOutOfStock = stockStatus === 'out_of_stock';
             const isLow = stockStatus === 'low_stock';
+            const isNotConfigured = stockStatus === 'not_configured';
 
             return (
               <div
@@ -622,6 +626,10 @@ export function SuppliesTab({
                       <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-1 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300 font-medium">
                         <AlertTriangle className="size-3" />
                         Repor
+                      </Badge>
+                    ) : isNotConfigured ? (
+                      <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-normal text-muted-foreground">
+                        Sem controle
                       </Badge>
                     ) : (
                       <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1 font-normal text-muted-foreground">
@@ -727,7 +735,7 @@ export function SuppliesTab({
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
                   <div>
                     Estoque: <strong className={isOutOfStock ? 'text-destructive font-bold' : isLow ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-foreground'}>
-                      {item.currentStock ?? 0} {item.unit}s
+                      {item.currentStock != null ? `${item.currentStock} ${item.unit}s` : '—'}
                     </strong>
                     {item.minStock ? ` (mín: ${item.minStock})` : ''}
                   </div>
@@ -776,6 +784,7 @@ export function SuppliesTab({
                   const stockStatus = getSupplyStockStatus(item);
                   const isOutOfStock = stockStatus === 'out_of_stock';
                   const isLow = stockStatus === 'low_stock';
+                  const isNotConfigured = stockStatus === 'not_configured';
 
                   return (
                     <tr
@@ -875,7 +884,7 @@ export function SuppliesTab({
                         <div className="flex flex-col items-center gap-1">
                           <div className="flex items-center gap-1 text-xs">
                             <span className={`font-semibold ${isOutOfStock ? 'text-destructive font-bold' : isLow ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-foreground'}`}>
-                              {item.currentStock ?? '0'} {item.unit}s
+                              {item.currentStock != null ? `${item.currentStock} ${item.unit}s` : '—'}
                             </span>
                             {item.minStock ? (
                               <span className="text-[10px] text-muted-foreground">
@@ -892,6 +901,10 @@ export function SuppliesTab({
                             <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-1 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300">
                               <AlertTriangle className="size-3" />
                               Repor
+                            </Badge>
+                          ) : isNotConfigured ? (
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-normal text-muted-foreground">
+                              Sem controle
                             </Badge>
                           ) : (
                             <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1 font-normal text-muted-foreground">
@@ -950,6 +963,7 @@ export function SuppliesTab({
             const stockStatus = getSupplyStockStatus(item);
             const isOutOfStock = stockStatus === 'out_of_stock';
             const isLow = stockStatus === 'low_stock';
+            const isNotConfigured = stockStatus === 'not_configured';
 
             return (
               <Card
@@ -977,6 +991,10 @@ export function SuppliesTab({
                         <Badge variant="outline" className="text-[10px] gap-1 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300">
                           <AlertTriangle className="size-3" />
                           Repor
+                        </Badge>
+                      ) : isNotConfigured ? (
+                        <Badge variant="outline" className="text-[10px] font-normal text-muted-foreground">
+                          Sem controle
                         </Badge>
                       ) : null}
                     </div>

@@ -76,6 +76,7 @@ interface PricingCalculatorTabProps {
   onRefresh?: () => void;
   onProductSynced?: () => void;
   openAddRecipeTrigger?: number;
+  onAddRecipeTriggerConsumed?: () => void;
 }
 
 export function PricingCalculatorTab({
@@ -90,6 +91,7 @@ export function PricingCalculatorTab({
   onRefresh,
   onProductSynced,
   openAddRecipeTrigger,
+  onAddRecipeTriggerConsumed,
 }: PricingCalculatorTabProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeSubView, setActiveSubView] = useState<'recipes' | 'kits' | 'tracking'>('recipes');
@@ -256,6 +258,7 @@ export function PricingCalculatorTab({
   useEffect(() => {
     if (openAddRecipeTrigger && openAddRecipeTrigger > 0) {
       openNewRecipeDialog();
+      onAddRecipeTriggerConsumed?.();
     }
   }, [openAddRecipeTrigger]);
 

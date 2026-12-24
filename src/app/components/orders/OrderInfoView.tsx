@@ -23,6 +23,13 @@ import { normalizeOrderItems } from '../../utils/normalizeOrderItems';
 import { reconstructOrderProducts } from '../../utils/reconstructOrderProducts';
 import { useOrders } from '../../../contexts/OrdersContext';
 import { OrderShippingSection } from './OrderShippingSection';
+import {
+  getCompensationStatusLabel,
+  getExchangeOrderCompensationDetail,
+  getExchangePromisedItems,
+  getExchangeReceivedItems,
+  stripExchangeSettledMarker,
+} from '../../utils/exchanges';
 
 export type OrderInfoViewPart = 'summary' | 'payments' | 'shipping' | 'all';
 
@@ -209,58 +216,111 @@ export function OrderInfoView({ order, customer, onOrderUpdated, part = 'all' }:
       )}
 
       {/* Permuta / Parceria */}
-      {order.isExchange && (
-        <div className="flex items-start gap-3 p-4 bg-purple-50 dark:bg-purple-950/20 rounded-lg border border-purple-200 dark:border-purple-800">
-          <Repeat2 className="size-5 text-purple-600 mt-0.5 shrink-0" />
-          <div className="flex-1 space-y-2">
-            <div className="text-sm font-medium text-purple-800 dark:text-purple-300">
-              Permuta / Parceria
-            </div>
-            {order.exchangeItems && order.exchangeItems.length > 0 && (
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-purple-700 dark:text-purple-400">
-                  Itens recebidos:
-                </p>
-                <div className="space-y-0.5">
-                  {order.exchangeItems.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between text-sm text-purple-700 dark:text-purple-400"
-                    >
-                      <span>
-                        {item.quantity > 1 ? `${item.name} (${item.quantity}x)` : item.name}
-                      </span>
-                      {item.value != null && item.value > 0 && (
-                        <span className="text-xs">
-                          {formatCurrency(item.quantity * item.value)}
-                        </span>
-                      )}
-                    </div>
-                  ))}
+      {order.isExchange && (() => {
+        const detail = getExchangeOrderCompensationDetail(order);
+        const promisedItems = getExchangePromisedItems(order.exchangeItems);
+        const receivedItems = getExchangeReceivedItems(order.exchangeItems);
+        const cleanNotes = stripExchangeSettledMarker(order.exchangeNotes);
+        return (
+          <div className="flex items-start gap-3 p-4 bg-muted/40 rounded-lg border border-primary/20">
+            <Repeat2 className="size-5 text-primary mt-0.5 shrink-0" />
+            <div className="flex-1 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-sm font-medium text-foreground">
+                  Permuta / Parceria
                 </div>
-                {(() => {
-                  const total = order.exchangeItems.reduce(
-                    (s, i) => s + i.quantity * (i.value ?? 0),
-                    0
-                  );
-                  return total > 0 ? (
-                    <div className="flex justify-end border-t border-purple-200 pt-1">
-                      <span className="text-xs font-semibold text-purple-800 dark:text-purple-300">
-                        Valor estimado: {formatCurrency(total)}
+                <Badge variant="outline" className="text-[11px] border-primary/30 bg-primary/5 text-primary">
+                  {getCompensationStatusLabel(detail.status, detail.settlementType)}
+                </Badge>
+              </div>
+
+              {detail.hasUnconfirmedLegacyItems && (
+                <p className="text-xs text-amber-700 dark:text-amber-300 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5">
+                  Itens antigos sem confirmação de recebimento estão listados como combinados. Confirme-os na tela de Permutas se já tiverem sido recebidos.
+                </p>
+              )}
+
+              {promisedItems.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Combinado (aguardando confirmação):
+                  </p>
+                  <div className="space-y-0.5">
+                    {promisedItems.map((item, idx) => (
+                      <div
+                        key={`p-${idx}`}
+                        className="flex items-center justify-between text-sm text-muted-foreground"
+                      >
+                        <span>
+                          {item.quantity > 1 ? `${item.name} (${item.quantity}x)` : item.name}
+                        </span>
+                        {item.value != null && item.value > 0 && (
+                          <span className="text-xs tabular-nums">
+                            {formatCurrency(item.quantity * item.value)}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {detail.promisedTotal > 0 && (
+                    <div className="flex justify-end border-t border-border/60 pt-1">
+                      <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                        Total combinado: {formatCurrency(detail.promisedTotal)}
                       </span>
                     </div>
-                  ) : null;
-                })()}
+                  )}
+                </div>
+              )}
+
+              {receivedItems.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                    Itens efetivamente recebidos:
+                  </p>
+                  <div className="space-y-0.5">
+                    {receivedItems.map((item, idx) => (
+                      <div
+                        key={`r-${idx}`}
+                        className="flex items-center justify-between text-sm text-foreground"
+                      >
+                        <span>
+                          {item.quantity > 1 ? `${item.name} (${item.quantity}x)` : item.name}
+                        </span>
+                        {item.value != null && item.value > 0 && (
+                          <span className="text-xs tabular-nums font-medium">
+                            {formatCurrency(item.quantity * item.value)}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-end border-t border-border/60 pt-1">
+                    <span className="text-xs font-semibold text-foreground tabular-nums">
+                      Valor recebido: {formatCurrency(detail.receivedTotal)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground border-t border-border/60 pt-1.5 tabular-nums">
+                <span>Recebido: <strong className="text-foreground">{formatCurrency(detail.receivedTotal)}</strong></span>
+                <span>
+                  Saldo:{' '}
+                  <strong className={detail.balance >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-300'}>
+                    {detail.balance >= 0 ? '+' : ''}{formatCurrency(detail.balance)}
+                  </strong>
+                </span>
               </div>
-            )}
-            {order.exchangeNotes && (
-              <div className="text-sm text-purple-700 dark:text-purple-400">
-                {order.exchangeNotes}
-              </div>
-            )}
+
+              {cleanNotes && (
+                <div className="text-sm text-muted-foreground">
+                  {cleanNotes}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {order.notes && (
         <div className="flex items-start gap-3 p-4 bg-muted rounded-lg">

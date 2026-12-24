@@ -53,8 +53,15 @@ describe('supplyHelpers — Frente B (matriz adversarial)', () => {
     it('classifica estoque positivo acima do mínimo ou sem mínimo como ok', () => {
       expect(getSupplyStockStatus({ currentStock: 10, minStock: 5, needsReorder: false })).toBe('ok');
       expect(getSupplyStockStatus({ currentStock: 10, minStock: 0, needsReorder: false })).toBe('ok');
-      expect(getSupplyStockStatus({ currentStock: undefined, minStock: 0, needsReorder: false })).toBe('ok');
       expect(supplyNeedsAttention({ currentStock: 10, minStock: 5 })).toBe(false);
+    });
+
+    it('classifica estoque ausente (undefined/null) como not_configured ou low_stock se needsReorder', () => {
+      expect(getSupplyStockStatus({ currentStock: undefined, minStock: 0, needsReorder: false })).toBe('not_configured');
+      expect(getSupplyStockStatus({ currentStock: null as unknown as number, minStock: 0, needsReorder: false })).toBe('not_configured');
+      expect(supplyNeedsAttention({ currentStock: undefined, minStock: 0 })).toBe(false);
+      expect(getSupplyStockStatus({ currentStock: undefined, minStock: 0, needsReorder: true })).toBe('low_stock');
+      expect(supplyNeedsAttention({ currentStock: undefined, minStock: 0, needsReorder: true })).toBe(true);
     });
   });
 
