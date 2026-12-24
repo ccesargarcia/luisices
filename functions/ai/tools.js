@@ -6,7 +6,7 @@ const { BUSINESS_TIMEZONE, TOOL_LIMITS } = require('./config');
 const { calculateRecipePricing, calculateHourlyRate, DEFAULT_PRICING_SETTINGS } = require('./pricing/pricingCalculator');
 const { sanitizeCollaboratorInfo, filterOrdersByScope, hasModuleReadPermission } = require('./authorization');
 const { resolvePaymentAmounts, sumPaymentCents, normalizePaymentMethod } = require('./financialMath');
-const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload } = require('./repositories');
+const { normalizeQuoteTags, buildQuoteDocumentPayload, assertQuoteEditable, buildQuoteUpdatePayload, MAX_ORDER_ITEMS } = require('./repositories');
 const catalogTools = require('./catalogTools');
 const { CATALOG_LIST_LIMIT } = require('./catalogLimits');
 
@@ -1801,7 +1801,7 @@ class AiToolsExecutor {
       },
       editableOptions: [
         'Nome e telefone do cliente',
-        'Produtos: nome, quantidade, preço unitário e brinde de cada item; adicionar ou remover itens (até 10)',
+        `Produtos: nome, quantidade, preço unitário e brinde de cada item; adicionar ou remover itens (até ${MAX_ORDER_ITEMS})`,
         ...(!hasStoredItems ? ['Quantidade geral e valor total ou preço unitário do pedido'] : []),
         'Prazo de entrega',
         'Tema do pedido',
@@ -1871,8 +1871,8 @@ class AiToolsExecutor {
     let itemSourceIndexes = null;
     let itemChanges = null;
     if (args.items !== undefined) {
-      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 10) {
-        const error = new Error('Informe de 1 a 10 itens para o pedido.');
+      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > MAX_ORDER_ITEMS) {
+        const error = new Error(`Informe de 1 a ${MAX_ORDER_ITEMS} itens para o pedido.`);
         error.code = 'invalid-argument';
         throw error;
       }
@@ -1903,7 +1903,7 @@ class AiToolsExecutor {
           error.code = 'invalid-argument';
           throw error;
         }
-        if (existingIndex !== undefined && (!Number.isSafeInteger(existingIndex) || existingIndex < 0 || existingIndex > 9 || usedSourceIndexes.has(existingIndex))) {
+        if (existingIndex !== undefined && (!Number.isSafeInteger(existingIndex) || existingIndex < 0 || existingIndex > MAX_ORDER_ITEMS - 1 || usedSourceIndexes.has(existingIndex))) {
           const error = new Error('O índice de um item existente é inválido ou foi repetido. Consulte novamente os itens do pedido.');
           error.code = 'invalid-argument';
           throw error;
@@ -1973,8 +1973,8 @@ class AiToolsExecutor {
       if (args.exchangeItems === null) {
         updates.exchangeItems = null;
       } else {
-        if (!Array.isArray(args.exchangeItems) || args.exchangeItems.length > 10) {
-          const error = new Error('Uma permuta pode ter no máximo 10 itens recebidos.');
+        if (!Array.isArray(args.exchangeItems) || args.exchangeItems.length > MAX_ORDER_ITEMS) {
+          const error = new Error(`Uma permuta pode ter no máximo ${MAX_ORDER_ITEMS} itens recebidos.`);
           error.code = 'invalid-argument';
           throw error;
         }
@@ -2427,8 +2427,8 @@ class AiToolsExecutor {
           price: Number(order.data.price ?? order.data.totalPrice ?? 0),
         }] : []);
 
-    if (existingItems.length >= 10) {
-      const error = new Error('O pedido já atingiu o limite máximo de 10 itens.');
+    if (existingItems.length >= MAX_ORDER_ITEMS) {
+      const error = new Error(`O pedido já atingiu o limite máximo de ${MAX_ORDER_ITEMS} itens.`);
       error.code = 'failed-precondition';
       throw error;
     }
@@ -3242,8 +3242,8 @@ class AiToolsExecutor {
 
     let cleanExchangeItems = null;
     if (args.exchangeItems !== undefined && args.exchangeItems !== null) {
-      if (!Array.isArray(args.exchangeItems) || args.exchangeItems.length > 10) {
-        const error = new Error('Uma permuta pode ter no máximo 10 itens recebidos.');
+      if (!Array.isArray(args.exchangeItems) || args.exchangeItems.length > MAX_ORDER_ITEMS) {
+        const error = new Error(`Uma permuta pode ter no máximo ${MAX_ORDER_ITEMS} itens recebidos.`);
         error.code = 'invalid-argument';
         throw error;
       }
@@ -3272,8 +3272,8 @@ class AiToolsExecutor {
     let parsedItemsPricing = null;
 
     if (args.items !== undefined) {
-      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > 10) {
-        const error = new Error('Informe de 1 a 10 itens para o pedido.');
+      if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > MAX_ORDER_ITEMS) {
+        const error = new Error(`Informe de 1 a ${MAX_ORDER_ITEMS} itens para o pedido.`);
         error.code = 'invalid-argument';
         throw error;
       }
@@ -4560,8 +4560,8 @@ class AiToolsExecutor {
           const quantity = orderItems.reduce((sum, i) => sum + i.quantity, 0) || 1;
           const price = Math.round((Number(quote.totalPrice) || 0) * 100) / 100;
           const totalCents = Math.round(price * 100);
-          if (orderItems.length > 10) {
-            const error = new Error('Um pedido convertido pode conter no máximo 10 itens.');
+          if (orderItems.length > MAX_ORDER_ITEMS) {
+            const error = new Error(`Um pedido convertido pode conter no máximo ${MAX_ORDER_ITEMS} itens.`);
             error.code = 'invalid-argument';
             throw error;
           }
