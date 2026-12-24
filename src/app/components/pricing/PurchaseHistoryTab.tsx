@@ -3,6 +3,7 @@ import { PurchaseHistoryItem, SupplyItem, SupplyCategory, SupplyUnit } from '../
 import { firebasePricingService } from '../../../services/firebasePricingService';
 import { formatCurrency } from '../../utils/currency';
 import { secureRandomId } from '../../utils/random';
+import { computePurchaseHistoryTotals } from '../../utils/supplyHelpers';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -61,6 +62,7 @@ interface PurchaseHistoryTabProps {
   supplies: SupplyItem[];
   loading: boolean;
   canCreate?: boolean;
+  canEdit?: boolean;
   canDelete?: boolean;
   onRefresh?: () => void;
   openAddPurchaseTrigger?: number;
@@ -99,6 +101,7 @@ export function PurchaseHistoryTab({
   supplies,
   loading,
   canCreate = true,
+  canEdit = true,
   canDelete = true,
   onRefresh,
   openAddPurchaseTrigger,
@@ -213,42 +216,52 @@ export function PurchaseHistoryTab({
 
     try {
       setSaving(true);
+      const key = idempotencyKey || `purch_${Date.now()}_${secureRandomId()}`;
 
-      // Se for um insumo novo sem ID prévio, cria primeiro o insumo na Aba 1
-      let targetSupplyId = supplyId;
+      // Se for um insumo novo sem ID prévio, cria insumo e compra inicial na mesma transação (sem duplicar estoque)
       if (supplyId === 'new') {
-        const created = await firebasePricingService.createSupply({
-          name: supplyName.trim(),
+        await firebasePricingService.createSupplyWithInitialPurchase({
+          idempotencyKey: key,
+          supply: {
+            name: supplyName.trim(),
+            category,
+            purchasePrice: numPrice,
+            shippingCost: numShipping,
+            totalPrice: totalPurchasePrice,
+            packageQuantity: numQty,
+            unit,
+            unitCost: calculatedUnitCost,
+            supplier: store.trim() || undefined,
+            lastPurchaseDate: date,
+            notes: notes.trim() || undefined,
+            currentStock: numQty,
+          },
+          purchase: {
+            date,
+            store: store.trim() || 'Não especificado',
+            quantity: numQty,
+            price: numPrice,
+            shippingCost: numShipping,
+            notes: notes.trim() || undefined,
+          },
+        });
+      } else {
+        await firebasePricingService.addPurchaseRecord({
+          idempotencyKey: key,
+          supplyId,
+          supplyName: supplyName.trim(),
           category,
-          purchasePrice: numPrice,
+          date,
+          store: store.trim() || 'Não especificado',
+          quantity: numQty,
+          unit,
+          price: numPrice,
           shippingCost: numShipping,
           totalPrice: totalPurchasePrice,
-          packageQuantity: numQty,
-          unit,
           unitCost: calculatedUnitCost,
-          supplier: store.trim() || undefined,
-          lastPurchaseDate: date,
           notes: notes.trim() || undefined,
-          currentStock: numQty,
         });
-        targetSupplyId = created.id;
       }
-
-      await firebasePricingService.addPurchaseRecord({
-        idempotencyKey: idempotencyKey || `purch_${Date.now()}_${secureRandomId()}`,
-        supplyId: targetSupplyId,
-        supplyName: supplyName.trim(),
-        category,
-        date,
-        store: store.trim() || 'Não especificado',
-        quantity: numQty,
-        unit,
-        price: numPrice,
-        shippingCost: numShipping,
-        totalPrice: totalPurchasePrice,
-        unitCost: calculatedUnitCost,
-        notes: notes.trim() || undefined,
-      });
 
       toast.success('Compra lançada com sucesso no histórico!');
       setDialogOpen(false);
@@ -267,12 +280,15 @@ export function PurchaseHistoryTab({
     try {
       setCancelling(true);
       const res = await firebasePricingService.cancelPurchaseRecord(itemToCancel.id);
+      const costMessage = res.costRestored
+        ? ' Custo unitário recalculado pela última compra ativa.'
+        : ' Custo atual preservado (sem registro anterior para restaurar).';
       if (res.unreversedQuantity > 0) {
         toast.warning(
-          `Compra cancelada! ${res.revertedQuantity} unidades estornadas no estoque. ${res.unreversedQuantity} unidades já haviam sido consumidas.`
+          `Compra cancelada! ${res.revertedQuantity} unidades estornadas no estoque. ${res.unreversedQuantity} unidades já haviam sido consumidas.${costMessage}`
         );
       } else {
-        toast.success(`Compra cancelada e ${res.revertedQuantity} unidades estornadas no estoque!`);
+        toast.success(`Compra cancelada e ${res.revertedQuantity} unidades estornadas no estoque!${costMessage}`);
       }
       setCancelConfirmOpen(false);
       setItemToCancel(null);
@@ -295,9 +311,9 @@ export function PurchaseHistoryTab({
       setDeleteConfirmOpen(false);
       setItemToDelete(null);
       if (onRefresh) onRefresh();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      toast.error('Erro ao excluir registro');
+      toast.error(err?.message || 'Erro ao excluir registro');
     } finally {
       setDeleting(false);
     }
@@ -317,16 +333,9 @@ export function PurchaseHistoryTab({
     });
   }, [historyItems, searchTerm, selectedCategory]);
 
-  // Métricas agregadas
-  const totalSpent = useMemo(() => {
-    return historyItems.reduce((sum, h) => sum + (h.totalPrice || h.price + (h.shippingCost || 0)), 0);
-  }, [historyItems]);
-
-  const currentMonthSpent = useMemo(() => {
-    const currentMonth = new Date().toISOString().slice(0, 7); // YYYY-MM
-    return historyItems
-      .filter((h) => h.date && h.date.startsWith(currentMonth))
-      .reduce((sum, h) => sum + (h.totalPrice || h.price + (h.shippingCost || 0)), 0);
+  // Métricas agregadas líquidas (compras canceladas permanecem no histórico para auditoria, mas não entram nos totais)
+  const { totalSpent, currentMonthSpent, activeCount, cancelledCount } = useMemo(() => {
+    return computePurchaseHistoryTotals(historyItems);
   }, [historyItems]);
 
   return (
@@ -337,11 +346,16 @@ export function PurchaseHistoryTab({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Total Investido em Compras
+                Total Investido Líquido
               </p>
               <h3 className="text-2xl font-black text-foreground mt-1">
                 {formatCurrency(totalSpent)}
               </h3>
+              {cancelledCount > 0 && (
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Exclui {cancelledCount} {cancelledCount === 1 ? 'compra estornada' : 'compras estornadas'}
+                </p>
+              )}
             </div>
             <div className="p-3 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
               <DollarSign className="size-6" />
@@ -369,13 +383,18 @@ export function PurchaseHistoryTab({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Registros de Compra
+                Compras Ativas
               </p>
               <h3 className="text-2xl font-black text-foreground mt-1">
-                {historyItems.length} compras
+                {activeCount} {activeCount === 1 ? 'compra' : 'compras'}
               </h3>
+              {cancelledCount > 0 && (
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {cancelledCount} {cancelledCount === 1 ? 'cancelada no histórico' : 'canceladas no histórico'}
+                </p>
+              )}
             </div>
-            <div className="p-3 rounded-2xl bg-purple-500/10 text-purple-600 dark:text-purple-400">
+            <div className="p-3 rounded-2xl bg-primary/10 text-primary">
               <History className="size-6" />
             </div>
           </CardContent>
@@ -494,9 +513,13 @@ export function PurchaseHistoryTab({
                   {filteredHistory.map((item) => {
                     const totalVal = item.totalPrice || item.price + (item.shippingCost || 0);
                     const unitCostVal = item.quantity > 0 ? totalVal / item.quantity : item.unitCost;
+                    const isCancelled = item.status === 'cancelled';
 
                     return (
-                      <div key={item.id} className="p-3.5 space-y-2.5 transition-colors hover:bg-muted/20">
+                      <div
+                        key={item.id}
+                        className={`p-3.5 space-y-2.5 transition-colors ${isCancelled ? 'opacity-70 bg-muted/20' : 'hover:bg-muted/20'}`}
+                      >
                         {/* Top Bar: Data + Categoria + Status + Ação */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -630,11 +653,12 @@ export function PurchaseHistoryTab({
                     {filteredHistory.map((item) => {
                       const totalVal = item.totalPrice || item.price + (item.shippingCost || 0);
                       const unitCostVal = item.quantity > 0 ? totalVal / item.quantity : item.unitCost;
+                      const isCancelled = item.status === 'cancelled';
 
                       return (
                         <tr
                           key={item.id}
-                          className="hover:bg-muted/30 transition-colors group"
+                          className={`transition-colors group ${isCancelled ? 'opacity-70 bg-muted/20' : 'hover:bg-muted/30'}`}
                         >
                           <td className="p-3 font-semibold whitespace-nowrap text-foreground">
                             <span className="flex items-center gap-1.5">
@@ -666,13 +690,13 @@ export function PurchaseHistoryTab({
                           <td className="p-3 text-right font-medium whitespace-nowrap">
                             {item.quantity} {UNIT_LABELS[item.unit] || item.unit}
                           </td>
-                          <td className="p-3 text-right font-medium text-foreground whitespace-nowrap">
+                          <td className={`p-3 text-right font-medium whitespace-nowrap ${isCancelled ? 'line-through text-muted-foreground' : 'text-foreground'}`}>
                             {formatCurrency(item.price)}
                           </td>
-                          <td className="p-3 text-right text-muted-foreground whitespace-nowrap">
+                          <td className={`p-3 text-right text-muted-foreground whitespace-nowrap ${isCancelled ? 'line-through' : ''}`}>
                             {item.shippingCost ? formatCurrency(item.shippingCost) : 'R$ 0,00'}
                           </td>
-                          <td className="p-3 text-right font-bold text-foreground whitespace-nowrap">
+                          <td className={`p-3 text-right font-bold whitespace-nowrap ${isCancelled ? 'line-through text-muted-foreground' : 'text-foreground'}`}>
                             {formatCurrency(totalVal)}
                           </td>
                           <td className="p-3 text-right font-black text-primary whitespace-nowrap bg-primary/5">
@@ -946,7 +970,7 @@ export function PurchaseHistoryTab({
                 Deseja estornar a compra de <strong>{itemToCancel?.quantity} {itemToCancel?.unit}s</strong> de <strong>&quot;{itemToCancel?.supplyName}&quot;</strong>?
               </p>
               <p className="text-muted-foreground">
-                O saldo disponível em estoque será estornado atomicamente sem permitir saldo negativo. O registro permanecerá no histórico marcado como <strong>Cancelado</strong> para fins de auditoria.
+                O saldo disponível em estoque será estornado atomicamente sem permitir saldo negativo e o custo unitário do insumo será recalculado pela última compra ativa (ou restaurado ao valor anterior). O registro permanecerá no histórico marcado como <strong>Cancelado</strong> para auditoria, mas será excluído dos totais líquidos.
               </p>
             </AlertDialogDescription>
           </AlertDialogHeader>

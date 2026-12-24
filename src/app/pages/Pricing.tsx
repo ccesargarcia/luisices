@@ -384,6 +384,7 @@ export function Pricing() {
             supplies={supplies}
             loading={loadingHistory}
             canCreate={canCreate}
+            canEdit={canEdit}
             canDelete={canDelete}
             openAddPurchaseTrigger={openAddPurchaseTrigger}
           />
