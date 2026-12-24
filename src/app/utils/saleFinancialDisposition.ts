@@ -17,3 +17,15 @@ export function isSaleFinanciallyVoided(sale: Pick<SaleRecord,
     && sale.paymentStatus === 'pending'
     && sale.paidAmount === 0;
 }
+
+/**
+ * Define se um registro do livro-razão é uma venda monetária válida para indicadores
+ * (receita, recebimentos, contas a receber e ticket médio). Permutas não são monetárias.
+ */
+export function isMonetarySale(sale: Pick<SaleRecord,
+  'isFinanciallyVoided' | 'isDeletedFromOrders' | 'isExchange' | 'status' | 'paymentStatus' | 'paidAmount'
+>): boolean {
+  return sale.isExchange !== true
+    && !isSaleFinanciallyVoided(sale)
+    && sale.status !== 'cancelled';
+}

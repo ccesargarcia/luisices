@@ -9,7 +9,7 @@ import { SaleRecord, LedgerPeriod, Tag } from '../app/types';
 import { firebaseLedgerService, getSalesLedgerQuery, getSalesLedgerDateRangeQuery } from '../services/firebaseLedgerService';
 import { getReportDateRange } from '../app/utils/reportDateRange';
 import { calculatePaymentBalance } from '../app/utils/financialMath';
-import { isSaleFinanciallyVoided } from '../app/utils/saleFinancialDisposition';
+import { isSaleFinanciallyVoided, isMonetarySale } from '../app/utils/saleFinancialDisposition';
 
 export interface DateRange {
   start: Date;
@@ -210,30 +210,32 @@ export function useSalesLedger(options?: {
     return salesInPeriod.filter((s) => s.status !== 'cancelled');
   }, [salesInPeriod]);
 
-  // Métricas calculadas para o período
+  // Métricas calculadas para o período (permutas não afetam indicadores monetários nem ticket médio)
   const stats = useMemo(() => {
-    const totalCount = validSales.length;
-    const completedSales = validSales.filter((s) => s.status === 'completed');
+    const monetarySales = validSales.filter(isMonetarySale);
+    const exchangeSales = validSales.filter((s) => s.isExchange === true);
+    const totalCount = monetarySales.length;
+    const completedSales = monetarySales.filter((s) => s.status === 'completed');
 
-    // Faturamento realizado (pedidos concluídos)
+    // Faturamento realizado (pedidos monetários concluídos)
     const completedRevenue = completedSales.reduce((sum, s) => sum + (s.amount || 0), 0);
 
-    // Total de vendas válidas (inclui andamento e concluídos)
-    const totalValidAmount = validSales.reduce((sum, s) => sum + (s.amount || 0), 0);
+    // Total de vendas monetárias válidas (inclui andamento e concluídos)
+    const totalValidAmount = monetarySales.reduce((sum, s) => sum + (s.amount || 0), 0);
 
-    // Total efetivamente recebido/pago
-    const totalPaid = validSales.reduce((sum, s) => sum + calculatePaymentBalance(
+    // Total efetivamente recebido/pago (somente vendas monetárias)
+    const totalPaid = monetarySales.reduce((sum, s) => sum + calculatePaymentBalance(
       s.amount,
       s.paidAmount,
       s.paymentStatus,
     ).paidAmount, 0);
 
-    // Ticket Médio no período
+    // Ticket Médio monetário no período
     const averageTicket = totalCount > 0 ? totalValidAmount / totalCount : 0;
     const completedAverageTicket = completedSales.length > 0 ? completedRevenue / completedSales.length : 0;
 
     // Métricas de cancelados (descartados)
-    const cancelledSales = salesInPeriod.filter((s) => s.status === 'cancelled');
+    const cancelledSales = salesInPeriod.filter((s) => s.status === 'cancelled' && s.isExchange !== true);
     const cancelledCount = cancelledSales.length;
     const cancelledAmount = cancelledSales.reduce((sum, s) => sum + (s.amount || 0), 0);
 
@@ -247,12 +249,13 @@ export function useSalesLedger(options?: {
       completedAverageTicket,
       cancelledCount,
       cancelledAmount,
+      exchangeCount: exchangeSales.length,
     };
   }, [validSales, salesInPeriod]);
 
-  // Métricas históricas globais (todo o histórico da empresa, descartando cancelados)
+  // Métricas históricas globais (somente vendas monetárias válidas)
   const allTimeStats = useMemo(() => {
-    const validAllTime = teamFilteredSales.filter((s) => !isSaleFinanciallyVoided(s) && s.status !== 'cancelled');
+    const validAllTime = teamFilteredSales.filter(isMonetarySale);
     const totalAllTimeRevenue = validAllTime
       .filter((s) => s.status === 'completed')
       .reduce((sum, s) => sum + (s.amount || 0), 0);

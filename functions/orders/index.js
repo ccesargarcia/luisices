@@ -483,7 +483,8 @@ function assertComplexOrderData(next, isExchange) {
     || next.exchangeItems.some((item) => !item || typeof item.name !== 'string' || !item.name.trim()
       || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 10000
       || (item.value != null && (typeof item.value !== 'number' || !Number.isFinite(item.value)
-        || item.value < 0 || item.value > 1000000))))) {
+        || item.value < 0 || item.value > 1000000))
+      || (item.status != null && item.status !== 'promised' && item.status !== 'received')))) {
     throw new HttpsError('invalid-argument', 'Itens recebidos na permuta são inválidos.');
   }
   if (next.cardColor != null && (typeof next.cardColor !== 'string' || next.cardColor.length > 50)) {
