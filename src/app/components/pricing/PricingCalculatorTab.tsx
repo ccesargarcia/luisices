@@ -251,12 +251,27 @@ export function PricingCalculatorTab({
     }
   }, [openAddRecipeTrigger]);
 
+  const refreshItemsWithCurrentSupplies = (recipeItems: RecipeItem[]): RecipeItem[] => {
+    return (recipeItems || []).map((item) => {
+      if (!item.supplyId) return item;
+      const currentSupply = supplies.find((s) => s.id === item.supplyId);
+      if (!currentSupply) return item;
+      if (Math.abs(currentSupply.unitCost - item.unitCost) <= 0.0001) return item;
+      return {
+        ...item,
+        originalUnitCost: item.originalUnitCost ?? item.unitCost,
+        unitCost: currentSupply.unitCost,
+        totalCost: currentSupply.unitCost * item.quantityUsed,
+      };
+    });
+  };
+
   const openEditRecipeDialog = (recipe: ProductPricingRecipe) => {
     setEditingRecipeId(recipe.id);
     setSelectedProductId(recipe.productId || 'custom');
     setProductName(recipe.productName);
     setCategory(recipe.category || '');
-    setItems([...recipe.items]);
+    setItems(refreshItemsWithCurrentSupplies(recipe.items));
     setWasteMarginPercent(recipe.wasteMarginPercent);
     setLaborMode(recipe.laborMode);
     setProductionTimeMinutes(recipe.productionTimeMinutes || 20);
@@ -468,19 +483,29 @@ export function PricingCalculatorTab({
     }
   };
 
-  // Sincronizar diretamente do card da listagem
-  const handleSyncFromCard = async (recipe: ProductPricingRecipe) => {
+  // Sincronizar diretamente do card da listagem usando os valores ao vivo validados
+  const handleSyncFromCard = async (
+    recipe: ProductPricingRecipe,
+    liveCalc?: ReturnType<typeof calculateRecipePricing> | null,
+    liveError?: string | null
+  ) => {
     if (!recipe.productId) {
       toast.error('Esta ficha técnica não está vinculada a nenhum produto do catálogo.');
       return;
     }
+    if (liveError || !liveCalc) {
+      toast.error(liveError || 'Não foi possível calcular o preço atual desta ficha. Abra e revise antes de sincronizar.');
+      return;
+    }
     try {
       setSyncingProductId(recipe.id);
-      const finalPrice = recipe.manualUnitPrice ?? recipe.suggestedUnitPrice;
+      const finalPrice = recipe.manualUnitPrice && recipe.manualUnitPrice > 0
+        ? recipe.manualUnitPrice
+        : liveCalc.suggestedUnitPrice;
       await firebasePricingService.syncPriceToProduct(
         recipe.productId,
         finalPrice,
-        recipe.totalUnitCost,
+        liveCalc.totalUnitCost,
         recipe.profitMarginPercent,
         recipe.id
       );
@@ -638,16 +663,7 @@ export function PricingCalculatorTab({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredRecipes.map((recipe) => {
-                const updatedItems = (recipe.items || []).map((item) => {
-                  if (!item.supplyId) return item;
-                  const currentSupply = supplies.find((s) => s.id === item.supplyId);
-                  if (!currentSupply) return item;
-                  return {
-                    ...item,
-                    unitCost: currentSupply.unitCost,
-                    totalCost: currentSupply.unitCost * item.quantityUsed,
-                  };
-                });
+                const updatedItems = refreshItemsWithCurrentSupplies(recipe.items);
 
                 let liveCalc: ReturnType<typeof calculateRecipePricing> | null = null;
                 let liveError: string | null = null;
@@ -834,8 +850,8 @@ export function PricingCalculatorTab({
                             variant="secondary"
                             size="sm"
                             className="text-xs h-8 gap-1.5"
-                            disabled={syncingProductId === recipe.id}
-                            onClick={() => handleSyncFromCard(recipe)}
+                            disabled={syncingProductId === recipe.id || Boolean(liveError)}
+                            onClick={() => handleSyncFromCard(recipe, liveCalc, liveError)}
                           >
                             {syncingProductId === recipe.id ? (
                               <Loader2 className="size-3.5 animate-spin" />
