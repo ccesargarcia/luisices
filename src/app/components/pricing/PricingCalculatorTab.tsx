@@ -120,7 +120,13 @@ export function PricingCalculatorTab({
     studioSettings?.defaultProfitMarginPercent ?? DEFAULT_PRICING_SETTINGS.defaultProfitMarginPercent
   );
   const [manualUnitPrice, setManualUnitPrice] = useState<number | null | undefined>(undefined);
-  const [editingRecipeHourlyRate, setEditingRecipeHourlyRate] = useState<number | null>(null);
+  const [editingRecipeCostSnapshot, setEditingRecipeCostSnapshot] = useState<{
+    hourlyRateApplied: number;
+    fixedCostsShare: number;
+    laborMode: 'time' | 'proportional';
+    totalMinutes: number;
+    laborCost: number;
+  } | null>(null);
 
   // Modal para adicionar insumo do catálogo
   const [addSupplyModalOpen, setAddSupplyModalOpen] = useState(false);
@@ -234,7 +240,7 @@ export function PricingCalculatorTab({
     setPaymentFeePercent(studioSettings?.defaultPaymentFeePercent ?? DEFAULT_PRICING_SETTINGS.defaultPaymentFeePercent);
     setProfitMarginPercent(studioSettings?.defaultProfitMarginPercent ?? DEFAULT_PRICING_SETTINGS.defaultProfitMarginPercent);
     setManualUnitPrice(undefined);
-    setEditingRecipeHourlyRate(null);
+    setEditingRecipeCostSnapshot(null);
 
     if (preselectProductId) {
       handleProductSelected(preselectProductId);
@@ -270,7 +276,13 @@ export function PricingCalculatorTab({
 
   const openEditRecipeDialog = (recipe: ProductPricingRecipe) => {
     setEditingRecipeId(recipe.id);
-    setEditingRecipeHourlyRate(recipe.hourlyRateApplied ?? null);
+    setEditingRecipeCostSnapshot({
+      hourlyRateApplied: Number(recipe.hourlyRateApplied) || 0,
+      fixedCostsShare: Number(recipe.fixedCostsShare) || 0,
+      laborMode: recipe.laborMode || 'time',
+      totalMinutes: (Number(recipe.setupTimeMinutes) || 0) + (Number(recipe.productionTimeMinutes) || 0),
+      laborCost: Number(recipe.laborCost) || 0,
+    });
     setSelectedProductId(recipe.productId || 'custom');
     setProductName(recipe.productName);
     setCategory(recipe.category || '');
@@ -287,13 +299,31 @@ export function PricingCalculatorTab({
     setEditorOpen(true);
   };
 
-  // Quando studioSettings não está disponível (ex.: perfil funcionario), preserva a taxa horária salva na ficha
-  // em vez de cair silenciosamente em DEFAULT_PRICING_SETTINGS.
+  // Quando studioSettings não está disponível (ex.: perfil funcionario), preserva a taxa horária
+  // e a proporção de rateio de custo fixo salvas na ficha em vez de cair em DEFAULT_PRICING_SETTINGS ou zerar fixedCostsShare.
   const effectiveEditorSettings = useMemo(() => {
     if (studioSettings) return studioSettings;
-    if (editingRecipeHourlyRate != null && Number.isFinite(editingRecipeHourlyRate) && editingRecipeHourlyRate >= 0) {
+    if (editingRecipeCostSnapshot && Number.isFinite(editingRecipeCostSnapshot.hourlyRateApplied) && editingRecipeCostSnapshot.hourlyRateApplied >= 0) {
+      const monthlyHours = 120;
+      const hourlyRate = editingRecipeCostSnapshot.hourlyRateApplied;
+      const savedFixedShare = Math.max(0, editingRecipeCostSnapshot.fixedCostsShare);
+      let fixedCostRatio = 0;
+
+      if (editingRecipeCostSnapshot.laborMode === 'time') {
+        const expectedLabor = (editingRecipeCostSnapshot.totalMinutes / 60) * hourlyRate;
+        if (expectedLabor > 0) {
+          fixedCostRatio = Math.min(1, savedFixedShare / expectedLabor);
+        }
+      } else if (editingRecipeCostSnapshot.laborCost > 0) {
+        fixedCostRatio = Math.min(1, savedFixedShare / editingRecipeCostSnapshot.laborCost);
+      }
+
+      const totalMonthly = hourlyRate * monthlyHours;
+      const fixedMonthly = totalMonthly * fixedCostRatio;
+      const salaryMonthly = Math.max(0, totalMonthly - fixedMonthly);
+
       return {
-        desiredSalary: editingRecipeHourlyRate * 120,
+        desiredSalary: salaryMonthly,
         workingDaysPerMonth: 20,
         workingHoursPerDay: 6,
         monthlyFixedExpenses: {
@@ -302,12 +332,12 @@ export function PricingCalculatorTab({
           internet: 0,
           meiTax: 0,
           softwareSubscriptions: 0,
-          otherFixedExpenses: 0,
+          otherFixedExpenses: fixedMonthly,
         },
       };
     }
     return undefined;
-  }, [studioSettings, editingRecipeHourlyRate]);
+  }, [studioSettings, editingRecipeCostSnapshot]);
 
   // Live calculation results (captura erro explícito de margem + taxa >= 100% ou entrada inválida)
   const { calcResult, calcError } = useMemo(() => {
