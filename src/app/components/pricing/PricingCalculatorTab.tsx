@@ -120,6 +120,7 @@ export function PricingCalculatorTab({
     studioSettings?.defaultProfitMarginPercent ?? DEFAULT_PRICING_SETTINGS.defaultProfitMarginPercent
   );
   const [manualUnitPrice, setManualUnitPrice] = useState<number | null | undefined>(undefined);
+  const [editingRecipeHourlyRate, setEditingRecipeHourlyRate] = useState<number | null>(null);
 
   // Modal para adicionar insumo do catálogo
   const [addSupplyModalOpen, setAddSupplyModalOpen] = useState(false);
@@ -233,6 +234,7 @@ export function PricingCalculatorTab({
     setPaymentFeePercent(studioSettings?.defaultPaymentFeePercent ?? DEFAULT_PRICING_SETTINGS.defaultPaymentFeePercent);
     setProfitMarginPercent(studioSettings?.defaultProfitMarginPercent ?? DEFAULT_PRICING_SETTINGS.defaultProfitMarginPercent);
     setManualUnitPrice(undefined);
+    setEditingRecipeHourlyRate(null);
 
     if (preselectProductId) {
       handleProductSelected(preselectProductId);
@@ -268,6 +270,7 @@ export function PricingCalculatorTab({
 
   const openEditRecipeDialog = (recipe: ProductPricingRecipe) => {
     setEditingRecipeId(recipe.id);
+    setEditingRecipeHourlyRate(recipe.hourlyRateApplied ?? null);
     setSelectedProductId(recipe.productId || 'custom');
     setProductName(recipe.productName);
     setCategory(recipe.category || '');
@@ -284,6 +287,28 @@ export function PricingCalculatorTab({
     setEditorOpen(true);
   };
 
+  // Quando studioSettings não está disponível (ex.: perfil funcionario), preserva a taxa horária salva na ficha
+  // em vez de cair silenciosamente em DEFAULT_PRICING_SETTINGS.
+  const effectiveEditorSettings = useMemo(() => {
+    if (studioSettings) return studioSettings;
+    if (editingRecipeHourlyRate != null && Number.isFinite(editingRecipeHourlyRate) && editingRecipeHourlyRate >= 0) {
+      return {
+        desiredSalary: editingRecipeHourlyRate * 120,
+        workingDaysPerMonth: 20,
+        workingHoursPerDay: 6,
+        monthlyFixedExpenses: {
+          rent: 0,
+          electricity: 0,
+          internet: 0,
+          meiTax: 0,
+          softwareSubscriptions: 0,
+          otherFixedExpenses: 0,
+        },
+      };
+    }
+    return undefined;
+  }, [studioSettings, editingRecipeHourlyRate]);
+
   // Live calculation results (captura erro explícito de margem + taxa >= 100% ou entrada inválida)
   const { calcResult, calcError } = useMemo(() => {
     try {
@@ -298,7 +323,7 @@ export function PricingCalculatorTab({
         paymentFeePercent,
         profitMarginPercent,
         manualUnitPrice: manualUnitPrice ?? undefined,
-        settings: studioSettings || undefined,
+        settings: effectiveEditorSettings,
       });
       return { calcResult: result, calcError: null as string | null };
     } catch (err: any) {
@@ -313,7 +338,7 @@ export function PricingCalculatorTab({
         paymentFeePercent: 0,
         profitMarginPercent: 0,
         manualUnitPrice: manualUnitPrice ?? undefined,
-        settings: studioSettings || undefined,
+        settings: effectiveEditorSettings,
       });
       return {
         calcResult: { ...safeFallback, suggestedUnitPrice: 0, netProfitAmount: 0, netProfitPercent: 0 },
@@ -331,7 +356,7 @@ export function PricingCalculatorTab({
     paymentFeePercent,
     profitMarginPercent,
     manualUnitPrice,
-    studioSettings,
+    effectiveEditorSettings,
   ]);
 
   const outdatedItemsInEditor = useMemo(() => {
@@ -664,25 +689,28 @@ export function PricingCalculatorTab({
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredRecipes.map((recipe) => {
                 const updatedItems = refreshItemsWithCurrentSupplies(recipe.items);
+                const settingsUnavailable = !studioSettings && (recipe.laborMode || 'time') === 'time';
 
                 let liveCalc: ReturnType<typeof calculateRecipePricing> | null = null;
                 let liveError: string | null = null;
-                try {
-                  liveCalc = calculateRecipePricing({
-                    items: updatedItems,
-                    wasteMarginPercent: recipe.wasteMarginPercent,
-                    laborMode: recipe.laborMode || 'time',
-                    productionTimeMinutes: recipe.productionTimeMinutes,
-                    setupTimeMinutes: recipe.setupTimeMinutes || 0,
-                    proportionalPercent: recipe.proportionalPercent,
-                    pricingMethod: recipe.pricingMethod || 'margin_on_sale',
-                    paymentFeePercent: recipe.paymentFeePercent,
-                    profitMarginPercent: recipe.profitMarginPercent,
-                    manualUnitPrice: recipe.manualUnitPrice ?? undefined,
-                    settings: studioSettings || undefined,
-                  });
-                } catch (err: any) {
-                  liveError = err?.message || 'Percentuais inválidos';
+                if (!settingsUnavailable) {
+                  try {
+                    liveCalc = calculateRecipePricing({
+                      items: updatedItems,
+                      wasteMarginPercent: recipe.wasteMarginPercent,
+                      laborMode: recipe.laborMode || 'time',
+                      productionTimeMinutes: recipe.productionTimeMinutes,
+                      setupTimeMinutes: recipe.setupTimeMinutes || 0,
+                      proportionalPercent: recipe.proportionalPercent,
+                      pricingMethod: recipe.pricingMethod || 'margin_on_sale',
+                      paymentFeePercent: recipe.paymentFeePercent,
+                      profitMarginPercent: recipe.profitMarginPercent,
+                      manualUnitPrice: recipe.manualUnitPrice ?? undefined,
+                      settings: studioSettings || undefined,
+                    });
+                  } catch (err: any) {
+                    liveError = err?.message || 'Percentuais inválidos';
+                  }
                 }
 
                 const displayCost = liveCalc ? liveCalc.totalUnitCost : recipe.totalUnitCost;
@@ -839,7 +867,8 @@ export function PricingCalculatorTab({
                           variant="outline"
                           size="sm"
                           className="text-xs h-8 gap-1.5"
-                          disabled={Boolean(liveError || !liveCalc)}
+                          disabled={Boolean(liveError)}
+                          title={settingsUnavailable ? 'Hora do ateliê indisponível neste perfil: exibindo simulação salva.' : undefined}
                           onClick={() =>
                             setBatchModalRecipe(
                               liveCalc
@@ -857,7 +886,12 @@ export function PricingCalculatorTab({
                             variant="secondary"
                             size="sm"
                             className="text-xs h-8 gap-1.5"
-                            disabled={syncingProductId === recipe.id || Boolean(liveError)}
+                            disabled={syncingProductId === recipe.id || Boolean(liveError) || settingsUnavailable}
+                            title={
+                              settingsUnavailable
+                                ? 'Configurações de hora do ateliê indisponíveis para este perfil. Peça a um administrador para sincronizar.'
+                                : undefined
+                            }
                             onClick={() => handleSyncFromCard(recipe, liveCalc, liveError)}
                           >
                             {syncingProductId === recipe.id ? (
