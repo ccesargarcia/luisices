@@ -817,10 +817,14 @@ class FirebasePricingService {
             if (supplySnap.exists()) {
               const supplyData = supplySnap.data();
 
-              // Revalidação de concorrência (Codex P1): se outra aba criou uma compra após o pré-lookup,
-              // supplyData.lastPurchaseId não estará em knownIds; refazemos a descoberta antes de gravar.
+              // Revalidação de concorrência (Codex P1 + P2): se lastPurchaseId não está em knownIds,
+              // verifica se o documento realmente existe (compra concorrente real) ou se foi excluído fisicamente.
               if (supplyData.lastPurchaseId && !knownIds.has(String(supplyData.lastPurchaseId))) {
-                throw new Error(STALE_CANDIDATES_ERROR);
+                const lastRef = doc(db, PURCHASE_HISTORY_COLLECTION, String(supplyData.lastPurchaseId));
+                const lastSnap = await transaction.get(lastRef);
+                if (lastSnap.exists()) {
+                  throw new Error(STALE_CANDIDATES_ERROR);
+                }
               }
 
               const currentStock = Number(supplyData.currentStock) || 0;
@@ -893,7 +897,8 @@ class FirebasePricingService {
 
   /**
    * Exclusão física de registro de compra (com opção de estornar estoque antes caso ainda esteja ativo).
-   * Preserva a cadeia de restauração de custo reapontando dependentes que referenciam a compra excluída.
+   * - Todas as leituras ocorrem antes de qualquer escrita (requisito do Firestore Web SDK).
+   * - Preserva a cadeia de restauração de custo reapontando dependentes e lastPurchaseId do insumo.
    */
   async deletePurchaseRecord(id: string, options?: { revertStock?: boolean }): Promise<void> {
     if (options?.revertStock) {
@@ -920,26 +925,50 @@ class FirebasePricingService {
     }
 
     await runTransaction(db, async (transaction) => {
+      // 1. Fase de leituras (antes de qualquer update/delete)
       const txTargetSnap = await transaction.get(purchaseDocRef);
       if (!txTargetSnap.exists()) return;
 
       const targetData = txTargetSnap.data();
       const targetPrevState = targetData.previousSupplyState || null;
 
+      const supplyDocRef = targetData.supplyId ? doc(db, SUPPLIES_COLLECTION, targetData.supplyId) : null;
+      const supplySnap = supplyDocRef ? await transaction.get(supplyDocRef) : null;
+
+      const dependentRefs: Array<ReturnType<typeof doc>> = [];
       for (const siblingId of siblingIds) {
         const siblingRef = doc(db, PURCHASE_HISTORY_COLLECTION, siblingId);
         const siblingSnap = await transaction.get(siblingRef);
         if (!siblingSnap.exists()) continue;
         const siblingData = siblingSnap.data();
         if (siblingData.previousSupplyState?.sourcePurchaseId === id) {
+          dependentRefs.push(siblingRef);
+        }
+      }
+
+      // 2. Fase de escritas
+      const now = new Date().toISOString();
+      if (supplyDocRef && supplySnap?.exists()) {
+        const supplyData = supplySnap.data();
+        if (supplyData.lastPurchaseId === id) {
           transaction.update(
-            siblingRef,
+            supplyDocRef,
             sanitizeForFirestore({
-              previousSupplyState: targetPrevState,
-              updatedAt: new Date().toISOString(),
+              lastPurchaseId: targetPrevState?.sourcePurchaseId ?? null,
+              updatedAt: now,
             })
           );
         }
+      }
+
+      for (const depRef of dependentRefs) {
+        transaction.update(
+          depRef,
+          sanitizeForFirestore({
+            previousSupplyState: targetPrevState,
+            updatedAt: now,
+          })
+        );
       }
 
       transaction.delete(purchaseDocRef);

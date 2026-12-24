@@ -92,8 +92,12 @@ vi.mock('firebase/firestore', () => {
     writeBatch: vi.fn(),
     runTransaction: vi.fn(async (_db, updateFunction) => {
       const pendingWrites: Array<() => void> = [];
+      let hasWritten = false;
       const tx = {
         get: vi.fn(async (ref: any) => {
+          if (hasWritten) {
+            throw new Error('Firestore transactions require all reads to be executed before all writes.');
+          }
           const val = inMemoryStore.get(ref.path);
           return {
             exists: () => !!val,
@@ -102,17 +106,20 @@ vi.mock('firebase/firestore', () => {
           };
         }),
         set: vi.fn((ref: any, data: any) => {
+          hasWritten = true;
           pendingWrites.push(() => {
             inMemoryStore.set(ref.path, { ...data });
           });
         }),
         update: vi.fn((ref: any, data: any) => {
+          hasWritten = true;
           pendingWrites.push(() => {
             const existing = inMemoryStore.get(ref.path) || {};
             inMemoryStore.set(ref.path, { ...existing, ...data });
           });
         }),
         delete: vi.fn((ref: any) => {
+          hasWritten = true;
           pendingWrites.push(() => {
             inMemoryStore.delete(ref.path);
           });
@@ -834,5 +841,59 @@ describe('Frente B (P0-2): Estorno de compra com restauração de custo e histó
     expect(supply.currentStock).toBe(5);
     expect(supply.unitCost).toBe(9);
     expect(supply.lastPurchaseId).toBe('conc-c');
+  });
+
+  it('Codex P2: excluir fisicamente a última compra B atualiza lastPurchaseId e não bloqueia estornar A', async () => {
+    inMemoryStore.set('supplies/supp-del-last', {
+      name: 'Papel Exclusão Última',
+      category: 'papeis',
+      supplier: 'Base',
+      lastPurchaseDate: '2026-11-01',
+      packageQuantity: 10,
+      purchasePrice: 50,
+      shippingCost: 0,
+      totalPrice: 50,
+      unitCost: 5,
+      currentStock: 10,
+      unit: 'folha',
+      userId: 'user-123',
+    });
+
+    const pA = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'dl-a',
+      supplyId: 'supp-del-last',
+      supplyName: 'Papel Exclusão Última',
+      category: 'papeis',
+      date: '2026-12-01',
+      store: 'Loja A',
+      quantity: 10,
+      unit: 'folha',
+      price: 60,
+      shippingCost: 0,
+      totalPrice: 60,
+      unitCost: 6,
+    });
+
+    const pB = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'dl-b',
+      supplyId: 'supp-del-last',
+      supplyName: 'Papel Exclusão Última',
+      category: 'papeis',
+      date: '2026-12-15',
+      store: 'Loja B',
+      quantity: 5,
+      unit: 'folha',
+      price: 40,
+      shippingCost: 0,
+      totalPrice: 40,
+      unitCost: 8,
+    });
+
+    await firebasePricingService.deletePurchaseRecord(pB.id);
+    expect(inMemoryStore.get('supplies/supp-del-last').lastPurchaseId).toBe(pA.id);
+
+    const cancelA = await firebasePricingService.cancelPurchaseRecord(pA.id);
+    expect(cancelA.success).toBe(true);
+    expect(inMemoryStore.get('supplies/supp-del-last').unitCost).toBe(5);
   });
 });
