@@ -20,12 +20,12 @@ describe('Copiloto timeout de modelo', () => {
     vi.restoreAllMocks();
   });
 
-  it('usa 28s + 250ms + 28s dentro do orçamento de 60s', () => {
-    expect(TIMEOUTS.CHAT_TOTAL_MS).toBe(60000);
-    expect(TIMEOUTS.CHAT_ATTEMPT_MS).toBe(28000);
-    expect(TIMEOUTS.CHAT_FALLBACK_ATTEMPT_MS).toBe(28000);
+  it('usa 23s + 250ms + 22s dentro do orçamento de 48s (margem para Vercel 60s)', () => {
+    expect(TIMEOUTS.CHAT_TOTAL_MS).toBe(48000);
+    expect(TIMEOUTS.CHAT_ATTEMPT_MS).toBe(23000);
+    expect(TIMEOUTS.CHAT_FALLBACK_ATTEMPT_MS).toBe(22000);
     expect(TIMEOUTS.CHAT_ATTEMPT_MS + TIMEOUTS.CHAT_FALLBACK_DELAY_MS + TIMEOUTS.CHAT_FALLBACK_ATTEMPT_MS)
-      .toBe(56250);
+      .toBe(45250);
   });
 
   it('marca timeout final como deadline-exceeded com tentativas', async () => {
@@ -48,13 +48,13 @@ describe('Copiloto timeout de modelo', () => {
     const promise = client.generateContent({ contents: [] });
     const assertion = expect(promise).rejects.toMatchObject({
       code: 'deadline-exceeded',
-      message: 'Modelo gemini-3.5-flash excedeu timeout de 28000ms',
+      message: 'Modelo gemini-3.5-flash excedeu timeout de 22000ms',
       attempts: [
         expect.objectContaining({ model: 'gemini-3.7-flash', status: 'timeout' }),
         expect.objectContaining({ model: 'gemini-3.5-flash', status: 'timeout' }),
       ],
     });
-    await vi.advanceTimersByTimeAsync(56250);
+    await vi.advanceTimersByTimeAsync(45250);
     await assertion;
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });

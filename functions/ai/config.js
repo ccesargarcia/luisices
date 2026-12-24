@@ -7,12 +7,13 @@ const PROVIDER_TIMEZONE = 'America/Los_Angeles'; // Fuso de reset das cotas da A
 
 // Orçamento de tempo por operação (ms)
 const TIMEOUTS = {
-  // Conversa interativa: usa o orçamento total de 60s em duas janelas
-  // equilibradas (28s + 250ms + 28s = 56,25s no pior caso), mantendo margem
-  // segura abaixo do timeout de 120s da Cloud Function e do cliente.
-  CHAT_TOTAL_MS: 60000,
-  CHAT_ATTEMPT_MS: 28000,
-  CHAT_FALLBACK_ATTEMPT_MS: 28000,
+  // Conversa interativa: usa o orçamento total de 48s em duas janelas
+  // equilibradas (23s + 250ms + 22s = 45,25s no pior caso), deixando 12s de
+  // margem para setup e reconciliação abaixo do maxDuration=60 de /api/ai-chat
+  // (Vercel) e dos 120s da callable no Firebase Functions.
+  CHAT_TOTAL_MS: 48000,
+  CHAT_ATTEMPT_MS: 23000,
+  CHAT_FALLBACK_ATTEMPT_MS: 22000,
   CHAT_FALLBACK_DELAY_MS: 250,
   VISION_TOTAL_MS: 60000,
   STORE_COPY_TOTAL_MS: 40000,
