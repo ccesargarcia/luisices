@@ -1,4 +1,5 @@
 import { calculateQuoteTotals, validateQuoteMath } from '../../src/app/components/quotes/quoteHelpers';
+import { MAX_ORDER_ITEMS } from '../../src/app/utils/orderLimits';
 import { getReportDateRange } from '../../src/app/utils/reportDateRange';
 
 describe('Cálculos e validações de orçamento', () => {
@@ -21,13 +22,21 @@ describe('Cálculos e validações de orçamento', () => {
       .toEqual({ subtotal: 250, discountAmount: 0.73, total: 249.27 });
   });
 
-  it('rejeita desconto fixo maior que o subtotal, quantidade fracionária e mais de 10 itens', () => {
+  it('rejeita desconto fixo maior que o subtotal, quantidade fracionária e mais de 20 itens', () => {
     expect(() => validateQuoteMath(items, 351, 'fixed')).toThrow(/maior que o subtotal/i);
     expect(() => validateQuoteMath([{ name: 'A', quantity: 1.5, unitPrice: 5 }])).toThrow(/itens/i);
-    expect(() => validateQuoteMath(Array.from({ length: 11 }, (_, i) => ({ name: `I${i}`, quantity: 1, unitPrice: 1 }))))
-      .toThrow(/entre 1 e 10/i);
+    expect(() => validateQuoteMath(Array.from({ length: 21 }, (_, i) => ({ name: `I${i}`, quantity: 1, unitPrice: 1 }))))
+      .toThrow(/entre 1 e 20/i);
     expect(validateQuoteMath(Array.from({ length: 10 }, (_, i) => ({ name: `I${i}`, quantity: 1, unitPrice: 1 }))))
       .toEqual({ subtotal: 10, discountAmount: 0, total: 10 });
+  });
+
+  it('aceita 11, 19 e 20 itens e fixa MAX_ORDER_ITEMS em 20 (Alternativa B)', () => {
+    for (const count of [11, 19, 20]) {
+      expect(validateQuoteMath(Array.from({ length: count }, (_, i) => ({ name: `I${i}`, quantity: 1, unitPrice: 1 }))))
+        .toEqual({ subtotal: count, discountAmount: 0, total: count });
+    }
+    expect(MAX_ORDER_ITEMS).toBe(20);
   });
 
   it('aceita os limites válidos de quantidade e preço e desconto de 100%', () => {
