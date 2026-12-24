@@ -346,7 +346,7 @@ function formatDailyBriefing(briefing) {
     text += `✅ **Nenhum pedido em atraso no momento!**\n\n`;
   }
   const completedTodaySuffix = briefing.completedTodayCount > 0
-    ? ` (${briefing.completedTodayCount} concluída(s) hoje)`
+    ? ` (${briefing.completedTodayCount} já concluída(s) para esta data)`
     : '';
   text += `📦 **Entregas Hoje:** ${briefing.todayDeliveriesCount}${completedTodaySuffix}\n🔄 **Em Produção:** ${briefing.inProgressCount}\n💰 **Pendente a Receber:** R$ ${briefing.pendingPaymentTotal.toFixed(2)}`;
   return text;

@@ -715,6 +715,8 @@ class AiToolsExecutor {
     const todayDeliveries = orders.filter(
       (o) => o.deliveryDate === todayDate && o.status !== 'completed' && o.status !== 'cancelled'
     );
+    // Entregas previstas para todayDate que já estão com status 'completed'
+    // (não representa necessariamente pedidos concluídos na data atual).
     const completedTodayDeliveries = orders.filter(
       (o) => o.deliveryDate === todayDate && o.status === 'completed'
     );
