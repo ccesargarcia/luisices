@@ -708,7 +708,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
     });
   });
 
-  describe('6. Correções PR #301: permuta com pagamento, limite de 10 itens, get_order_edit_form e totalOrders', () => {
+  describe('6. Correções PR #301: permuta com pagamento, limite de 20 itens, get_order_edit_form e totalOrders', () => {
     it('rejeita conversão para permuta (isExchange: true) quando o pedido já possui paidAmount > 0', async () => {
       const { db, records } = createInMemoryDb([
         ['orders/ord-paid', {
@@ -751,13 +751,15 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       expect(records.get('orders/ord-paid').payment.paidAmount).toBe(50);
     });
 
-    it('impõe limite máximo de 10 itens em create_order, update_order, add_order_item e openapi.js', async () => {
-      const tenItems = Array.from({ length: 10 }, (_, idx) => ({
+    it('impõe limite máximo de 20 itens em create_order, update_order, add_order_item e openapi.js', async () => {
+      const makeItems = (count: number) => Array.from({ length: count }, (_, idx) => ({
         name: `Item ${idx + 1}`,
         quantity: 1,
         unitPrice: 10,
       }));
-      const elevenItems = [...tenItems, { name: 'Item 11', quantity: 1, unitPrice: 10 }];
+      const tenItems = makeItems(10);
+      const twentyItems = makeItems(20);
+      const twentyOneItems = makeItems(21);
 
       const { db } = createInMemoryDb([
         ['orders/ord-ten', {
@@ -773,25 +775,96 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
           status: 'pending',
           version: 1,
         }],
+        ['orders/ord-nineteen', {
+          orderNumber: '#2026-0319',
+          userId: 'owner',
+          customerName: 'Cliente 19 Itens',
+          productName: 'Combo 19',
+          quantity: 19,
+          price: 190,
+          totalPrice: 190,
+          items: makeItems(19).map((item) => ({ ...item, price: 10 })),
+          isExchange: false,
+          status: 'pending',
+          version: 1,
+        }],
+        ['orders/ord-twenty', {
+          orderNumber: '#2026-0320',
+          userId: 'owner',
+          customerName: 'Cliente 20 Itens',
+          productName: 'Combo 20',
+          quantity: 20,
+          price: 200,
+          totalPrice: 200,
+          items: twentyItems.map((item) => ({ ...item, price: 10 })),
+          isExchange: false,
+          status: 'pending',
+          version: 1,
+        }],
       ]);
       const repos = new AiDataRepositories(db);
       repos.getScopedCustomers = vi.fn(async () => ({ customers: [] })) as any;
       const executor = new AiToolsExecutor(repos);
 
+      // Teto antigo (10) e fronteira intermediária (11) agora passam; 20 passa; 21 rejeita.
       await expect(executeScopedToolByName(executor, 'create_order', {
         customerName: 'Cliente 11 Itens',
         deliveryDate: '2099-12-20',
-        items: elevenItems,
+        idempotencyKey: 'onda1-limit-11',
+        items: makeItems(11),
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).resolves.toBeDefined();
+
+      await expect(executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Cliente 20 Itens',
+        deliveryDate: '2099-12-20',
+        idempotencyKey: 'onda1-limit-20',
+        items: twentyItems,
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).resolves.toBeDefined();
+
+      await expect(executeScopedToolByName(executor, 'create_order', {
+        customerName: 'Cliente 21 Itens',
+        deliveryDate: '2099-12-20',
+        idempotencyKey: 'onda1-limit-21',
+        items: twentyOneItems,
         confirmed: false,
       }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({ code: 'invalid-argument' });
+
+      // update_order: 20 itens preservando os 10 existentes via existingIndex passa; 21 rejeita.
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0302',
+        expectedVersion: 1,
+        items: [
+          ...tenItems.map((item, idx) => ({ ...item, existingIndex: idx })),
+          ...makeItems(10).map((item, idx) => ({ ...item, name: `Novo ${idx + 1}` })),
+        ],
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).resolves.toBeDefined();
 
       await expect(executeScopedToolByName(executor, 'update_order', {
         orderNumber: '#2026-0302',
         expectedVersion: 1,
-        items: elevenItems,
+        items: twentyOneItems,
         confirmed: false,
       }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({ code: 'invalid-argument' });
 
+      // existingIndex: 10 e 19 válidos num pedido de 20 itens; 20 rejeitado.
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0320',
+        expectedVersion: 1,
+        items: twentyItems.map((item, idx) => ({ ...item, existingIndex: idx })),
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).resolves.toBeDefined();
+
+      await expect(executeScopedToolByName(executor, 'update_order', {
+        orderNumber: '#2026-0320',
+        expectedVersion: 1,
+        items: [{ ...twentyItems[0], existingIndex: 20 }],
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({ code: 'invalid-argument' });
+
+      // add_order_item: pedido com 10 ou 19 itens aceita (19 -> 20); com 20 rejeita.
       await expect(executeScopedToolByName(executor, 'add_order_item', {
         orderNumber: '#2026-0302',
         name: 'Item 11',
@@ -799,17 +872,43 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
         unitPrice: 10,
         expectedVersion: 1,
         confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).resolves.toBeDefined();
+
+      await expect(executeScopedToolByName(executor, 'add_order_item', {
+        orderNumber: '#2026-0319',
+        name: 'Item 20',
+        quantity: 1,
+        unitPrice: 10,
+        expectedVersion: 1,
+        confirmed: false,
+      }, fullScope, fullScope.mcpScopes)).resolves.toBeDefined();
+
+      await expect(executeScopedToolByName(executor, 'add_order_item', {
+        orderNumber: '#2026-0320',
+        name: 'Item 21',
+        quantity: 1,
+        unitPrice: 10,
+        expectedVersion: 1,
+        confirmed: false,
       }, fullScope, fullScope.mcpScopes)).rejects.toMatchObject({
         code: 'failed-precondition',
-        message: expect.stringContaining('10 itens'),
+        message: expect.stringContaining('20 itens'),
       });
 
       const { TOOLS_METADATA } = require('../../functions/mcp/openapi.js');
       const createSchema = TOOLS_METADATA.find((t: any) => t.name === 'create_order').requestBody.properties.items;
       const updateSchema = TOOLS_METADATA.find((t: any) => t.name === 'update_order').requestBody.properties.items;
-      expect(createSchema.maxItems).toBe(10);
-      expect(updateSchema.maxItems).toBe(10);
-      expect(updateSchema.items.properties.existingIndex.maximum).toBe(9);
+      const createExchangeSchema = TOOLS_METADATA.find((t: any) => t.name === 'create_order').requestBody.properties.exchangeItems;
+      const updateExchangeSchema = TOOLS_METADATA.find((t: any) => t.name === 'update_order').requestBody.properties.exchangeItems;
+      const createQuoteSchema = TOOLS_METADATA.find((t: any) => t.name === 'create_quote').requestBody.properties.items;
+      const updateQuoteSchema = TOOLS_METADATA.find((t: any) => t.name === 'update_quote').requestBody.properties.items;
+      expect(createSchema.maxItems).toBe(20);
+      expect(updateSchema.maxItems).toBe(20);
+      expect(createExchangeSchema.maxItems).toBe(20);
+      expect(updateExchangeSchema.maxItems).toBe(20);
+      expect(createQuoteSchema.maxItems).toBe(20);
+      expect(updateQuoteSchema.maxItems).toBe(20);
+      expect(updateSchema.items.properties.existingIndex.maximum).toBe(19);
     });
 
     it('get_order_edit_form retorna paymentStatus, canArchive e payment com redação sem escopo financeiro', async () => {

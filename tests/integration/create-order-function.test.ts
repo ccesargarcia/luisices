@@ -51,7 +51,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
       expect((await adminDb.doc(`orders/${key}`).get()).data()?.version).toBe(1);
     });
   });
-  it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
+  it.each(Array.from({ length: 20 }, (_, index) => index + 1))(
     'cria atomicamente pedido, salesLedger e contador com %i item(ns)',
     async (itemCount) => {
       const uid = `create-owner-${itemCount}-${Date.now()}`;
@@ -324,6 +324,120 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
     }, adminDb);
     expect(retryWithFreshClientKey.orderId).toBe(result.orderId);
     expect(retryWithFreshClientKey.alreadyExisted).toBe(true);
+  });
+
+  it.each([11, 20])('converte orçamento com %i itens via createOrder (novo teto de 20)', async (count) => {
+    const uid = `quote-many-user-${count}-${Date.now()}`;
+    const quoteId = `quote-many-${count}-${Date.now()}`;
+    const quoteItems = Array.from({ length: count }, (_, i) => ({
+      name: `Item ${i + 1}`,
+      quantity: 1,
+      unitPrice: 10,
+    }));
+    await Promise.all([
+      adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user',
+        active: true,
+        permissions: { orders: { create: true }, quotes: { edit: true } },
+      }),
+      adminDb.doc(`quotes/${quoteId}`).set({
+        userId: uid,
+        status: 'sent',
+        quoteNumber: `ORC-${quoteId}`,
+        customerName: 'Cliente Orçamento Muitos Itens',
+        customerPhone: '',
+        items: quoteItems,
+        totalPrice: count * 10,
+        deliveryDate: '2026-12-10',
+        notes: '',
+        validUntil: '2026-12-31',
+      }),
+    ]);
+
+    const orderData = {
+      customerName: 'Cliente Orçamento Muitos Itens',
+      customerPhone: '',
+      productName: quoteItems.map((item) => item.name).join(', '),
+      quantity: count,
+      price: count * 10,
+      pricingMode: 'items',
+      unitPrice: null,
+      items: quoteItems.map((item) => ({ ...item, price: 10 })),
+      status: 'pending',
+      deliveryDate: '2026-12-10',
+      notes: `Gerado do orçamento ORC-${quoteId}`,
+      isExchange: false,
+    };
+
+    const result = await handleCreateOrder({
+      auth: { uid, token: { auth_time: 1 } },
+      data: { orderData, quoteId },
+    }, adminDb);
+
+    expect(result.success).toBe(true);
+    const createdOrder = (await adminDb.doc(`orders/${result.orderId}`).get()).data();
+    expect(createdOrder?.items).toHaveLength(count);
+    const quote = (await adminDb.doc(`quotes/${quoteId}`).get()).data();
+    expect(quote?.status).toBe('approved');
+    expect(quote?.convertedOrderId).toBe(result.orderId);
+  });
+
+  it('rejeita conversão de orçamento com 21 itens (projeção) sem alterar o quote nem criar pedido', async () => {
+    const uid = `quote-too-many-user-${Date.now()}`;
+    const quoteId = `quote-too-many-${Date.now()}`;
+    const quoteItems = Array.from({ length: 21 }, (_, i) => ({
+      name: `Item ${i + 1}`,
+      quantity: 1,
+      unitPrice: 10,
+    }));
+    const seededQuote = {
+      userId: uid,
+      status: 'sent',
+      quoteNumber: `ORC-${quoteId}`,
+      customerName: 'Cliente Orçamento Muitos Itens',
+      customerPhone: '',
+      items: quoteItems,
+      totalPrice: 21 * 10,
+      deliveryDate: '2026-12-10',
+      notes: '',
+      validUntil: '2026-12-31',
+    };
+    await Promise.all([
+      adminDb.doc(`userProfiles/${uid}`).set({
+        role: 'user',
+        active: true,
+        permissions: { orders: { create: true }, quotes: { edit: true } },
+      }),
+      adminDb.doc(`quotes/${quoteId}`).set(seededQuote),
+    ]);
+
+    const orderData = {
+      customerName: 'Cliente Orçamento Muitos Itens',
+      customerPhone: '',
+      productName: quoteItems.map((item) => item.name).join(', '),
+      quantity: 21,
+      price: 21 * 10,
+      pricingMode: 'items',
+      unitPrice: null,
+      items: quoteItems.map((item) => ({ ...item, price: 10 })),
+      status: 'pending',
+      deliveryDate: '2026-12-10',
+      notes: `Gerado do orçamento ORC-${quoteId}`,
+      isExchange: false,
+    };
+
+    await expect(handleCreateOrder({
+      auth: { uid, token: { auth_time: 1 } },
+      data: { orderData, quoteId },
+    }, adminDb)).rejects.toMatchObject({ code: 'failed-precondition' });
+
+    // O quote permanece byte-idêntico ao semeado: status 'sent', sem
+    // convertedOrderId/vínculo, e nenhum pedido foi criado a partir dele.
+    const quoteAfter = (await adminDb.doc(`quotes/${quoteId}`).get()).data();
+    expect(quoteAfter).toEqual(seededQuote);
+    expect(quoteAfter?.status).toBe('sent');
+    expect(quoteAfter).not.toHaveProperty('convertedOrderId');
+    expect((await adminDb.collection('orders').where('userId', '==', uid).get()).size).toBe(0);
   });
 
   it('revalida os dados projetados do orçamento antes de criar o pedido', async () => {
@@ -1149,7 +1263,41 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
       });
     });
 
-    it('rejeita na Function permuta com mais de 10 itens recebidos', async () => {
+    it('cria atomicamente pedido de permuta com 20 itens recebidos (novo teto)', async () => {
+      const uid = await setupUser('exchange-twenty');
+      const orderData = {
+        customerName: 'Cliente Permuta Vinte',
+        productName: 'Parceria Vinte',
+        quantity: 1,
+        price: 250.00,
+        deliveryDate: '2026-11-20',
+        isExchange: true,
+        payment: {
+          status: 'paid',
+          totalAmount: 0,
+          paidAmount: 0,
+          remainingAmount: 0,
+          method: null,
+        },
+        exchangeItems: Array.from({ length: 20 }, (_, i) => ({
+          name: `Item Recebido ${i + 1}`,
+          quantity: 1,
+          value: 10,
+        })),
+      };
+
+      const result = await handleCreateOrder({
+        auth: { uid, token: { auth_time: 1 } },
+        data: { orderData },
+      }, adminDb);
+
+      expect(result.success).toBe(true);
+      const order = (await adminDb.doc(`orders/${result.orderId}`).get()).data();
+      expect(order?.isExchange).toBe(true);
+      expect(order?.exchangeItems).toHaveLength(20);
+    });
+
+    it('rejeita na Function permuta com mais de 20 itens recebidos', async () => {
       const uid = await setupUser('too-many-exchange');
       const orderData = {
         customerName: 'Cliente Permuta Excessiva',
@@ -1158,7 +1306,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
         price: 100,
         deliveryDate: '2026-11-20',
         isExchange: true,
-        exchangeItems: Array.from({ length: 11 }, (_, i) => ({
+        exchangeItems: Array.from({ length: 21 }, (_, i) => ({
           name: `Item ${i + 1}`,
           quantity: 1,
           value: 10,
