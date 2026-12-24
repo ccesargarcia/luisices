@@ -7,11 +7,12 @@ const PROVIDER_TIMEZONE = 'America/Los_Angeles'; // Fuso de reset das cotas da A
 
 // Orçamento de tempo por operação (ms)
 const TIMEOUTS = {
-  // Conversa interativa: usa o orçamento total de 30s em duas janelas
-  // equilibradas (15s + 250ms + 14s = 29,25s no pior caso).
-  CHAT_TOTAL_MS: 30000,
-  CHAT_ATTEMPT_MS: 15000,
-  CHAT_FALLBACK_ATTEMPT_MS: 14000,
+  // Conversa interativa: usa o orçamento total de 60s em duas janelas
+  // equilibradas (28s + 250ms + 28s = 56,25s no pior caso), mantendo margem
+  // segura abaixo do timeout de 120s da Cloud Function e do cliente.
+  CHAT_TOTAL_MS: 60000,
+  CHAT_ATTEMPT_MS: 28000,
+  CHAT_FALLBACK_ATTEMPT_MS: 28000,
   CHAT_FALLBACK_DELAY_MS: 250,
   VISION_TOTAL_MS: 60000,
   STORE_COPY_TOTAL_MS: 40000,
