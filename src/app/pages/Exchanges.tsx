@@ -338,12 +338,21 @@ export function Exchanges() {
         </thead>
         <tbody>
           ${scopedOrders.map((order) => {
-            const compLabel = COMPENSATION_LABELS[getExchangeOrderCompensationStatus(order)];
+            const detail = getExchangeOrderCompensationDetail(order);
+            const compLabel = getCompensationStatusLabel(detail.status, detail.settlementType);
             const cleanNotes = stripExchangeSettledMarker(order.exchangeNotes);
-            const itemsText = order.exchangeItems?.length
-              ? escapeHtml(formatExchangeItems(order.exchangeItems, formatCurrency)).replace(/\n/g, '<br>')
+            const promisedList = getExchangePromisedItems(order.exchangeItems);
+            const receivedList = getExchangeReceivedItems(order.exchangeItems);
+            const itemsParts: string[] = [];
+            if (promisedList.length > 0) {
+              itemsParts.push(`<div><strong>Combinado:</strong> ${escapeHtml(formatExchangeItems(promisedList, formatCurrency)).replace(/\n/g, '<br>')}</div>`);
+            }
+            if (receivedList.length > 0) {
+              itemsParts.push(`<div><strong>Recebido:</strong> ${escapeHtml(formatExchangeItems(receivedList, formatCurrency)).replace(/\n/g, '<br>')}</div>`);
+            }
+            const itemsText = itemsParts.length > 0
+              ? itemsParts.join('')
               : '<span class="muted">Sem itens registrados</span>';
-            const recVal = getExchangeReceivedItemsValue(order.exchangeItems);
             return `<tr>
               <td style="white-space:nowrap">${escapeHtml(formatDateBR(order.deliveryDate))}</td>
               <td>
@@ -359,7 +368,7 @@ export function Exchanges() {
                 <div class="muted">Prod.: ${escapeHtml(STATUS_LABELS[order.status])}</div>
               </td>
               <td class="num">${escapeHtml(formatCurrency(order.price || 0))}</td>
-              <td class="num">${escapeHtml(formatCurrency(recVal))}</td>
+              <td class="num">${escapeHtml(formatCurrency(detail.receivedTotal))}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -376,6 +385,8 @@ export function Exchanges() {
     const pw = window.open('', '_blank');
     if (!pw) return;
     const now = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    const promisedList = getExchangePromisedItems(order.exchangeItems);
+    const receivedList = getExchangeReceivedItems(order.exchangeItems);
     pw.document.write(`
       <!DOCTYPE html><html lang="pt-BR"><head>
       <meta charset="UTF-8" />
@@ -403,7 +414,8 @@ export function Exchanges() {
         <div><div class="label">Produto</div><div class="value">${escapeHtml(order.productName)}</div></div>
         <div><div class="label">Custo</div><div class="value">R$ ${(order.price || 0).toFixed(2).replace('.', ',')}</div></div>
       </div>
-      ${order.exchangeItems?.length ? `<div class="section"><div class="label">Itens recebidos</div><div class="notes">${escapeHtml(formatExchangeItems(order.exchangeItems, formatCurrency)).replace(/\n/g, '<br>')}</div></div>` : ''}
+      ${promisedList.length ? `<div class="section"><div class="label">Contrapartida combinada (aguardando confirmação)</div><div class="notes">${escapeHtml(formatExchangeItems(promisedList, formatCurrency)).replace(/\n/g, '<br>')}</div></div>` : ''}
+      ${receivedList.length ? `<div class="section"><div class="label">Itens efetivamente recebidos</div><div class="notes">${escapeHtml(formatExchangeItems(receivedList, formatCurrency)).replace(/\n/g, '<br>')}</div></div>` : ''}
       ${stripExchangeSettledMarker(order.exchangeNotes) ? `<div class="section"><div class="label">Observações</div><div class="notes">${escapeHtml(stripExchangeSettledMarker(order.exchangeNotes))}</div></div>` : ''}
       <div class="footer">${escapeHtml(businessName)} • Documento gerado automaticamente</div>
       </body></html>`);
@@ -422,12 +434,16 @@ export function Exchanges() {
       'Produto',
       'Custo (R$)',
       'Status',
+      'Itens combinados',
+      'Valor combinado (R$)',
       'Itens recebidos',
       'Valor recebido (R$)',
       'Observações',
     ];
 
     const rows = exchangeOrders.map(o => {
+      const promisedList = getExchangePromisedItems(o.exchangeItems);
+      const receivedList = getExchangeReceivedItems(o.exchangeItems);
       return [
         formatDateBR(o.deliveryDate),
         o.orderNumber || '',
@@ -436,7 +452,9 @@ export function Exchanges() {
         o.productName,
         (o.price || 0).toFixed(2),
         STATUS_LABELS[o.status],
-        formatExchangeItems(o.exchangeItems, value => value.toFixed(2)),
+        formatExchangeItems(promisedList, value => value.toFixed(2)),
+        getExchangePromisedItemsValue(o.exchangeItems).toFixed(2),
+        formatExchangeItems(receivedList, value => value.toFixed(2)),
         getExchangeReceivedItemsValue(o.exchangeItems).toFixed(2),
         stripExchangeSettledMarker(o.exchangeNotes),
       ].map(csvCell).join(',');
@@ -535,7 +553,16 @@ export function Exchanges() {
           <tbody>
             ${exchangeOrders.map(o => {
               const statusClass = { pending: 'pending', 'in-progress': 'progress', completed: 'completed', cancelled: 'cancelled' }[o.status];
-              const items = o.exchangeItems?.length ? `<div class="items-list">Recebido: ${escapeHtml(formatExchangeItems(o.exchangeItems, formatCurrency)).replace(/\n/g, '<br>')}</div>` : '';
+              const promisedList = getExchangePromisedItems(o.exchangeItems);
+              const receivedList = getExchangeReceivedItems(o.exchangeItems);
+              const itemsParts: string[] = [];
+              if (promisedList.length > 0) {
+                itemsParts.push(`<div class="items-list">Combinado: ${escapeHtml(formatExchangeItems(promisedList, formatCurrency)).replace(/\n/g, '<br>')}</div>`);
+              }
+              if (receivedList.length > 0) {
+                itemsParts.push(`<div class="items-list">Recebido: ${escapeHtml(formatExchangeItems(receivedList, formatCurrency)).replace(/\n/g, '<br>')}</div>`);
+              }
+              const items = itemsParts.join('');
               const cleanNotes = stripExchangeSettledMarker(o.exchangeNotes);
               const notes = cleanNotes ? `<div class="items-list" style="margin-top:4px;font-style:italic">${escapeHtml(cleanNotes)}</div>` : '';
               const receivedValue = getExchangeReceivedItemsValue(o.exchangeItems);

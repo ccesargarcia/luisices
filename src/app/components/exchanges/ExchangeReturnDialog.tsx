@@ -290,7 +290,7 @@ export function ExchangeReturnDialog({
               </div>
             </div>
 
-            <div className="grid grid-cols-[1fr_60px_90px_104px_32px] gap-2 px-1 text-[11px] font-medium text-muted-foreground">
+            <div className="hidden sm:grid sm:grid-cols-[1fr_60px_90px_104px_32px] gap-2 px-1 text-[11px] font-medium text-muted-foreground">
               <span>Descrição</span>
               <span className="text-center">Qtd</span>
               <span className="text-right">Valor unit.</span>
@@ -301,7 +301,10 @@ export function ExchangeReturnDialog({
             {items.map((item, idx) => {
               const isReceived = item.status === 'received';
               return (
-                <div key={idx} className="grid grid-cols-[1fr_60px_90px_104px_32px] gap-2 items-center">
+                <div
+                  key={idx}
+                  className="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-2.5 sm:border-0 sm:bg-transparent sm:p-0 sm:grid-cols-[1fr_60px_90px_104px_32px] sm:items-center"
+                >
                   <Input
                     placeholder="Ex.: Papel Aspen 250g ou 3 Reels"
                     value={item.name}
@@ -311,61 +314,65 @@ export function ExchangeReturnDialog({
                       )
                     }
                   />
-                  <Input
-                    type="number"
-                    min="1"
-                    className="text-center px-1"
-                    value={item.quantity}
-                    onChange={(e) =>
-                      setItems((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, quantity: e.target.value } : row)),
-                      )
-                    }
-                  />
-                  <Input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="0,00"
-                    className="text-right px-2"
-                    value={item.value}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/[^0-9.,]/g, '');
-                      setItems((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, value: val } : row)),
-                      );
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={isReceived ? 'default' : 'outline'}
-                    onClick={() => toggleItemStatus(idx)}
-                    className="h-9 px-2 text-xs gap-1"
-                    title={isReceived ? 'Clique para voltar para Combinado' : 'Clique para confirmar recebimento'}
-                  >
-                    {isReceived ? (
-                      <>
-                        <CheckCircle2 className="size-3.5" />
-                        Recebido
-                      </>
-                    ) : (
-                      <>
-                        <Clock className="size-3.5" />
-                        Confirmar
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    disabled={items.length === 1}
-                    onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
-                    className="size-8 text-muted-foreground hover:text-destructive"
-                    aria-label={`Remover item ${idx + 1}`}
-                  >
-                    <Trash2 className="size-4" />
-                  </Button>
+                  <div className="grid grid-cols-[64px_1fr_auto_32px] gap-2 items-center sm:contents">
+                    <Input
+                      type="number"
+                      min="1"
+                      className="text-center px-1"
+                      aria-label={`Quantidade do item ${idx + 1}`}
+                      value={item.quantity}
+                      onChange={(e) =>
+                        setItems((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, quantity: e.target.value } : row)),
+                        )
+                      }
+                    />
+                    <Input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0,00"
+                      aria-label={`Valor unitário do item ${idx + 1}`}
+                      className="text-right px-2"
+                      value={item.value}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^0-9.,]/g, '');
+                        setItems((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, value: val } : row)),
+                        );
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={isReceived ? 'default' : 'outline'}
+                      onClick={() => toggleItemStatus(idx)}
+                      className="h-9 px-2 text-xs gap-1"
+                      title={isReceived ? 'Clique para voltar para Combinado' : 'Clique para confirmar recebimento'}
+                    >
+                      {isReceived ? (
+                        <>
+                          <CheckCircle2 className="size-3.5" />
+                          Recebido
+                        </>
+                      ) : (
+                        <>
+                          <Clock className="size-3.5" />
+                          Confirmar
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={items.length === 1}
+                      onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                      className="size-8 text-muted-foreground hover:text-destructive"
+                      aria-label={`Remover item ${idx + 1}`}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
                 </div>
               );
             })}
