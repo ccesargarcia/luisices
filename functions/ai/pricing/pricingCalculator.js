@@ -83,10 +83,36 @@ function calculateRecipePricing(params = {}) {
     manualUnitPrice,
   } = params;
 
-  // Validação estrita de números
+  // Validação estrita de números e bloqueio de margem + taxa >= 100% (sem clamp silencioso)
+  const parseStrictPercent = (value, label) => {
+    if (typeof value === 'string' && value.trim() === '') {
+      throw new Error(`${label} deve ser um número válido.`);
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+      throw new Error(`${label} deve ser um número válido.`);
+    }
+    if (num < 0) {
+      throw new Error(`${label} não pode ser negativo(a).`);
+    }
+    return num;
+  };
+
+  const safeFeePercent = parseStrictPercent(paymentFeePercent, 'A taxa de venda');
+  const safeProfitPercent = parseStrictPercent(
+    profitMarginPercent,
+    pricingMethod === 'markup_on_cost' ? 'O markup sobre custo' : 'A margem sobre venda'
+  );
+  if (safeFeePercent >= 100) {
+    throw new Error(`A taxa de venda (${safeFeePercent}%) deve ser inferior a 100%.`);
+  }
+  if (pricingMethod !== 'markup_on_cost' && safeFeePercent + safeProfitPercent >= 100) {
+    throw new Error(
+      `A soma da margem sobre venda (${safeProfitPercent}%) e das taxas (${safeFeePercent}%) atingiu ${(safeFeePercent + safeProfitPercent).toFixed(1)}%. Deve ser inferior a 100%.`
+    );
+  }
+
   const safeWastePercent = Math.max(0, Number(wasteMarginPercent) || 0);
-  const safeFeePercent = Math.max(0, Number(paymentFeePercent) || 0);
-  const safeProfitPercent = Math.max(0, Number(profitMarginPercent) || 0);
   const safeSetupMinutes = Math.max(0, Number(setupTimeMinutes) || 0);
   const safeProdMinutes = Math.max(0, Number(productionTimeMinutes) || 0);
   const totalLaborMinutes = safeSetupMinutes + safeProdMinutes;
@@ -136,18 +162,17 @@ function calculateRecipePricing(params = {}) {
 
   // 4. Ponto de equilíbrio
   const feeDecimal = safeFeePercent / 100;
-  const breakevenPrice = feeDecimal < 0.99 ? totalUnitCost / (1 - feeDecimal) : totalUnitCost;
+  const breakevenPrice = totalUnitCost / (1 - feeDecimal);
 
   // 5. Preço Sugerido
   let suggestedUnitPrice = 0;
   if (pricingMethod === 'markup_on_cost') {
     const costWithMarkup = totalUnitCost * (1 + safeProfitPercent / 100);
-    suggestedUnitPrice = feeDecimal < 0.99 ? costWithMarkup / (1 - feeDecimal) : costWithMarkup;
+    suggestedUnitPrice = costWithMarkup / (1 - feeDecimal);
   } else {
     const totalDeductionsPercent = safeFeePercent + safeProfitPercent;
-    const rawDivisor = 1 - totalDeductionsPercent / 100;
-    const safeDivisor = Math.max(0.02, rawDivisor);
-    suggestedUnitPrice = totalUnitCost / safeDivisor;
+    const divisor = 1 - totalDeductionsPercent / 100;
+    suggestedUnitPrice = totalUnitCost / divisor;
   }
 
   const effectivePrice = manualUnitPrice !== undefined && manualUnitPrice !== null && Number(manualUnitPrice) > 0
@@ -197,11 +222,11 @@ function calculateRecipePricing(params = {}) {
     let batchUnitPrice = 0;
     if (pricingMethod === 'markup_on_cost') {
       const costWithMarkup = batchUnitCost * (1 + safeProfitPercent / 100);
-      batchUnitPrice = feeDecimal < 0.99 ? costWithMarkup / (1 - feeDecimal) : costWithMarkup;
+      batchUnitPrice = costWithMarkup / (1 - feeDecimal);
     } else {
       const totalDeductionsPercent = safeFeePercent + safeProfitPercent;
-      const safeDivisor = Math.max(0.02, 1 - totalDeductionsPercent / 100);
-      batchUnitPrice = batchUnitCost / safeDivisor;
+      const divisor = 1 - totalDeductionsPercent / 100;
+      batchUnitPrice = batchUnitCost / divisor;
     }
 
     const roundedUnitPrice = Math.round(batchUnitPrice * 100) / 100;

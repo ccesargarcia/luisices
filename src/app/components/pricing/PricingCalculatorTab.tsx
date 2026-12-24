@@ -269,21 +269,42 @@ export function PricingCalculatorTab({
     setEditorOpen(true);
   };
 
-  // Live calculation results
-  const calcResult = useMemo(() => {
-    return calculateRecipePricing({
-      items,
-      wasteMarginPercent,
-      laborMode,
-      productionTimeMinutes,
-      setupTimeMinutes,
-      proportionalPercent,
-      pricingMethod,
-      paymentFeePercent,
-      profitMarginPercent,
-      manualUnitPrice: manualUnitPrice ?? undefined,
-      settings: studioSettings || undefined,
-    });
+  // Live calculation results (captura erro explícito de margem + taxa >= 100% ou entrada inválida)
+  const { calcResult, calcError } = useMemo(() => {
+    try {
+      const result = calculateRecipePricing({
+        items,
+        wasteMarginPercent,
+        laborMode,
+        productionTimeMinutes,
+        setupTimeMinutes,
+        proportionalPercent,
+        pricingMethod,
+        paymentFeePercent,
+        profitMarginPercent,
+        manualUnitPrice: manualUnitPrice ?? undefined,
+        settings: studioSettings || undefined,
+      });
+      return { calcResult: result, calcError: null as string | null };
+    } catch (err: any) {
+      const safeFallback = calculateRecipePricing({
+        items,
+        wasteMarginPercent,
+        laborMode,
+        productionTimeMinutes,
+        setupTimeMinutes,
+        proportionalPercent,
+        pricingMethod: 'markup_on_cost',
+        paymentFeePercent: 0,
+        profitMarginPercent: 0,
+        manualUnitPrice: manualUnitPrice ?? undefined,
+        settings: studioSettings || undefined,
+      });
+      return {
+        calcResult: { ...safeFallback, suggestedUnitPrice: 0, netProfitAmount: 0, netProfitPercent: 0 },
+        calcError: err?.message || 'Percentuais de margem e taxa inválidos.',
+      };
+    }
   }, [
     items,
     wasteMarginPercent,
@@ -377,6 +398,10 @@ export function PricingCalculatorTab({
   const handleSaveRecipe = async (andSyncToProduct = false) => {
     if (!productName.trim()) {
       toast.error('Informe o nome do produto.');
+      return;
+    }
+    if (calcError) {
+      toast.error(calcError);
       return;
     }
 
@@ -613,14 +638,57 @@ export function PricingCalculatorTab({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredRecipes.map((recipe) => {
-                const finalPrice = recipe.manualUnitPrice ?? recipe.suggestedUnitPrice;
+                const updatedItems = (recipe.items || []).map((item) => {
+                  if (!item.supplyId) return item;
+                  const currentSupply = supplies.find((s) => s.id === item.supplyId);
+                  if (!currentSupply) return item;
+                  return {
+                    ...item,
+                    unitCost: currentSupply.unitCost,
+                    totalCost: currentSupply.unitCost * item.quantityUsed,
+                  };
+                });
+
+                let liveCalc: ReturnType<typeof calculateRecipePricing> | null = null;
+                let liveError: string | null = null;
+                try {
+                  liveCalc = calculateRecipePricing({
+                    items: updatedItems,
+                    wasteMarginPercent: recipe.wasteMarginPercent,
+                    laborMode: recipe.laborMode || 'time',
+                    productionTimeMinutes: recipe.productionTimeMinutes,
+                    setupTimeMinutes: recipe.setupTimeMinutes || 0,
+                    proportionalPercent: recipe.proportionalPercent,
+                    pricingMethod: recipe.pricingMethod || 'margin_on_sale',
+                    paymentFeePercent: recipe.paymentFeePercent,
+                    profitMarginPercent: recipe.profitMarginPercent,
+                    manualUnitPrice: recipe.manualUnitPrice ?? undefined,
+                    settings: studioSettings || undefined,
+                  });
+                } catch (err: any) {
+                  liveError = err?.message || 'Percentuais inválidos';
+                }
+
+                const displayCost = liveCalc ? liveCalc.totalUnitCost : recipe.totalUnitCost;
+                const displaySuggested = liveCalc ? liveCalc.suggestedUnitPrice : recipe.suggestedUnitPrice;
+                const hasManualPrice = Boolean(recipe.manualUnitPrice && recipe.manualUnitPrice > 0);
+                const finalPrice = hasManualPrice ? Number(recipe.manualUnitPrice) : displaySuggested;
+                const isBelowCost = finalPrice < displayCost;
+                const isBelowBreakeven = liveCalc ? liveCalc.netProfitAmount < 0 : isBelowCost;
                 const hasProductLink = !!recipe.productId;
-                const isOutdated = isRecipeOutdated(recipe);
+                const costDiverged = liveCalc
+                  ? Math.abs(liveCalc.totalUnitCost - (recipe.totalUnitCost || 0)) > 0.01
+                    || Math.abs(liveCalc.suggestedUnitPrice - (recipe.suggestedUnitPrice || 0)) > 0.01
+                  : false;
+                const isOutdated = isRecipeOutdated(recipe) || costDiverged;
+                const methodLabel = recipe.pricingMethod === 'markup_on_cost' ? 'Markup' : 'Margem';
 
                 return (
                   <Card
                     key={recipe.id}
-                    className="hover:shadow-md transition-shadow flex flex-col justify-between"
+                    className={`hover:shadow-md transition-shadow flex flex-col justify-between ${
+                      isBelowCost ? 'border-destructive/50' : ''
+                    }`}
                   >
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between gap-2">
@@ -643,10 +711,19 @@ export function PricingCalculatorTab({
                             <Badge
                               variant="outline"
                               className="text-[10px] text-amber-600 border-amber-500/40 bg-amber-500/10 gap-1 flex items-center"
-                              title="Os custos de um ou mais insumos desta ficha mudaram no estoque."
+                              title="Os custos de insumos ou da hora do ateliê mudaram desde o último salvamento. Valores abaixo já consideram os custos atuais; abra e salve para atualizar o snapshot."
                             >
                               <AlertTriangle className="size-2.5" />
-                              Custos Desatualizados
+                              Recalcular ficha
+                            </Badge>
+                          )}
+                          {isBelowCost && (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] text-destructive border-destructive/40 bg-destructive/10 gap-1 flex items-center"
+                            >
+                              <AlertTriangle className="size-2.5" />
+                              Abaixo do custo
                             </Badge>
                           )}
                         </div>
@@ -686,31 +763,46 @@ export function PricingCalculatorTab({
                     <CardContent className="pt-0 space-y-4">
                       {/* Resumo de Custos e Preço */}
                       <div className="bg-muted/40 p-3 rounded-lg space-y-2">
+                        {liveError && (
+                          <div className="text-[11px] text-destructive font-medium flex items-center gap-1">
+                            <AlertTriangle className="size-3 shrink-0" />
+                            {liveError}
+                          </div>
+                        )}
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-muted-foreground">Custo de Produção (CPV):</span>
-                          <span className="font-semibold text-foreground">
-                            {formatCurrency(recipe.totalUnitCost)}
+                          <span className="font-semibold text-foreground tabular-nums">
+                            {formatCurrency(displayCost)}
                           </span>
                         </div>
 
                         <div className="flex items-center justify-between text-xs">
-                          <span className="text-muted-foreground">Preço Sugerido:</span>
-                          <span className="font-medium text-foreground">
-                            {formatCurrency(recipe.suggestedUnitPrice)}
+                          <span className="text-muted-foreground">
+                            {isOutdated ? 'Preço Sugerido (atual):' : 'Preço Sugerido:'}
+                          </span>
+                          <span className="font-medium text-foreground tabular-nums">
+                            {formatCurrency(displaySuggested)}
                           </span>
                         </div>
+
+                        {isOutdated && (
+                          <div className="text-[10px] text-muted-foreground flex items-center justify-between">
+                            <span>Último snapshot salvo:</span>
+                            <span className="line-through tabular-nums">{formatCurrency(recipe.suggestedUnitPrice)}</span>
+                          </div>
+                        )}
 
                         <div className="flex items-center justify-between pt-2 border-t">
                           <div>
                             <div className="text-[10px] uppercase font-bold text-muted-foreground">
-                              Preço Praticado
+                              {hasManualPrice ? 'Preço Praticado (manual)' : 'Preço Praticado'}
                             </div>
-                            <div className="text-xl font-black text-primary">
+                            <div className={`text-xl font-black tabular-nums ${isBelowBreakeven ? 'text-destructive' : 'text-primary'}`}>
                               {formatCurrency(finalPrice)}
                             </div>
                           </div>
-                          <Badge className="bg-emerald-600 text-white dark:bg-emerald-500">
-                            {recipe.profitMarginPercent}% Margem
+                          <Badge className={isBelowBreakeven ? 'bg-destructive text-destructive-foreground' : 'bg-emerald-600 text-white dark:bg-emerald-500'}>
+                            {recipe.profitMarginPercent}% {methodLabel}
                           </Badge>
                         </div>
                       </div>
@@ -1294,10 +1386,13 @@ export function PricingCalculatorTab({
                     id="pay-fee"
                     type="number"
                     min="0"
-                    max="30"
+                    max="99.9"
                     step="0.1"
-                    value={paymentFeePercent || ''}
-                    onChange={(e) => setPaymentFeePercent(parseFloat(e.target.value) || 0)}
+                    value={paymentFeePercent}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPaymentFeePercent(val === '' ? 0 : parseFloat(val));
+                    }}
                     className="mt-1"
                   />
                   <p className="text-[10px] text-muted-foreground mt-0.5">
@@ -1308,7 +1403,7 @@ export function PricingCalculatorTab({
                 <div>
                   <div className="flex items-center justify-between">
                     <Label htmlFor="profit-margin" className="text-xs">
-                      {pricingMethod === 'margin_on_sale' ? 'Margem de Lucro (% Venda)' : 'Markup sobre Custo (%)'}
+                      {pricingMethod === 'margin_on_sale' ? 'Margem sobre Venda (%)' : 'Markup sobre Custo (%)'}
                     </Label>
                     <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
                       {profitMarginPercent}%
@@ -1317,43 +1412,61 @@ export function PricingCalculatorTab({
                   <Input
                     id="profit-margin"
                     type="number"
-                    min="5"
+                    min="0"
                     max="300"
-                    step="5"
-                    value={profitMarginPercent || ''}
-                    onChange={(e) => setProfitMarginPercent(parseFloat(e.target.value) || 0)}
+                    step="0.1"
+                    value={profitMarginPercent}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setProfitMarginPercent(val === '' ? 0 : parseFloat(val));
+                    }}
                     className="mt-1"
                   />
                   <p className="text-[10px] text-muted-foreground mt-0.5">
-                    Lucro desejado sobre o produto.
+                    {pricingMethod === 'margin_on_sale'
+                      ? 'Percentual do preço final (margem + taxa deve ser < 100%).'
+                      : `Multiplicador sobre o custo${!calcError ? ` — margem líquida efetiva: ${calcResult.netProfitPercent.toFixed(1)}%` : ''}.`}
                   </p>
                 </div>
               </div>
             </div>
 
+            {calcError && (
+              <div className="p-3.5 rounded-xl border border-destructive/50 bg-destructive/10 text-destructive text-xs font-medium flex items-start gap-2">
+                <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                <div>
+                  <strong>Cálculo bloqueado:</strong> {calcError}
+                </div>
+              </div>
+            )}
+
             {/* Seção 5: Painel de Decisão Financeira (Resultados e Prejuízo) */}
             <div className={`p-5 rounded-xl border-2 space-y-4 ${
-              calcResult.netProfitAmount < 0
-                ? 'border-red-500 bg-red-500/10'
+              calcError || calcResult.netProfitAmount < 0
+                ? 'border-destructive/60 bg-destructive/5'
                 : 'border-primary/40 bg-gradient-to-br from-primary/5 via-primary/10 to-transparent'
             }`}>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="text-sm font-bold flex items-center gap-2">
-                  {calcResult.netProfitAmount < 0 ? (
-                    <TrendingDown className="size-4 text-red-600 dark:text-red-400" />
+                  {calcError || calcResult.netProfitAmount < 0 ? (
+                    <TrendingDown className="size-4 text-destructive" />
                   ) : (
                     <TrendingUp className="size-4 text-primary" />
                   )}
                   Painel de Decisão de Preço
                 </div>
-                <div className="text-xs text-muted-foreground">
-                  Markup: <strong>{calcResult.markupMultiplier.toFixed(2)}x</strong> sobre custo
-                </div>
+                {!calcError && (
+                  <div className="text-xs text-muted-foreground">
+                    {pricingMethod === 'markup_on_cost'
+                      ? `Markup aplicado: ${profitMarginPercent}% (${calcResult.markupMultiplier.toFixed(2)}x) • Margem líquida efetiva: ${calcResult.netProfitPercent.toFixed(1)}%`
+                      : `Margem sobre venda: ${calcResult.netProfitPercent.toFixed(1)}% • Multiplicador: ${calcResult.markupMultiplier.toFixed(2)}x`}
+                  </div>
+                )}
               </div>
 
-              {calcResult.netProfitAmount < 0 && (
-                <div className="p-3 rounded-lg bg-red-600/20 text-red-700 dark:text-red-300 text-xs font-medium flex items-center gap-2">
-                  <AlertTriangle className="size-4 shrink-0 text-red-600" />
+              {!calcError && calcResult.netProfitAmount < 0 && (
+                <div className="p-3 rounded-lg bg-destructive/15 text-destructive text-xs font-medium flex items-center gap-2">
+                  <AlertTriangle className="size-4 shrink-0" />
                   <span>
                     <strong>ALERTA DE PREJUÍZO:</strong> O preço praticado ({formatCurrency(calcResult.effectivePrice)}) não cobre o custo de produção e as taxas. Cada venda gera {formatCurrency(Math.abs(calcResult.netProfitAmount))} de perda!
                   </span>
@@ -1384,10 +1497,14 @@ export function PricingCalculatorTab({
                 <div className="p-3 bg-background rounded-lg border">
                   <div className="text-[11px] text-muted-foreground">Preço Sugerido</div>
                   <div className="text-base font-black text-primary">
-                    {formatCurrency(calcResult.suggestedUnitPrice)}
+                    {calcError ? '—' : formatCurrency(calcResult.suggestedUnitPrice)}
                   </div>
                   <div className="text-[10px] text-muted-foreground">
-                    Com margem de {calcResult.profitMarginPercent}%
+                    {calcError
+                      ? 'Corrija margem/taxa'
+                      : pricingMethod === 'markup_on_cost'
+                        ? `Markup ${calcResult.profitMarginPercent}% (efetiva ${calcResult.netProfitPercent.toFixed(1)}%)`
+                        : `Margem ${calcResult.profitMarginPercent}% sobre venda`}
                   </div>
                 </div>
 
@@ -1458,7 +1575,7 @@ export function PricingCalculatorTab({
               type="button"
               variant="secondary"
               onClick={() => handleSaveRecipe(false)}
-              disabled={saving}
+              disabled={saving || Boolean(calcError)}
               className="gap-1.5"
             >
               {saving ? <Loader2 className="size-3.5 animate-spin" /> : null}
@@ -1468,7 +1585,7 @@ export function PricingCalculatorTab({
               <Button
                 type="button"
                 onClick={() => handleSaveRecipe(true)}
-                disabled={saving}
+                disabled={saving || Boolean(calcError)}
                 className="gap-1.5 bg-primary text-primary-foreground"
               >
                 {saving ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
@@ -1683,9 +1800,27 @@ export function PricingCalculatorTab({
           </DialogHeader>
 
           <DialogBody className="p-4 sm:p-6 space-y-4">
-            <p className="text-xs text-muted-foreground">
-              A economia de escala considera a diluição do tempo de setup/arte entre as peças e o aproveitamento real de folhas impressas.
-            </p>
+            <div className="rounded-lg border bg-muted/30 p-3 text-xs space-y-1.5">
+              <div className="font-semibold text-foreground">Premissas aplicadas na simulação de lotes:</div>
+              <ul className="space-y-1 text-muted-foreground list-disc pl-4">
+                <li>
+                  <strong className="text-foreground">Diluição de setup:</strong>{' '}
+                  {batchModalRecipe?.laborMode === 'time'
+                    ? `${batchModalRecipe?.setupTimeMinutes || 0} min de arte/preparo divididos pela quantidade do lote (setup ÷ qtd).`
+                    : 'mão de obra proporcional ao material com desconto progressivo de escala (até 25% em 100 un.).'}
+                </li>
+                <li>
+                  <strong className="text-foreground">Produtividade em série:</strong>{' '}
+                  {batchModalRecipe?.laborMode === 'time'
+                    ? 'ganho de agilidade na montagem repetitiva conforme curva logarítmica, limitado a 20% de redução por peça.'
+                    : 'ajustado pela escala do pedido conforme a quantidade.'}
+                </li>
+                <li>
+                  <strong className="text-foreground">Perdas e rendimento:</strong>{' '}
+                  {batchModalRecipe?.wasteMarginPercent ?? 0}% de margem de perda sobre insumos, considerando folhas inteiras quando configurado.
+                </li>
+              </ul>
+            </div>
 
             <div className="border rounded-lg overflow-hidden divide-y text-xs">
               <div className="bg-muted/50 font-semibold p-2.5 grid grid-cols-12 gap-2 text-muted-foreground">
