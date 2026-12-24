@@ -904,7 +904,8 @@ function serializeQuoteDatesForResponse(quote) {
   const out = { ...quote };
   for (const key of ['createdAt', 'updatedAt']) {
     const value = out[key];
-    if (value && typeof value.toDate === 'function') out[key] = value.toDate().toISOString();
+    if (value instanceof Date) out[key] = value.toISOString();
+    else if (value && typeof value.toDate === 'function') out[key] = value.toDate().toISOString();
   }
   return out;
 }
@@ -1046,7 +1047,7 @@ async function handleCreateQuote(request, firestore = getFirestore()) {
     const counterSnap = await transaction.get(counterRef);
     const nextCount = (counterSnap.data()?.quoteCount || 0) + 1;
     const quoteNumber = `ORC-${String(nextCount).padStart(4, '0')}`;
-    const now = Timestamp.fromDate(new Date());
+    const now = new Date();
     const quoteDoc = {
       userId,
       quoteNumber,
@@ -1188,7 +1189,7 @@ async function handleUpdateQuote(request, firestore = getFirestore()) {
       validated.discount = math.discount;
       validated.discountType = math.discountType;
     }
-    const now = Timestamp.fromDate(new Date());
+    const now = new Date();
     transaction.update(quoteRef, { ...validated, version: currentVersion + 1, updatedAt: now });
     return { success: true, quoteId, version: currentVersion + 1 };
   });

@@ -3,30 +3,18 @@
  * Read-only audit for legacy exchange orders whose `exchangeItems` lack an explicit `status`
  * ('promised' | 'received'). Never writes to Firestore.
  *
- * Usage:
- *   node scripts/audit-legacy-exchanges.mjs [--limit=N] [--json]
+ * Usage (recommended — GitHub Actions or local ADC with GOOGLE_APPLICATION_CREDENTIALS):
+ *   node scripts/audit-legacy-exchanges.mjs \
+ *     --project=papelaria-dashboard \
+ *     --confirm-read-only=papelaria-dashboard \
+ *     [--out=audit-legacy-exchanges-prod.json] [--limit=N] [--json]
  *
- * Requires FIREBASE_ADMIN_EMAIL and FIREBASE_ADMIN_PASSWORD in .env.local
- * (or FIRESTORE_EMULATOR_HOST / FIREBASE_AUTH_EMULATOR_HOST for local emulator).
+ * Legacy local fallback (Client SDK):
+ *   FIREBASE_ADMIN_EMAIL=... FIREBASE_ADMIN_PASSWORD=... \
+ *   node scripts/audit-legacy-exchanges.mjs [--limit=N] [--json]
  */
 
-import { deleteApp, initializeApp } from 'firebase/app';
-import { getAuth, signInWithEmailAndPassword, connectAuthEmulator, signOut } from 'firebase/auth';
-import {
-  collection,
-  connectFirestoreEmulator,
-  documentId,
-  doc,
-  getDoc,
-  getDocs,
-  getFirestore,
-  limit,
-  orderBy,
-  query,
-  startAfter,
-  terminate,
-  where,
-} from 'firebase/firestore';
+import { writeFileSync } from 'node:fs';
 import { config } from 'dotenv';
 
 config({ path: '.env.local', quiet: true });
@@ -42,8 +30,21 @@ const firebaseConfig = {
   appId: process.env.VITE_FIREBASE_APP_ID,
 };
 
+function parseCliArgs(argv) {
+  const args = {};
+  for (const arg of argv) {
+    if (arg === '--apply' || arg.startsWith('--apply=')) {
+      throw new Error('Este script é somente leitura: --apply não existe.');
+    }
+    const match = arg.match(/^--([a-z-]+)(?:=(.*))?$/);
+    if (!match) throw new Error(`Argumento não reconhecido: ${arg}`);
+    args[match[1]] = match[2] ?? 'true';
+  }
+  return args;
+}
+
 function getLimit(args) {
-  const value = args.find((arg) => arg.startsWith('--limit='))?.slice('--limit='.length);
+  const value = args.limit;
   if (value === undefined) return null;
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 1) {
@@ -77,7 +78,6 @@ export function classifyExchangeOrderForAudit(id, data) {
   return {
     id,
     orderNumber: data?.orderNumber ?? id,
-    customerName: data?.customerName ?? '—',
     delivered,
     totalItems: items.length,
     legacyCount: legacyItems.length,
@@ -93,55 +93,75 @@ export function classifyExchangeOrderForAudit(id, data) {
   };
 }
 
-async function authenticateAdmin(db, auth) {
-  const email = process.env.FIREBASE_ADMIN_EMAIL;
-  const password = process.env.FIREBASE_ADMIN_PASSWORD;
-  if (!email || !password) {
-    throw new Error('Configure FIREBASE_ADMIN_EMAIL e FIREBASE_ADMIN_PASSWORD em .env.local.');
-  }
+async function scanWithAdminSdk(projectId, maxDocs) {
+  const { initializeApp, applicationDefault, deleteApp } = await import('firebase-admin/app');
+  const { getFirestore, FieldPath } = await import('firebase-admin/firestore');
 
-  const credential = await signInWithEmailAndPassword(auth, email, password);
-  const profile = await getDoc(doc(db, 'userProfiles', credential.user.uid));
-  if (!profile.exists() || profile.data().role !== 'admin' || profile.data().active === false) {
-    throw new Error('A conta autenticada precisa ter um perfil de administrador ativo.');
-  }
-}
-
-async function scanExchangeOrders(db, maxDocs) {
-  const ordersRef = collection(db, 'orders');
-  const pageSize = 500;
+  const app = initializeApp({
+    credential: applicationDefault(),
+    projectId,
+  });
+  const db = getFirestore(app);
+  const pageSize = 250;
   let lastDoc = null;
   const results = [];
 
-  while (true) {
-    const remaining = maxDocs === null ? pageSize : Math.min(pageSize, maxDocs - results.length);
-    if (remaining <= 0) break;
+  try {
+    while (true) {
+      const remaining = maxDocs === null ? pageSize : Math.min(pageSize, maxDocs - results.length);
+      if (remaining <= 0) break;
 
-    const constraints = [
-      where('isExchange', '==', true),
-      orderBy(documentId()),
-      limit(remaining),
-    ];
-    if (lastDoc) constraints.splice(2, 0, startAfter(lastDoc));
+      let q = db
+        .collection('orders')
+        .where('isExchange', '==', true)
+        .orderBy(FieldPath.documentId())
+        .limit(remaining);
+      if (lastDoc) q = q.startAfter(lastDoc);
 
-    const snap = await getDocs(query(ordersRef, ...constraints));
-    if (snap.empty) break;
+      const snap = await q.get();
+      if (snap.empty) break;
 
-    for (const d of snap.docs) {
-      results.push(classifyExchangeOrderForAudit(d.id, d.data()));
+      for (const d of snap.docs) {
+        results.push(classifyExchangeOrderForAudit(d.id, d.data()));
+      }
+
+      lastDoc = snap.docs[snap.docs.length - 1];
+      if (snap.size < remaining) break;
     }
-
-    lastDoc = snap.docs[snap.docs.length - 1];
-    if (snap.size < remaining) break;
+    return results;
+  } finally {
+    await db.terminate().catch(() => {});
+    await deleteApp(app).catch(() => {});
   }
-
-  return results;
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const maxDocs = getLimit(args);
-  const jsonOutput = args.includes('--json');
+async function scanWithClientSdk(maxDocs) {
+  const { deleteApp, initializeApp } = await import('firebase/app');
+  const { getAuth, signInWithEmailAndPassword, connectAuthEmulator, signOut } = await import('firebase/auth');
+  const {
+    collection,
+    connectFirestoreEmulator,
+    documentId,
+    doc,
+    getDoc,
+    getDocs,
+    getFirestore,
+    limit,
+    orderBy,
+    query,
+    startAfter,
+    terminate,
+    where,
+  } = await import('firebase/firestore');
+
+  const email = process.env.FIREBASE_ADMIN_EMAIL;
+  const password = process.env.FIREBASE_ADMIN_PASSWORD;
+  if (!email || !password) {
+    throw new Error(
+      'Configure GOOGLE_APPLICATION_CREDENTIALS com --project e --confirm-read-only, '
+      + 'ou defina FIREBASE_ADMIN_EMAIL e FIREBASE_ADMIN_PASSWORD em .env.local.',
+    );
+  }
 
   const app = initializeApp(firebaseConfig);
   const db = getFirestore(app);
@@ -156,47 +176,107 @@ async function main() {
   }
 
   try {
-    await authenticateAdmin(db, auth);
-    const all = await scanExchangeOrders(db, maxDocs);
-    const legacy = all.filter((item) => item.needsReview);
-
-    if (jsonOutput) {
-      console.log(JSON.stringify({
-        projectId: firebaseConfig.projectId,
-        mode: 'read-only',
-        totalExchanges: all.length,
-        legacyExchangesCount: legacy.length,
-        legacyExchanges: legacy,
-      }, null, 2));
-      return;
+    const credential = await signInWithEmailAndPassword(auth, email, password);
+    const profile = await getDoc(doc(db, 'userProfiles', credential.user.uid));
+    if (!profile.exists() || profile.data().role !== 'admin' || profile.data().active === false) {
+      throw new Error('A conta autenticada precisa ter um perfil de administrador ativo.');
     }
 
-    console.log(`Projeto: ${firebaseConfig.projectId} (modo somente leitura)`);
-    console.log(`Permutas avaliadas: ${all.length}`);
-    console.log(`Permutas com itens legados sem 'status': ${legacy.length}`);
+    const ordersRef = collection(db, 'orders');
+    const pageSize = 500;
+    let lastDoc = null;
+    const results = [];
 
-    if (legacy.length === 0) {
-      console.log('Nenhum pedido de permuta legado pendente de revisão.');
-      return;
+    while (true) {
+      const remaining = maxDocs === null ? pageSize : Math.min(pageSize, maxDocs - results.length);
+      if (remaining <= 0) break;
+
+      const constraints = [
+        where('isExchange', '==', true),
+        orderBy(documentId()),
+        limit(remaining),
+      ];
+      if (lastDoc) constraints.splice(2, 0, startAfter(lastDoc));
+
+      const snap = await getDocs(query(ordersRef, ...constraints));
+      if (snap.empty) break;
+
+      for (const d of snap.docs) {
+        results.push(classifyExchangeOrderForAudit(d.id, d.data()));
+      }
+
+      lastDoc = snap.docs[snap.docs.length - 1];
+      if (snap.size < remaining) break;
     }
 
-    console.log('');
-    for (const row of legacy) {
-      const marker = row.hasSettledMarker ? ' [Compensada]' : '';
-      console.log(
-        `- #${row.orderNumber} (${row.id}) | Parceiro: ${row.customerName} | Entregue: ${formatBRL(row.delivered)} | ` +
-        `Sem status: ${row.legacyCount} item(ns) (${formatBRL(row.legacySum)}) | ` +
-        `Recebidos: ${row.receivedCount} (${formatBRL(row.receivedSum)}) | ` +
-        `Data: ${row.deliveryDate || row.createdAt || '—'}${marker}`,
-      );
-    }
-    console.log('');
-    console.log('Ação recomendada antes de produção: revisar cada pedido acima e confirmar manualmente os itens já recebidos na tela de Permutas.');
+    return results;
   } finally {
     await signOut(auth).catch(() => {});
     await terminate(db).catch(() => {});
     await deleteApp(app).catch(() => {});
   }
+}
+
+async function main() {
+  const args = parseCliArgs(process.argv.slice(2));
+  const maxDocs = getLimit(args);
+  const jsonOutput = args.json === 'true';
+  const outPath = args.out;
+  const useAdminSdk = Boolean(args.project || args['confirm-read-only']);
+
+  let projectId = firebaseConfig.projectId || '(desconhecido)';
+  let all;
+
+  if (useAdminSdk) {
+    if (!args.project || args['confirm-read-only'] !== args.project) {
+      throw new Error('Informe --project=<id> e --confirm-read-only=<mesmo id> para confirmar modo somente leitura.');
+    }
+    projectId = args.project;
+    all = await scanWithAdminSdk(projectId, maxDocs);
+  } else {
+    all = await scanWithClientSdk(maxDocs);
+  }
+
+  const legacy = all.filter((item) => item.needsReview);
+  const report = {
+    projectId,
+    mode: 'read-only',
+    generatedAt: new Date().toISOString(),
+    totalExchanges: all.length,
+    legacyExchangesCount: legacy.length,
+    legacyExchanges: legacy,
+  };
+
+  if (outPath) {
+    writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  }
+
+  if (jsonOutput) {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+
+  console.log(`Projeto: ${projectId} (modo somente leitura)`);
+  console.log(`Permutas avaliadas: ${all.length}`);
+  console.log(`Permutas com itens legados sem 'status': ${legacy.length}`);
+
+  if (legacy.length === 0) {
+    console.log('Nenhum pedido de permuta legado pendente de revisão.');
+    return;
+  }
+
+  console.log('');
+  for (const row of legacy) {
+    const marker = row.hasSettledMarker ? ' [Compensada]' : '';
+    console.log(
+      `- #${row.orderNumber} (${row.id}) | Entregue: ${formatBRL(row.delivered)} | ` +
+      `Sem status: ${row.legacyCount} item(ns) (${formatBRL(row.legacySum)}) | ` +
+      `Recebidos: ${row.receivedCount} (${formatBRL(row.receivedSum)}) | ` +
+      `Data: ${row.deliveryDate || row.createdAt || '—'}${marker}`,
+    );
+  }
+  console.log('');
+  console.log('Ação recomendada antes de produção: revisar cada pedido acima e confirmar manualmente os itens já recebidos na tela de Permutas.');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
