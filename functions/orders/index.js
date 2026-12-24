@@ -214,8 +214,9 @@ function normalizeComplexOrderPayment(paymentUpdate, previousPayment, price, isE
 }
 
 function assertComplexOrderItems(items, quantity, price, options = {}) {
-  if (!Array.isArray(items) || items.length < 1 || items.length > 10) {
-    throw new HttpsError('invalid-argument', 'O pedido deve ter de 1 a 10 itens.');
+  const { MAX_ORDER_ITEMS } = getQuoteRepositories();
+  if (!Array.isArray(items) || items.length < 1 || items.length > MAX_ORDER_ITEMS) {
+    throw new HttpsError('invalid-argument', `O pedido deve ter de 1 a ${MAX_ORDER_ITEMS} itens.`);
   }
   let itemQuantity = 0;
   let totalItemsCents = 0;
@@ -302,7 +303,8 @@ function canConvertQuote(profile, quote, uid) {
 
 function buildQuoteConversionProjection(quote, suggestedCustomerId) {
   const quoteItems = Array.isArray(quote.items) ? quote.items : [];
-  if (quoteItems.length < 1 || quoteItems.length > 10) {
+  const { MAX_ORDER_ITEMS } = getQuoteRepositories();
+  if (quoteItems.length < 1 || quoteItems.length > MAX_ORDER_ITEMS) {
     throw new HttpsError('failed-precondition', 'O orçamento não possui uma lista de itens válida. Atualize-o antes de converter.');
   }
   const lineCents = quoteItems.map((item) => Math.round(Number(item.unitPrice) * Number(item.quantity) * 100));
@@ -476,7 +478,8 @@ function assertComplexOrderData(next, isExchange) {
   if (next.exchangeNotes != null && (typeof next.exchangeNotes !== 'string' || next.exchangeNotes.length > 1000)) {
     throw new HttpsError('invalid-argument', 'Observações da permuta inválidas.');
   }
-  if (next.exchangeItems != null && (!Array.isArray(next.exchangeItems) || next.exchangeItems.length > 10
+  const { MAX_ORDER_ITEMS } = getQuoteRepositories();
+  if (next.exchangeItems != null && (!Array.isArray(next.exchangeItems) || next.exchangeItems.length > MAX_ORDER_ITEMS
     || next.exchangeItems.some((item) => !item || typeof item.name !== 'string' || !item.name.trim()
       || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 10000
       || (item.value != null && (typeof item.value !== 'number' || !Number.isFinite(item.value)
@@ -517,7 +520,7 @@ function validateComplexOrderUpdate(updates, order, uid, profile) {
 }
 
 /**
- * Edição de pedidos com 5–10 itens: valida fora das regras CEL e espelha o
+ * Edição de pedidos com 5–20 itens: valida fora das regras CEL e espelha o
  * ledger atomicamente. A Function repete a autorização e valida a versão para
  * não confiar nos dados ou permissões verificados pelo frontend. Mantenha esta
  * exportação nos alvos seletivos de pedidos em deploy-dev.yml.
@@ -871,6 +874,312 @@ async function handleUpdateComplexOrder(request, firestore = getFirestore()) {
 const updateComplexOrder = onCall(
   { cors: true, maxInstances: 10 },
   withFirstInvocationSpan('updateComplexOrder', handleUpdateComplexOrder, () => moduleInitializationMs),
+);
+
+// ─── Orçamentos (Alternativa B): matemática validada em Function/Admin SDK ──
+// O núcleo de matemática é único: functions/ai/repositories.js. O require é
+// preguiçoso (lazy), dentro dos handlers, para não acoplar o cold start de
+// pedidos ao módulo de IA (precedente: getPublicCatalogOrderLimiter acima).
+function getQuoteRepositories() {
+  return require('../ai/repositories');
+}
+
+const QUOTE_STATUSES = ['draft', 'sent', 'approved', 'rejected', 'expired'];
+const QUOTE_UPDATE_FIELDS = new Set([
+  'customerName', 'customerPhone', 'customerId', 'items', 'discount', 'discountType',
+  'totalPrice', 'paymentCondition', 'deliveryType', 'deliveryAddress', 'deliveryDate',
+  'validUntil', 'notes', 'tags', 'cardColor', 'isExchange', 'exchangeNotes',
+]);
+const QUOTE_MATH_FIELDS = ['items', 'discount', 'discountType', 'totalPrice', 'isExchange'];
+
+function toQuoteHttpsError(err) {
+  if (err instanceof HttpsError) return err;
+  const code = ['invalid-argument', 'failed-precondition', 'permission-denied', 'unauthenticated', 'not-found'].includes(err?.code)
+    ? err.code
+    : 'invalid-argument';
+  return new HttpsError(code, err?.message || 'Dados do orçamento inválidos.');
+}
+
+function assertQuoteSessionValid(request, profile) {
+  if (profile.tokensValidAfterTime != null
+    && (!Number.isFinite(request.auth?.token?.auth_time) || request.auth.token.auth_time <= profile.tokensValidAfterTime)) {
+    throw new HttpsError('unauthenticated', 'Sua sessão expirou. Entre novamente.');
+  }
+}
+
+function validateQuoteScalarFields(data) {
+  if (data.customerPhone != null && (typeof data.customerPhone !== 'string' || data.customerPhone.length > 50)) {
+    throw new HttpsError('invalid-argument', 'Telefone do cliente inválido.');
+  }
+  if (data.customerId != null && (typeof data.customerId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(data.customerId))) {
+    throw new HttpsError('invalid-argument', 'Cliente vinculado inválido.');
+  }
+  if (data.paymentCondition != null && (typeof data.paymentCondition !== 'string' || data.paymentCondition.length > 200)) {
+    throw new HttpsError('invalid-argument', 'Condição de pagamento inválida.');
+  }
+  if (data.deliveryType != null && !['pickup', 'delivery'].includes(data.deliveryType)) {
+    throw new HttpsError('invalid-argument', 'Tipo de entrega inválido.');
+  }
+  if (data.deliveryAddress != null && (typeof data.deliveryAddress !== 'string' || data.deliveryAddress.length > 1000)) {
+    throw new HttpsError('invalid-argument', 'Endereço de entrega inválido.');
+  }
+  if (data.deliveryDate != null && (typeof data.deliveryDate !== 'string' || data.deliveryDate.length > 64)) {
+    throw new HttpsError('invalid-argument', 'Data de entrega inválida.');
+  }
+  if (data.validUntil != null && (typeof data.validUntil !== 'string' || data.validUntil.length > 64)) {
+    throw new HttpsError('invalid-argument', 'Data de validade inválida.');
+  }
+  if (data.notes != null && (typeof data.notes !== 'string' || data.notes.length > 1000)) {
+    throw new HttpsError('invalid-argument', 'Observações inválidas.');
+  }
+  if (data.exchangeNotes != null && (typeof data.exchangeNotes !== 'string' || data.exchangeNotes.length > 1000)) {
+    throw new HttpsError('invalid-argument', 'Observações da permuta inválidas.');
+  }
+  if (data.cardColor != null && (typeof data.cardColor !== 'string' || data.cardColor.length > 50)) {
+    throw new HttpsError('invalid-argument', 'Cor do orçamento inválida.');
+  }
+  if (data.isExchange != null && typeof data.isExchange !== 'boolean') {
+    throw new HttpsError('invalid-argument', 'Indicador de permuta inválido.');
+  }
+  // tags NÃO são validadas aqui: §2.2 manda reusar normalizeQuoteTags do
+  // núcleo (aceita strings e objetos, trima e aplica a cor padrão), aplicado
+  // pelos handlers no mesmo ponto em que o caminho MCP o aplica.
+}
+
+async function handleCreateQuote(request, firestore = getFirestore()) {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta para criar orçamentos.');
+  const { quoteData, idempotencyKey } = request.data || {};
+  if (!quoteData || typeof quoteData !== 'object' || Array.isArray(quoteData)) {
+    throw new HttpsError('invalid-argument', 'Dados do orçamento inválidos.');
+  }
+  if (idempotencyKey !== undefined && idempotencyKey !== null) {
+    if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(idempotencyKey)) {
+      throw new HttpsError('invalid-argument', 'Chave de idempotência inválida.');
+    }
+  }
+  const userId = typeof quoteData.userId === 'string' && quoteData.userId ? quoteData.userId : uid;
+  const payloadHash = computePayloadHash(quoteData);
+  const db = firestore;
+  const { validateAndComputeQuoteMath, normalizeQuoteTags } = getQuoteRepositories();
+
+  // §2.4: a sequência TODA roda dentro da transação — perfil/sessão/
+  // autorização (passos 2–3) ANTES da validação (passos 4–5). Validar fora
+  // inverteria a precedência (ex.: perfil inexistente + 21 itens deve ser
+  // permission-denied, não invalid-argument).
+  return db.runTransaction(async (transaction) => {
+    const profileRef = db.doc(`userProfiles/${uid}`);
+    const profileSnap = await transaction.get(profileRef);
+    if (!profileSnap.exists) throw new HttpsError('permission-denied', 'Perfil de usuário não encontrado.');
+    const profile = profileSnap.data() || {};
+    if (profile.active === false) throw new HttpsError('permission-denied', 'Conta inativa.');
+    assertQuoteSessionValid(request, profile);
+    const admin = profile.role === 'admin';
+    if (!admin && !(userId === uid && hasModulePermission(profile, 'quotes', 'create'))) {
+      throw new HttpsError('permission-denied', 'Você não tem permissão para criar orçamentos.');
+    }
+
+    if (typeof quoteData.customerName !== 'string' || !quoteData.customerName.trim() || quoteData.customerName.trim().length > 200) {
+      throw new HttpsError('invalid-argument', 'Nome do cliente inválido.');
+    }
+    if (quoteData.status != null && !QUOTE_STATUSES.includes(quoteData.status)) {
+      throw new HttpsError('invalid-argument', 'Status do orçamento inválido.');
+    }
+    validateQuoteScalarFields(quoteData);
+    let math;
+    try {
+      math = validateAndComputeQuoteMath(
+        quoteData.items, quoteData.discount ?? 0, quoteData.discountType ?? 'percent', quoteData.isExchange === true,
+      );
+    } catch (err) {
+      throw toQuoteHttpsError(err);
+    }
+    if (quoteData.totalPrice !== undefined && quoteData.totalPrice !== null) {
+      const providedTotal = Number(quoteData.totalPrice);
+      if (!Number.isFinite(providedTotal) || Math.abs(providedTotal - math.totalPrice) >= 0.005) {
+        throw new HttpsError('invalid-argument', 'O total informado não confere com os itens e o desconto.');
+      }
+    }
+    const normalizedTags = normalizeQuoteTags(quoteData.tags);
+
+    const quoteRef = idempotencyKey ? db.doc(`quotes/${idempotencyKey}`) : db.collection('quotes').doc();
+    const quoteId = quoteRef.id;
+    if (idempotencyKey) {
+      const existingSnap = await transaction.get(quoteRef);
+      if (existingSnap.exists) {
+        const existing = existingSnap.data() || {};
+        if (existing.userId !== userId) {
+          throw new HttpsError('permission-denied', 'Identificador de orçamento já utilizado por outro usuário.');
+        }
+        if (existing.creationHashVersion !== 2 || existing.payloadHash !== payloadHash) {
+          throw new HttpsError('failed-precondition', 'Esta chave de idempotência já foi utilizada com dados diferentes.');
+        }
+        return { success: true, quoteId, quote: existing, alreadyExisted: true };
+      }
+    }
+
+    if (quoteData.customerId) {
+      const customerSnap = await transaction.get(db.doc(`customers/${quoteData.customerId}`));
+      if (!customerSnap.exists || customerSnap.data()?.userId !== userId) {
+        throw new HttpsError('permission-denied', 'O cliente vinculado não pertence a esta conta.');
+      }
+    }
+
+    const counterRef = db.doc(`users/${userId}/metadata/quoteCounters`);
+    const counterSnap = await transaction.get(counterRef);
+    const nextCount = (counterSnap.data()?.quoteCount || 0) + 1;
+    const quoteNumber = `ORC-${String(nextCount).padStart(4, '0')}`;
+    const now = new Date().toISOString();
+    const quoteDoc = {
+      userId,
+      quoteNumber,
+      customerName: quoteData.customerName.trim(),
+      customerPhone: quoteData.customerPhone ?? null,
+      customerId: quoteData.customerId || null,
+      items: math.items,
+      totalPrice: math.totalPrice,
+      discount: math.discount,
+      discountType: math.discountType,
+      paymentCondition: quoteData.paymentCondition ?? null,
+      deliveryType: quoteData.deliveryType ?? null,
+      deliveryAddress: quoteData.deliveryAddress ?? null,
+      status: quoteData.status || 'draft',
+      deliveryDate: quoteData.deliveryDate ?? null,
+      validUntil: quoteData.validUntil ?? null,
+      notes: quoteData.notes ?? null,
+      tags: normalizedTags,
+      cardColor: quoteData.cardColor ?? null,
+      isExchange: quoteData.isExchange === true,
+      exchangeNotes: quoteData.exchangeNotes ?? null,
+      orderId: null,
+      orderNumber: null,
+      version: 1,
+      ...(idempotencyKey ? { payloadHash, creationHashVersion: 2, idempotencyKey } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    transaction.set(counterRef, { quoteCount: nextCount }, { merge: true });
+    transaction.set(quoteRef, quoteDoc);
+    return { success: true, quoteId, quote: quoteDoc, alreadyExisted: false };
+  });
+}
+
+const createQuote = onCall(
+  { cors: true, maxInstances: 10 },
+  withFirstInvocationSpan('createQuote', handleCreateQuote, () => moduleInitializationMs),
+);
+
+async function handleUpdateQuote(request, firestore = getFirestore()) {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta para editar orçamentos.');
+  const { quoteId, expectedVersion, updates } = request.data || {};
+  if (typeof quoteId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(quoteId)
+    || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new HttpsError('invalid-argument', 'Orçamento ou versão inválidos.');
+  }
+  const db = firestore;
+  const { validateAndComputeQuoteMath, assertQuoteEditable, normalizeQuoteTags } = getQuoteRepositories();
+
+  // §2.5 + precedência de §2.4: whitelist/escalares são validação — rodam
+  // DENTRO da transação, depois de perfil/sessão/autorização (passos 2–4),
+  // nunca antes dela. Fora ficam só auth e quoteId/expectedVersion (passo 1).
+  return db.runTransaction(async (transaction) => {
+    const quoteRef = db.doc(`quotes/${quoteId}`);
+    const profileRef = db.doc(`userProfiles/${uid}`);
+    const requestedCustomerRef = updates && typeof updates === 'object' && typeof updates.customerId === 'string'
+      ? db.doc(`customers/${updates.customerId}`) : null;
+    const [quoteSnap, profileSnap, requestedCustomerSnap] = await Promise.all([
+      transaction.get(quoteRef),
+      transaction.get(profileRef),
+      requestedCustomerRef ? transaction.get(requestedCustomerRef) : null,
+    ]);
+    if (!quoteSnap.exists) throw new HttpsError('not-found', 'Orçamento não encontrado.');
+    if (!profileSnap.exists) throw new HttpsError('permission-denied', 'Perfil de usuário não encontrado.');
+    const quote = quoteSnap.data() || {};
+    const profile = profileSnap.data() || {};
+    if (profile.active === false) throw new HttpsError('permission-denied', 'Conta inativa.');
+    assertQuoteSessionValid(request, profile);
+    // Semântica de canUpdateOwnedQuote: admin, dono, ou funcionário do tenant
+    // do dono — quotes não têm assignedTo, logo não há regra de atribuído.
+    const admin = profile.role === 'admin';
+    const owner = quote.userId === uid;
+    // Semântica de presença de chave das Rules (profile.get('createdBy',
+    // profile.get('invitedBy', ''))): createdBy PRESENTE — mesmo '' ou null —
+    // vence e invitedBy é ignorado; padrão de galleryCore.js/userPermissions.ts.
+    const employeeTenantUid = Object.prototype.hasOwnProperty.call(profile, 'createdBy')
+      ? profile.createdBy : profile.invitedBy;
+    const tenantEmployee = profile.role === 'funcionario' && employeeTenantUid != null && employeeTenantUid !== '' && employeeTenantUid === quote.userId;
+    if (!admin && !(owner || tenantEmployee)) {
+      throw new HttpsError('permission-denied', 'Você não tem permissão para editar este orçamento.');
+    }
+    if (!admin && !hasModulePermission(profile, 'quotes', 'edit')) {
+      throw new HttpsError('permission-denied', 'Você não tem permissão para editar este orçamento.');
+    }
+    if (!updates || typeof updates !== 'object' || Array.isArray(updates)
+      || !Object.keys(updates).length
+      || Object.keys(updates).some((key) => !QUOTE_UPDATE_FIELDS.has(key))) {
+      throw new HttpsError('invalid-argument', 'A edição contém campos não permitidos.');
+    }
+    validateQuoteScalarFields(updates);
+    if (updates.customerName !== undefined
+      && (typeof updates.customerName !== 'string' || !updates.customerName.trim() || updates.customerName.trim().length > 200)) {
+      throw new HttpsError('invalid-argument', 'Nome do cliente inválido.');
+    }
+    try {
+      assertQuoteEditable(quote);
+    } catch (err) {
+      throw toQuoteHttpsError(err);
+    }
+    const currentVersion = quote.version === undefined ? 1 : quote.version;
+    if (!Number.isSafeInteger(currentVersion) || currentVersion !== expectedVersion) {
+      throw new HttpsError('failed-precondition', 'O orçamento foi alterado. Atualize a tela e tente novamente.', {
+        operationState: 'not-applied', quoteId,
+      });
+    }
+    if (updates.customerId != null
+      && (!requestedCustomerSnap?.exists || requestedCustomerSnap.data()?.userId !== quote.userId)) {
+      throw new HttpsError('permission-denied', 'O cliente vinculado não pertence a esta conta.');
+    }
+
+    const validated = {};
+    for (const key of Object.keys(updates)) {
+      if (key === 'customerName') validated[key] = updates[key].trim();
+      // §2.2: tags passam por normalizeQuoteTags do núcleo, como no caminho
+      // MCP (buildQuoteUpdatePayload) — strings e objetos, trim + cor padrão.
+      else if (key === 'tags') validated[key] = normalizeQuoteTags(updates[key]);
+      else validated[key] = updates[key] === undefined ? null : updates[key];
+    }
+    const mathTouched = QUOTE_MATH_FIELDS.some((key) => Object.prototype.hasOwnProperty.call(updates, key));
+    if (mathTouched) {
+      const resulting = { ...quote, ...validated };
+      let math;
+      try {
+        math = validateAndComputeQuoteMath(
+          resulting.items, resulting.discount ?? 0, resulting.discountType ?? 'percent', resulting.isExchange === true,
+        );
+      } catch (err) {
+        throw toQuoteHttpsError(err);
+      }
+      if (updates.totalPrice !== undefined && updates.totalPrice !== null) {
+        const providedTotal = Number(updates.totalPrice);
+        if (!Number.isFinite(providedTotal) || Math.abs(providedTotal - math.totalPrice) >= 0.005) {
+          throw new HttpsError('invalid-argument', 'O total informado não confere com os itens e o desconto.');
+        }
+      }
+      validated.items = math.items;
+      validated.totalPrice = math.totalPrice;
+      validated.discount = math.discount;
+      validated.discountType = math.discountType;
+    }
+    const now = new Date().toISOString();
+    transaction.update(quoteRef, { ...validated, version: currentVersion + 1, updatedAt: now });
+    return { success: true, quoteId, version: currentVersion + 1 };
+  });
+}
+
+const updateQuote = onCall(
+  { cors: true, maxInstances: 10 },
+  withFirstInvocationSpan('updateQuote', handleUpdateQuote, () => moduleInitializationMs),
 );
 
 function mapOrderToLedgerBackfillRecord(orderId, order, fallbackUserId, now) {
@@ -1568,4 +1877,8 @@ module.exports = {
   createOrder,
   handleCreateOrder,
   assertComplexOrderItems,
+  createQuote,
+  updateQuote,
+  handleCreateQuote,
+  handleUpdateQuote,
 };
