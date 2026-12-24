@@ -6,6 +6,8 @@ import { useState, useMemo, useEffect } from 'react';
 import { SupplyItem, SupplyCategory, SupplyUnit } from '../../types';
 import { firebasePricingService } from '../../../services/firebasePricingService';
 import { formatCurrency } from '../../utils/currency';
+import { secureRandomId } from '../../utils/random';
+import { getSupplyStockStatus, supplyNeedsAttention } from '../../utils/supplyHelpers';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -45,6 +47,7 @@ import {
   Sparkles,
   Layers,
   Package,
+  PackageX,
   Loader2,
   AlertTriangle,
   ExternalLink,
@@ -170,6 +173,8 @@ export function SuppliesTab({
   const [currentStock, setCurrentStock] = useState<number | ''>(100);
   const [minStock, setMinStock] = useState<number | ''>(20);
   const [needsReorder, setNeedsReorder] = useState(false);
+  const [registerInitialPurchase, setRegisterInitialPurchase] = useState(false);
+  const [initialPurchaseIdempotencyKey, setInitialPurchaseIdempotencyKey] = useState('');
   const [notes, setNotes] = useState('');
 
   // Diálogo de confirmação de exclusão
@@ -196,6 +201,8 @@ export function SuppliesTab({
     setCurrentStock(100);
     setMinStock(20);
     setNeedsReorder(false);
+    setRegisterInitialPurchase(false);
+    setInitialPurchaseIdempotencyKey(`init_sup_${Date.now()}_${secureRandomId()}`);
     setNotes('');
     setDialogOpen(true);
   };
@@ -271,6 +278,37 @@ export function SuppliesTab({
           notes: notes.trim() || null,
         });
         toast.success('Insumo atualizado com sucesso!');
+      } else if (registerInitialPurchase) {
+        const key = initialPurchaseIdempotencyKey || `init_sup_${Date.now()}_${secureRandomId()}`;
+        await firebasePricingService.createSupplyWithInitialPurchase({
+          idempotencyKey: key,
+          supply: {
+            name: name.trim(),
+            category,
+            brandModel: brandModel.trim() || null,
+            supplier: supplier.trim() || null,
+            purchaseUrl: purchaseUrl.trim() || null,
+            lastPurchaseDate: lastPurchaseDate || new Date().toISOString().split('T')[0],
+            packageQuantity: numPackageQty,
+            unit,
+            purchasePrice: numPurchasePrice,
+            shippingCost: numShippingCost,
+            unitCost: calculatedUnitCost,
+            currentStock: numPackageQty,
+            minStock: numMinStock,
+            needsReorder: (numPackageQty <= numMinStock && numMinStock > 0) || needsReorder,
+            notes: notes.trim() || null,
+          },
+          purchase: {
+            date: lastPurchaseDate || new Date().toISOString().split('T')[0],
+            store: supplier.trim() || 'Não especificado',
+            quantity: numPackageQty,
+            price: numPurchasePrice,
+            shippingCost: numShippingCost,
+            notes: notes.trim() || null,
+          },
+        });
+        toast.success('Insumo cadastrado e compra inicial registrada sem duplicar estoque!');
       } else {
         await firebasePricingService.createSupply({
           name: name.trim(),
@@ -343,11 +381,7 @@ export function SuppliesTab({
       const matchesCategory =
         selectedCategory === 'all' || item.category === selectedCategory;
 
-      const isLow =
-        (item.currentStock !== undefined && item.minStock !== undefined && item.minStock > 0 && item.currentStock <= item.minStock) ||
-        Boolean(item.needsReorder);
-
-      const matchesStock = !filterLowStockOnly || isLow;
+      const matchesStock = !filterLowStockOnly || supplyNeedsAttention(item);
 
       return matchesSearch && matchesCategory && matchesStock;
     });
@@ -367,11 +401,7 @@ export function SuppliesTab({
   }, [filteredSupplies, validCurrentPage, pageSize]);
 
   const lowStockCount = useMemo(() => {
-    return supplies.filter(
-      (s) =>
-        (s.currentStock !== undefined && s.minStock !== undefined && s.minStock > 0 && s.currentStock <= s.minStock) ||
-        Boolean(s.needsReorder)
-    ).length;
+    return supplies.filter((s) => supplyNeedsAttention(s)).length;
   }, [supplies]);
 
   return (
@@ -562,15 +592,19 @@ export function SuppliesTab({
           {paginatedSupplies.map((item) => {
             const cat = CATEGORY_MAP[item.category] || CATEGORY_MAP.outros;
             const total = (item.purchasePrice || 0) + (item.shippingCost || 0);
-            const isLow =
-              (item.currentStock !== undefined && item.minStock !== undefined && item.minStock > 0 && item.currentStock <= item.minStock) ||
-              Boolean(item.needsReorder);
+            const stockStatus = getSupplyStockStatus(item);
+            const isOutOfStock = stockStatus === 'out_of_stock';
+            const isLow = stockStatus === 'low_stock';
 
             return (
               <div
                 key={item.id}
                 className={`p-3.5 space-y-2.5 transition-colors ${
-                  isLow ? 'bg-amber-50/50 dark:bg-amber-950/20' : 'hover:bg-muted/30'
+                  isOutOfStock
+                    ? 'bg-destructive/5'
+                    : isLow
+                      ? 'bg-amber-50/50 dark:bg-amber-950/20'
+                      : 'hover:bg-muted/30'
                 }`}
               >
                 {/* Top Bar: Categoria + Badges + Ações */}
@@ -579,13 +613,20 @@ export function SuppliesTab({
                     <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${cat.color}`}>
                       {cat.label}
                     </span>
-                    {isLow ? (
-                      <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300 font-medium">
-                        ⚠️ Repor
+                    {isOutOfStock ? (
+                      <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-1 bg-destructive/10 text-destructive border-destructive/30 font-medium">
+                        <PackageX className="size-3" />
+                        Sem estoque
+                      </Badge>
+                    ) : isLow ? (
+                      <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-1 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300 font-medium">
+                        <AlertTriangle className="size-3" />
+                        Repor
                       </Badge>
                     ) : (
-                      <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-normal text-muted-foreground">
-                        ✅ Em dia
+                      <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1 font-normal text-muted-foreground">
+                        <CheckCircle2 className="size-3" />
+                        Em dia
                       </Badge>
                     )}
                   </div>
@@ -685,7 +726,7 @@ export function SuppliesTab({
                 {/* Rodapé do Card: Estoque e Data */}
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
                   <div>
-                    Estoque: <strong className={isLow ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-foreground'}>
+                    Estoque: <strong className={isOutOfStock ? 'text-destructive font-bold' : isLow ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-foreground'}>
                       {item.currentStock ?? 0} {item.unit}s
                     </strong>
                     {item.minStock ? ` (mín: ${item.minStock})` : ''}
@@ -732,14 +773,20 @@ export function SuppliesTab({
                 {paginatedSupplies.map((item) => {
                   const cat = CATEGORY_MAP[item.category] || CATEGORY_MAP.outros;
                   const total = (item.purchasePrice || 0) + (item.shippingCost || 0);
-                  const isLow =
-                    (item.currentStock !== undefined && item.minStock !== undefined && item.minStock > 0 && item.currentStock <= item.minStock) ||
-                    Boolean(item.needsReorder);
+                  const stockStatus = getSupplyStockStatus(item);
+                  const isOutOfStock = stockStatus === 'out_of_stock';
+                  const isLow = stockStatus === 'low_stock';
 
                   return (
                     <tr
                       key={item.id}
-                      className={`hover:bg-muted/30 transition-colors ${isLow ? 'bg-amber-50/40 dark:bg-amber-950/20' : ''}`}
+                      className={`transition-colors ${
+                        isOutOfStock
+                          ? 'bg-destructive/5'
+                          : isLow
+                            ? 'bg-amber-50/40 dark:bg-amber-950/20'
+                            : 'hover:bg-muted/30'
+                      }`}
                     >
                       {/* Insumo & Detalhes */}
                       <td className="py-3 px-4 align-middle">
@@ -827,7 +874,7 @@ export function SuppliesTab({
                       <td className="py-3 px-3 text-center align-middle">
                         <div className="flex flex-col items-center gap-1">
                           <div className="flex items-center gap-1 text-xs">
-                            <span className={`font-semibold ${isLow ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-foreground'}`}>
+                            <span className={`font-semibold ${isOutOfStock ? 'text-destructive font-bold' : isLow ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-foreground'}`}>
                               {item.currentStock ?? '0'} {item.unit}s
                             </span>
                             {item.minStock ? (
@@ -836,13 +883,20 @@ export function SuppliesTab({
                               </span>
                             ) : null}
                           </div>
-                          {isLow ? (
-                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300">
-                              ⚠️ Repor
+                          {isOutOfStock ? (
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-1 bg-destructive/10 text-destructive border-destructive/30 font-medium">
+                              <PackageX className="size-3" />
+                              Sem estoque
+                            </Badge>
+                          ) : isLow ? (
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-1 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300">
+                              <AlertTriangle className="size-3" />
+                              Repor
                             </Badge>
                           ) : (
-                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-normal text-muted-foreground">
-                              ✅ Em dia
+                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1 font-normal text-muted-foreground">
+                              <CheckCircle2 className="size-3" />
+                              Em dia
                             </Badge>
                           )}
                         </div>
@@ -893,15 +947,19 @@ export function SuppliesTab({
           {paginatedSupplies.map((item) => {
             const cat = CATEGORY_MAP[item.category] || CATEGORY_MAP.outros;
             const total = (item.purchasePrice || 0) + (item.shippingCost || 0);
-            const isLow =
-              (item.currentStock !== undefined && item.minStock !== undefined && item.minStock > 0 && item.currentStock <= item.minStock) ||
-              Boolean(item.needsReorder);
+            const stockStatus = getSupplyStockStatus(item);
+            const isOutOfStock = stockStatus === 'out_of_stock';
+            const isLow = stockStatus === 'low_stock';
 
             return (
               <Card
                 key={item.id}
                 className={`hover:shadow-md transition-shadow flex flex-col justify-between ${
-                  isLow ? 'border-amber-400/60 dark:border-amber-600/40' : ''
+                  isOutOfStock
+                    ? 'border-destructive/50'
+                    : isLow
+                      ? 'border-amber-400/60 dark:border-amber-600/40'
+                      : ''
                 }`}
               >
                 <CardHeader className="pb-3">
@@ -910,11 +968,17 @@ export function SuppliesTab({
                       <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${cat.color}`}>
                         {cat.label}
                       </span>
-                      {isLow && (
-                        <Badge variant="outline" className="text-[10px] bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300">
-                          Comprar novamente ⚠️
+                      {isOutOfStock ? (
+                        <Badge variant="outline" className="text-[10px] gap-1 bg-destructive/10 text-destructive border-destructive/30 font-medium">
+                          <PackageX className="size-3" />
+                          Sem estoque
                         </Badge>
-                      )}
+                      ) : isLow ? (
+                        <Badge variant="outline" className="text-[10px] gap-1 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300">
+                          <AlertTriangle className="size-3" />
+                          Repor
+                        </Badge>
+                      ) : null}
                     </div>
                     {(canEdit || canDelete) && (
                       <div className="flex items-center gap-1">
@@ -990,7 +1054,7 @@ export function SuppliesTab({
 
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground border-t pt-2">
                     <div>
-                      Estoque: <strong className={isLow ? 'text-amber-600 font-bold' : 'text-foreground'}>{item.currentStock ?? '—'}</strong>
+                      Estoque: <strong className={isOutOfStock ? 'text-destructive font-bold' : isLow ? 'text-amber-600 font-bold' : 'text-foreground'}>{item.currentStock ?? '—'}</strong>
                       {item.minStock ? ` (mín: ${item.minStock})` : ''}
                     </div>
                     {item.lastPurchaseDate && (
@@ -1292,12 +1356,38 @@ export function SuppliesTab({
                     id="needs-reorder"
                     checked={needsReorder || (numMinStock > 0 && numCurrentStock <= numMinStock)}
                     onChange={(e) => setNeedsReorder(e.target.checked)}
-                    className="rounded border-gray-300 text-primary focus:ring-primary size-4"
+                    className="rounded border-border text-primary focus:ring-primary size-4"
                   />
                   <Label htmlFor="needs-reorder" className="text-xs cursor-pointer font-medium">
                     Marcar em alerta de "Comprar novamente? / Reposição"
                   </Label>
                 </div>
+
+                {!editingSupply && (
+                  <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        id="register-initial-purchase"
+                        checked={registerInitialPurchase}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setRegisterInitialPurchase(checked);
+                          if (checked && numPackageQty > 0) {
+                            setCurrentStock(numPackageQty);
+                          }
+                        }}
+                        className="rounded border-border text-primary focus:ring-primary size-4"
+                      />
+                      <Label htmlFor="register-initial-purchase" className="text-xs cursor-pointer font-semibold text-foreground">
+                        Registrar compra inicial no Histórico de Compras
+                      </Label>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground pl-6">
+                      Lança atomicamente {numPackageQty} {unit}(s) por {formatCurrency(calculatedTotalCost)} no histórico. O estoque inicial será definido em {numPackageQty} {unit}(s), sem duplicar saldo.
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Rendimento / Observações */}

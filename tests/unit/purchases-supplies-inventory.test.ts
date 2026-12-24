@@ -15,7 +15,13 @@ vi.mock('firebase/firestore', () => {
       collName,
       path: collName,
     })),
-    doc: vi.fn((_db, ...parts: string[]) => {
+    doc: vi.fn((first: any, ...parts: string[]) => {
+      if (typeof first === 'object' && first !== null && 'path' in first) {
+        const coll = first.path;
+        const id = parts[0] || `auto_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const fullPath = `${coll}/${id}`;
+        return { path: fullPath, id, collName: coll };
+      }
       let fullPath = '';
       if (typeof parts[0] === 'object' && parts[0] !== null && 'path' in parts[0]) {
         const coll = (parts[0] as any).path;
@@ -31,13 +37,21 @@ vi.mock('firebase/firestore', () => {
     }),
     getDocs: vi.fn(async (q: any) => {
       const coll = q.collName || q.path || '';
+      const clauses: Array<{ field: string; op: string; value: any }> = q.clauses || [];
       const docs: any[] = [];
       for (const [key, val] of inMemoryStore.entries()) {
         if (key.startsWith(`${coll}/`)) {
-          docs.push({
-            id: key.replace(`${coll}/`, ''),
-            data: () => ({ ...val }),
+          const matches = clauses.every((c) => {
+            if (c.op === '==') return val[c.field] === c.value;
+            return true;
           });
+          if (matches) {
+            docs.push({
+              id: key.replace(`${coll}/`, ''),
+              data: () => ({ ...val }),
+              ref: { path: key, id: key.replace(`${coll}/`, ''), collName: coll },
+            });
+          }
         }
       }
       return { docs };
@@ -67,8 +81,12 @@ vi.mock('firebase/firestore', () => {
       inMemoryStore.set(fullPath, { ...data });
       return { id, path: fullPath };
     }),
-    query: vi.fn((coll, ..._clauses) => coll),
-    where: vi.fn(),
+    query: vi.fn((coll, ...clauses) => ({
+      collName: coll.collName || coll.path,
+      path: coll.path || coll.collName,
+      clauses: clauses.filter(Boolean),
+    })),
+    where: vi.fn((field: string, op: string, value: any) => ({ field, op, value })),
     orderBy: vi.fn(),
     onSnapshot: vi.fn(),
     writeBatch: vi.fn(),
@@ -119,7 +137,6 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
   });
 
   it('valida entradas e rejeita valores numéricos negativos ou inválidos', async () => {
-    // Quantidade inválida <= 0
     await expect(
       firebasePricingService.addPurchaseRecord({
         supplyId: 'supp-1',
@@ -136,7 +153,6 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
       })
     ).rejects.toThrow('A quantidade da compra deve ser um número positivo.');
 
-    // Preço negativo
     await expect(
       firebasePricingService.addPurchaseRecord({
         supplyId: 'supp-1',
@@ -153,7 +169,6 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
       })
     ).rejects.toThrow('O valor pago da compra não pode ser negativo.');
 
-    // Frete negativo
     await expect(
       firebasePricingService.addPurchaseRecord({
         supplyId: 'supp-1',
@@ -174,7 +189,6 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
   });
 
   it('estoque 10 e duas compras de 5 resultam em 20 e dois movimentos registrados atomicamente', async () => {
-    // Insumo inicial com estoque 10
     inMemoryStore.set('supplies/supp-paper', {
       name: 'Papel Opaline 180g',
       category: 'papeis',
@@ -185,7 +199,6 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
       userId: 'user-123',
     });
 
-    // Duas compras consecutivas/atômicas de 5 unidades cada
     const purchase1 = await firebasePricingService.addPurchaseRecord({
       idempotencyKey: 'purch-1',
       supplyId: 'supp-paper',
@@ -219,11 +232,9 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
     expect(purchase1.id).toBe('user-123_purch-1');
     expect(purchase2.id).toBe('user-123_purch-2');
 
-    // Verifica o estoque final no insumo
     const updatedSupply = inMemoryStore.get('supplies/supp-paper');
     expect(updatedSupply.currentStock).toBe(20);
 
-    // Dois movimentos confirmados
     const p1Record = inMemoryStore.get('purchaseHistory/user-123_purch-1');
     const p2Record = inMemoryStore.get('purchaseHistory/user-123_purch-2');
     expect(p1Record).toBeDefined();
@@ -244,7 +255,7 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
       idempotencyKey: 'retry-key-abc',
       supplyId: 'supp-ink',
       supplyName: 'Tinta Magenta',
-      category: 'tintas' as const,
+      category: 'impressao_tintas' as const,
       date: '2026-10-01',
       store: 'Epson Store',
       quantity: 3,
@@ -255,19 +266,15 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
       unitCost: 33.3333,
     };
 
-    // Primeira tentativa
     const firstCall = await firebasePricingService.addPurchaseRecord(payload);
     expect(firstCall.id).toBe('user-123_retry-key-abc');
     expect(inMemoryStore.get('supplies/supp-ink').currentStock).toBe(5);
 
-    // Segunda tentativa (retry com a mesma chave)
     const secondCall = await firebasePricingService.addPurchaseRecord(payload);
     expect(secondCall.id).toBe('user-123_retry-key-abc');
 
-    // O estoque NÃO pode ter subido para 8! Permanece 5
     expect(inMemoryStore.get('supplies/supp-ink').currentStock).toBe(5);
 
-    // Apenas 1 registro de compra no histórico
     let purchaseCount = 0;
     for (const key of inMemoryStore.keys()) {
       if (key.startsWith('purchaseHistory/')) purchaseCount++;
@@ -276,7 +283,6 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
   });
 
   it('falha no saldo não deixa histórico de compra confirmado', async () => {
-    // Configura o mock do Firestore para lançar erro durante a transação
     const { runTransaction } = await import('firebase/firestore');
     vi.mocked(runTransaction).mockImplementationOnce(async (_db: any, fn: any) => {
       const tx = {
@@ -304,7 +310,6 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
       })
     ).rejects.toThrow('Simulated network / Firestore failure');
 
-    // Nenhum documento foi salvo
     expect(inMemoryStore.has('purchaseHistory/purch-failed')).toBe(false);
   });
 
@@ -333,10 +338,8 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
     expect(result.revertedQuantity).toBe(5);
     expect(result.unreversedQuantity).toBe(0);
 
-    // Estoque subtraído de 15 para 10
     expect(inMemoryStore.get('supplies/supp-ribbon').currentStock).toBe(10);
 
-    // Registro mantido para auditoria
     const purchaseDoc = inMemoryStore.get('purchaseHistory/purch-ribbon-1');
     expect(purchaseDoc.status).toBe('cancelled');
     expect(purchaseDoc.cancellationReason).toBe('Compra cancelada por avaria na entrega');
@@ -362,18 +365,14 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
       userId: 'user-123',
     });
 
-    // Chamada de cancelamento em compra que já está cancelada
     const result = await firebasePricingService.cancelPurchaseRecord('purch-ribbon-cancelled');
     expect(result.success).toBe(true);
     expect(result.revertedQuantity).toBe(5);
 
-    // Estoque NÃO foi subtraído novamente! Permanece 10
     expect(inMemoryStore.get('supplies/supp-ribbon').currentStock).toBe(10);
   });
 
   it('trata compra parcialmente consumida: estorna até o limite disponível sem deixar saldo negativo', async () => {
-    // Compra original foi de 10 unidades
-    // Porém a produção já consumiu 6 unidades, restando apenas 4 em estoque
     inMemoryStore.set('supplies/supp-mug', {
       name: 'Caneca Branca',
       currentStock: 4,
@@ -392,20 +391,15 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
 
     const result = await firebasePricingService.cancelPurchaseRecord('purch-mug-10');
     expect(result.success).toBe(true);
-    // Reverteu apenas os 4 disponíveis
     expect(result.revertedQuantity).toBe(4);
-    // 6 unidades não foram revertidas pois já foram consumidas
     expect(result.unreversedQuantity).toBe(6);
 
-    // O estoque final vai para 0 (nunca negativo!)
     const supply = inMemoryStore.get('supplies/supp-mug');
     expect(supply.currentStock).toBe(0);
-    // Alerta de reposição acionado automaticamente pois estoque 0 <= minStock 2
     expect(supply.needsReorder).toBe(true);
   });
 
   it('permite cadastrar insumos com quantidades customizadas e calcula custo unitário preciso', async () => {
-    // Simula criação com quantidade comprada fracionada ou customizada (ex: 250 fls ou 50m)
     const created = await firebasePricingService.createSupply({
       name: 'Papel Fotográfico Glossy 180g',
       category: 'papeis',
@@ -423,13 +417,13 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
     expect(stored.packageQuantity).toBe(250);
     expect(stored.purchasePrice).toBe(62.5);
     expect(stored.shippingCost).toBe(12.5);
-    expect(stored.unitCost).toBe(0.3); // (62.5 + 12.5) / 250 = 75 / 250 = 0.3
+    expect(stored.unitCost).toBe(0.3);
   });
 
   it('calcula custo unitário corretamente mesmo quando frete é zero e quantidade é arbitrária', async () => {
     const created = await firebasePricingService.createSupply({
       name: 'Ilhós Dourado nº 54',
-      category: 'ferragens',
+      category: 'outros',
       packageQuantity: 1000,
       unit: 'unidade',
       purchasePrice: 45.0,
@@ -442,5 +436,259 @@ describe('Etapa 6: Compras e Estoque Transacional (Achado 9)', () => {
     const stored = inMemoryStore.get(`supplies/${created.id}`);
     expect(stored.packageQuantity).toBe(1000);
     expect(stored.unitCost).toBe(0.045);
+  });
+});
+
+describe('Frente B (P0-2): Estorno de compra com restauração de custo e histórico líquido', () => {
+  beforeEach(() => {
+    inMemoryStore.clear();
+  });
+
+  it('reprodução P0-2: insumo com 10 folhas a R$ 6, compra 5 por R$ 40 (R$ 8/un), ao estornar volta estoque para 10 e custo para R$ 6', async () => {
+    inMemoryStore.set('supplies/supp-tag-paper', {
+      name: 'Papel Especial',
+      category: 'papeis',
+      supplier: 'Fornecedor Inicial',
+      lastPurchaseDate: '2026-12-01',
+      packageQuantity: 10,
+      purchasePrice: 60,
+      shippingCost: 0,
+      totalPrice: 60,
+      unitCost: 6,
+      currentStock: 10,
+      minStock: 2,
+      needsReorder: false,
+      unit: 'folha',
+      userId: 'user-123',
+    });
+
+    const purchase = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'p02-new',
+      supplyId: 'supp-tag-paper',
+      supplyName: 'Papel Especial',
+      category: 'papeis',
+      date: '2026-12-20',
+      store: 'Fornecedor Caro',
+      quantity: 5,
+      unit: 'folha',
+      price: 40,
+      shippingCost: 0,
+      totalPrice: 40,
+      unitCost: 8,
+    });
+
+    expect(inMemoryStore.get('supplies/supp-tag-paper').currentStock).toBe(15);
+    expect(inMemoryStore.get('supplies/supp-tag-paper').unitCost).toBe(8);
+
+    const cancelResult = await firebasePricingService.cancelPurchaseRecord(purchase.id, {
+      reason: 'Estorno validação P0-2',
+    });
+
+    expect(cancelResult.success).toBe(true);
+    expect(cancelResult.revertedQuantity).toBe(5);
+    expect(cancelResult.costRestored).toBe(true);
+
+    const restored = inMemoryStore.get('supplies/supp-tag-paper');
+    expect(restored.currentStock).toBe(10);
+    expect(restored.unitCost).toBe(6);
+    expect(restored.purchasePrice).toBe(60);
+    expect(restored.totalPrice).toBe(60);
+    expect(restored.packageQuantity).toBe(10);
+    expect(restored.supplier).toBe('Fornecedor Inicial');
+    expect(restored.lastPurchaseDate).toBe('2026-12-01');
+  });
+
+  it('estorno fora de ordem cronológica: A (R$ 6), B (R$ 8) -> estornar A mantém custo de B (R$ 8); estornar B restaura pré-A (R$ 5)', async () => {
+    inMemoryStore.set('supplies/supp-chrono', {
+      name: 'Papel Offset',
+      category: 'papeis',
+      supplier: 'Loja Base',
+      lastPurchaseDate: '2026-11-01',
+      packageQuantity: 10,
+      purchasePrice: 50,
+      shippingCost: 0,
+      totalPrice: 50,
+      unitCost: 5,
+      currentStock: 10,
+      minStock: 2,
+      unit: 'folha',
+      userId: 'user-123',
+    });
+
+    const pA = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'chrono-a',
+      supplyId: 'supp-chrono',
+      supplyName: 'Papel Offset',
+      category: 'papeis',
+      date: '2026-12-01',
+      store: 'Loja A',
+      quantity: 10,
+      unit: 'folha',
+      price: 60,
+      shippingCost: 0,
+      totalPrice: 60,
+      unitCost: 6,
+    });
+
+    const pB = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'chrono-b',
+      supplyId: 'supp-chrono',
+      supplyName: 'Papel Offset',
+      category: 'papeis',
+      date: '2026-12-15',
+      store: 'Loja B',
+      quantity: 5,
+      unit: 'folha',
+      price: 40,
+      shippingCost: 0,
+      totalPrice: 40,
+      unitCost: 8,
+    });
+
+    // Estorna A (mais antiga) primeiro: B continua ativa e mais recente -> custo fica R$ 8
+    await firebasePricingService.cancelPurchaseRecord(pA.id);
+    let supply = inMemoryStore.get('supplies/supp-chrono');
+    expect(supply.currentStock).toBe(15);
+    expect(supply.unitCost).toBe(8);
+    expect(supply.supplier).toBe('Loja B');
+
+    // Agora estorna B (mais recente): não restam compras ativas -> restaura estado base pré-A (R$ 5)
+    await firebasePricingService.cancelPurchaseRecord(pB.id);
+    supply = inMemoryStore.get('supplies/supp-chrono');
+    expect(supply.currentStock).toBe(10);
+    expect(supply.unitCost).toBe(5);
+    expect(supply.supplier).toBe('Loja Base');
+    expect(supply.lastPurchaseDate).toBe('2026-11-01');
+  });
+
+  it('estorno da compra mais recente com outra compra ativa anterior volta exatamente para a compra ativa mais recente', async () => {
+    inMemoryStore.set('supplies/supp-seq', {
+      name: 'Vinil Holográfico',
+      category: 'vinis',
+      unit: 'metro',
+      currentStock: 0,
+      packageQuantity: 1,
+      purchasePrice: 0,
+      shippingCost: 0,
+      totalPrice: 0,
+      unitCost: 0,
+      userId: 'user-123',
+    });
+
+    await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'seq-1',
+      supplyId: 'supp-seq',
+      supplyName: 'Vinil Holográfico',
+      category: 'vinis',
+      date: '2026-12-05',
+      store: 'Fornecedor 1',
+      quantity: 10,
+      unit: 'metro',
+      price: 50,
+      shippingCost: 10,
+      totalPrice: 60,
+      unitCost: 6,
+    });
+
+    const p2 = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'seq-2',
+      supplyId: 'supp-seq',
+      supplyName: 'Vinil Holográfico',
+      category: 'vinis',
+      date: '2026-12-20',
+      store: 'Fornecedor 2',
+      quantity: 5,
+      unit: 'metro',
+      price: 45,
+      shippingCost: 5,
+      totalPrice: 50,
+      unitCost: 10,
+    });
+
+    await firebasePricingService.cancelPurchaseRecord(p2.id);
+    const supply = inMemoryStore.get('supplies/supp-seq');
+    expect(supply.currentStock).toBe(10);
+    expect(supply.unitCost).toBe(6);
+    expect(supply.purchasePrice).toBe(50);
+    expect(supply.shippingCost).toBe(10);
+    expect(supply.totalPrice).toBe(60);
+    expect(supply.packageQuantity).toBe(10);
+    expect(supply.supplier).toBe('Fornecedor 1');
+    expect(supply.lastPurchaseDate).toBe('2026-12-05');
+  });
+
+  it('registro legado sem previousSupplyState e sem outra compra ativa preserva custo sem zerar', async () => {
+    inMemoryStore.set('supplies/supp-legacy', {
+      name: 'Papel Legado',
+      category: 'papeis',
+      unitCost: 7.5,
+      purchasePrice: 75,
+      packageQuantity: 10,
+      currentStock: 15,
+      minStock: 2,
+      userId: 'user-123',
+    });
+
+    inMemoryStore.set('purchaseHistory/legacy-p1', {
+      supplyId: 'supp-legacy',
+      supplyName: 'Papel Legado',
+      category: 'papeis',
+      date: '2026-11-10',
+      quantity: 5,
+      price: 37.5,
+      shippingCost: 0,
+      totalPrice: 37.5,
+      unitCost: 7.5,
+      status: 'active',
+      userId: 'user-123',
+    });
+
+    const result = await firebasePricingService.cancelPurchaseRecord('legacy-p1');
+    expect(result.success).toBe(true);
+    expect(result.revertedQuantity).toBe(5);
+    expect(result.costRestored).toBe(false);
+
+    const supply = inMemoryStore.get('supplies/supp-legacy');
+    expect(supply.currentStock).toBe(10);
+    expect(supply.unitCost).toBe(7.5);
+  });
+
+  it('P2-6: createSupplyWithInitialPurchase cria insumo e compra inicial atomicamente sem duplicar estoque e com idempotência', async () => {
+    const payload = {
+      idempotencyKey: 'init-paper-1',
+      supply: {
+        name: 'Papel Color Plus 180g',
+        category: 'papeis' as const,
+        packageQuantity: 50,
+        unit: 'folha' as const,
+        purchasePrice: 40,
+        shippingCost: 10,
+        unitCost: 1,
+        currentStock: 50,
+        minStock: 10,
+        supplier: 'Kalunga',
+        lastPurchaseDate: '2026-12-24',
+      },
+    };
+
+    const first = await firebasePricingService.createSupplyWithInitialPurchase(payload);
+    expect(first.supply.currentStock).toBe(50);
+    expect(first.purchase.quantity).toBe(50);
+    expect(first.purchase.totalPrice).toBe(50);
+    expect(first.purchase.unitCost).toBe(1);
+
+    // Retry idempotente não cria segundo insumo nem duplica estoque
+    const second = await firebasePricingService.createSupplyWithInitialPurchase(payload);
+    expect(second.purchase.id).toBe(first.purchase.id);
+    expect(inMemoryStore.get(`supplies/${first.supply.id}`).currentStock).toBe(50);
+
+    let supplyCount = 0;
+    let purchaseCount = 0;
+    for (const key of inMemoryStore.keys()) {
+      if (key.startsWith('supplies/')) supplyCount++;
+      if (key.startsWith('purchaseHistory/')) purchaseCount++;
+    }
+    expect(supplyCount).toBe(1);
+    expect(purchaseCount).toBe(1);
   });
 });

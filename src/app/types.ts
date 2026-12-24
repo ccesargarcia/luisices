@@ -477,6 +477,7 @@ export interface SupplyItem {
   currentStock?: number;          // Estoque atual
   minStock?: number;              // Estoque mínimo
   needsReorder?: boolean;         // "Comprar novamente?" (Status de reposição)
+  lastPurchaseId?: string | null; // ID da última compra ativa que definiu o custo atual
   createdAt: string;
   updatedAt?: string;
 }
@@ -503,6 +504,16 @@ export interface PurchaseHistoryItem {
   cancellationReason?: string | null;
   revertedQuantity?: number;
   unreversedQuantity?: number;
+  previousSupplyState?: {
+    unitCost: number;
+    purchasePrice: number;
+    shippingCost: number;
+    totalPrice: number;
+    packageQuantity: number;
+    supplier?: string | null;
+    lastPurchaseDate?: string | null;
+    sourcePurchaseId?: string | null;
+  } | null;
 }
 
 export interface RecipeItem {
