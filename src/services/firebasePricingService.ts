@@ -649,6 +649,7 @@ class FirebasePricingService {
       }
 
       let previousSupplyState: PurchaseHistoryItem['previousSupplyState'] = null;
+      let effectiveOwnerUserId = userId;
 
       // 2. Se houver um insumo vinculado, lê e atualiza estoque e custos atomicamente
       if (record.supplyId) {
@@ -657,6 +658,9 @@ class FirebasePricingService {
 
         if (supplySnap.exists()) {
           const currentSupplyData = supplySnap.data();
+          if (currentSupplyData.userId) {
+            effectiveOwnerUserId = String(currentSupplyData.userId);
+          }
           const prevPurchasePrice = Number(currentSupplyData.purchasePrice) || 0;
           const prevShippingCost = Number(currentSupplyData.shippingCost) || 0;
           const prevPackageQuantity = Number(currentSupplyData.packageQuantity) || 1;
@@ -704,7 +708,7 @@ class FirebasePricingService {
         }
       }
 
-      // 3. Grava o histórico de compras na mesma transação atômica
+      // 3. Grava o histórico de compras na mesma transação atômica com escopo consistente ao insumo
       const payload = sanitizeForFirestore({
         ...record,
         idempotencyKey: record.idempotencyKey || purchaseDocRef.id,
@@ -712,7 +716,7 @@ class FirebasePricingService {
         shippingCost,
         totalPrice,
         unitCost: calculatedUnitCost,
-        userId,
+        userId: effectiveOwnerUserId,
         status: 'active' as const,
         previousSupplyState,
         createdAt: new Date().toISOString(),

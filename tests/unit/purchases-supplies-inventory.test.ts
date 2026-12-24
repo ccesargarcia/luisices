@@ -986,4 +986,58 @@ describe('Frente B (P0-2): Estorno de compra com restauração de custo e histó
     expect(inMemoryStore.get('purchaseHistory/del-conc-b').previousSupplyState.unitCost).toBe(5);
     expect(inMemoryStore.get('purchaseHistory/del-conc-b').previousSupplyState.sourcePurchaseId).toBeNull();
   });
+
+  it('Codex P2: compra registrada em insumo de parceiro preserva userId do proprietário do insumo', async () => {
+    inMemoryStore.set('supplies/supp-partner', {
+      name: 'Papel Parceiro',
+      category: 'papeis',
+      supplier: 'Loja Base',
+      lastPurchaseDate: '2026-11-01',
+      packageQuantity: 10,
+      purchasePrice: 50,
+      shippingCost: 0,
+      totalPrice: 50,
+      unitCost: 5,
+      currentStock: 10,
+      unit: 'folha',
+      userId: 'partner-uid-999',
+    });
+
+    const pA = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'pt-a',
+      supplyId: 'supp-partner',
+      supplyName: 'Papel Parceiro',
+      category: 'papeis',
+      date: '2026-12-01',
+      store: 'Loja A',
+      quantity: 10,
+      unit: 'folha',
+      price: 60,
+      shippingCost: 0,
+      totalPrice: 60,
+      unitCost: 6,
+    });
+
+    const pB = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'pt-b',
+      supplyId: 'supp-partner',
+      supplyName: 'Papel Parceiro',
+      category: 'papeis',
+      date: '2026-12-15',
+      store: 'Loja B',
+      quantity: 5,
+      unit: 'folha',
+      price: 40,
+      shippingCost: 0,
+      totalPrice: 40,
+      unitCost: 8,
+    });
+
+    expect(pA.userId).toBe('partner-uid-999');
+    expect(pB.userId).toBe('partner-uid-999');
+
+    const resA = await firebasePricingService.cancelPurchaseRecord(pA.id);
+    expect(resA.success).toBe(true);
+    expect(inMemoryStore.get('supplies/supp-partner').unitCost).toBe(8);
+  });
 });
