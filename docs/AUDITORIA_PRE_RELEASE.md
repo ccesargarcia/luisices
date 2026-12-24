@@ -51,7 +51,7 @@ node --test scripts/audit-pre-release-prod.test.mjs
 | `salesLedger` | Ledger espelha o pedido: mesmo dono, mesmo `assignedTo`, sem órfãos e sem `userId` faltando. Estima o impacto do soft delete nas métricas (`deletedUnpaidNotVoided`). |
 | `attachments` | Anexos de pedidos e itens de galeria usam o prefixo `users/{dono do pedido}/orders/{pedido}/`; referências legadas, órfãs ou não reconhecidas são bloqueadores. `email_draft` é contado à parte e não bloqueia. |
 | `pricingSettings` | Documento pertence a dono válido (não funcionário) e o campo `userId`, quando existe, bate com o ID do documento. |
-| `userPaths` | Sob `users/{uid}/` só existem `settings/profile`, `metadata/quoteCounters` e `metadata/counters`. Qualquer outro caminho perde acesso do cliente. |
+| `userPaths` | Sob `users/{uid}/` só existem `settings/profile`, `metadata/quoteCounters`, `metadata/counters` e documentos diretos em `whatsappNoticeTemplates/*` (sem subcoleções aninhadas). Qualquer outro caminho ou subcoleção aninhada perde acesso do cliente. |
 | `catalogOrders` | Convertido tem `convertedOrderId` válido e existente; nenhum pedido vinculado está reaberto em status operacional. |
 
 ## Privacidade e segurança
