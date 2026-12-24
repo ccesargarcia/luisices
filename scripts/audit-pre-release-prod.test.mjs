@@ -125,6 +125,7 @@ test('runAudit aprova base coerente e reprova divergências plantadas', async ()
       'users/owner1': [
         { id: 'settings', docs: [{ id: 'profile' }] },
         { id: 'metadata', docs: [{ id: 'quoteCounters' }, { id: 'counters' }] },
+        { id: 'whatsappNoticeTemplates', docs: [{ id: 'ent_c3_a3o_20_c3_a9_20natal' }] },
       ],
     },
   );
