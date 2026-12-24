@@ -560,12 +560,12 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       const listTool = tools.find((t) => t.name === 'query_orders_view');
 
       expect(createFormTool._meta).toEqual({
-        ui: { resourceUri: 'ui://luisices/order-create/v4.html' },
-        'openai/outputTemplate': 'ui://luisices/order-create/v4.html',
+        ui: { resourceUri: 'ui://luisices/order-create/v5.html' },
+        'openai/outputTemplate': 'ui://luisices/order-create/v5.html',
       });
       expect(editFormTool._meta).toEqual({
-        ui: { resourceUri: 'ui://luisices/order-edit/v4.html' },
-        'openai/outputTemplate': 'ui://luisices/order-edit/v4.html',
+        ui: { resourceUri: 'ui://luisices/order-edit/v5.html' },
+        'openai/outputTemplate': 'ui://luisices/order-edit/v5.html',
       });
       expect(listTool).toBeUndefined();
     });
@@ -622,11 +622,11 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       expect(listRes.statusCode).toBe(200);
       const resources = listRes.body.result.resources as Array<any>;
       expect(resources.map((r) => r.uri)).toEqual([
-        'ui://luisices/order-edit/v4.html',
-        'ui://luisices/order-create/v4.html',
+        'ui://luisices/order-edit/v5.html',
+        'ui://luisices/order-create/v5.html',
       ]);
 
-      for (const uri of ['ui://luisices/order-create/v4.html', 'ui://luisices/order-edit/v4.html']) {
+      for (const uri of ['ui://luisices/order-create/v5.html', 'ui://luisices/order-edit/v5.html']) {
         const readRes = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 12, method: 'resources/read', params: { uri } } },
@@ -652,7 +652,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
           method: 'POST',
           path: '/mcp',
           headers: {},
-          body: { jsonrpc: '2.0', id: 13, method: 'resources/read', params: { uri: 'ui://luisices/order-edit/v4.html' } },
+          body: { jsonrpc: '2.0', id: 13, method: 'resources/read', params: { uri: 'ui://luisices/order-edit/v5.html' } },
         },
         deniedReadRes,
       );
@@ -667,7 +667,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
         toolsRes,
       );
       const tools = toolsRes.body.result.tools as Array<any>;
-      expect(tools.find((t) => t.name === 'get_quote_form')._meta['openai/outputTemplate']).toBe('ui://luisices/quote-form/v6.html');
+      expect(tools.find((t) => t.name === 'get_quote_form')._meta['openai/outputTemplate']).toBe('ui://luisices/quote-form/v7.html');
       expect(tools.find((t) => t.name === 'get_order_payment_form')._meta['openai/outputTemplate']).toBe('ui://luisices/payment-register/v5.html');
 
       const listRes = createMockRes();
@@ -676,10 +676,10 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
         listRes,
       );
       const resources = listRes.body.result.resources as Array<any>;
-      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/quote-form/v6.html');
+      expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/quote-form/v7.html');
       expect(resources.map((resource) => resource.uri)).toContain('ui://luisices/payment-register/v5.html');
 
-      for (const uri of ['ui://luisices/quote-form/v6.html', 'ui://luisices/payment-register/v5.html']) {
+      for (const uri of ['ui://luisices/quote-form/v7.html', 'ui://luisices/payment-register/v5.html']) {
         const readRes = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 16, method: 'resources/read', params: { uri } } },
@@ -697,7 +697,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       }
 
       activeScopes = ['quotes:read', 'payments:read'];
-      for (const uri of ['ui://luisices/quote-form/v6.html', 'ui://luisices/payment-register/v5.html']) {
+      for (const uri of ['ui://luisices/quote-form/v7.html', 'ui://luisices/payment-register/v5.html']) {
         const denied = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 17, method: 'resources/read', params: { uri } } },
