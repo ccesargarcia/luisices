@@ -691,4 +691,148 @@ describe('Frente B (P0-2): Estorno de compra com restauração de custo e histó
     expect(supplyCount).toBe(1);
     expect(purchaseCount).toBe(1);
   });
+
+  it('Codex P2: excluir compra cancelada A reaponta previousSupplyState de B para o custo-base (R$ 5, não R$ 6)', async () => {
+    inMemoryStore.set('supplies/supp-chain', {
+      name: 'Papel Cadeia',
+      category: 'papeis',
+      supplier: 'Loja Base',
+      lastPurchaseDate: '2026-11-01',
+      packageQuantity: 10,
+      purchasePrice: 50,
+      shippingCost: 0,
+      totalPrice: 50,
+      unitCost: 5,
+      currentStock: 10,
+      unit: 'folha',
+      userId: 'user-123',
+    });
+
+    const pA = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'chain-a',
+      supplyId: 'supp-chain',
+      supplyName: 'Papel Cadeia',
+      category: 'papeis',
+      date: '2026-12-01',
+      store: 'Loja A',
+      quantity: 10,
+      unit: 'folha',
+      price: 60,
+      shippingCost: 0,
+      totalPrice: 60,
+      unitCost: 6,
+    });
+
+    const pB = await firebasePricingService.addPurchaseRecord({
+      idempotencyKey: 'chain-b',
+      supplyId: 'supp-chain',
+      supplyName: 'Papel Cadeia',
+      category: 'papeis',
+      date: '2026-12-15',
+      store: 'Loja B',
+      quantity: 5,
+      unit: 'folha',
+      price: 40,
+      shippingCost: 0,
+      totalPrice: 40,
+      unitCost: 8,
+    });
+
+    await firebasePricingService.cancelPurchaseRecord(pA.id);
+    await firebasePricingService.deletePurchaseRecord(pA.id);
+    await firebasePricingService.cancelPurchaseRecord(pB.id);
+
+    const supply = inMemoryStore.get('supplies/supp-chain');
+    expect(supply.currentStock).toBe(10);
+    expect(supply.unitCost).toBe(5);
+    expect(supply.supplier).toBe('Loja Base');
+  });
+
+  it('Codex P1: revalida lastPurchaseId dentro da transação quando surge compra concorrente após o pré-lookup', async () => {
+    inMemoryStore.set('supplies/supp-conc', {
+      name: 'Papel Concorrência',
+      category: 'papeis',
+      unitCost: 6,
+      purchasePrice: 60,
+      totalPrice: 60,
+      packageQuantity: 10,
+      currentStock: 10,
+      lastPurchaseId: 'conc-a',
+      unit: 'folha',
+      userId: 'user-123',
+    });
+
+    inMemoryStore.set('purchaseHistory/conc-a', {
+      supplyId: 'supp-conc',
+      supplyName: 'Papel Concorrência',
+      category: 'papeis',
+      date: '2026-12-01',
+      store: 'Loja A',
+      quantity: 10,
+      price: 60,
+      shippingCost: 0,
+      totalPrice: 60,
+      unitCost: 6,
+      status: 'active',
+      userId: 'user-123',
+      previousSupplyState: {
+        unitCost: 5,
+        purchasePrice: 50,
+        shippingCost: 0,
+        totalPrice: 50,
+        packageQuantity: 10,
+        supplier: 'Base',
+        lastPurchaseDate: '2026-11-01',
+        sourcePurchaseId: null,
+      },
+    });
+
+    // Injeta compra concorrente C entre o primeiro getDocs e o runTransaction
+    const { getDocs } = await import('firebase/firestore');
+    const origImpl = vi.mocked(getDocs).getMockImplementation()!;
+    let injected = false;
+    vi.mocked(getDocs).mockImplementationOnce(async (q: any) => {
+      const res = await origImpl(q);
+      if (!injected) {
+        injected = true;
+        inMemoryStore.set('purchaseHistory/conc-c', {
+          supplyId: 'supp-conc',
+          supplyName: 'Papel Concorrência',
+          category: 'papeis',
+          date: '2026-12-20',
+          store: 'Loja C',
+          quantity: 5,
+          price: 45,
+          shippingCost: 0,
+          totalPrice: 45,
+          unitCost: 9,
+          status: 'active',
+          userId: 'user-123',
+          previousSupplyState: {
+            unitCost: 6,
+            purchasePrice: 60,
+            shippingCost: 0,
+            totalPrice: 60,
+            packageQuantity: 10,
+            supplier: 'Loja A',
+            lastPurchaseDate: '2026-12-01',
+            sourcePurchaseId: 'conc-a',
+          },
+        });
+        inMemoryStore.set('supplies/supp-conc', {
+          ...inMemoryStore.get('supplies/supp-conc'),
+          currentStock: 15,
+          unitCost: 9,
+          lastPurchaseId: 'conc-c',
+        });
+      }
+      return res;
+    });
+
+    await firebasePricingService.cancelPurchaseRecord('conc-a');
+    const supply = inMemoryStore.get('supplies/supp-conc');
+    expect(supply.currentStock).toBe(5);
+    expect(supply.unitCost).toBe(9);
+    expect(supply.lastPurchaseId).toBe('conc-c');
+  });
 });
