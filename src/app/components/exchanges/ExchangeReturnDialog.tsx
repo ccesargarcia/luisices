@@ -32,6 +32,7 @@ import {
 } from '../ui/select';
 import { Plus, Trash2, CheckCircle2, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { MAX_ORDER_ITEMS } from '../../utils/orderLimits';
 
 interface ExchangeReturnDialogProps {
   open: boolean;
@@ -136,8 +137,8 @@ export function ExchangeReturnDialog({
       });
     }
 
-    if (validItems.length > 10) {
-      toast.error('Você pode registrar no máximo 10 itens recebidos por permuta.');
+    if (validItems.length > MAX_ORDER_ITEMS) {
+      toast.error(`Você pode registrar no máximo ${MAX_ORDER_ITEMS} itens recebidos por permuta.`);
       return;
     }
 
@@ -223,7 +224,7 @@ export function ExchangeReturnDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={items.length >= 10}
+                disabled={items.length >= MAX_ORDER_ITEMS}
                 onClick={() => setItems((prev) => [...prev, { name: '', quantity: '1', value: '' }])}
                 className="h-7 text-xs gap-1"
               >
