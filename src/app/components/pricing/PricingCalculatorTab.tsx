@@ -839,7 +839,14 @@ export function PricingCalculatorTab({
                           variant="outline"
                           size="sm"
                           className="text-xs h-8 gap-1.5"
-                          onClick={() => setBatchModalRecipe(recipe)}
+                          disabled={Boolean(liveError || !liveCalc)}
+                          onClick={() =>
+                            setBatchModalRecipe(
+                              liveCalc
+                                ? { ...recipe, batchTiers: liveCalc.batchTiers, totalUnitCost: liveCalc.totalUnitCost, suggestedUnitPrice: liveCalc.suggestedUnitPrice }
+                                : recipe
+                            )
+                          }
                         >
                           <Layers className="size-3.5" />
                           Simular Lotes

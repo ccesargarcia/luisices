@@ -74,22 +74,21 @@ describe('Auditoria Minuciosa de UI/UX, Design System e Usabilidade', () => {
       expect(pricing.netProfitAmount).toBeGreaterThan(0);
     });
 
-    it('deve proteger contra margens de venda somadas >= 100% (evitando divisão por zero)', () => {
-      const pricing = calculateRecipePricing({
-        items: [{ supplyId: 's1', supplyName: 'Papel', unitCost: 10, quantityUsed: 1, totalCost: 10, unit: 'un' }],
-        wasteMarginPercent: 0,
-        laborMode: 'time',
-        productionTimeMinutes: 0,
-        setupTimeMinutes: 0,
-        proportionalPercent: 100,
-        paymentFeePercent: 50,
-        profitMarginPercent: 50, // 50% taxa + 50% lucro = 100% divisor zero
-        pricingMethod: 'margin_on_sale',
-        studioSettings: DEFAULT_PRICING_SETTINGS,
-      });
-
-      expect(Number.isFinite(pricing.suggestedUnitPrice)).toBe(true);
-      expect(pricing.suggestedUnitPrice).toBeGreaterThan(0);
+    it('deve bloquear margens de venda somadas >= 100% com erro explícito (sem divisão por zero ou clamp silencioso)', () => {
+      expect(() =>
+        calculateRecipePricing({
+          items: [{ supplyId: 's1', name: 'Papel', unitCost: 10, quantityUsed: 1, totalCost: 10, unit: 'unidade' }],
+          wasteMarginPercent: 0,
+          laborMode: 'time',
+          productionTimeMinutes: 0,
+          setupTimeMinutes: 0,
+          proportionalPercent: 100,
+          paymentFeePercent: 50,
+          profitMarginPercent: 50, // 50% taxa + 50% lucro = 100% inválido
+          pricingMethod: 'margin_on_sale',
+          settings: DEFAULT_PRICING_SETTINGS,
+        })
+      ).toThrow(/100%/);
     });
   });
 
