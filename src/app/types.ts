@@ -210,6 +210,7 @@ export interface Quote {
   rejectionReason?: string;        // Motivo da rejeição
   orderId?: string;         // Preenchido após aprovação → conversão em pedido
   orderNumber?: string;     // Número do pedido gerado
+  version?: number;         // Versão otimista, só anda pela callable updateQuote
   createdAt: string;
   sentAt?: string;          // Data de envio ao cliente
   approvedAt?: string;      // Data de aprovação

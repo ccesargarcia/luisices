@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { CATALOG_PRODUCTS_RAW_LIMIT, CATALOG_LIST_LIMIT, STORE_PRODUCTS_RAW_LIMIT } = require('./catalogLimits');
+const { MAX_ORDER_ITEMS } = require('./repositories');
 function getMcpIdempotencyContext(db, scope, toolName, key, args) {
   const idempotencyKey = typeof key === 'string' ? key.trim() : '';
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) fail('invalid-argument', 'Informe uma chave de idempotência válida.');
@@ -384,7 +385,7 @@ async function convertCatalogOrder(repos, args, scope) {
       return result;
     }
     if (catalog.status === 'cancelled' || catalog.status === 'converted' || !Array.isArray(catalog.items) || !catalog.items.length) fail('failed-precondition', 'Este pedido não pode ser convertido.');
-    if (catalog.items.length > 10) fail('failed-precondition', 'O pedido excede o limite de 10 itens por pedido de produção. Divida os itens em pedidos menores antes de converter.');
+    if (catalog.items.length > MAX_ORDER_ITEMS) fail('failed-precondition', `O pedido excede o limite de ${MAX_ORDER_ITEMS} itens por pedido de produção. Divida os itens em pedidos menores antes de converter.`);
     const verified = catalog.verifiedByServer === true;
     const productRefs = verified ? [] : [...new Set(catalog.items.map((item) => idFrom(item.productId, 'ID do produto')))].map((id) => db.collection('storeProducts').doc(id));
     let customerRef = null;

@@ -18,8 +18,8 @@ function getIndexExports(): string[] {
 describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', () => {
   const indexExports = getIndexExports();
 
-  it('functions/index.js exporta exatamente 69 Cloud Functions', () => {
-    expect(indexExports.length).toBe(69);
+  it('functions/index.js exporta exatamente 71 Cloud Functions', () => {
+    expect(indexExports.length).toBe(71);
   });
 
   it('tests/fixtures/functions-exports.json reflete 100% dos exports de index.js sem omissões', () => {
@@ -34,7 +34,7 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(extraInFixture, 'Funções no fixture inexistentes em index.js').toEqual([]);
   });
 
-  it('scripts/functions-deploy-map.mjs (Dev): fallback particionado cobre 100% das 69 funções com zero duplicatas', () => {
+  it('scripts/functions-deploy-map.mjs (Dev): fallback particionado cobre 100% das 71 funções com zero duplicatas', () => {
     const chunks = getFallbackChunks('dev');
     const flattened = chunks.flatMap(c => c.functions);
 
@@ -45,10 +45,10 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(flattened.length, 'Não deve haver duplicatas nos chunks').toBe(setFlat.size);
     expect(missing, 'Nenhuma função exportada deve ficar de fora do fallback de dev').toEqual([]);
     expect(unexpected, 'Nenhuma função inexistente deve constar no mapa').toEqual([]);
-    expect(setFlat.size).toBe(69);
+    expect(setFlat.size).toBe(71);
   });
 
-  it('scripts/functions-deploy-map.mjs (Produção): cobre exatamente as 67 funções elegíveis para prod', () => {
+  it('scripts/functions-deploy-map.mjs (Produção): cobre exatamente as 69 funções elegíveis para prod', () => {
     const chunks = getFallbackChunks('prod');
     const flattened = chunks.flatMap(c => c.functions);
 
@@ -59,9 +59,9 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     const unexpectedInProd = flattened.filter(fn => DEV_ONLY_SANDBOX_FUNCTIONS.includes(fn));
 
     expect(flattened.length).toBe(setFlat.size);
-    expect(missing, 'Todas as 67 funções elegíveis devem estar no fallback de produção').toEqual([]);
+    expect(missing, 'Todas as 69 funções elegíveis devem estar no fallback de produção').toEqual([]);
     expect(unexpectedInProd, 'Funções Sandbox SuperFrete não devem estar no fallback de produção').toEqual([]);
-    expect(setFlat.size).toBe(67);
+    expect(setFlat.size).toBe(69);
   });
 
   it('o escopo seletivo do MCP contém as 14 funções do módulo e o escopo de IA inclui IA + MCP sem duplicatas', () => {
@@ -109,7 +109,7 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(resolveFunctionsScope(['functions/orders/superfrete.js'], { env: 'dev' })).toBe('superfrete');
     expect(resolveFunctionsScope(['functions/orders/superfrete.js'], { env: 'prod' })).toBe('all');
     // Mudança em 2 domínios distintos (ex.: IA + Usuários) -> escopo combinado seletivo sem cair em all!
-    expect(resolveFunctionsScope(['functions/ai/repositories.js', 'functions/users/index.js'])).toBe('ai,users');
+    expect(resolveFunctionsScope(['functions/ai/repositories.js', 'functions/users/index.js'])).toBe('ai,orders,users');
     // Mudança em 3 domínios distintos -> escopo combinado seletivo
     expect(resolveFunctionsScope([
       'functions/ai/tools.js',

@@ -8,7 +8,6 @@
 import {
   collection,
   doc,
-  addDoc,
   deleteDoc,
   getDoc,
   getDocs,
@@ -17,9 +16,9 @@ import {
   where,
   orderBy,
   Timestamp,
-  runTransaction,
 } from 'firebase/firestore';
-import { db, auth } from '../lib/firebase';
+import { httpsCallable } from 'firebase/functions';
+import { db, auth, functions } from '../lib/firebase';
 import { Quote, QuoteStatus } from '../app/types';
 import { calculateQuoteTotals, validateQuoteMath } from '../app/components/quotes/quoteHelpers';
 
@@ -50,17 +49,68 @@ export class FirebaseQuoteService {
     }));
   }
 
-  // ─── Número sequencial (mesmo mecanismo dos pedidos, contador separado) ─────
-  private async generateQuoteNumber(userId: string): Promise<string> {
-    const counterRef = doc(db, 'users', userId, 'metadata', 'quoteCounters');
-    const quoteNumber = await runTransaction(db, async (transaction) => {
-      const counterSnap = await transaction.get(counterRef);
-      const current = counterSnap.exists() ? counterSnap.data().quoteCount || 0 : 0;
-      const next = current + 1;
-      transaction.set(counterRef, { quoteCount: next }, { merge: true });
-      return `ORC-${String(next).padStart(4, '0')}`;
-    });
-    return quoteNumber;
+  // ─── Callables (Alternativa B) ─────────────────────────────────────────────
+  // Create/update com matemática vivem nas Functions createQuote/updateQuote
+  // (Admin SDK). Status (updateStatus) e delete continuam diretos (spec §3).
+
+  private callableErrorCode(err: any): string {
+    return String(err?.code || '').replace(/^functions\//, '');
+  }
+
+  /**
+   * Traduz erros das callables de orçamentos:
+   * - conflito de versão (failed-precondition com operationState 'not-applied')
+   *   vira a mensagem de conflito já usada na conversão;
+   * - unauthenticated vira sessão expirada (padrão do serviço de usuários);
+   * - demais erros propagam a mensagem do servidor (já em pt-BR).
+   */
+  private translateQuoteCallableError(err: any): Error {
+    const code = this.callableErrorCode(err);
+    if (code === 'unauthenticated') {
+      return Object.assign(new Error('Sua sessão expirou. Entre novamente.'), { code: 'unauthenticated' });
+    }
+    if (code === 'failed-precondition'
+      && (err?.details?.operationState === 'not-applied'
+        || String(err?.message || '').includes('foi alterado'))) {
+      return Object.assign(
+        new Error('O orçamento foi alterado. Atualize os dados e tente novamente.'),
+        { code: 'failed-precondition' },
+      );
+    }
+    if (err instanceof Error) return err;
+    return new Error(err?.message || 'Falha de comunicação com o servidor de orçamentos. Tente novamente.');
+  }
+
+  private async callCreateQuote(payload: Record<string, unknown>): Promise<{ quoteId: string; quote: Record<string, any> }> {
+    try {
+      const callable = httpsCallable<typeof payload, { success: boolean; quoteId: string; quote: Record<string, any> }>(
+        functions,
+        'createQuote',
+      );
+      const res = await callable(payload);
+      if (!res?.data?.quoteId || !res?.data?.quote) {
+        throw Object.assign(new Error('Resposta de criação inválida recebida do servidor.'), { code: 'internal' });
+      }
+      return res.data;
+    } catch (err: any) {
+      throw this.translateQuoteCallableError(err);
+    }
+  }
+
+  private async callUpdateQuote(payload: Record<string, unknown>): Promise<{ version: number }> {
+    try {
+      const callable = httpsCallable<typeof payload, { success: boolean; quoteId: string; version: number }>(
+        functions,
+        'updateQuote',
+      );
+      const res = await callable(payload);
+      if (res?.data?.success !== true) {
+        throw Object.assign(new Error('Não foi possível confirmar a resposta da atualização do orçamento.'), { code: 'internal' });
+      }
+      return res.data;
+    } catch (err: any) {
+      throw this.translateQuoteCallableError(err);
+    }
   }
 
   // ─── Mapper ──────────────────────────────────────────────────────────────────
@@ -89,7 +139,8 @@ export class FirebaseQuoteService {
       exchangeNotes: data.exchangeNotes || undefined,
       orderId: data.orderId || undefined,
       orderNumber: data.orderNumber || undefined,
-      createdAt: data.createdAt?.toDate?.()?.toISOString() ?? new Date().toISOString(),
+      version: typeof data.version === 'number' ? data.version : undefined,
+      createdAt: data.createdAt?.toDate?.()?.toISOString() ?? data.createdAt ?? new Date().toISOString(),
       sentAt: data.sentAt?.toDate?.()?.toISOString() ?? undefined,
       approvedAt: data.approvedAt?.toDate?.()?.toISOString() ?? undefined,
       rejectedAt: data.rejectedAt?.toDate?.()?.toISOString() ?? undefined,
@@ -125,38 +176,36 @@ export class FirebaseQuoteService {
   }
 
   // ─── Create ──────────────────────────────────────────────────────────────────
+  // Via callable createQuote (spec §2.4/§4.1): o número sai da transação do
+  // servidor e o retorno é o documento completo devolvido pela callable,
+  // montado a partir da resposta — sem releitura do Firestore.
   async createQuote(quoteData: Partial<Quote>): Promise<Quote> {
     this.validateQuotePayload(quoteData, true);
     const userId = quoteData.userId || this.getCurrentUserId();
-    const quoteNumber = await this.generateQuoteNumber(userId);
-    const ref = await addDoc(collection(db, QUOTES_COLLECTION), {
-      userId,
-      quoteNumber,
-      customerName: quoteData.customerName,
-      customerPhone: quoteData.customerPhone,
-      customerId: quoteData.customerId || null,
-      items: this.sanitizeQuoteItems(quoteData.items || []),
-      totalPrice: this.ensurePositive(quoteData.totalPrice),
-      discount: quoteData.discount ? this.ensurePositive(quoteData.discount) : null,
-      discountType: quoteData.discountType || null,
-      paymentCondition: quoteData.paymentCondition || null,
-      deliveryType: quoteData.deliveryType || null,
-      deliveryAddress: quoteData.deliveryAddress || null,
-      status: quoteData.status || 'draft',
-      deliveryDate: quoteData.deliveryDate,
-      validUntil: quoteData.validUntil || null,
-      notes: quoteData.notes || null,
-      tags: quoteData.tags || null,
-      cardColor: quoteData.cardColor || null,
-      isExchange: quoteData.isExchange || false,
-      exchangeNotes: quoteData.exchangeNotes || null,
-      orderId: null,
-      orderNumber: null,
-      createdAt: Timestamp.now(),
-      updatedAt: Timestamp.now(),
+    const { quoteId, quote } = await this.callCreateQuote({
+      quoteData: {
+        userId,
+        customerName: quoteData.customerName,
+        customerPhone: quoteData.customerPhone,
+        customerId: quoteData.customerId || null,
+        items: this.sanitizeQuoteItems(quoteData.items || []),
+        totalPrice: this.ensurePositive(quoteData.totalPrice),
+        discount: quoteData.discount ? this.ensurePositive(quoteData.discount) : null,
+        discountType: quoteData.discountType || null,
+        paymentCondition: quoteData.paymentCondition || null,
+        deliveryType: quoteData.deliveryType || null,
+        deliveryAddress: quoteData.deliveryAddress || null,
+        status: quoteData.status || 'draft',
+        deliveryDate: quoteData.deliveryDate,
+        validUntil: quoteData.validUntil || null,
+        notes: quoteData.notes || null,
+        tags: quoteData.tags || null,
+        cardColor: quoteData.cardColor || null,
+        isExchange: quoteData.isExchange || false,
+        exchangeNotes: quoteData.exchangeNotes || null,
+      },
     });
-    const snap = await getDoc(ref);
-    return this.mapDoc(ref.id, snap.data()!);
+    return this.mapDoc(quoteId, quote);
   }
 
   private async getAccessibleQuoteUserIds(userId: string, action: 'view' | 'edit' | 'delete'): Promise<string[] | null> {
@@ -216,6 +265,13 @@ export class FirebaseQuoteService {
   }
 
   // ─── Update ──────────────────────────────────────────────────────────────────
+  // Campos vão pela callable updateQuote (spec §2.5/§4.1); `status` NÃO vai no
+  // payload da callable — ele segue pelo caminho direto updateStatus (Q3).
+  // Ordem padrão: callable primeiro, status depois do sucesso.
+  // Exceção B2 (revivência de `rejected`): status editável pedido sobre quote
+  // `rejected` → updateStatus PRIMEIRO, callable depois. Sem troca de status
+  // (ou para status não editável) sobre quote não editável → recusa de
+  // editabilidade (D1) sem nenhuma escrita.
   async updateQuote(id: string, changes: Partial<Quote>): Promise<void> {
     const userId = this.getCurrentUserId();
     const quoteSnap = await getDoc(doc(db, QUOTES_COLLECTION, id));
@@ -231,8 +287,8 @@ export class FirebaseQuoteService {
       }
     }
 
-    const { id: _id, userId: _uid, createdAt: _ca, quoteNumber: _qn, ...rest } = changes as any;
-    // Firestore rejeita undefined — converte para null e garante valores positivos
+    const { id: _id, userId: _uid, createdAt: _ca, quoteNumber: _qn, status: requestedStatus, ...rest } = changes as any;
+    // Firestore/Callable rejeitam undefined — converte para null e garante valores positivos
     const sanitized = Object.fromEntries(
       Object.entries(rest).map(([k, v]) => {
         if (k === 'totalPrice') return [k, this.ensurePositive(v as number)];
@@ -241,10 +297,37 @@ export class FirebaseQuoteService {
         return [k, v === undefined ? null : v];
       })
     );
-    await updateDoc(doc(db, QUOTES_COLLECTION, id), {
-      ...sanitized,
-      updatedAt: Timestamp.now(),
-    });
+    const hasFieldChanges = Object.keys(sanitized).length > 0;
+    const currentStatus = quoteData.status as QuoteStatus;
+    const statusChange = requestedStatus !== undefined && requestedStatus !== currentStatus;
+    const expectedVersion = quoteData.version ?? 1;
+
+    // Espelho de assertQuoteEditable do backend (functions/ai/repositories.js).
+    const linkedOrApproved = currentStatus === 'approved' || Boolean(quoteData.orderId || quoteData.convertedOrderId);
+    const rejectedOrCancelled = currentStatus === 'rejected' || (currentStatus as string) === 'cancelled';
+    const editableStatuses: QuoteStatus[] = ['draft', 'sent', 'expired'];
+
+    if (linkedOrApproved || rejectedOrCancelled) {
+      if (currentStatus === 'rejected' && statusChange && editableStatuses.includes(requestedStatus)) {
+        // B2: revive pelo caminho direto antes de editar os campos.
+        await this.updateStatus(id, requestedStatus);
+        if (hasFieldChanges) {
+          await this.callUpdateQuote({ quoteId: id, expectedVersion, updates: sanitized });
+        }
+        return;
+      }
+      // D1: nenhuma escrita ocorre.
+      throw new Error(linkedOrApproved
+        ? 'Não é possível editar um orçamento que já foi aprovado ou convertido em pedido.'
+        : 'Não é possível editar um orçamento cancelado ou rejeitado.');
+    }
+
+    if (hasFieldChanges) {
+      await this.callUpdateQuote({ quoteId: id, expectedVersion, updates: sanitized });
+    }
+    if (statusChange) {
+      await this.updateStatus(id, requestedStatus);
+    }
   }
 
   // ─── Status helpers ───────────────────────────────────────────────────────────
@@ -260,17 +343,6 @@ export class FirebaseQuoteService {
     };
     const extra = timestampField[status] ? { [timestampField[status]]: Timestamp.now() } : {};
     await updateDoc(doc(db, QUOTES_COLLECTION, id), { status, updatedAt: Timestamp.now(), ...extra });
-  }
-
-  /** Mark as approved and link the generated orderId/orderNumber */
-  async markApproved(id: string, orderId: string, orderNumber: string): Promise<void> {
-    await updateDoc(doc(db, QUOTES_COLLECTION, id), {
-      status: 'approved',
-      orderId,
-      orderNumber,
-      approvedAt: Timestamp.now(),
-      updatedAt: Timestamp.now(),
-    });
   }
 
   // ─── Delete ──────────────────────────────────────────────────────────────────

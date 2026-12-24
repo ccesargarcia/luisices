@@ -48,6 +48,8 @@ export const DOMAIN_FUNCTIONS = {
   ],
   ordersCore: [
     'createOrder',
+    'createQuote',
+    'updateQuote',
     'updateComplexOrder',
     'backfillSalesLedger',
     'softDeleteOrder',
@@ -125,6 +127,14 @@ export const MAX_SELECTIVE_DOMAINS = 3;
  * Quando um desses arquivos é alterado, os domínios consumidores também são incluídos no escopo.
  */
 export const CROSS_DOMAIN_CONSUMERS = {
+  // orders consome functions/ai/repositories.js (lazy require em
+  // functions/orders/index.js) e, transitivamente, os módulos locais dele.
+  'functions/ai/repositories.js': ['orders'],
+  'functions/ai/authorization.js': ['orders'],
+  'functions/ai/config.js': ['orders'],
+  'functions/ai/catalogLimits.js': ['orders'],
+  'functions/ai/financialMath.js': ['orders'],
+  'functions/ai/pricing/pricingCalculator.js': ['orders'],
   'functions/mcp/profilePermissions.js': ['users'],
   'functions/mcp/tracing.js': ['ai'],
   'functions/mcp/constants.js': ['ai', 'users'],

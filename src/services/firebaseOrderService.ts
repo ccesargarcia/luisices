@@ -22,7 +22,7 @@ import { httpsCallable } from 'firebase/functions';
 import { Order, OrderItem, OrderStatus, ProductionStep, ProductionWorkflow } from '../app/types';
 import { parseDecimalMoneyInput } from '../app/utils/parseDecimalMoneyInput';
 import { normalizeOrderItems } from '../app/utils/normalizeOrderItems';
-import { MAX_ORDER_TAGS } from '../app/utils/orderLimits';
+import { MAX_ORDER_ITEMS, MAX_ORDER_TAGS } from '../app/utils/orderLimits';
 import { canArchiveOrder } from '../app/utils/orderArchiveGate';
 import { firebaseLedgerService } from './firebaseLedgerService';
 import { firebaseCustomerService } from './firebaseCustomerService';
@@ -357,8 +357,8 @@ export class FirebaseOrderService {
       }
     }
     if (data.exchangeItems != null) {
-      if (!Array.isArray(data.exchangeItems) || data.exchangeItems.length > 10) {
-        throw new Error('Uma permuta pode ter no máximo 10 itens recebidos.');
+      if (!Array.isArray(data.exchangeItems) || data.exchangeItems.length > MAX_ORDER_ITEMS) {
+        throw new Error(`Uma permuta pode ter no máximo ${MAX_ORDER_ITEMS} itens recebidos.`);
       }
       for (const item of data.exchangeItems) {
         if (!item || typeof item.name !== 'string' || !item.name.trim() || item.name.trim().length > 200 ||
@@ -373,8 +373,8 @@ export class FirebaseOrderService {
         throw new Error('A lista de produtos do pedido é inválida.');
       }
       const items = data.items.filter(item => String(item?.name || '').trim());
-      if (items.length > 10) {
-        throw new Error('O pedido não pode ter mais de 10 produtos.');
+      if (items.length > MAX_ORDER_ITEMS) {
+        throw new Error(`O pedido não pode ter mais de ${MAX_ORDER_ITEMS} produtos.`);
       }
       let itemsQuantity = 0;
       let itemsPrice = 0;
@@ -779,17 +779,12 @@ export class FirebaseOrderService {
         });
       }
 
-      if (quoteRef) {
-        transaction.update(quoteRef, {
-          status: 'approved',
-          orderId: orderRef.id,
-          orderNumber,
-          convertedOrderId: orderRef.id,
-          convertedOrderNumber: orderNumber,
-          approvedAt: Timestamp.now(),
-          updatedAt: Timestamp.now(),
-        });
-      }
+      // Q7 removido (SPEC-ALT-B, errata R3/Q7): este fallback NÃO escreve no
+      // quote. O vínculo de conversão (status/orderId/convertedOrderId/…) é
+      // gravado exclusivamente pelo backend via Admin SDK na callable
+      // createOrder (Q12, functions/orders/index.js), dentro da transação
+      // do pedido. A leitura/validação do quote acima permanece apenas
+      // como guarda de idempotência/expiração do fallback de teste.
 
       return { savedOrderId: orderRef.id, isNewOrder: true };
     });

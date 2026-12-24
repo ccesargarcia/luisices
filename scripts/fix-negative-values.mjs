@@ -192,54 +192,6 @@ async function fixOrders() {
 }
 
 /**
- * Corrigir valores negativos em orçamentos
- */
-async function fixQuotes() {
-  console.log('🔍 Verificando orçamentos...');
-  
-  const quotesRef = collection(db, 'quotes');
-  const snapshot = await getDocs(quotesRef);
-  
-  let fixed = 0;
-  
-  for (const docSnap of snapshot.docs) {
-    const data = docSnap.data();
-    const updates = {};
-    
-    if (data.totalPrice < 0) {
-      updates.totalPrice = 0;
-      console.log(`  ❌ Orçamento ${data.quoteNumber}: totalPrice ${data.totalPrice} → 0`);
-    }
-    
-    if (data.discount && data.discount < 0) {
-      updates.discount = 0;
-      console.log(`  ❌ Orçamento ${data.quoteNumber}: discount ${data.discount} → 0`);
-    }
-    
-    if (data.items && Array.isArray(data.items)) {
-      const fixedItems = data.items.map(item => ({
-        ...item,
-        unitPrice: item.unitPrice < 0 ? 0 : item.unitPrice,
-        quantity: item.quantity < 0 ? 0 : item.quantity
-      }));
-      
-      if (JSON.stringify(fixedItems) !== JSON.stringify(data.items)) {
-        updates.items = fixedItems;
-        console.log(`  ❌ Orçamento ${data.quoteNumber}: items corrigidos`);
-      }
-    }
-    
-    if (Object.keys(updates).length > 0) {
-      if (APPLY_CHANGES) await updateDoc(doc(db, 'quotes', docSnap.id), updates);
-      fixed++;
-    }
-  }
-  
-  console.log(`✅ ${fixed} orçamentos ${APPLY_CHANGES ? 'corrigidos' : 'com correção proposta'}\n`);
-  return fixed;
-}
-
-/**
  * Corrigir valores negativos em produtos
  */
 async function fixProducts() {
@@ -279,10 +231,9 @@ async function main() {
     await authenticateAdmin();
     const customersFixed = await fixCustomers();
     const ordersFixed = await fixOrders();
-    const quotesFixed = await fixQuotes();
     const productsFixed = await fixProducts();
     
-    const total = customersFixed + ordersFixed + quotesFixed + productsFixed;
+    const total = customersFixed + ordersFixed + productsFixed;
     
     console.log('═══════════════════════════════════════');
     console.log(`🎉 ${APPLY_CHANGES ? 'Correção' : 'Simulação'} concluída!`);

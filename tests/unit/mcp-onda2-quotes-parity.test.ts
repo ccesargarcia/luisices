@@ -1027,7 +1027,7 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
     });
 
     it('rejeita conversão atômica com invalid-argument quando totalPrice, quantidade total ou número de itens exceder os limites do pedido', async () => {
-      const tooManyItems = Array.from({ length: 11 }, (_, idx) => ({
+      const tooManyItems = Array.from({ length: 21 }, (_, idx) => ({
         name: `Item ${idx + 1}`,
         quantity: 1,
         unitPrice: 10,
@@ -1060,7 +1060,7 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
           quoteNumber: 'ORC-0703',
           customerName: 'Cliente Limite Itens',
           items: tooManyItems,
-          totalPrice: 110,
+          totalPrice: 210,
           deliveryDate: '2099-12-28',
           status: 'sent',
           validUntil: '2099-12-20',
@@ -1104,6 +1104,39 @@ describe('MCP Onda 2: Paridade de Orçamentos (Quotes) & Idempotência de Modelo
       expect(records.get('quotes/q-over-total')?.status).toBe('sent');
       expect(records.get('quotes/q-over-qty')?.status).toBe('sent');
       expect(records.get('quotes/q-over-items')?.status).toBe('sent');
+    });
+
+    it('converte orçamento com 11 e com 20 itens pelo caminho MCP (novo teto de 20)', async () => {
+      for (const count of [11, 20]) {
+        const { db, records } = createInMemoryDb([
+          [`quotes/q-many-items-${count}`, {
+            userId: 'owner',
+            quoteNumber: `ORC-09${count}`,
+            customerName: `Cliente ${count} Itens`,
+            items: Array.from({ length: count }, (_, idx) => ({
+              name: `Item ${idx + 1}`,
+              quantity: 1,
+              unitPrice: 10,
+            })),
+            totalPrice: count * 10,
+            deliveryDate: '2099-12-28',
+            status: 'sent',
+            validUntil: '2099-12-20',
+            isExchange: false,
+          }],
+        ]);
+        const executor = new AiToolsExecutor(new AiDataRepositories(db));
+        const res = await executeScopedToolByName(executor, 'update_quote_status', {
+          quoteNumber: `ORC-09${count}`,
+          status: 'approved',
+          convertToOrder: true,
+          idempotencyKey: `onda2-convert-${count}-items`,
+          confirmed: true,
+        }, fullScope, fullScope.mcpScopes);
+        expect(res.success).toBe(true);
+        expect(records.get(`orders/${res.orderId}`)?.items).toHaveLength(count);
+        expect(records.get(`quotes/q-many-items-${count}`)?.status).toBe('approved');
+      }
     });
 
     it('mantém o limite máximo de 20 tags ao converter orçamento com 20 tags existentes e adicionar Aguardando Sinal', async () => {

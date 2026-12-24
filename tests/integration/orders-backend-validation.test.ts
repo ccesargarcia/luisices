@@ -705,7 +705,7 @@ describe('Validação de Pedidos no Backend do Firestore (firestore.rules)', () 
   });
 
   describe('7. Proteção de Escritas Financeiras Diretas (Pedidos com Etiquetas e Itens)', () => {
-    it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
+    it.each(Array.from({ length: 20 }, (_, index) => index + 1))(
       'bloqueia alteração direta de total em pedido com %i item(ns)', async (itemCount) => {
         const ownerDb = dbFor('owner');
         const orderId = `direct-total-edit-${itemCount}`;

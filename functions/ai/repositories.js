@@ -1447,9 +1447,11 @@ class AiDataRepositories {
   }
 }
 
+const MAX_ORDER_ITEMS = 20;
+
 function validateAndComputeQuoteMath(rawItems, rawDiscount = 0, rawDiscountType = 'percent', isExchange = false) {
-  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > 10) {
-    const err = new Error('O orçamento deve ter entre 1 e 10 itens.');
+  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > MAX_ORDER_ITEMS) {
+    const err = new Error(`O orçamento deve ter entre 1 e ${MAX_ORDER_ITEMS} itens.`);
     err.code = 'invalid-argument';
     throw err;
   }
@@ -1755,6 +1757,7 @@ module.exports = {
   sanitizeCustomerForAi,
   normalizeTimestamp,
   validateAndComputeQuoteMath,
+  MAX_ORDER_ITEMS,
   normalizeQuoteTags,
   buildQuoteDocumentPayload,
   assertQuoteEditable,

@@ -7,7 +7,7 @@ import { assertPermissionDenied } from '../helpers/assertPermissionDenied';
 import { DEFAULT_USER_PERMISSIONS } from '../../src/app/types';
 import { initializeApp, deleteApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { handleUpdateComplexOrder, handleCreateOrder } from '../../functions/orders/index.js';
+import { handleUpdateComplexOrder, handleCreateOrder, handleCreateQuote } from '../../functions/orders/index.js';
 import { handleSoftDeleteOrder } from '../../functions/orders/softDeleteOrderCore.js';
 
 let adminApp: App;
@@ -36,6 +36,16 @@ vi.mock('firebase/functions', () => ({
       return async (data: any) => {
         const uid = client.auth.currentUser?.uid || 'owner';
         const result = await handleCreateOrder({
+          auth: { uid, token: { auth_time: 1 } },
+          data,
+        }, adminDb);
+        return { data: result };
+      };
+    }
+    if (name === 'createQuote') {
+      return async (data: any) => {
+        const uid = client.auth.currentUser?.uid || 'owner';
+        const result = await handleCreateQuote({
           auth: { uid, token: { auth_time: 1 } },
           data,
         }, adminDb);
@@ -744,7 +754,7 @@ describe('Escopo explícito da coleção users', () => {
     await assertPermissionDenied(() => getDoc(doc(client.db, 'users/other/settings/profile')));
   });
 
-  it('mantém a numeração sequencial de orçamentos pela transação do cliente', async () => {
+  it('mantém a numeração sequencial de orçamentos pela transação da callable no servidor', async () => {
     asUser('owner');
     const first = await firebaseQuoteService.createQuote({
       customerName: 'Cliente Etapa 5',

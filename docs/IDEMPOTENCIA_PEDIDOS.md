@@ -27,6 +27,16 @@ Antes de responder a qualquer repetição, verifica sessão, perfil ativo e perm
 
 Os recibos são gravados somente pelo Admin SDK; o cliente não tem permissão para criá-los, alterá-los ou removê-los. A confirmação passa pela Function, sem novas regras de cálculo CEL. A criação direta de `orders` continua bloqueada. A edição não retorna ao caminho direto só porque seus valores já aparecem no documento.
 
+## Orçamentos
+
+A criação de orçamentos (`createQuote`) usa o mesmo mecanismo de idempotência da criação de pedidos, com a mesma semântica:
+
+- a chave de idempotência é o **ID do documento**: com chave, o orçamento é gravado em `quotes/{idempotencyKey}`;
+- o recibo fica **no próprio documento**, nos campos `payloadHash` (SHA-256 do comando, calculado como na criação de pedidos) e `creationHashVersion: 2`, gravados junto com o orçamento na transação que também atualiza o contador de orçamentos;
+- repetir a criação com a mesma chave, o mesmo usuário e o mesmo hash retorna o orçamento existente (`alreadyExisted: true`) sem gerar novo número de orçamento nem repetir o contador; a mesma chave com outro usuário é negada, e com payload diferente é rejeitada como conflito (`failed-precondition`).
+
+Sem chave, a Function gera um ID novo e nenhum recibo é gravado — como na criação de pedidos, a idempotência só existe para quem envia a chave.
+
 ## Interface e confirmação
 
 Encontrar um pedido com a chave, um `lastOperationId` igual ou campos aparentemente iguais não prova que o servidor aceitou o comando exato. Por isso o serviço envia o retry à Function e preserva erros definitivos sem convertê-los em sucesso. Os códigos do Firebase são tratados com ou sem o prefixo `functions/`.
@@ -39,7 +49,8 @@ Baixa de estoque da calculadora, uploads e vínculo com galeria continuam fora d
 
 - `tests/unit/pending-order-operations.test.ts`: restauração, cópia independente do formulário, separação por usuário/fluxo e nova intenção.
 - `tests/unit/resilient-callable.test.ts`: timeout, leitura após sucesso, payload conflitante, códigos reais do SDK e retry pela Function.
-- `tests/integration/create-order-function.test.ts`: criação com 1–10 itens, concorrência, contador/eventos únicos e campos completos do hash.
+- `tests/integration/create-order-function.test.ts`: criação com 1–20 itens, concorrência, contador/eventos únicos e campos completos do hash.
+- `tests/integration/quote-functions.test.ts`: criação de orçamentos com a mesma chave/hash — replay idêntico retorna o documento existente e payload diferente com a mesma chave é rejeitado.
 - `tests/integration/complex-order-function.test.ts`: recibos com/sem cliente, replay após edição posterior, permuta, concorrência, estatísticas e autorização revogada.
 - `tests/integration/orders-backend-validation.test.ts`: barreiras client-side, incluindo falsificação de recibos pelo proprietário e administrador.
 

@@ -75,12 +75,12 @@ npx vitest run tests/unit/functions-startup.test.ts tests/unit/origin-fallback.t
 npx firebase emulators:exec --config firebase.test.json --project demo-luisices-review --only firestore "npx vitest run --config vitest.integration.config.ts tests/integration/create-order-function.test.ts tests/integration/complex-order-function.test.ts"
 ```
 
-Os testes de inicialização usam o SDK e o loader de manifest reais. Conferem isolamento de módulos, identidade do handler, secrets, escala para zero, descoberta em DEV/produção/emulador e rejeição de origem inválida/usuário anônimo. As 66 verificações de integração cobrem criação/edição de 1–10 itens, pagamentos, etiquetas, permissões, concorrência e recibos usando REST no emulador.
+Os testes de inicialização usam o SDK e o loader de manifest reais. Conferem isolamento de módulos, identidade do handler, secrets, escala para zero, descoberta em DEV/produção/emulador e rejeição de origem inválida/usuário anônimo. As 112 verificações de integração cobrem criação/edição de 1–20 itens, pagamentos, etiquetas, permissões, concorrência e recibos usando REST no emulador.
 
 Antes de promover para produção, confirmar em DEV:
 
 1. Todos os endpoints esperados publicados, inclusive os de pedidos; SuperFrete continua ausente de produção.
-2. Criar e editar pedidos com 1, 4, 5 e 10 itens, conferir total e pagamento após recarregar; repetir uma operação com a mesma identidade e conferir que não há duplicação.
+2. Criar e editar pedidos com 1, 4, 5, 10 e 20 itens, conferir total e pagamento após recarregar; repetir uma operação com a mesma identidade e conferir que não há duplicação.
 3. Comparar chamadas após início de uma instância com chamadas subsequentes, usando latência no navegador e métricas/logs já existentes do backend. Inatividade por um intervalo fixo não comprova que houve cold start.
 4. Comparar mediana e percentil 95 de uma amostra representativa, com contagem de erros e timeouts. Não adicionar cron de aquecimento para produzir um resultado artificialmente melhor.
 

@@ -38,6 +38,7 @@ import { OrderInfoView } from './orders/OrderInfoView';
 import { OrderWhatsAppNoticesSection } from './orders/OrderWhatsAppNoticesSection';
 import { shouldShowOrderWhatsAppNoticesFailClosed } from '../utils/whatsappNotices';
 import { OrderEditForm, ProductItem, OrderEditState } from './orders/OrderEditForm';
+import { MAX_ORDER_ITEMS } from '../utils/orderLimits';
 import { OrderAttachmentsSection } from './orders/OrderAttachmentsSection';
 import { OrderGallerySection } from './orders/OrderGallerySection';
 import { Input } from './ui/input';
@@ -694,8 +695,8 @@ Equipe ${settings?.businessName || 'Luisices'}`;
         toast.error('Informe pelo menos um produto para o pedido.');
         return;
       }
-      if (validProducts.length > 10) {
-        toast.error('O pedido não pode ter mais de 10 produtos.');
+      if (validProducts.length > MAX_ORDER_ITEMS) {
+        toast.error(`O pedido não pode ter mais de ${MAX_ORDER_ITEMS} produtos.`);
         return;
       }
       const hasGiftItem = validProducts.some(p => Boolean(p.isGift));

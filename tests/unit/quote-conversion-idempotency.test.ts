@@ -65,7 +65,7 @@ describe('Etapa 5: Aprovação Idempotente de Orçamentos (Achado 8)', () => {
     vi.clearAllMocks();
   });
 
-  it('converte orçamento em pedido e venda de forma atômica', async () => {
+  it('converte orçamento em pedido e venda de forma atômica, sem escrever o vínculo no quote', async () => {
     mockQuoteGet.mockReturnValue({
       exists: () => true,
       data: () => ({
@@ -95,14 +95,36 @@ describe('Etapa 5: Aprovação Idempotente de Orçamentos (Achado 8)', () => {
       { merge: true }
     );
 
-    // Orçamento marcado como aprovado com o vínculo do pedido
-    expect(mockTransactionUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ coll: 'quotes', id: 'quote-123' }),
-      expect.objectContaining({
-        status: 'approved',
-        convertedOrderNumber: '#2026-0011',
-      })
+    // Pedido e venda gravados na mesma transação (atomicidade do pedido)
+    expect(mockTransactionSet).toHaveBeenCalledWith(
+      expect.objectContaining({ coll: 'orders' }),
+      expect.objectContaining({ orderNumber: '#2026-0011' })
     );
+    expect(mockTransactionSet).toHaveBeenCalledWith(
+      expect.objectContaining({ coll: 'salesLedger' }),
+      expect.anything()
+    );
+
+    // Contrato novo (Q7 removido — SPEC-ALT-B, errata R3/Q7): o serviço NÃO
+    // escreve no quote diretamente. Nenhuma chamada de update/set da
+    // transação pode ter como alvo a coleção 'quotes'.
+    const writesToQuotes = [
+      ...mockTransactionUpdate.mock.calls,
+      ...mockTransactionSet.mock.calls,
+    ].filter(([ref]: any[]) => ref?.coll === 'quotes' || ref?.path?.startsWith('quotes/'));
+    expect(writesToQuotes).toEqual([]);
+    expect(mockTransactionUpdate).not.toHaveBeenCalled();
+
+    // O vínculo do quote (status 'approved' + convertedOrderId/orderNumber)
+    // é responsabilidade exclusiva do backend (Q12): a callable createOrder
+    // grava o vínculo via Admin SDK dentro da transação do pedido. A prova
+    // desse vínculo vive na integração, não neste unitário:
+    // tests/integration/create-order-function.test.ts — casos 'converte
+    // orçamento de forma idempotente e atômica' (grava convertedOrderId e
+    // repete sem duplicar), it.each([11, 20]) 'converte orçamento com %i
+    // itens via createOrder' (grava convertedOrderId) e 'revalida os dados
+    // projetados do orçamento antes de criar o pedido' (rejeição mantém o
+    // quote em 'sent', sem vínculo e sem pedido).
   });
 
   it('retorna o pedido existente sem duplicar caso o orçamento já tenha sido convertido', async () => {

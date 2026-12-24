@@ -42,6 +42,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { EMPTY_ITEM, defaultDelivery, calculateQuoteTotals, validateQuoteMath } from './quoteHelpers';
+import { MAX_ORDER_ITEMS } from '../../utils/orderLimits';
 import { toast } from 'sonner';
 import { useUserSettings } from '../../../hooks/useUserSettings';
 import { SuperfreteCalculatorDialog } from '../shipping/SuperfreteCalculatorDialog';
@@ -179,8 +180,8 @@ export function QuoteFormDialog({
 
   function addItem() {
     setForm((f) => {
-      if (f.items.length >= 10) {
-        toast.error('Um orçamento pode ter no máximo 10 itens.');
+      if (f.items.length >= MAX_ORDER_ITEMS) {
+        toast.error(`Um orçamento pode ter no máximo ${MAX_ORDER_ITEMS} itens.`);
         return f;
       }
       return { ...f, items: [...f.items, { ...EMPTY_ITEM }] };
@@ -345,12 +346,12 @@ export function QuoteFormDialog({
               <Label>Itens / Produtos *</Label>
               <span
                 className={
-                  form.items.length >= 10
+                  form.items.length >= MAX_ORDER_ITEMS
                     ? 'text-xs font-medium text-amber-600 dark:text-amber-400'
                     : 'text-xs text-muted-foreground'
                 }
               >
-                {form.items.length}/10 itens (máx. 10)
+                {form.items.length}/{MAX_ORDER_ITEMS} itens (máx. {MAX_ORDER_ITEMS})
               </span>
             </div>
 

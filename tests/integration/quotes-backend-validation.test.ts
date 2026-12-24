@@ -1,18 +1,33 @@
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+
+// Etapa R (SPEC-ALT-B §6.1): depois da Alternativa B, a matemática de quotes
+// NÃO vive mais nas Rules. Create direto é negado pela condição (`if false`),
+// update direto só aceita o conjunto de status, read/delete inalterados.
+// A distinção negação-por-condição × estouro CEL é por monotonicidade: o
+// caminho permitido (R3/R3b) avalia canUpdateOwnedQuote + o mesmo diff sobre
+// o MESMO documento de 20 itens; se houvesse estouro/erro de avaliação no
+// documento, R3 falharia junto. R3 verde + R1/R2 vermelhos provam a negação
+// pela condição (procedimento de SPEC-RULES §3.4).
 
 let env: RulesTestEnvironment;
 const dbFor = (uid = 'owner') => env.authenticatedContext(uid).firestore();
-const baseQuote = {
+
+const items = (count: number) => Array.from({ length: count }, (_, i) => ({
+  name: `Item ${i + 1}`, quantity: 1, unitPrice: 10,
+}));
+const quote20 = {
   userId: 'owner', customerName: 'Cliente Teste', customerPhone: '11999999999',
-  status: 'draft', items: [
-    { name: 'Produto A', quantity: 2, unitPrice: 150 },
-    { name: 'Produto B', quantity: 1, unitPrice: 50 },
-  ],
-  discount: 10, discountType: 'percent', totalPrice: 315,
+  status: 'draft', items: items(20), discount: null, discountType: null, totalPrice: 200,
 };
+
+async function seed(path: string, data: Record<string, unknown>) {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(path).set(data);
+  });
+}
 
 beforeAll(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('Execute via npm run test:integration.');
@@ -23,253 +38,75 @@ beforeAll(async () => {
 afterAll(async () => { await env?.cleanup(); });
 beforeEach(async () => {
   await env.clearFirestore();
-  await env.withSecurityRulesDisabled(async (context) => {
-    await context.firestore().doc('userProfiles/owner').set({
-      role: 'user', active: true,
-      permissions: { quotes: { create: true, view: true, edit: true, delete: true } },
-    });
+  await seed('userProfiles/owner', {
+    role: 'user', active: true,
+    permissions: { quotes: { create: true, view: true, edit: true, delete: true } },
   });
+  await seed('userProfiles/admin', { role: 'admin', active: true, permissions: {} });
+  await seed('userProfiles/employee', {
+    role: 'funcionario', active: true, createdBy: 'owner',
+    permissions: { quotes: { view: true, edit: true, delete: true } },
+  });
+  await seed('userProfiles/nodelete', {
+    role: 'user', active: true,
+    permissions: { quotes: { create: true, view: true, edit: true } },
+  });
+  await seed('quotes/q20', quote20);
 });
 
-describe('Validação matemática de orçamentos nas regras do Firestore', () => {
-  it('aceita orçamento cujo total corresponde aos itens e ao desconto', async () => {
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/valid'), baseQuote));
+describe('Etapa R — Rules de quotes pós Alternativa B', () => {
+  it('R1: create direto de quote válido (1 e 20 itens) é negado pela condição', async () => {
+    await assertFails(setDoc(doc(dbFor(), 'quotes/direct-1'), { ...quote20, items: items(1), totalPrice: 10 }));
+    await assertFails(setDoc(doc(dbFor(), 'quotes/direct-20'), quote20));
   });
 
-  it('usa arredondamento de centavos idêntico para percentuais', async () => {
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/five-cents'), {
-      ...baseQuote,
-      items: [{ name: 'Item de cinco centavos', quantity: 1, unitPrice: 0.05 }],
-      discount: null, discountType: null, totalPrice: 0.05,
-    }));
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/rounded'), {
-      ...baseQuote,
-      items: [{ name: 'Item de cinco centavos', quantity: 1, unitPrice: 0.05 }],
-      discount: 10, discountType: 'percent', totalPrice: 0.04,
-    }));
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/basis-points-rounded'), {
-      ...baseQuote,
-      items: [{ name: 'Item de duzentos e cinquenta reais', quantity: 1, unitPrice: 250 }],
-      discount: 0.29, discountType: 'percent', totalPrice: 249.27,
-    }));
-    await assertFails(setDoc(doc(dbFor(), 'quotes/basis-points-old-rounding'), {
-      ...baseQuote,
-      items: [{ name: 'Item de duzentos e cinquenta reais', quantity: 1, unitPrice: 250 }],
-      discount: 0.29, discountType: 'percent', totalPrice: 249.28,
-    }));
+  it('R2: update direto tocando campo financeiro ou da whitelist é negado', async () => {
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/q20'), { items: items(2) }));
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/q20'), { totalPrice: 190 }));
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/q20'), { discount: 5, discountType: 'fixed' }));
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/q20'), { notes: 'nota qualquer' }));
+    await assertFails(updateDoc(doc(dbFor(), 'quotes/q20'), { customerName: 'Outro Nome' }));
   });
 
-  it('aceita centavos decimais comuns e desconto fixo de R$ 0,29', async () => {
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/twenty-nine-cent-item'), {
-      ...baseQuote,
-      items: [{ name: 'Item de vinte e nove centavos', quantity: 1, unitPrice: 0.29 }],
-      discount: 0, discountType: 'fixed', totalPrice: 0.29,
+  it('R3: update direto de status sobre quote de 20 itens é permitido (barato)', async () => {
+    await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/q20'), {
+      status: 'sent', sentAt: new Date(), updatedAt: new Date(),
     }));
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/twenty-nine-cent-discount'), {
-      ...baseQuote,
-      items: [{ name: 'Produto de um real', quantity: 1, unitPrice: 1 }],
-      discount: 0.29, discountType: 'fixed', totalPrice: 0.71,
+    await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/q20'), {
+      status: 'expired', expiredAt: new Date(), updatedAt: new Date(),
+    }));
+    await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/q20'), {
+      status: 'rejected', rejectedAt: new Date(), updatedAt: new Date(),
     }));
   });
 
-  it('rejeita total adulterado, desconto maior que o subtotal e percentual acima de 100', async () => {
-    await assertFails(setDoc(doc(dbFor(), 'quotes/wrong-total'), { ...baseQuote, totalPrice: 1 }));
-    await assertFails(setDoc(doc(dbFor(), 'quotes/oversized-discount'), {
-      ...baseQuote, discount: 351, discountType: 'fixed', totalPrice: 0,
-    }));
-    await assertFails(setDoc(doc(dbFor(), 'quotes/invalid-percent'), {
-      ...baseQuote, discount: 101, totalPrice: -3.5,
+  it('R3b: update do MESMO status com timestamps novos é permitido (sem hasAny)', async () => {
+    await seed('quotes/qsent', { ...quote20, status: 'sent' });
+    // status não muda de valor: affectedKeys = {sentAt, updatedAt}
+    await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/qsent'), {
+      status: 'sent', sentAt: new Date(), updatedAt: new Date(),
     }));
   });
 
-  it('rejeita total com fração de centavo e aceita o cálculo percentual arredondado ao centavo', async () => {
-    await assertFails(setDoc(doc(dbFor(), 'quotes/fractional-total'), {
-      ...baseQuote, items: [{ name: 'Produto', quantity: 1, unitPrice: 1 }],
-      discount: 0, discountType: 'fixed', totalPrice: 0.999,
-    }));
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/percent-half-cent'), {
-      ...baseQuote, items: [{ name: 'Produto', quantity: 1, unitPrice: 0.05 }],
-      discount: 10, discountType: 'percent', totalPrice: 0.04,
-    }));
+  it('R4: leitura inalterada — dono, admin e funcionário do tenant leem; outro tenant não', async () => {
+    await assertSucceeds(getDoc(doc(dbFor('owner'), 'quotes/q20')));
+    await assertSucceeds(getDoc(doc(dbFor('admin'), 'quotes/q20')));
+    await assertSucceeds(getDoc(doc(dbFor('employee'), 'quotes/q20')));
+    await assertFails(getDoc(doc(dbFor('nodelete'), 'quotes/q20')));
   });
 
-  it('rejeita quantidade fracionária, preço com fração de centavo e mais de 10 itens', async () => {
-    await assertFails(setDoc(doc(dbFor(), 'quotes/fractional-quantity'), {
-      ...baseQuote, items: [{ name: 'Produto A', quantity: 1.5, unitPrice: 100 }], discount: null, discountType: null, totalPrice: 150,
-    }));
-    await assertFails(setDoc(doc(dbFor(), 'quotes/fractional-cent-price'), {
-      ...baseQuote,
-      items: [{ name: 'Produto A', quantity: 1, unitPrice: 0.051 }],
-      discount: null, discountType: null, totalPrice: 0.05,
-    }));
-    await assertFails(setDoc(doc(dbFor(), 'quotes/fractional-cent-sub-half-mill'), {
-      ...baseQuote,
-      items: [{ name: 'Produto A', quantity: 1000, unitPrice: 0.0104 }],
-      discount: null, discountType: null, totalPrice: 10.4,
-    }));
-    await assertFails(setDoc(doc(dbFor(), 'quotes/too-many'), {
-      ...baseQuote,
-      items: Array.from({ length: 11 }, (_, i) => ({ name: `Item ${i}`, quantity: 1, unitPrice: 1 })),
-      discount: null, discountType: null, totalPrice: 11,
-    }));
+  it('R4: delete inalterado — com quotes:delete sucede, sem a permissão falha', async () => {
+    await assertSucceeds(deleteDoc(doc(dbFor('owner'), 'quotes/q20')));
+    await seed('quotes/qnodelete', { ...quote20, userId: 'nodelete' });
+    await assertFails(deleteDoc(doc(dbFor('nodelete'), 'quotes/qnodelete')));
   });
 
-  it('ignora campos adicionais no item sem alterar o cálculo conferido pelo servidor', async () => {
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/item-with-metadata'), {
-      ...baseQuote,
-      items: [{ name: 'Produto A', quantity: 2, unitPrice: 150, sku: 'PROD-1' }],
-      discount: 0,
-      discountType: 'fixed',
-      totalPrice: 300,
+  it('R5: legado sem items e sem version — read, status e delete funcionam', async () => {
+    await seed('quotes/legacy', { userId: 'owner', customerName: 'Cliente legado', totalPrice: 100, status: 'draft' });
+    await assertSucceeds(getDoc(doc(dbFor(), 'quotes/legacy')));
+    await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/legacy'), {
+      status: 'sent', sentAt: new Date(), updatedAt: new Date(),
     }));
-  });
-
-  it('aceita 10 itens e os limites máximos de quantidade e preço', async () => {
-    const items = Array.from({ length: 10 }, (_, i) => ({
-      name: `Item ${i + 1}`,
-      quantity: i === 0 ? 10000 : 1,
-      unitPrice: i === 0 ? 1000000 : 0,
-    }));
-    await assertSucceeds(setDoc(doc(dbFor(), 'quotes/max-valid-boundaries'), {
-      ...baseQuote,
-      items,
-      discount: 0,
-      discountType: 'fixed',
-      totalPrice: 10000000000,
-    }));
-  });
-
-  it('rejeita limites inválidos de quantidade, preço, nome e precisão do desconto', async () => {
-    const validSingle = [{ name: 'Produto', quantity: 1, unitPrice: 10 }];
-    const invalidQuotes = [
-      { id: 'zero-quantity', items: [{ ...validSingle[0], quantity: 0 }], discount: 0, totalPrice: 0 },
-      { id: 'quantity-over-limit', items: [{ ...validSingle[0], quantity: 10001 }], discount: 0, totalPrice: 100010 },
-      { id: 'price-over-limit', items: [{ ...validSingle[0], unitPrice: 1000000.01 }], discount: 0, totalPrice: 1000000.01 },
-      { id: 'blank-name', items: [{ ...validSingle[0], name: '   ' }], discount: 0, totalPrice: 10 },
-      { id: 'name-over-limit', items: [{ ...validSingle[0], name: 'A'.repeat(301) }], discount: 0, totalPrice: 10 },
-      { id: 'fractional-cent-discount', items: validSingle, discount: 0.001, discountType: 'fixed', totalPrice: 10 },
-      { id: 'negative-discount', items: validSingle, discount: -0.01, discountType: 'fixed', totalPrice: 10 },
-      { id: 'unknown-discount-type', items: validSingle, discount: 0, discountType: 'amount', totalPrice: 10 },
-      { id: 'negative-total', items: validSingle, discount: 0, discountType: 'fixed', totalPrice: -1 },
-    ];
-
-    for (const { id, ...quote } of invalidQuotes) {
-      await assertFails(setDoc(doc(dbFor(), `quotes/${id}`), {
-        ...baseQuote,
-        ...quote,
-        discountType: quote.discountType ?? 'fixed',
-      }));
-    }
-  });
-
-  it('valida atualizações de valor e permite transição de status sem alterar o cálculo', async () => {
-    await env.withSecurityRulesDisabled(async (context) => {
-      await context.firestore().doc('quotes/existing').set(baseQuote);
-      await context.firestore().doc('quotes/legacy').set({
-        userId: 'owner', customerName: 'Cliente legado', totalPrice: 100, status: 'draft',
-      });
-    });
-    await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/existing'), { status: 'sent' }));
-    await assertFails(updateDoc(doc(dbFor(), 'quotes/existing'), { totalPrice: 314 }));
-    await assertFails(updateDoc(doc(dbFor(), 'quotes/existing'), { totalPrice: '315' }));
-    await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/legacy'), { status: 'sent' }));
-    await assertFails(updateDoc(doc(dbFor(), 'quotes/legacy'), { totalPrice: 1 }));
-
-    // Simulação exata da edição do E2E (quotes.spec.ts:77):
-    // 1 item alterado para unitPrice 125, desconto 10%
-    await assertSucceeds(updateDoc(doc(dbFor(), 'quotes/existing'), {
-      items: [{ name: 'Produto editável', quantity: 1, unitPrice: 125 }],
-      discount: 10,
-      discountType: 'percent',
-      totalPrice: 112.5,
-    }));
-  });
-
-  it('aceita orçamento gerado pelo MCP com divisão não exata de centavos (ex: 3 unidades por R$ 100,00) e permite edição posterior', async () => {
-    const { AiDataRepositories } = require('../../functions/ai/repositories');
-    let savedQuoteData: any = null;
-    const mockDb = {
-      collection: () => ({
-        doc: () => ({
-          collection: () => ({
-            doc: () => ({
-              get: async () => ({ exists: true, data: () => ({ quoteCount: 1 }) }),
-              set: async () => undefined,
-            }),
-          }),
-        }),
-        add: async (data: any) => {
-          savedQuoteData = data;
-          return { id: 'mcp-quote-3-for-100' };
-        },
-      }),
-    };
-    const repos = new AiDataRepositories(mockDb);
-    await repos.createQuote({ uid: 'owner' }, {
-      customerName: 'Ana',
-      productName: 'Kit Festa',
-      quantity: 3,
-      totalPrice: 100,
-    });
-
-    await assertSucceeds(setDoc(doc(dbFor('owner'), 'quotes/mcp-quote-3-for-100'), savedQuoteData));
-    await assertSucceeds(updateDoc(doc(dbFor('owner'), 'quotes/mcp-quote-3-for-100'), {
-      notes: 'Editado pelo app após criação via MCP',
-      status: 'sent',
-    }));
-  });
-
-  it('aceita criação e atualização de orçamentos com 9 e 10 itens e rejeita 11 itens ou total incorreto', async () => {
-    const buildItems = (count: number) =>
-      Array.from({ length: count }, (_, i) => ({
-        name: `Produto Personalizado ${i + 1} - Papelaria de Afeto`,
-        quantity: 2,
-        unitPrice: 12.5,
-      }));
-
-    for (const count of [9, 10]) {
-      const items = buildItems(count);
-      const subtotal = count * 2 * 12.5;
-      const totalPrice = Number((subtotal * 0.9).toFixed(2));
-      const ref = doc(dbFor(), `quotes/regression-${count}-items`);
-
-      await assertSucceeds(setDoc(ref, {
-        ...baseQuote,
-        items,
-        discount: 10,
-        discountType: 'percent',
-        totalPrice,
-      }));
-
-      await assertSucceeds(updateDoc(ref, {
-        items,
-        discount: 5,
-        discountType: 'fixed',
-        totalPrice: subtotal - 5,
-      }));
-
-      await assertFails(updateDoc(ref, {
-        items,
-        discount: 5,
-        discountType: 'fixed',
-        totalPrice: subtotal - 4,
-      }));
-    }
-
-    const items11 = buildItems(11);
-    await assertFails(setDoc(doc(dbFor(), 'quotes/regression-11-items'), {
-      ...baseQuote,
-      items: items11,
-      discount: 0,
-      discountType: 'fixed',
-      totalPrice: 11 * 2 * 12.5,
-    }));
-
-    await assertFails(updateDoc(doc(dbFor(), 'quotes/regression-10-items'), {
-      items: items11,
-      discount: 0,
-      discountType: 'fixed',
-      totalPrice: 11 * 2 * 12.5,
-    }));
+    await assertSucceeds(deleteDoc(doc(dbFor(), 'quotes/legacy')));
   });
 });

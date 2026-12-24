@@ -357,7 +357,7 @@ describe('Cloud Function: atualização segura de pedidos com muitos itens', () 
         .rejects.toMatchObject({ code: 'failed-precondition', details: { operationState: 'not-applied' } });
     });
   });
-  it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
+  it.each(Array.from({ length: 20 }, (_, index) => index + 1))(
     'atualiza atomicamente pedido e salesLedger com %i item(ns)',
     async (itemCount) => {
       const id = `complex-order-${itemCount}-${Date.now()}`;

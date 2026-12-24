@@ -13,7 +13,6 @@ export default function FixNegativeValues() {
   const [stats, setStats] = useState({
     customers: 0,
     orders: 0,
-    quotes: 0,
     products: 0,
   });
   const [isComplete, setIsComplete] = useState(false);
@@ -155,56 +154,6 @@ export default function FixNegativeValues() {
     return fixed;
   };
 
-  const fixQuotes = async () => {
-    addLog('🔍 Verificando orçamentos...');
-
-    if (!auth.currentUser) {
-      throw new Error('Usuário não autenticado');
-    }
-
-    const quotesRef = collection(db, 'quotes');
-    const q = query(quotesRef, where('userId', '==', auth.currentUser.uid));
-    const snapshot = await getDocs(q);
-
-    let fixed = 0;
-
-    for (const docSnap of snapshot.docs) {
-      const data = docSnap.data();
-      const updates: any = {};
-
-      if ((data.totalPrice ?? 0) < 0) {
-        updates.totalPrice = 0;
-        addLog(`  ❌ Orçamento ${data.quoteNumber}: totalPrice ${data.totalPrice} → 0`);
-      }
-
-      if (data.discount !== null && data.discount !== undefined && data.discount < 0) {
-        updates.discount = 0;
-        addLog(`  ❌ Orçamento ${data.quoteNumber}: discount ${data.discount} → 0`);
-      }
-
-      if (data.items && Array.isArray(data.items)) {
-        const fixedItems = data.items.map((item: any) => ({
-          ...item,
-          unitPrice: (item.unitPrice ?? 0) < 0 ? 0 : item.unitPrice,
-          quantity: (item.quantity ?? 0) < 0 ? 0 : item.quantity
-        }));
-
-        if (JSON.stringify(fixedItems) !== JSON.stringify(data.items)) {
-          updates.items = fixedItems;
-          addLog(`  ❌ Orçamento ${data.quoteNumber}: items corrigidos`);
-        }
-      }
-
-      if (Object.keys(updates).length > 0) {
-        await updateDoc(doc(db, 'quotes', docSnap.id), updates);
-        fixed++;
-      }
-    }
-
-    addLog(`✅ ${fixed} orçamentos corrigidos\n`);
-    return fixed;
-  };
-
   const fixProducts = async () => {
     addLog('🔍 Verificando produtos...');
 
@@ -247,17 +196,15 @@ export default function FixNegativeValues() {
 
       const customersFixed = await fixCustomers();
       const ordersFixed = await fixOrders();
-      const quotesFixed = await fixQuotes();
       const productsFixed = await fixProducts();
 
       setStats({
         customers: customersFixed,
         orders: ordersFixed,
-        quotes: quotesFixed,
         products: productsFixed,
       });
 
-      const total = customersFixed + ordersFixed + quotesFixed + productsFixed;
+      const total = customersFixed + ordersFixed + productsFixed;
 
       addLog('═══════════════════════════════════════');
       addLog(`🎉 Correção concluída!`);
@@ -280,7 +227,7 @@ export default function FixNegativeValues() {
           <CardTitle>Corrigir Valores Negativos</CardTitle>
           <CardDescription>
             Esta ferramenta corrige valores monetários negativos nos seus dados.
-            Será aplicado a todos os seus registros de clientes, pedidos, orçamentos e produtos.
+            Será aplicado a todos os seus registros de clientes, pedidos e produtos.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -316,7 +263,6 @@ export default function FixNegativeValues() {
                 <div className="mt-2 space-y-1 text-sm">
                   <div>• {stats.customers} clientes corrigidos</div>
                   <div>• {stats.orders} pedidos corrigidos</div>
-                  <div>• {stats.quotes} orçamentos corrigidos</div>
                   <div>• {stats.products} produtos corrigidos</div>
                 </div>
               </AlertDescription>
