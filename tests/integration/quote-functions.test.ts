@@ -52,8 +52,48 @@ describe('Etapa F — callables createQuote/updateQuote', () => {
     expect(result.quote.items).toHaveLength(count);
     expect(result.quote.totalPrice).toBe(count * 10);
     const persisted = (await adminDb.doc(`quotes/${result.quoteId}`).get()).data();
-    expect(persisted).toEqual(result.quote);
+    // createdAt/updatedAt: documento guarda Timestamp, resposta traz ISO —
+    // a igualdade integral compara o restante e as datas pelo instante.
+    const { createdAt: persistedCreatedAt, updatedAt: persistedUpdatedAt, ...persistedRest } = persisted!;
+    const { createdAt: resultCreatedAt, updatedAt: resultUpdatedAt, ...resultRest } = result.quote;
+    expect(persistedRest).toEqual(resultRest);
+    expect(persistedCreatedAt?.toDate?.().toISOString()).toBe(resultCreatedAt);
+    expect(persistedUpdatedAt?.toDate?.().toISOString()).toBe(resultUpdatedAt);
     expect((await adminDb.doc(`users/${uid}/metadata/quoteCounters`).get()).data()?.quoteCount).toBe(1);
+  });
+
+  it('F1b: datas persistem como Timestamp (ordenação por createdAt) e a resposta segue em ISO', async () => {
+    const uid = await makeOwner();
+    // Legado no formato antigo (frontend): createdAt como Timestamp antigo.
+    const legacyRef = adminDb.collection('quotes').doc();
+    await legacyRef.set({ userId: uid, createdAt: new Date('2020-01-01T00:00:00.000Z') });
+
+    const result: any = await handleCreateQuote(req(uid, { quoteData: quoteDataFor(uid, makeItems(3)) }), adminDb);
+    // Resposta da callable mantém o contrato do frontend: strings ISO.
+    expect(typeof result.quote.createdAt).toBe('string');
+    expect(result.quote.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(typeof result.quote.updatedAt).toBe('string');
+    // Documento gravado: Timestamp do Firestore, no mesmo instante da resposta.
+    const persisted = (await adminDb.doc(`quotes/${result.quoteId}`).get()).data();
+    expect(typeof persisted?.createdAt?.toDate).toBe('function');
+    expect(persisted?.createdAt?.toDate?.().toISOString()).toBe(result.quote.createdAt);
+    expect(typeof persisted?.updatedAt?.toDate).toBe('function');
+    expect(persisted?.updatedAt?.toDate?.().toISOString()).toBe(result.quote.updatedAt);
+    // Regressão do achado: orderBy('createdAt','desc') ordena pelo instante,
+    // não pelo tipo — o orçamento novo (mais recente) vem antes do legado.
+    const ordered = await adminDb.collection('quotes')
+      .where('userId', '==', uid).orderBy('createdAt', 'desc').get();
+    expect(ordered.docs.map((d) => d.id)).toEqual([result.quoteId, legacyRef.id]);
+
+    // updateQuote também persiste updatedAt como Timestamp.
+    const updated: any = await handleUpdateQuote(req(uid, {
+      quoteId: result.quoteId, expectedVersion: 1, updates: { notes: 'ajuste de regressão' },
+    }), adminDb);
+    expect(updated.version).toBe(2);
+    const afterUpdate = (await adminDb.doc(`quotes/${result.quoteId}`).get()).data();
+    expect(typeof afterUpdate?.updatedAt?.toDate).toBe('function');
+    expect(afterUpdate!.updatedAt.toDate().getTime())
+      .toBeGreaterThanOrEqual(persisted!.createdAt.toDate().getTime());
   });
 
   it.each([11, 20])('F1: update financeiro válido em quote de %i itens sobe version', async (count) => {
@@ -282,7 +322,13 @@ describe('Etapa F — callables createQuote/updateQuote', () => {
     expect(replay.quote).toEqual(first.quote);
     expect((await adminDb.doc(`users/${uid}/metadata/quoteCounters`).get()).data()?.quoteCount).toBe(1);
     const persisted = (await adminDb.doc(`quotes/${key}`).get()).data();
-    expect(persisted).toEqual(first.quote);
+    // Documento guarda Timestamp; a resposta (first.quote) traz ISO — a
+    // igualdade compara o restante e as datas pelo instante.
+    const { createdAt: pCreatedAt, updatedAt: pUpdatedAt, ...persistedRest } = persisted!;
+    const { createdAt: fCreatedAt, updatedAt: fUpdatedAt, ...firstRest } = first.quote;
+    expect(persistedRest).toEqual(firstRest);
+    expect(pCreatedAt?.toDate?.().toISOString()).toBe(fCreatedAt);
+    expect(pUpdatedAt?.toDate?.().toISOString()).toBe(fUpdatedAt);
 
     await expect(handleCreateQuote(req(uid, {
       quoteData: quoteDataFor(uid, makeItems(3)), idempotencyKey: key,
@@ -295,7 +341,10 @@ describe('Etapa F — callables createQuote/updateQuote', () => {
     await expect(handleCreateQuote(req(other, {
       quoteData: quoteDataFor(other, makeItems(2)), idempotencyKey: key,
     }), adminDb)).rejects.toMatchObject({ code: 'permission-denied' });
-    expect((await adminDb.doc(`quotes/${key}`).get()).data()).toEqual(first.quote);
+    const afterOther = (await adminDb.doc(`quotes/${key}`).get()).data();
+    const { createdAt: _aCreatedAt, updatedAt: _aUpdatedAt, ...afterOtherRest } = afterOther!;
+    expect(afterOtherRest).toEqual(firstRest);
+    expect(_aCreatedAt?.toDate?.().toISOString()).toBe(fCreatedAt);
     expect((await adminDb.doc(`users/${other}/metadata/quoteCounters`).get()).exists).toBe(false);
   });
 });

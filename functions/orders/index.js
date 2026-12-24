@@ -892,6 +892,22 @@ const QUOTE_UPDATE_FIELDS = new Set([
 ]);
 const QUOTE_MATH_FIELDS = ['items', 'discount', 'discountType', 'totalPrice', 'isExchange'];
 
+// No documento, createdAt/updatedAt de orçamentos são Timestamp do
+// Firestore (como os legados gravados pelo frontend): misturar string ISO
+// quebraria o orderBy('createdAt','desc') de getQuotes(), porque o
+// Firestore ordena tipos mistos por tipo antes do valor. A resposta das
+// callables, porém, mantém o contrato atual do frontend (ISO) — a
+// conversão acontece só nesta serialização da resposta.
+function serializeQuoteDatesForResponse(quote) {
+  if (!quote || typeof quote !== 'object') return quote;
+  const out = { ...quote };
+  for (const key of ['createdAt', 'updatedAt']) {
+    const value = out[key];
+    if (value && typeof value.toDate === 'function') out[key] = value.toDate().toISOString();
+  }
+  return out;
+}
+
 function toQuoteHttpsError(err) {
   if (err instanceof HttpsError) return err;
   const code = ['invalid-argument', 'failed-precondition', 'permission-denied', 'unauthenticated', 'not-found'].includes(err?.code)
@@ -1014,7 +1030,7 @@ async function handleCreateQuote(request, firestore = getFirestore()) {
         if (existing.creationHashVersion !== 2 || existing.payloadHash !== payloadHash) {
           throw new HttpsError('failed-precondition', 'Esta chave de idempotência já foi utilizada com dados diferentes.');
         }
-        return { success: true, quoteId, quote: existing, alreadyExisted: true };
+        return { success: true, quoteId, quote: serializeQuoteDatesForResponse(existing), alreadyExisted: true };
       }
     }
 
@@ -1029,7 +1045,7 @@ async function handleCreateQuote(request, firestore = getFirestore()) {
     const counterSnap = await transaction.get(counterRef);
     const nextCount = (counterSnap.data()?.quoteCount || 0) + 1;
     const quoteNumber = `ORC-${String(nextCount).padStart(4, '0')}`;
-    const now = new Date().toISOString();
+    const now = Timestamp.fromDate(new Date());
     const quoteDoc = {
       userId,
       quoteNumber,
@@ -1060,7 +1076,7 @@ async function handleCreateQuote(request, firestore = getFirestore()) {
     };
     transaction.set(counterRef, { quoteCount: nextCount }, { merge: true });
     transaction.set(quoteRef, quoteDoc);
-    return { success: true, quoteId, quote: quoteDoc, alreadyExisted: false };
+    return { success: true, quoteId, quote: serializeQuoteDatesForResponse(quoteDoc), alreadyExisted: false };
   });
 }
 
@@ -1171,7 +1187,7 @@ async function handleUpdateQuote(request, firestore = getFirestore()) {
       validated.discount = math.discount;
       validated.discountType = math.discountType;
     }
-    const now = new Date().toISOString();
+    const now = Timestamp.fromDate(new Date());
     transaction.update(quoteRef, { ...validated, version: currentVersion + 1, updatedAt: now });
     return { success: true, quoteId, version: currentVersion + 1 };
   });
