@@ -712,7 +712,14 @@ class AiToolsExecutor {
         o.status !== 'completed' &&
         o.status !== 'cancelled'
     );
-    const todayDeliveries = orders.filter((o) => o.deliveryDate === todayDate && o.status !== 'cancelled');
+    const todayDeliveries = orders.filter(
+      (o) => o.deliveryDate === todayDate && o.status !== 'completed' && o.status !== 'cancelled'
+    );
+    // Entregas previstas para todayDate que já estão com status 'completed'
+    // (não representa necessariamente pedidos concluídos na data atual).
+    const completedTodayDeliveries = orders.filter(
+      (o) => o.deliveryDate === todayDate && o.status === 'completed'
+    );
     const inProgressOrders = orders.filter((o) => o.status === 'in-progress');
     const completedOrders = orders.filter((o) => o.status === 'completed');
     const validOrders = orders.filter((o) => o.status !== 'cancelled');
@@ -728,6 +735,7 @@ class AiToolsExecutor {
       delayedOrders: delayedOrders.slice(0, 5),
       todayDeliveriesCount: todayDeliveries.length,
       todayDeliveries: todayDeliveries.slice(0, 5),
+      completedTodayCount: completedTodayDeliveries.length,
       inProgressCount: inProgressOrders.length,
       completedCount: completedOrders.length,
       pendingPaymentCount: pendingPaymentOrders.length,

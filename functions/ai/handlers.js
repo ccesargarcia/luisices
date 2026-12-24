@@ -345,7 +345,10 @@ function formatDailyBriefing(briefing) {
   } else {
     text += `✅ **Nenhum pedido em atraso no momento!**\n\n`;
   }
-  text += `📦 **Entregas Hoje:** ${briefing.todayDeliveriesCount}\n🔄 **Em Produção:** ${briefing.inProgressCount}\n💰 **Pendente a Receber:** R$ ${briefing.pendingPaymentTotal.toFixed(2)}`;
+  const completedTodaySuffix = briefing.completedTodayCount > 0
+    ? ` (${briefing.completedTodayCount} já concluída(s) para esta data)`
+    : '';
+  text += `📦 **Entregas Hoje:** ${briefing.todayDeliveriesCount}${completedTodaySuffix}\n🔄 **Em Produção:** ${briefing.inProgressCount}\n💰 **Pendente a Receber:** R$ ${briefing.pendingPaymentTotal.toFixed(2)}`;
   return text;
 }
 
@@ -423,6 +426,7 @@ function structuredToolResult(name, result, args = {}) {
         todayDate: result.todayDate,
         delayedCount: result.delayedCount,
         todayDeliveriesCount: result.todayDeliveriesCount,
+        completedTodayCount: result.completedTodayCount ?? 0,
         inProgressCount: result.inProgressCount,
         pendingPaymentTotal: result.pendingPaymentTotal,
         delayedOrders: (result.delayedOrders || []).slice(0, 10).map(leanOrder),

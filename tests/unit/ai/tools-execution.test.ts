@@ -202,4 +202,24 @@ describe('IA-07 & IA-08: Execução de Ferramentas e Saídas Estruturadas', () =
     expect(res.leadTimeDays).toBe(7);
     expect(res.badge).toBe('Destaque');
   });
+
+  it('alinha todayDeliveriesCount ao Dashboard excluindo pedidos completed e cancelled e expõe completedTodayCount', async () => {
+    const today = '2026-12-24';
+    const executor = new AiToolsExecutor({
+      getScopedOrders: async () => [
+        { orderId: 'o1', orderNumber: '#1', deliveryDate: today, status: 'pending', totalPrice: 50, paidAmount: 0, isDeleted: false },
+        { orderId: 'o2', orderNumber: '#2', deliveryDate: today, status: 'completed', totalPrice: 80, paidAmount: 80, isDeleted: false },
+        { orderId: 'o3', orderNumber: '#3', deliveryDate: today, status: 'completed', totalPrice: 40, paidAmount: 40, isDeleted: false },
+        { orderId: 'o4', orderNumber: '#4', deliveryDate: today, status: 'cancelled', totalPrice: 30, paidAmount: 0, isDeleted: false },
+        { orderId: 'o5', orderNumber: '#5', deliveryDate: '2026-12-23', status: 'in-progress', totalPrice: 60, paidAmount: 0, isDeleted: false },
+      ],
+    });
+
+    const result = await executor.executeDailyBriefing({ date: today }, { uid: 'admin-1', role: 'admin' });
+    expect(result.todayDeliveriesCount).toBe(1);
+    expect(result.completedTodayCount).toBe(2);
+    expect(result.delayedCount).toBe(1);
+    expect(result.todayDeliveries).toHaveLength(1);
+    expect(result.todayDeliveries[0].orderId).toBe('o1');
+  });
 });
