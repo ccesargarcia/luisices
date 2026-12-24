@@ -559,6 +559,7 @@ export function NewOrderDialog({
                 name: item.name.trim(),
                 quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
                 value: item.unitPrice.trim() ? (parseDecimalMoneyInput(item.unitPrice) ?? undefined) : undefined,
+                status: 'promised' as const,
               } as ExchangeItem))
             : undefined,
           payment: formData.isExchange ? {

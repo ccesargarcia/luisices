@@ -176,7 +176,13 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const quantity = Number(row.querySelector('[data-field="quantity"]').value);
         const rawUnit = row.querySelector('[data-field="unitPrice"]').value;
         const unitPrice = rawUnit.trim() === '' ? null : parsePrice(rawUnit);
-        return { name, quantity, unitPrice, rawUnitPrice: rawUnit };
+        const status = row.getAttribute('data-exchange-status') || '';
+        const receivedAt = row.getAttribute('data-exchange-received-at') || '';
+        return {
+          name, quantity, unitPrice, rawUnitPrice: rawUnit,
+          ...(status === 'promised' || status === 'received' ? { status } : {}),
+          ...(receivedAt ? { receivedAt } : {}),
+        };
       });
     }
     function sameItems(left, right) {
@@ -247,9 +253,13 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const qty = Number(item.quantity) || 1;
         const val = item.value ?? item.unitPrice ?? '';
         const numVal = parsePrice(val) ?? 0;
-        return '<article class="item-row">' +
-          '<div class="item-head"><strong>Item recebido ' + (index + 1) + '</strong><button class="ghost remove-exchange-item" type="button">Remover</button></div>' +
-          '<div class="item-fields"><label>Item recebido<input data-field="name" maxlength="200" value="' + escapeHtml(item.name || '') + '" placeholder="Ex.: Artes para redes sociais"></label>' +
+        const exStatus = item.status === 'promised' || item.status === 'received' ? item.status : '';
+        const exReceivedAt = typeof item.receivedAt === 'string' ? item.receivedAt : '';
+        return '<article class="item-row"' +
+          (exStatus ? ' data-exchange-status="' + escapeHtml(exStatus) + '"' : '') +
+          (exReceivedAt ? ' data-exchange-received-at="' + escapeHtml(exReceivedAt) + '"' : '') + '>' +
+          '<div class="item-head"><strong>' + (exStatus === 'received' ? 'Item recebido ' : 'Item combinado ') + (index + 1) + '</strong><button class="ghost remove-exchange-item" type="button">Remover</button></div>' +
+          '<div class="item-fields"><label>Item da permuta<input data-field="name" maxlength="200" value="' + escapeHtml(item.name || '') + '" placeholder="Ex.: Artes para redes sociais"></label>' +
           '<label>Quantidade<input data-field="quantity" type="number" min="1" max="10000" step="1" value="' + escapeHtml(qty) + '"></label>' +
           '<label>Valor est. (R$)<input data-field="unitPrice" inputmode="decimal" autocomplete="off" value="' + escapeHtml(val === '' ? '' : formatPrice(val)) + '" placeholder="0,00"></label></div>' +
           '<div class="item-footer"><span></span><div class="item-subtotal">Subtotal est.: <span data-ex-subtotal>' + money(qty * numVal) + '</span></div></div></article>';
@@ -257,7 +267,11 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       list.querySelectorAll('.remove-exchange-item').forEach((button) => button.addEventListener('click', () => {
         const rows = readExchangeRows();
         rows.splice(Array.from(list.children).indexOf(button.closest('.item-row')), 1);
-        renderExchangeItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice })));
+        renderExchangeItems(rows.map((r) => ({
+          name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,
+          ...(r.status ? { status: r.status } : {}),
+          ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}),
+        })));
         updateExchangeSummary();
       }));
       list.querySelectorAll('input').forEach((input) => input.addEventListener('input', updateExchangeSummary));
@@ -493,6 +507,8 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
             args.exchangeItems = exchangeRows.map((ex) => ({
               name: ex.name, quantity: ex.quantity,
               ...(ex.unitPrice !== null ? { value: ex.unitPrice } : {}),
+              ...(ex.status ? { status: ex.status } : {}),
+              ...(ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
             }));
           }
           const exNotes = value('exchangeNotes');

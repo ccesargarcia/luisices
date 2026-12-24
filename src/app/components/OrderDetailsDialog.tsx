@@ -325,7 +325,9 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   const [editProducts, setEditProducts] = useState<ProductItem[]>([{ name: '', quantity: '1', unitPrice: '' }]);
   const [editProductsBaseline, setEditProductsBaseline] = useState<ProductItem[]>([]);
   const [editTags, setEditTags] = useState<Tag[]>([]);
-  const [editExchangeItems, setEditExchangeItems] = useState<ProductItem[]>([{ name: '', quantity: '1', unitPrice: '' }]);
+  const [editExchangeItems, setEditExchangeItems] = useState<
+    Array<ProductItem & { exchangeStatus?: 'promised' | 'received'; receivedAt?: string | null }>
+  >([{ name: '', quantity: '1', unitPrice: '' }]);
   const [editData, setEditData] = useState<OrderEditState>({
     customerName: '',
     customerPhone: '',
@@ -620,7 +622,13 @@ Equipe ${settings?.businessName || 'Luisices'}`;
     setEditTags(order.tags ? [...order.tags] : []);
     setEditExchangeItems(
       order.exchangeItems && order.exchangeItems.length > 0
-        ? order.exchangeItems.map(i => ({ name: i.name, quantity: String(i.quantity), unitPrice: i.value != null ? String(i.value) : '' }))
+        ? order.exchangeItems.map(i => ({
+            name: i.name,
+            quantity: String(i.quantity),
+            unitPrice: i.value != null ? String(i.value) : '',
+            exchangeStatus: i.status,
+            receivedAt: i.receivedAt ?? null,
+          }))
         : [{ name: '', quantity: '1', unitPrice: '' }]
     );
     setEditData({
@@ -876,6 +884,8 @@ Equipe ${settings?.businessName || 'Luisices'}`;
                     name: i.name.trim(),
                     quantity: parseInt(i.quantity) || 1,
                     value: value ?? undefined,
+                    ...(i.exchangeStatus ? { status: i.exchangeStatus } : {}),
+                    ...(i.receivedAt ? { receivedAt: i.receivedAt } : {}),
                   } as ExchangeItem;
                 })
             : [],

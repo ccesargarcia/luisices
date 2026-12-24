@@ -52,8 +52,13 @@ import {
   escapeHtml,
   ExchangeCompensationStatus,
   formatExchangeItems,
-  getExchangeItemsValue,
+  getCompensationStatusLabel,
+  getExchangeOrderCompensationDetail,
   getExchangeOrderCompensationStatus,
+  getExchangePromisedItems,
+  getExchangePromisedItemsValue,
+  getExchangeReceivedItems,
+  getExchangeReceivedItemsValue,
   isExchangeDateInRange,
   PartnerExchangeAccount,
   stripExchangeSettledMarker,
@@ -138,17 +143,6 @@ export function Exchanges() {
 
   const businessName = settings?.businessName || '';
 
-  const openStats = useMemo(() => {
-    const all = orders.filter(o => o.isExchange && o.status !== 'cancelled');
-    const awaiting = all.filter(o => getExchangeOrderCompensationStatus(o) !== 'settled');
-    const awaitingPartners = new Set(awaiting.map(o => o.customerId || o.customerName)).size;
-    return {
-      openCount: awaiting.length,
-      openPartners: awaitingPartners,
-      openCost: awaiting.reduce((s, o) => s + (o.price || 0), 0),
-    };
-  }, [orders]);
-
   // Unique customers that appear in any exchange order (derived before filtering)
   const exchangeCustomers = useMemo(() => {
     const seen = new Map<string, string>();
@@ -187,6 +181,17 @@ export function Exchanges() {
       .sort((a, b) => new Date(b.deliveryDate).getTime() - new Date(a.deliveryDate).getTime());
   }, [orders, period, search, customerFilter, statusFilter, compensationFilter]);
 
+  const openStats = useMemo(() => {
+    const activeFiltered = exchangeOrders.filter(o => o.status !== 'cancelled');
+    const awaiting = activeFiltered.filter(o => getExchangeOrderCompensationStatus(o) !== 'settled');
+    const awaitingPartners = new Set(awaiting.map(o => o.customerId || o.customerName)).size;
+    return {
+      openCount: awaiting.length,
+      openPartners: awaitingPartners,
+      openCost: awaiting.reduce((s, o) => s + (o.price || 0), 0),
+    };
+  }, [exchangeOrders]);
+
   const partnerAccounts = useMemo<PartnerExchangeAccount[]>(() => {
     return buildPartnerExchangeAccounts(exchangeOrders);
   }, [exchangeOrders]);
@@ -221,11 +226,13 @@ export function Exchanges() {
   const stats = useMemo(() => {
     const active = exchangeOrders.filter(o => o.status !== 'cancelled');
     const totalDelivered = active.reduce((s, o) => s + (o.price || 0), 0);
-    const totalReceived = active.reduce((s, o) => s + getExchangeItemsValue(o.exchangeItems), 0);
+    const totalPromised = active.reduce((s, o) => s + getExchangePromisedItemsValue(o.exchangeItems), 0);
+    const totalReceived = active.reduce((s, o) => s + getExchangeReceivedItemsValue(o.exchangeItems), 0);
     return {
       count: active.length,
       partnersCount: partnerAccounts.length,
       totalDelivered,
+      totalPromised,
       totalReceived,
       balance: totalReceived - totalDelivered,
     };
@@ -284,7 +291,7 @@ export function Exchanges() {
 
     const activeScoped = scopedOrders.filter((o) => o.status !== 'cancelled');
     const delivered = activeScoped.reduce((s, o) => s + Math.max(0, Number(o.price) || 0), 0);
-    const received = activeScoped.reduce((s, o) => s + getExchangeItemsValue(o.exchangeItems), 0);
+    const received = activeScoped.reduce((s, o) => s + getExchangeReceivedItemsValue(o.exchangeItems), 0);
     const balance = received - delivered;
 
     const pw = window.open('', '_blank');
@@ -331,12 +338,21 @@ export function Exchanges() {
         </thead>
         <tbody>
           ${scopedOrders.map((order) => {
-            const compLabel = COMPENSATION_LABELS[getExchangeOrderCompensationStatus(order)];
+            const detail = getExchangeOrderCompensationDetail(order);
+            const compLabel = getCompensationStatusLabel(detail.status, detail.settlementType);
             const cleanNotes = stripExchangeSettledMarker(order.exchangeNotes);
-            const itemsText = order.exchangeItems?.length
-              ? escapeHtml(formatExchangeItems(order.exchangeItems, formatCurrency)).replace(/\n/g, '<br>')
+            const promisedList = getExchangePromisedItems(order.exchangeItems);
+            const receivedList = getExchangeReceivedItems(order.exchangeItems);
+            const itemsParts: string[] = [];
+            if (promisedList.length > 0) {
+              itemsParts.push(`<div><strong>Combinado:</strong> ${escapeHtml(formatExchangeItems(promisedList, formatCurrency)).replace(/\n/g, '<br>')}</div>`);
+            }
+            if (receivedList.length > 0) {
+              itemsParts.push(`<div><strong>Recebido:</strong> ${escapeHtml(formatExchangeItems(receivedList, formatCurrency)).replace(/\n/g, '<br>')}</div>`);
+            }
+            const itemsText = itemsParts.length > 0
+              ? itemsParts.join('')
               : '<span class="muted">Sem itens registrados</span>';
-            const recVal = getExchangeItemsValue(order.exchangeItems);
             return `<tr>
               <td style="white-space:nowrap">${escapeHtml(formatDateBR(order.deliveryDate))}</td>
               <td>
@@ -352,7 +368,7 @@ export function Exchanges() {
                 <div class="muted">Prod.: ${escapeHtml(STATUS_LABELS[order.status])}</div>
               </td>
               <td class="num">${escapeHtml(formatCurrency(order.price || 0))}</td>
-              <td class="num">${escapeHtml(formatCurrency(recVal))}</td>
+              <td class="num">${escapeHtml(formatCurrency(detail.receivedTotal))}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -369,6 +385,8 @@ export function Exchanges() {
     const pw = window.open('', '_blank');
     if (!pw) return;
     const now = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    const promisedList = getExchangePromisedItems(order.exchangeItems);
+    const receivedList = getExchangeReceivedItems(order.exchangeItems);
     pw.document.write(`
       <!DOCTYPE html><html lang="pt-BR"><head>
       <meta charset="UTF-8" />
@@ -396,7 +414,8 @@ export function Exchanges() {
         <div><div class="label">Produto</div><div class="value">${escapeHtml(order.productName)}</div></div>
         <div><div class="label">Custo</div><div class="value">R$ ${(order.price || 0).toFixed(2).replace('.', ',')}</div></div>
       </div>
-      ${order.exchangeItems?.length ? `<div class="section"><div class="label">Itens recebidos</div><div class="notes">${escapeHtml(formatExchangeItems(order.exchangeItems, formatCurrency)).replace(/\n/g, '<br>')}</div></div>` : ''}
+      ${promisedList.length ? `<div class="section"><div class="label">Contrapartida combinada (aguardando confirmação)</div><div class="notes">${escapeHtml(formatExchangeItems(promisedList, formatCurrency)).replace(/\n/g, '<br>')}</div></div>` : ''}
+      ${receivedList.length ? `<div class="section"><div class="label">Itens efetivamente recebidos</div><div class="notes">${escapeHtml(formatExchangeItems(receivedList, formatCurrency)).replace(/\n/g, '<br>')}</div></div>` : ''}
       ${stripExchangeSettledMarker(order.exchangeNotes) ? `<div class="section"><div class="label">Observações</div><div class="notes">${escapeHtml(stripExchangeSettledMarker(order.exchangeNotes))}</div></div>` : ''}
       <div class="footer">${escapeHtml(businessName)} • Documento gerado automaticamente</div>
       </body></html>`);
@@ -415,12 +434,16 @@ export function Exchanges() {
       'Produto',
       'Custo (R$)',
       'Status',
+      'Itens combinados',
+      'Valor combinado (R$)',
       'Itens recebidos',
       'Valor recebido (R$)',
       'Observações',
     ];
 
     const rows = exchangeOrders.map(o => {
+      const promisedList = getExchangePromisedItems(o.exchangeItems);
+      const receivedList = getExchangeReceivedItems(o.exchangeItems);
       return [
         formatDateBR(o.deliveryDate),
         o.orderNumber || '',
@@ -429,8 +452,10 @@ export function Exchanges() {
         o.productName,
         (o.price || 0).toFixed(2),
         STATUS_LABELS[o.status],
-        formatExchangeItems(o.exchangeItems, value => value.toFixed(2)),
-        getExchangeItemsValue(o.exchangeItems).toFixed(2),
+        formatExchangeItems(promisedList, value => value.toFixed(2)),
+        getExchangePromisedItemsValue(o.exchangeItems).toFixed(2),
+        formatExchangeItems(receivedList, value => value.toFixed(2)),
+        getExchangeReceivedItemsValue(o.exchangeItems).toFixed(2),
         stripExchangeSettledMarker(o.exchangeNotes),
       ].map(csvCell).join(',');
     });
@@ -528,10 +553,19 @@ export function Exchanges() {
           <tbody>
             ${exchangeOrders.map(o => {
               const statusClass = { pending: 'pending', 'in-progress': 'progress', completed: 'completed', cancelled: 'cancelled' }[o.status];
-              const items = o.exchangeItems?.length ? `<div class="items-list">Recebido: ${escapeHtml(formatExchangeItems(o.exchangeItems, formatCurrency)).replace(/\n/g, '<br>')}</div>` : '';
+              const promisedList = getExchangePromisedItems(o.exchangeItems);
+              const receivedList = getExchangeReceivedItems(o.exchangeItems);
+              const itemsParts: string[] = [];
+              if (promisedList.length > 0) {
+                itemsParts.push(`<div class="items-list">Combinado: ${escapeHtml(formatExchangeItems(promisedList, formatCurrency)).replace(/\n/g, '<br>')}</div>`);
+              }
+              if (receivedList.length > 0) {
+                itemsParts.push(`<div class="items-list">Recebido: ${escapeHtml(formatExchangeItems(receivedList, formatCurrency)).replace(/\n/g, '<br>')}</div>`);
+              }
+              const items = itemsParts.join('');
               const cleanNotes = stripExchangeSettledMarker(o.exchangeNotes);
               const notes = cleanNotes ? `<div class="items-list" style="margin-top:4px;font-style:italic">${escapeHtml(cleanNotes)}</div>` : '';
-              const receivedValue = getExchangeItemsValue(o.exchangeItems);
+              const receivedValue = getExchangeReceivedItemsValue(o.exchangeItems);
               const balance = receivedValue - (o.price || 0);
               return `
                 <tr>
@@ -724,7 +758,7 @@ export function Exchanges() {
           <CardContent>
             <div className="text-2xl font-bold">{openStats.openCount}</div>
             <p className="text-xs text-muted-foreground mt-1">
-              {stats.partnersCount} {stats.partnersCount === 1 ? 'parceria no filtro' : 'parcerias no filtro'}
+              no filtro atual • {stats.partnersCount} {stats.partnersCount === 1 ? 'parceria' : 'parcerias'}
             </p>
           </CardContent>
         </Card>
@@ -747,7 +781,11 @@ export function Exchanges() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tabular-nums">{maskCurrency(stats.totalReceived)}</div>
-            <p className="text-xs text-muted-foreground mt-1">contrapartidas registradas</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {stats.totalPromised > 0
+                ? `confirmado • ${maskCurrency(stats.totalPromised)} combinado`
+                : 'contrapartidas confirmadas'}
+            </p>
           </CardContent>
         </Card>
 
@@ -971,8 +1009,9 @@ export function Exchanges() {
 
               <CardContent className="p-3 sm:p-4 space-y-3">
                 {account.orders.map((order) => {
-                  const compStatus = getExchangeOrderCompensationStatus(order);
-                  const receivedValue = getExchangeItemsValue(order.exchangeItems);
+                  const detail = getExchangeOrderCompensationDetail(order);
+                  const promisedItems = getExchangePromisedItems(order.exchangeItems);
+                  const receivedItems = getExchangeReceivedItems(order.exchangeItems);
                   const cleanNotes = stripExchangeSettledMarker(order.exchangeNotes);
                   return (
                     <div
@@ -1015,30 +1054,60 @@ export function Exchanges() {
                         <div>
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                              Contrapartida combinada
+                              Contrapartida
                             </span>
-                            <Badge className={cn('text-[10px] border', COMPENSATION_BADGE_CLASSES[compStatus])}>
-                              {COMPENSATION_LABELS[compStatus]}
+                            <Badge className={cn('text-[10px] border', COMPENSATION_BADGE_CLASSES[detail.status])}>
+                              {getCompensationStatusLabel(detail.status, detail.settlementType)}
                             </Badge>
                           </div>
 
                           {order.exchangeItems && order.exchangeItems.length > 0 ? (
-                            <div className="mt-1 space-y-0.5 text-xs">
-                              {order.exchangeItems.map((item, idx) => (
-                                <div key={idx} className="flex justify-between gap-2 text-foreground">
-                                  <span className="truncate">{item.quantity}× {item.name}</span>
-                                  {item.value != null && (
-                                    <span className="text-muted-foreground tabular-nums shrink-0">
-                                      {maskCurrency(item.value * item.quantity)}
-                                    </span>
-                                  )}
-                                </div>
-                              ))}
-                              {receivedValue > 0 && (
-                                <div className="text-[11px] text-muted-foreground pt-0.5">
-                                  Total recebido: <strong className="text-foreground">{maskCurrency(receivedValue)}</strong>
+                            <div className="mt-1 space-y-1.5 text-xs">
+                              {promisedItems.length > 0 && (
+                                <div className="space-y-0.5">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                    Combinado (aguardando confirmação)
+                                  </div>
+                                  {promisedItems.map((item, idx) => (
+                                    <div key={`p-${idx}`} className="flex justify-between gap-2 text-muted-foreground">
+                                      <span className="truncate">{item.quantity}× {item.name}</span>
+                                      {item.value != null && (
+                                        <span className="tabular-nums shrink-0">
+                                          {maskCurrency(item.value * item.quantity)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ))}
                                 </div>
                               )}
+                              {receivedItems.length > 0 && (
+                                <div className="space-y-0.5">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                    Efetivamente recebido
+                                  </div>
+                                  {receivedItems.map((item, idx) => (
+                                    <div key={`r-${idx}`} className="flex justify-between gap-2 text-foreground">
+                                      <span className="truncate">{item.quantity}× {item.name}</span>
+                                      {item.value != null && (
+                                        <span className="tabular-nums shrink-0 font-medium">
+                                          {maskCurrency(item.value * item.quantity)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground pt-1 border-t border-border/40 tabular-nums">
+                                <span>
+                                  Recebido: <strong className="text-foreground">{maskCurrency(detail.receivedTotal)}</strong>
+                                </span>
+                                <span>
+                                  Saldo:{' '}
+                                  <strong className={detail.balance >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-300'}>
+                                    {detail.balance >= 0 ? '+' : ''}{maskCurrency(detail.balance)}
+                                  </strong>
+                                </span>
+                              </div>
                             </div>
                           ) : (
                             <p className="mt-1 text-xs text-muted-foreground italic">
@@ -1157,7 +1226,7 @@ export function Exchanges() {
                         </tr>
                         {/* Individual order rows */}
                         {group.orders.map(order => {
-                          const receivedValue = getExchangeItemsValue(order.exchangeItems);
+                          const receivedValue = getExchangeReceivedItemsValue(order.exchangeItems);
                           const balance = receivedValue - (order.price || 0);
                           return (
                             <tr
@@ -1256,7 +1325,7 @@ export function Exchanges() {
                     </div>
                     {/* Individual order cards */}
                     {group.orders.map(order => {
-                      const receivedValue = getExchangeItemsValue(order.exchangeItems);
+                      const receivedValue = getExchangeReceivedItemsValue(order.exchangeItems);
                       const balance = receivedValue - (order.price || 0);
                       const expanded = expandedRows.has(order.id);
                       return (

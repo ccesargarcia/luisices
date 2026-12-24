@@ -301,7 +301,14 @@ export function OrderInfoView({ order, customer, onOrderUpdated, part = 'all' }:
       {showPayments && (
       <>
       {/* Informações de Pagamento */}
-      {order.payment && (
+      {order.isExchange ? (
+        <div className="border-t pt-4">
+          <h3 className="font-medium text-sm mb-3">Informações de Pagamento</h3>
+          <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 text-sm text-foreground">
+            <span className="font-medium">Permuta — sem cobrança monetária</span>
+          </div>
+        </div>
+      ) : order.payment && (
         <div className="border-t pt-4">
           <h3 className="font-medium text-sm mb-4">Informações de Pagamento</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">

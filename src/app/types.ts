@@ -146,7 +146,10 @@ export interface OrderItem {
 export interface ExchangeItem {
   name: string;
   quantity: number;
-  value?: number; // valor estimado
+  value?: number; // valor estimado (combinado ou recebido)
+  /** 'promised' = combinado/previsto; 'received' = efetivamente recebido. Ausente em registros legados (tratado como combinado). */
+  status?: 'promised' | 'received';
+  receivedAt?: string | null;
 }
 
 export interface OrderAttachment {
