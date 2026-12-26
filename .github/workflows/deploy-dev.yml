@@ -750,10 +750,19 @@ jobs:
           SENTRY_DSN: ${{ secrets.DEV_FUNCTIONS_SENTRY_DSN || secrets.DEV_SENTRY_DSN || secrets.DEV_VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}
           FUNCTIONS_DEPLOY_SCOPE: ${{ needs.detect-changes.outputs.functions_scope }}
           GCLOUD_PROJECT: luisices-dev
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}          
         run: |
           trap 'rm -f functions/.env.luisices-dev' EXIT
+          # Gemma 4 (visão da lojinha) — SÓ DEV: flag ligada + account id da
+          # Cloudflare escritos no .env do projeto dev. O token NÃO passa por
+          # aqui: ele vai via Secret Manager (defineSecret, guarda dev-only).
+          # Produção não escreve estas variáveis; lá a flag segue desligada.
+          printf 'GEMMA_VISION_STORE_ENABLED=true\n' > functions/.env.luisices-dev
+          if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.luisices-dev
+          fi          
           if [ -n "$SENTRY_DSN" ]; then
-            printf 'SENTRY_DSN=%s\nSENTRY_ENVIRONMENT=development\n' "$SENTRY_DSN" > functions/.env.luisices-dev
+            printf 'SENTRY_DSN=%s\nSENTRY_ENVIRONMENT=development\n' "$SENTRY_DSN" >> functions/.env.luisices-dev
           fi
 
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$HOME/firebase-service-account.json"
