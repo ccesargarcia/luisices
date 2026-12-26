@@ -63,8 +63,10 @@ const MODEL_CONFIG = {
 // fallback automático. Medido em 2026-12-26 na conta do Luisices: com o
 // thinking desligado (chat_template_kwargs.enable_thinking=false) a mesma
 // pergunta visual respondeu em 0,6–0,9s, contra 18,9s com thinking ligado.
-// ATTEMPT_TIMEOUT_MS=15s é ~17× o tempo típico medido (cobre cold start e
-// fila do free tier); somado às tentativas do Gemini no fallback, o tempo
+// ATTEMPT_TIMEOUT_MS=30s: a pergunta leve media 0,6–0,9s, mas com o
+// prompt completo da lojinha a latência real medida foi 2,6–9,5s e o
+// caminho frio pode passar disso — 15s derrubava o primário pro Gemini
+// à toa. Somado às tentativas do Gemini no fallback, o tempo
 // de provedor fica limitado por TIMEOUTS.VISION_PROVIDER_BUDGET_MS
 // (~45s), preservando a folga da janela de visão de 60s
 // (TIMEOUTS.VISION_TOTAL_MS). MAX_TOKENS enxuto basta para o JSON do
@@ -74,7 +76,7 @@ const MODEL_CONFIG = {
 const GEMMA_CONFIG = {
   MODEL: '@cf/google/gemma-4-26b-a4b-it',
   PROVIDER: 'cloudflare-workers-ai',
-  ATTEMPT_TIMEOUT_MS: 15000,
+  ATTEMPT_TIMEOUT_MS: 30000,
   MAX_TOKENS: 1024,
   // Sucesso do Gemma SEM metadados de uso (`usage` ausente na resposta):
   // o total reconciliado no orçamento é a reserva da operação de visão,

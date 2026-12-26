@@ -5,6 +5,7 @@ const { createStoreVisionProvider, isContractJson } = require('../../../function
 const { createEnrichStoreProductHandler } = require('../../../functions/ai/handlers');
 const { createAiEnrichmentServices } = require('../../../functions/ai/enrichmentServices');
 const { GEMMA_CONFIG } = require('../../../functions/ai/config');
+const { STORE_PRODUCT_VISION_PROMPT } = require('../../../functions/ai/schemas');
 
 const PRODUCT_JSON = JSON.stringify({
   name: 'Caixa Milk Safari Luxo',
@@ -510,6 +511,10 @@ describe('Cauda T1 — sucesso do Gemma sem usage reconcilia a reserva, não zer
 });
 
 describe('Rodada Codex PR #428 — P2-1 (tokens do Gemma no fallback) e P2-2 (teto somado de provedor)', () => {
+  it('trava o sub-timeout do Gemma em 30s (latência real medida com o prompt da lojinha: 2,6–9,5s; 15s derrubava o primário à toa)', () => {
+    expect(GEMMA_CONFIG.ATTEMPT_TIMEOUT_MS).toBe(30000);
+  });
+
   it('P2-1, cenário do Codex: Gemma cobra 1020 tokens e devolve JSON fora do contrato; Gemini acerta com 300 → reconcilia 1320', async () => {
     // gemmaOkFetch com texto inválido usa o usage padrão (1020) num 200:
     // a tentativa foi cobrada e o usage é CONHECIDO — não pode sumir.
@@ -573,11 +578,11 @@ describe('Rodada Codex PR #428 — P2-1 (tokens do Gemma no fallback) e P2-2 (te
     return { provider, gemini, restore: () => spy.mockRestore() };
   }
 
-  it('P2-2: Gemma consumindo os 15s dele → o Gemini recebe ~30s de janela (soma de provedores ≈ 45s)', async () => {
-    const { provider, gemini, restore } = providerWithTimedGemma(15_000);
+  it('P2-2: Gemma consumindo os 30s dele → o Gemini recebe ~15s de janela (soma de provedores ≈ 45s)', async () => {
+    const { provider, gemini, restore } = providerWithTimedGemma(30_000);
     try {
       await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
-      expect(gemini.generateContent.mock.calls[0][1].totalTimeoutMs).toBe(30000);
+      expect(gemini.generateContent.mock.calls[0][1].totalTimeoutMs).toBe(15000);
     } finally {
       restore();
     }
@@ -1015,5 +1020,16 @@ describe('createAiEnrichmentServices (fiação real, fetch global roteado)', () 
     expect(res.success).toBe(true);
     expect(calls.some((u) => new URL(u).hostname === 'api.cloudflare.com')).toBe(false);
     expect(calls.some((u) => new URL(u).hostname === 'generativelanguage.googleapis.com')).toBe(true);
+  });
+});
+
+describe('STORE_PRODUCT_VISION_PROMPT — nome curto (regressão do salvamento)', () => {
+  // Bug confirmado pelo Caio no dev em 2026-12-26: a IA gerou um nome com
+  // mais de 200 caracteres; validateStoreProductPayload (e as Rules)
+  // rejeitam nome acima de 200 e o produto não salvava. O prompt precisa
+  // exigir nome curto na origem, com folga do teto de 200.
+  it('exige nome comercial curto, com máximo de 60 caracteres', () => {
+    expect(STORE_PRODUCT_VISION_PROMPT).toContain('máximo 60 caracteres');
+    expect(STORE_PRODUCT_VISION_PROMPT).toMatch(/"name": "[^"]*60 caracteres/);
   });
 });
