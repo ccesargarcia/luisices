@@ -666,6 +666,7 @@ jobs:
           RESEND_WEBHOOK_SECRET: ${{ secrets.DEV_RESEND_WEBHOOK_SECRET || secrets.RESEND_WEBHOOK_SECRET }}
           EVOLUTION_API_KEY: ${{ secrets.DEV_EVOLUTION_API_KEY || secrets.EVOLUTION_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.DEV_GEMINI || secrets.dev_gemini || secrets.DEV_GEMINI_API_KEY || secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_WORKERS_AI_TOKEN: ${{ secrets.DEV_CLOUDFLARE_WORKERS_AI_TOKEN || secrets.CLOUDFLARE_WORKERS_AI_TOKEN }}
         run: |
           node <<'NODE'
           const checks = [
@@ -684,7 +685,8 @@ jobs:
             { name: 'DEV_RESEND_API_KEY / RESEND_API_KEY', val: process.env.RESEND_API_KEY, required: true },
             { name: 'DEV_RESEND_WEBHOOK_SECRET / RESEND_WEBHOOK_SECRET', val: process.env.RESEND_WEBHOOK_SECRET, required: false },
             { name: 'DEV_EVOLUTION_API_KEY / EVOLUTION_API_KEY', val: process.env.EVOLUTION_API_KEY, required: true },
-            { name: 'DEV_GEMINI / DEV_GEMINI_API_KEY', val: process.env.GEMINI_API_KEY, required: true }
+            { name: 'DEV_GEMINI / DEV_GEMINI_API_KEY', val: process.env.GEMINI_API_KEY, required: true },
+            { name: 'DEV_CLOUDFLARE_WORKERS_AI_TOKEN / CLOUDFLARE_WORKERS_AI_TOKEN', val: process.env.CLOUDFLARE_WORKERS_AI_TOKEN, required: false }
           ];
 
           console.log('\n=============================================================');
@@ -726,6 +728,7 @@ jobs:
           RESEND_WEBHOOK_SECRET: ${{ secrets.DEV_RESEND_WEBHOOK_SECRET || secrets.RESEND_WEBHOOK_SECRET }}
           EVOLUTION_API_KEY: ${{ secrets.DEV_EVOLUTION_API_KEY || secrets.EVOLUTION_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.DEV_GEMINI || secrets.dev_gemini || secrets.DEV_GEMINI_API_KEY || secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_WORKERS_AI_TOKEN: ${{ secrets.DEV_CLOUDFLARE_WORKERS_AI_TOKEN || secrets.CLOUDFLARE_WORKERS_AI_TOKEN }}
           SUPERFRETE_SANDBOX_TOKEN: ${{ secrets.SUPERFRETE_SANDBOX_TOKEN }}
           ORDER_TRACKING_ENCRYPTION_KEY: ${{ secrets.DEV_ORDER_TRACKING_ENCRYPTION_KEY }}
         run: |

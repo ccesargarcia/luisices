@@ -3,6 +3,8 @@
 const config = require('./config');
 const { AiBudgetManager } = require('./budget');
 const { GeminiClient } = require('./geminiClient');
+const { GemmaVisionClient } = require('./gemmaClient');
+const { createStoreVisionProvider } = require('./storeVisionProvider');
 const {
   createEnrichGalleryItemHandler,
   createEnrichStoreProductHandler,
@@ -19,6 +21,31 @@ function createAiEnrichmentServices(adminInstance, apiKey, options = {}) {
   });
   const budgetManager = new AiBudgetManager(db);
 
+  // Somente o enriquecimento da lojinha (ponto 3) ganha o Gemma 4 como
+  // provedor primário de visão, atrás da flag GEMMA_VISION_STORE_ENABLED.
+  // Sem flag, sem token ou sem account id, o handler recebe um provider
+  // que delega direto ao GeminiClient — comportamento idêntico ao atual.
+  // A galeria continua no GeminiClient puro. Na rota Vercel, token e
+  // account id vêm de process.env; nas Functions, o token chega por
+  // options.gemma.apiToken (secret CLOUDFLARE_WORKERS_AI_TOKEN).
+  const gemmaOptions = options.gemma || {};
+  const gemmaClient = new GemmaVisionClient({
+    apiToken: gemmaOptions.apiToken !== undefined
+      ? gemmaOptions.apiToken
+      : (process.env[config.GEMMA_CONFIG.TOKEN_ENV] || ''),
+    accountId: gemmaOptions.accountId !== undefined
+      ? gemmaOptions.accountId
+      : (process.env[config.GEMMA_CONFIG.ACCOUNT_ID_ENV] || ''),
+    fetchFn: gemmaOptions.fetchFn,
+  });
+  const storeVisionProvider = createStoreVisionProvider({
+    geminiClient,
+    gemmaClient,
+    enabled: gemmaOptions.enabled !== undefined
+      ? gemmaOptions.enabled
+      : config.isGemmaStoreVisionFlagOn(),
+  });
+
   return {
     handlers: {
       enrichGalleryItemWithAi: createEnrichGalleryItemHandler({
@@ -28,7 +55,7 @@ function createAiEnrichmentServices(adminInstance, apiKey, options = {}) {
         budgetManager,
       }),
       enrichStoreProductWithAi: createEnrichStoreProductHandler({
-        geminiClient,
+        geminiClient: storeVisionProvider,
         db,
         budgetManager,
       }),
