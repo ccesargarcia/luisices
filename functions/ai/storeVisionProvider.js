@@ -104,6 +104,54 @@ function applyUnknownUsageReserve(resp) {
   };
 }
 
+// Uso do Gemma a somar no caminho de fallback (achado P2-1 do Codex no
+// PR #428): a tentativa que falhou também consumiu tokens quando o
+// provedor reportou `usage` (ex.: respondeu 200 com JSON fora do
+// contrato) — preservar só os tokens do Gemini subconta os orçamentos
+// diários do usuário e do projeto, porque o handler reconcilia a reserva
+// exclusivamente contra `resp.tokens.totalTokens`. Soma os campos
+// conhecidos das tentativas do Gemma; quando NENHUMA tentativa traz uso
+// conhecido (erro HTTP, timeout, corpo inválido), vale a regra
+// conservadora da T1: a chamada que aconteceu sem uso conhecido conta a
+// reserva da operação (UNKNOWN_USAGE_RESERVE_TOKENS), nunca zero — e sem
+// inventar breakdown nem custo em USD: só o total recebe a reserva, os
+// campos de detalhe ficam com os do provedor que respondeu.
+function gemmaUsageTotals(attempts) {
+  const totals = {
+    promptTokens: 0,
+    cachedContentTokens: 0,
+    candidatesTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+  };
+  let anyKnown = false;
+  for (const a of Array.isArray(attempts) ? attempts : []) {
+    if (!a || !a.usageKnown) continue;
+    anyKnown = true;
+    totals.promptTokens += Number(a.promptTokens || 0) || 0;
+    totals.cachedContentTokens += Number(a.cachedContentTokens || 0) || 0;
+    totals.candidatesTokens += Number(a.candidatesTokens || 0) || 0;
+    totals.reasoningTokens += Number(a.reasoningTokens || 0) || 0;
+    totals.totalTokens += Number(a.totalTokens || 0) || 0;
+  }
+  if (!anyKnown) {
+    return { ...totals, totalTokens: GEMMA_CONFIG.UNKNOWN_USAGE_RESERVE_TOKENS };
+  }
+  return totals;
+}
+
+function aggregateFallbackTokens(gemmaAttempts, geminiResp) {
+  const gemma = gemmaUsageTotals(gemmaAttempts);
+  const g = geminiResp?.tokens || {};
+  return {
+    promptTokens: (Number(g.promptTokens || 0) || 0) + gemma.promptTokens,
+    cachedContentTokens: (Number(g.cachedContentTokens || 0) || 0) + gemma.cachedContentTokens,
+    candidatesTokens: (Number(g.candidatesTokens || 0) || 0) + gemma.candidatesTokens,
+    reasoningTokens: (Number(g.reasoningTokens || 0) || 0) + gemma.reasoningTokens,
+    totalTokens: (Number(g.totalTokens || 0) || 0) + gemma.totalTokens,
+  };
+}
+
 function createStoreVisionProvider({ geminiClient, gemmaClient, enabled = false } = {}) {
   if (!geminiClient || typeof geminiClient.generateContent !== 'function') {
     throw new Error('createStoreVisionProvider exige um geminiClient com generateContent.');
@@ -146,17 +194,32 @@ function createStoreVisionProvider({ geminiClient, gemmaClient, enabled = false 
       return applyUnknownUsageReserve(gemmaResp);
     } catch (gemmaErr) {
       gemmaAttempts = gemmaErr?.attempts || gemmaAttempts;
-      // A tentativa do Gemma consome parte da janela total: o Gemini
-      // recebe só o restante, preservando o orçamento de tempo de ponta a
-      // ponta que o handler já tinha (60s) antes desta frente.
-      const remainingMs = Math.max(1000, totalTimeoutMs - (Date.now() - startedAt));
+      const elapsedMs = Date.now() - startedAt;
+      // Teto externo inalterado: a janela total da operação (60s).
+      const remainingMs = Math.max(1000, totalTimeoutMs - elapsedMs);
+      // Invariante do achado P2-2 do Codex (PR #428): a SOMA das
+      // tentativas dos provedores fica em VISION_PROVIDER_BUDGET_MS
+      // (~45s), como era antes desta frente com o Gemini sozinho
+      // (23s + 250ms + 22s). O Gemini recebe o MENOR entre o restante da
+      // janela total e o restante do orçamento de provedor — com o Gemma
+      // instantâneo, são ~45s (as janelas por tentativa de 23s/22s do
+      // GeminiClient não mudam); com o Gemma consumindo os 15s dele,
+      // restam ~30s de tentativas do Gemini. Assim a folga de ~15s da
+      // janela de 60s continua existindo para auth, download da imagem,
+      // reserva e reconciliação, e a rota Vercel (maxDuration=60) não
+      // mata um fallback recuperável antes da resposta.
+      const providerRemainingMs = TIMEOUTS.VISION_PROVIDER_BUDGET_MS - elapsedMs;
+      const geminiWindowMs = Math.max(1000, Math.min(remainingMs, providerRemainingMs));
       try {
         const geminiResp = await geminiClient.generateContent(payload, {
           ...options,
-          totalTimeoutMs: remainingMs,
+          totalTimeoutMs: geminiWindowMs,
         });
         return {
           ...geminiResp,
+          // P2-1: os tokens reconciliados somam o consumo dos DOIS
+          // provedores — a tentativa do Gemma também foi cobrada.
+          tokens: aggregateFallbackTokens(gemmaAttempts, geminiResp),
           attempts: [...gemmaAttempts, ...(geminiResp.attempts || [])],
           visionFallback: {
             from: GEMMA_CONFIG.PROVIDER,

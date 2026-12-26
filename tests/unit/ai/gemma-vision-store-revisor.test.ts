@@ -354,7 +354,7 @@ describe('REVISOR — escopo: galeria NÃO pode tocar o Gemma (premissa 7)', () 
     const fetchMock = vi.fn(async (url: string) => {
       const u = String(url);
       calls.push(u);
-      if (u.includes('api.cloudflare.com')) {
+      if (new URL(u).hostname === 'api.cloudflare.com') {
         return {
           ok: true, status: 200,
           json: async () => ({
@@ -363,7 +363,7 @@ describe('REVISOR — escopo: galeria NÃO pode tocar o Gemma (premissa 7)', () 
           }),
         };
       }
-      if (u.includes('generativelanguage.googleapis.com')) {
+      if (new URL(u).hostname === 'generativelanguage.googleapis.com') {
         return {
           ok: true, status: 200,
           json: async () => ({
@@ -422,7 +422,7 @@ describe('REVISOR — escopo: galeria NÃO pode tocar o Gemma (premissa 7)', () 
 
     expect(res.success).toBe(true);
     expect(res.aiDescription).toBe('Descrição Gemini');
-    expect(calls.some((u) => u.includes('generativelanguage.googleapis.com'))).toBe(true);
-    expect(calls.some((u) => u.includes('api.cloudflare.com'))).toBe(false);
+    expect(calls.some((u) => new URL(u).hostname === 'generativelanguage.googleapis.com')).toBe(true);
+    expect(calls.some((u) => new URL(u).hostname === 'api.cloudflare.com')).toBe(false);
   });
 });

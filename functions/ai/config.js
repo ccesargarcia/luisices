@@ -16,6 +16,16 @@ const TIMEOUTS = {
   CHAT_FALLBACK_ATTEMPT_MS: 22000,
   CHAT_FALLBACK_DELAY_MS: 250,
   VISION_TOTAL_MS: 60000,
+  // Teto SOMADO das tentativas dos provedores na visão da lojinha
+  // (Gemma + tentativas do Gemini): restaura o invariante anterior a esta
+  // frente, quando o Gemini sozinho somava no máximo 23s + 250ms + 22s
+  // ≈ 45,25s. Dentro da janela de 60s (VISION_TOTAL_MS) sobram ~15s para
+  // o que roda FORA das chamadas de provedor — autenticação, download da
+  // imagem, reserva e reconciliação de orçamento — folga que a rota
+  // Vercel (maxDuration=60 de /api/ai-chat) exige para não matar um
+  // fallback recuperável; na callable do Firebase (120s) o teto é inócuo
+  // e mantém um invariante só nas duas rotas.
+  VISION_PROVIDER_BUDGET_MS: 45000,
   STORE_COPY_TOTAL_MS: 40000,
   FETCH_STREAM_MS: 35000,
   IMAGE_DOWNLOAD_MS: 10000,
@@ -54,9 +64,10 @@ const MODEL_CONFIG = {
 // thinking desligado (chat_template_kwargs.enable_thinking=false) a mesma
 // pergunta visual respondeu em 0,6–0,9s, contra 18,9s com thinking ligado.
 // ATTEMPT_TIMEOUT_MS=15s é ~17× o tempo típico medido (cobre cold start e
-// fila do free tier) e, dentro da janela de visão de 60s
-// (TIMEOUTS.VISION_TOTAL_MS), preserva 45s para as janelas atuais do
-// Gemini (23s + 250ms + 22s). MAX_TOKENS enxuto basta para o JSON do
+// fila do free tier); somado às tentativas do Gemini no fallback, o tempo
+// de provedor fica limitado por TIMEOUTS.VISION_PROVIDER_BUDGET_MS
+// (~45s), preservando a folga da janela de visão de 60s
+// (TIMEOUTS.VISION_TOTAL_MS). MAX_TOKENS enxuto basta para o JSON do
 // cadastro (nome, categoria, descrição, prazo, selo e tags) com thinking
 // desligado. A flag é desligada por padrão: sem flag, sem token ou sem
 // account id, o comportamento é idêntico ao atual (Gemini direto).

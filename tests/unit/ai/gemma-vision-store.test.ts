@@ -205,19 +205,24 @@ describe('createStoreVisionProvider (Gemma primário, Gemini fallback)', () => {
     expect(res.data.candidates[0].content.parts[0].text).toBe(fenced);
   });
 
+  // Totais esperados após o P2-1 (Codex, PR #428): o retorno do fallback
+  // SOMA o consumo dos dois provedores. Erro HTTP e resposta vazia não
+  // trazem usage do Gemma → vale a reserva conservadora (2000) + 300 do
+  // Gemini = 2300. JSON inválido veio de um 200 COM usage (1020) → soma
+  // o uso conhecido: 1020 + 300 = 1320.
   it.each([
-    ['erro HTTP 500', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(500) }), 'http_500'],
-    ['cota 429', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(429) }), 'http_429'],
-    ['JSON inválido', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('não é json') }), 'invalid_json'],
-    ['resposta vazia', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('') }), 'empty_response'],
-  ])('Gemma falha (%s): cai no Gemini, attempts mostram os dois provedores', async (_label, makeGemma, expectedStatus) => {
+    ['erro HTTP 500', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(500) }), 'http_500', 2300],
+    ['cota 429', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(429) }), 'http_429', 2300],
+    ['JSON inválido', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('não é json') }), 'invalid_json', 1320],
+    ['resposta vazia', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('') }), 'empty_response', 2300],
+  ])('Gemma falha (%s): cai no Gemini, attempts mostram os dois provedores', async (_label, makeGemma, expectedStatus, expectedTotal) => {
     const gemini = geminiStub();
     const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient: makeGemma(), enabled: true });
 
     const res = await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
     expect(gemini.generateContent).toHaveBeenCalledTimes(1);
     expect(res.modelUsed).toBe('gemini-3.8-flash');
-    expect(res.tokens.totalTokens).toBe(300);
+    expect(res.tokens.totalTokens).toBe(expectedTotal);
     expect(res.attempts).toHaveLength(2);
     expect(res.attempts[0]).toMatchObject({ provider: 'cloudflare-workers-ai', status: expectedStatus });
     expect(res.attempts[1]).toMatchObject({ provider: 'gemini-api', status: 'success' });
@@ -241,7 +246,7 @@ describe('createStoreVisionProvider (Gemma primário, Gemini fallback)', () => {
     expect(res.attempts[0]).toMatchObject({ provider: 'cloudflare-workers-ai', status: 'timeout' });
   });
 
-  it('a tentativa do Gemma consome a janela: o Gemini recebe só o tempo restante dos 60s', async () => {
+  it('a tentativa do Gemma consome o ORÇAMENTO DE PROVEDOR: o Gemini recebe o restante dos ~45s, não dos 60s (P2-2)', async () => {
     const slowGemmaFetch = vi.fn(async () => {
       await new Promise((r) => setTimeout(r, 60));
       return { ok: false, status: 503, text: async () => 'indisponível' };
@@ -252,8 +257,8 @@ describe('createStoreVisionProvider (Gemma primário, Gemini fallback)', () => {
 
     await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
     const geminiOptions = gemini.generateContent.mock.calls[0][1];
-    expect(geminiOptions.totalTimeoutMs).toBeLessThan(60000);
-    expect(geminiOptions.totalTimeoutMs).toBeGreaterThan(59000);
+    expect(geminiOptions.totalTimeoutMs).toBeLessThan(45000);
+    expect(geminiOptions.totalTimeoutMs).toBeGreaterThan(44000);
   });
 
   it('Gemma e Gemini falham: o erro final carrega attempts dos dois e providerAttempted', async () => {
@@ -307,7 +312,7 @@ describe('Handler da lojinha com o provider (ponta a ponta, sem rede)', () => {
     expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 1020);
   });
 
-  it('Gemma falha e Gemini assume: a sugestão vem do Gemini e o orçamento usa os tokens dele', async () => {
+  it('Gemma falha sem usage conhecido (HTTP 429) e Gemini assume: sugestão do Gemini e orçamento soma reserva do Gemma + tokens do Gemini (P2-1)', async () => {
     const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(429) });
     const gemini = geminiStub();
     const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient, enabled: true });
@@ -317,7 +322,8 @@ describe('Handler da lojinha com o provider (ponta a ponta, sem rede)', () => {
     const res = await handler(request);
     expect(res.success).toBe(true);
     expect(res.name).toBe('Caixa Milk Safari Luxo');
-    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 300);
+    // 2000 (reserva conservadora da chamada do Gemma sem usage) + 300 (Gemini).
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 2300);
   });
 
   it('flag desligada no handler: comportamento atual (Gemini direto, Gemma nem é chamado)', async () => {
@@ -448,6 +454,106 @@ describe('Cauda T1 — sucesso do Gemma sem usage reconcilia a reserva, não zer
   });
 });
 
+describe('Rodada Codex PR #428 — P2-1 (tokens do Gemma no fallback) e P2-2 (teto somado de provedor)', () => {
+  it('P2-1, cenário do Codex: Gemma cobra 1020 tokens e devolve JSON fora do contrato; Gemini acerta com 300 → reconcilia 1320', async () => {
+    // gemmaOkFetch com texto inválido usa o usage padrão (1020) num 200:
+    // a tentativa foi cobrada e o usage é CONHECIDO — não pode sumir.
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('{"name": 123}') });
+    const gemini = geminiStub();
+    const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient, enabled: true });
+    const budget = {
+      reserveBudget: vi.fn(async () => ({ id: 'res-1', reservedTokens: 2000 })),
+      reconcileBudget: vi.fn(async () => {}),
+      releaseBudget: vi.fn(async () => {}),
+    };
+    const handler = createEnrichStoreProductHandler({ geminiClient: provider, db: null, budgetManager: budget });
+
+    const res = await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
+    expect(res.tokens.totalTokens).toBe(1320);
+    expect(res.tokens.promptTokens).toBe(1100); // 900 do Gemma + 200 do Gemini
+    expect(res.tokens.candidatesTokens).toBe(220); // 120 do Gemma + 100 do Gemini
+    expect(res.attempts).toHaveLength(2);
+
+    const handlerRes = await handler({
+      auth: { uid: 'admin-1' },
+      authProfile: { role: 'admin', active: true },
+      data: { imageBase64: 'data:image/png;base64,QUJD' },
+    });
+    expect(handlerRes.success).toBe(true);
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 1320);
+  });
+
+  it('P2-1, usage DESCONHECIDO no fallback (200 sem usage + JSON inválido): soma a reserva (2000) + tokens do Gemini (300)', async () => {
+    const noUsageFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: 'não é json' }, finish_reason: 'stop' }] }),
+    }));
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: noUsageFetch });
+    const gemini = geminiStub();
+    const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient, enabled: true });
+
+    const res = await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
+    expect(res.modelUsed).toBe('gemini-3.8-flash');
+    expect(res.tokens.totalTokens).toBe(2300);
+    // Sem inventar breakdown: os campos de detalhe são só os do Gemini.
+    expect(res.tokens.promptTokens).toBe(200);
+    expect(res.tokens.candidatesTokens).toBe(100);
+  });
+
+  function providerWithTimedGemma(elapsedMs: number) {
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const gemmaStub = {
+      isConfigured: () => true,
+      generateVisionText: vi.fn(async () => {
+        now += elapsedMs;
+        const e: any = new Error('falhou');
+        e.attempts = [{ model: '@cf/google/gemma-4-26b-a4b-it', provider: 'cloudflare-workers-ai', status: 'http_500', durationMs: elapsedMs, usageKnown: false }];
+        throw e;
+      }),
+    };
+    const gemini = geminiStub();
+    const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient: gemmaStub, enabled: true });
+    return { provider, gemini, restore: () => spy.mockRestore() };
+  }
+
+  it('P2-2: Gemma consumindo os 15s dele → o Gemini recebe ~30s de janela (soma de provedores ≈ 45s)', async () => {
+    const { provider, gemini, restore } = providerWithTimedGemma(15_000);
+    try {
+      await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
+      expect(gemini.generateContent.mock.calls[0][1].totalTimeoutMs).toBe(30000);
+    } finally {
+      restore();
+    }
+  });
+
+  it('P2-2: Gemma instantâneo → Gemini recebe os ~45s inteiros e as janelas por tentativa (23s/22s) NÃO são sobrescritas', async () => {
+    const { provider, gemini, restore } = providerWithTimedGemma(0);
+    try {
+      await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
+      const opts = gemini.generateContent.mock.calls[0][1];
+      expect(opts.totalTimeoutMs).toBe(45000);
+      // Sem override: valem os defaults do GeminiClient (CHAT_ATTEMPT_MS /
+      // CHAT_FALLBACK_ATTEMPT_MS = 23s/22s), como antes desta frente.
+      expect(opts.primaryAttemptTimeoutMs).toBeUndefined();
+      expect(opts.fallbackAttemptTimeoutMs).toBeUndefined();
+    } finally {
+      restore();
+    }
+  });
+
+  it('P2-2: janela total menor que o teto de provedor não é inflada (teto externo manda)', async () => {
+    const { provider, gemini, restore } = providerWithTimedGemma(5_000);
+    try {
+      await provider.generateContent(PAYLOAD, { totalTimeoutMs: 40000 });
+      expect(gemini.generateContent.mock.calls[0][1].totalTimeoutMs).toBe(35000);
+    } finally {
+      restore();
+    }
+  });
+});
+
 describe('createAiEnrichmentServices (fiação real, fetch global roteado)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -458,8 +564,8 @@ describe('createAiEnrichmentServices (fiação real, fetch global roteado)', () 
     const fetchMock = vi.fn(async (url: string, opts: any) => {
       const u = String(url);
       calls.push(u);
-      if (u.includes('api.cloudflare.com')) return gemmaResponder(u, opts);
-      if (u.includes('generativelanguage.googleapis.com')) {
+      if (new URL(u).hostname === 'api.cloudflare.com') return gemmaResponder(u, opts);
+      if (new URL(u).hostname === 'generativelanguage.googleapis.com') {
         return {
           ok: true,
           status: 200,
@@ -499,8 +605,8 @@ describe('createAiEnrichmentServices (fiação real, fetch global roteado)', () 
 
     expect(res.success).toBe(true);
     expect(res.name).toBe('Caixa Milk Safari Luxo');
-    expect(calls.some((u) => u.includes('api.cloudflare.com'))).toBe(true);
-    expect(calls.some((u) => u.includes('generativelanguage.googleapis.com'))).toBe(false);
+    expect(calls.some((u) => new URL(u).hostname === 'api.cloudflare.com')).toBe(true);
+    expect(calls.some((u) => new URL(u).hostname === 'generativelanguage.googleapis.com')).toBe(false);
   });
 
   it('Gemma 500 na fábrica: a lojinha cai para o Gemini real e responde', async () => {
@@ -513,8 +619,8 @@ describe('createAiEnrichmentServices (fiação real, fetch global roteado)', () 
 
     expect(res.success).toBe(true);
     expect(res.name).toBe('Caixa Milk Safari Luxo');
-    expect(calls.some((u) => u.includes('api.cloudflare.com'))).toBe(true);
-    expect(calls.some((u) => u.includes('generativelanguage.googleapis.com'))).toBe(true);
+    expect(calls.some((u) => new URL(u).hostname === 'api.cloudflare.com')).toBe(true);
+    expect(calls.some((u) => new URL(u).hostname === 'generativelanguage.googleapis.com')).toBe(true);
   });
 
   it('sem habilitar o Gemma, a fábrica mantém o caminho atual (só Gemini)', async () => {
@@ -524,7 +630,7 @@ describe('createAiEnrichmentServices (fiação real, fetch global roteado)', () 
     const res = await services.handlers.enrichStoreProductWithAi(request);
 
     expect(res.success).toBe(true);
-    expect(calls.some((u) => u.includes('api.cloudflare.com'))).toBe(false);
-    expect(calls.some((u) => u.includes('generativelanguage.googleapis.com'))).toBe(true);
+    expect(calls.some((u) => new URL(u).hostname === 'api.cloudflare.com')).toBe(false);
+    expect(calls.some((u) => new URL(u).hostname === 'generativelanguage.googleapis.com')).toBe(true);
   });
 });
