@@ -34,11 +34,10 @@ const cloudflareWorkersAiSecrets = typeof CLOUDFLARE_WORKERS_AI_TOKEN?.name === 
   : [];
 
 async function runEnrichment(request, handlerName) {
-  // O token só é resolvido para a callable da lojinha, única que usa o
-  // Gemma; a galeria segue só com o Gemini.
-  const gemma = handlerName === 'enrichStoreProductWithAi'
-    ? { apiToken: getCloudflareWorkersAiToken() }
-    : {};
+  // O token é resolvido para as duas callables de enriquecimento de
+  // visão (lojinha e galeria): as duas usam o Gemma como provedor
+  // primário, cada uma atrás da sua flag.
+  const gemma = { apiToken: getCloudflareWorkersAiToken() };
   const services = createAiEnrichmentServices({
     firestore: getFirestore,
     storage: getStorage,
@@ -53,7 +52,7 @@ async function runEnrichment(request, handlerName) {
 }
 
 const enrichGalleryItemWithAi = onCall(
-  { cors: true, timeoutSeconds: 120, memory: '1GiB', maxInstances: 5, secrets: [GEMINI_API_KEY] },
+  { cors: true, timeoutSeconds: 120, memory: '1GiB', maxInstances: 5, secrets: [GEMINI_API_KEY, ...cloudflareWorkersAiSecrets] },
   withFirstInvocationSpan('enrichGalleryItemWithAi', (request) => (
     runEnrichment(request, 'enrichGalleryItemWithAi')
   ), () => moduleInitializationMs),

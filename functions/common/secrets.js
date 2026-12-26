@@ -37,13 +37,14 @@ const COPILOT_TELEMETRY_SALT = isDevOrEmulator
   ? defineSecret('COPILOT_TELEMETRY_SALT')
   : { value: () => process.env.COPILOT_TELEMETRY_SALT || '' };
 
-// CLOUDFLARE_WORKERS_AI_TOKEN (Gemma 4 como provedor primário de visão do
-// enriquecimento da lojinha) é provisionado primeiro só no dev
-// (luisices-dev). Mesmo cuidado do COPILOT_TELEMETRY_SALT: em produção
-// (papelaria-dashboard) o secret ainda não existe no Secret Manager, então
-// nada de defineSecret lá — sem token e com a flag
-// GEMMA_VISION_STORE_ENABLED desligada por padrão, o comportamento em
-// produção segue idêntico (Gemini direto) até provisionarem o token.
+// CLOUDFLARE_WORKERS_AI_TOKEN (Gemma 4 como provedor primário de visão
+// dos enriquecimentos da lojinha e da galeria) é provisionado primeiro
+// só no dev (luisices-dev). Mesmo cuidado do COPILOT_TELEMETRY_SALT: em
+// produção (papelaria-dashboard) o secret ainda não existe no Secret
+// Manager, então nada de defineSecret lá — sem token e com as flags
+// GEMMA_VISION_STORE_ENABLED e GEMMA_VISION_GALLERY_ENABLED desligadas
+// por padrão, o comportamento em produção segue idêntico (Gemini
+// direto) até provisionarem o token.
 const CLOUDFLARE_WORKERS_AI_TOKEN = isDevOrEmulator
   ? defineSecret('CLOUDFLARE_WORKERS_AI_TOKEN')
   : { value: () => process.env.CLOUDFLARE_WORKERS_AI_TOKEN || '' };

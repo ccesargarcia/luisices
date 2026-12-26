@@ -1,19 +1,26 @@
 /**
- * Orquestração de provedores de visão SOMENTE do enriquecimento de produto
- * da lojinha (ponto 3 do subsistema de IA).
+ * Orquestração de provedores de visão dos enriquecimentos por IA
+ * (lojinha, ponto 3, e galeria).
  *
- * Expõe o mesmo contrato de `GeminiClient.generateContent` para o
- * `createEnrichStoreProductHandler` não mudar: tenta o Gemma 4 (Workers
- * AI) primeiro e cai automaticamente para o caminho Gemini atual — sem
- * tocar no GeminiClient — em erro HTTP, timeout, 429/cota, resposta vazia
- * ou JSON fora do contrato do cadastro: os seis campos do
- * STORE_PRODUCT_VISION_PROMPT presentes e com os tipos certos (name,
- * category, description e badge strings; leadTimeDays número;
- * suggestedTags array — campo extra é superset aceitável). A galeria e o
- * chat NÃO passam por aqui.
+ * Expõe o mesmo contrato de `GeminiClient.generateContent` para os
+ * handlers de enriquecimento não mudarem: tenta o Gemma 4 (Workers AI)
+ * primeiro e cai automaticamente para o caminho Gemini atual — sem
+ * tocar no GeminiClient — em erro HTTP, timeout, 429/cota, resposta
+ * vazia ou JSON fora do contrato do ponto. O contrato é o único insumo
+ * que muda por ponto, injetado no factory `createVisionProvider`:
+ * - lojinha: os seis campos do STORE_PRODUCT_VISION_PROMPT presentes e
+ *   com os tipos certos (name, category, description e badge strings;
+ *   leadTimeDays número; suggestedTags array — campo extra é superset
+ *   aceitável);
+ * - galeria: os campos do GALLERY_VISION_PROMPT (titleSuggested,
+ *   aiDescription e productType strings; colors e suggestedTags
+ *   arrays) e o título sugerido dentro do teto de 200 caracteres que a
+ *   gravação do item impõe (isValidGalleryItem nas Rules).
+ * O chat NÃO passa por aqui.
  *
- * Com a flag desligada ou o Gemma não configurado, delega direto ao
- * GeminiClient: comportamento idêntico ao anterior a esta frente.
+ * Com a flag do ponto desligada ou o Gemma não configurado, o provider
+ * delega direto ao GeminiClient: comportamento idêntico ao anterior a
+ * esta frente.
  */
 
 const { TIMEOUTS, GEMMA_CONFIG } = require('./config');
@@ -75,6 +82,35 @@ function isContractJson(text) {
   // JSON.parse aceita expoentes fora da faixa (1e999 → Infinity): o prazo
   // precisa ser um número finito, não só `typeof number`.
   if (typeof parsed.leadTimeDays !== 'number' || !Number.isFinite(parsed.leadTimeDays)) return false;
+  if (!Array.isArray(parsed.suggestedTags)) return false;
+  return true;
+}
+
+// Contrato do GALLERY_VISION_PROMPT (schemas.js), conferido campo a
+// campo antes de aceitar a resposta do Gemma — mesmo raciocínio do
+// contrato da lojinha: o handler da galeria não valida tipos e deixaria
+// tipo errado atravessar até o item. O título tem teto próprio: o
+// `titleSuggested` vira o `title` do item na gravação seguinte e
+// isValidGalleryItem (firestore.rules) rejeita título acima de 200
+// caracteres — título longo do Gemma cai no mesmo caminho do JSON
+// não-parseável (tentativa invalid_json e fallback pro Gemini), nunca
+// no item.
+const GALLERY_CONTRACT_STRING_FIELDS = ['titleSuggested', 'aiDescription', 'productType'];
+const GALLERY_TITLE_MAX_LENGTH = 200;
+
+function isGalleryContractJson(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(stripCodeFences(text));
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  for (const field of GALLERY_CONTRACT_STRING_FIELDS) {
+    if (typeof parsed[field] !== 'string') return false;
+  }
+  if (parsed.titleSuggested.length > GALLERY_TITLE_MAX_LENGTH) return false;
+  if (!Array.isArray(parsed.colors)) return false;
   if (!Array.isArray(parsed.suggestedTags)) return false;
   return true;
 }
@@ -202,9 +238,17 @@ function aggregateFallbackTokens(gemmaAttempts, geminiResp) {
   };
 }
 
-function createStoreVisionProvider({ geminiClient, gemmaClient, enabled = false } = {}) {
+// Factory único dos providers de visão: a contabilidade (reserva da
+// operação, fallback somando o uso dos dois provedores, agregado de
+// erro via `error.tokens`) é UMA só, compartilhada pelos pontos; o que
+// muda por ponto é o validador de contrato e o rótulo da mensagem de
+// contrato, injetados aqui.
+function createVisionProvider({ geminiClient, gemmaClient, enabled = false, isContractJson: validateContractJson, contractErrorLabel } = {}) {
   if (!geminiClient || typeof geminiClient.generateContent !== 'function') {
-    throw new Error('createStoreVisionProvider exige um geminiClient com generateContent.');
+    throw new Error('createVisionProvider exige um geminiClient com generateContent.');
+  }
+  if (typeof validateContractJson !== 'function') {
+    throw new Error('createVisionProvider exige o validador de contrato do ponto (isContractJson).');
   }
   const gemma = gemmaClient || new GemmaVisionClient({});
   const gemmaActive = Boolean(
@@ -230,10 +274,10 @@ function createStoreVisionProvider({ geminiClient, gemmaClient, enabled = false 
       const gemmaResp = await gemma.generateVisionText(input);
       gemmaAttempts = gemmaResp.attempts || [];
       const rawText = gemmaResp.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      if (!isContractJson(rawText)) {
-        // O cliente aceitou a resposta, mas ela não serve ao contrato do
-        // cadastro: marca a tentativa como invalid_json e cai no Gemini.
-        const err = new Error('Resposta do Gemma fora do contrato JSON esperado para o produto da lojinha.');
+      if (!validateContractJson(rawText)) {
+        // O cliente aceitou a resposta, mas ela não serve ao contrato
+        // do ponto: marca a tentativa como invalid_json e cai no Gemini.
+        const err = new Error(`Resposta do Gemma fora do contrato JSON esperado para ${contractErrorLabel}.`);
         err.code = 'invalid-response';
         err.attempts = gemmaAttempts.map((a) => (
           a && a.status === 'success' ? { ...a, status: 'invalid_json' } : a
@@ -299,9 +343,32 @@ function createStoreVisionProvider({ geminiClient, gemmaClient, enabled = false 
   return { generateContent, gemmaActive };
 }
 
+function createStoreVisionProvider({ geminiClient, gemmaClient, enabled = false } = {}) {
+  return createVisionProvider({
+    geminiClient,
+    gemmaClient,
+    enabled,
+    isContractJson,
+    contractErrorLabel: 'o produto da lojinha',
+  });
+}
+
+function createGalleryVisionProvider({ geminiClient, gemmaClient, enabled = false } = {}) {
+  return createVisionProvider({
+    geminiClient,
+    gemmaClient,
+    enabled,
+    isContractJson: isGalleryContractJson,
+    contractErrorLabel: 'o item da galeria',
+  });
+}
+
 module.exports = {
+  createVisionProvider,
   createStoreVisionProvider,
+  createGalleryVisionProvider,
   extractGeminiVisionInput,
   stripCodeFences,
   isContractJson,
+  isGalleryContractJson,
 };

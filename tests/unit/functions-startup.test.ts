@@ -358,6 +358,92 @@ describe('inicialização das Functions com SDK real', () => {
     `);
   });
 
+  it('enrichmentCallables vinculam o secret do Workers AI e resolvem o token nas DUAS callables de visão (galeria e lojinha)', () => {
+    checkStartup(`
+      // Parte 1 — declaração real no SDK v2: em dev (GCLOUD_PROJECT de
+      // dev via extraEnv) o CLOUDFLARE_WORKERS_AI_TOKEN é um defineSecret
+      // de verdade; sem declará-lo no onCall, o secret não é montado na
+      // função e o Gemma nunca é configurado nela. Era o defeito da
+      // galeria: declarava só o GEMINI_API_KEY e, mesmo com a flag
+      // ligada, delegava em silêncio pro Gemini.
+      for (const par of [['galeria', functions.enrichGalleryItemWithAi], ['lojinha', functions.enrichStoreProductWithAi]]) {
+        const nome = par[0];
+        const handler = par[1];
+        const keys = handler.__endpoint.secretEnvironmentVariables.map(item => item.key);
+        assert.ok(keys.includes('GEMINI_API_KEY'), nome + ' sem GEMINI_API_KEY');
+        assert.ok(keys.includes('CLOUDFLARE_WORKERS_AI_TOKEN'), nome + ' sem CLOUDFLARE_WORKERS_AI_TOKEN vinculado');
+      }
+
+      // Parte 2 — resolução do token no runEnrichment: módulos de borda
+      // falsos capturam o array de secrets que cada onCall declara e o
+      // que cada callable entrega à fábrica de serviços.
+      const Module = require('node:module');
+      const { createRequire } = Module;
+      const callablesPath = require.resolve('./ai/enrichmentCallables');
+      const aiRequire = createRequire(callablesPath);
+      const fakeModule = (resolved, exports) => {
+        const m = new Module(resolved, null);
+        m.filename = resolved;
+        m.paths = [];
+        m.exports = exports;
+        m.loaded = true;
+        require.cache[resolved] = m;
+      };
+      const fakeSecret = (name, value) => ({ name, value: () => value });
+      const captured = [];
+      fakeModule(aiRequire.resolve('../common/secrets'), {
+        GEMINI_API_KEY: fakeSecret('GEMINI_API_KEY', 'gemini-key-teste'),
+        CLOUDFLARE_WORKERS_AI_TOKEN: fakeSecret('CLOUDFLARE_WORKERS_AI_TOKEN', 'cf-token-teste'),
+      });
+      fakeModule(aiRequire.resolve('../common/helpers'), {
+        assertActiveSession: async () => ({ profile: { role: 'admin', active: true } }),
+      });
+      fakeModule(aiRequire.resolve('../common/sentryFunctions'), {
+        onCall: (opts, handler) => {
+          const fn = async (req) => handler(req);
+          fn.__opts = opts;
+          return fn;
+        },
+      });
+      fakeModule(aiRequire.resolve('../common/sentry'), {
+        withFirstInvocationSpan: (_name, handler) => handler,
+      });
+      fakeModule(aiRequire.resolve('./enrichmentServices'), {
+        createAiEnrichmentServices: (_admin, _key, options) => {
+          captured.push(options);
+          return { handlers: {
+            enrichGalleryItemWithAi: async () => ({ ok: 'gallery' }),
+            enrichStoreProductWithAi: async () => ({ ok: 'store' }),
+          } };
+        },
+      });
+      fakeModule(aiRequire.resolve('firebase-admin/firestore'), { getFirestore: () => ({}) });
+      fakeModule(aiRequire.resolve('firebase-admin/storage'), { getStorage: () => ({}) });
+      delete require.cache[callablesPath];
+      const callables = require(callablesPath);
+      for (const nome of ['enrichGalleryItemWithAi', 'enrichStoreProductWithAi']) {
+        const secretNames = callables[nome].__opts.secrets.map(s => s && s.name);
+        assert.ok(secretNames.includes('CLOUDFLARE_WORKERS_AI_TOKEN'), nome + ' sem o token do Workers AI no array de secrets do onCall');
+      }
+      let done = false;
+      process.on('beforeExit', () => {
+        if (!done) {
+          console.error('parte assíncrona do teste de fiação não concluiu');
+          process.exit(1);
+        }
+      });
+      (async () => {
+        const request = { auth: { uid: 'admin-1' }, data: {} };
+        await callables.enrichGalleryItemWithAi(request);
+        await callables.enrichStoreProductWithAi(request);
+        assert.equal(captured.length, 2);
+        assert.equal(captured[0].gemma.apiToken, 'cf-token-teste', 'galeria não recebeu o token do Workers AI no runEnrichment');
+        assert.equal(captured[1].gemma.apiToken, 'cf-token-teste', 'lojinha não recebeu o token do Workers AI no runEnrichment');
+        done = true;
+      })().catch((err) => { console.error(err); process.exit(1); });
+    `, { GCLOUD_PROJECT: 'luisices-dev' });
+  });
+
   it('chat não inicializa as entradas de enriquecimento nem carrega resend no startup', () => {
     checkStartup(`
       const handler = functions.aiAgentChat;
