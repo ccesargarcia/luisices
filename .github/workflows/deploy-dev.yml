@@ -753,12 +753,14 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}          
         run: |
           trap 'rm -f functions/.env.luisices-dev' EXIT
-          # Gemma 4 (visão da lojinha) — SÓ DEV: flag ligada + account id da
+          # Gemma 4 (visão da lojinha e da galeria) — SÓ DEV: flags ligadas + account id da
           # Cloudflare escritos no .env do projeto dev. O token NÃO passa por
           # aqui: ele vai via Secret Manager (defineSecret, guarda dev-only).
           # Produção não escreve estas variáveis; lá a flag segue desligada.
           printf 'GEMMA_VISION_STORE_ENABLED=true\n' > functions/.env.luisices-dev
+          printf 'GEMMA_VISION_GALLERY_ENABLED=true\n' >> functions/.env.luisices-dev
           if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          printf '
             printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.luisices-dev
           fi          
           if [ -n "$SENTRY_DSN" ]; then
