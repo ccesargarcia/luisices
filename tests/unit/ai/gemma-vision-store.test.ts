@@ -156,6 +156,60 @@ describe('GemmaVisionClient (Workers AI, Gemma 4)', () => {
     await expect(truncatedClient.generateVisionText({ promptText: 'p', imageBase64: 'AA', mimeType: 'image/png' }))
       .rejects.toMatchObject({ attempts: [expect.objectContaining({ status: 'truncated' })] });
   });
+
+  // Rodada 2 do Codex (PR #428): o usage reportado NÃO pode ser
+  // descartado quando o corpo é rejeitado — a chamada foi faturada.
+  it('resposta truncada COM usage reportado: o erro carrega a attempt com o uso faturado', async () => {
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: '{"name": "Cai' }, finish_reason: 'length' }],
+        usage: { prompt_tokens: 5904, completion_tokens: 120, total_tokens: 6024 },
+      }),
+    }));
+    const client = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn });
+
+    const err = await client.generateVisionText({ promptText: 'p', imageBase64: 'AA', mimeType: 'image/png' }).catch((e) => e);
+    expect(err.attempts[0]).toMatchObject({
+      status: 'truncated',
+      usageKnown: true,
+      promptTokens: 5904,
+      candidatesTokens: 120,
+      totalTokens: 6024,
+    });
+  });
+
+  it('resposta vazia COM usage reportado: a attempt do erro preserva o uso', async () => {
+    const client = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('   ') });
+
+    const err = await client.generateVisionText({ promptText: 'p', imageBase64: 'AA', mimeType: 'image/png' }).catch((e) => e);
+    expect(err.attempts[0]).toMatchObject({ status: 'empty_response', usageKnown: true, totalTokens: 1020 });
+  });
+
+  it('resposta sem choices mas COM usage: empty_response também preserva o uso', async () => {
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ usage: { prompt_tokens: 100, completion_tokens: 0, total_tokens: 100 } }),
+    }));
+    const client = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn });
+
+    const err = await client.generateVisionText({ promptText: 'p', imageBase64: 'AA', mimeType: 'image/png' }).catch((e) => e);
+    expect(err.attempts[0]).toMatchObject({ status: 'empty_response', usageKnown: true, totalTokens: 100 });
+  });
+
+  it('resposta truncada SEM usage: a attempt segue usageKnown=false (reserva no agregador, comportamento preservado)', async () => {
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: '{"name": "Cai' }, finish_reason: 'length' }] }),
+    }));
+    const client = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn });
+
+    const err = await client.generateVisionText({ promptText: 'p', imageBase64: 'AA', mimeType: 'image/png' }).catch((e) => e);
+    expect(err.attempts[0]).toMatchObject({ status: 'truncated', usageKnown: false, totalTokens: 0 });
+  });
 });
 
 describe('createStoreVisionProvider (Gemma primário, Gemini fallback)', () => {
@@ -206,15 +260,16 @@ describe('createStoreVisionProvider (Gemma primário, Gemini fallback)', () => {
   });
 
   // Totais esperados após o P2-1 (Codex, PR #428): o retorno do fallback
-  // SOMA o consumo dos dois provedores. Erro HTTP e resposta vazia não
-  // trazem usage do Gemma → vale a reserva conservadora (2000) + 300 do
-  // Gemini = 2300. JSON inválido veio de um 200 COM usage (1020) → soma
-  // o uso conhecido: 1020 + 300 = 1320.
+  // SOMA o consumo dos dois provedores. Erro HTTP não traz usage do
+  // Gemma → vale a reserva conservadora (2000) + 300 do Gemini = 2300.
+  // JSON inválido e resposta vazia vieram de um 200 COM usage reportado
+  // (1020) → somam o uso conhecido: 1020 + 300 = 1320 (rodada 2 do
+  // Codex: o usage reportado sobrevive à rejeição do corpo).
   it.each([
     ['erro HTTP 500', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(500) }), 'http_500', 2300],
     ['cota 429', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(429) }), 'http_429', 2300],
     ['JSON inválido', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('não é json') }), 'invalid_json', 1320],
-    ['resposta vazia', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('') }), 'empty_response', 2300],
+    ['resposta vazia', () => new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('') }), 'empty_response', 1320],
   ])('Gemma falha (%s): cai no Gemini, attempts mostram os dois provedores', async (_label, makeGemma, expectedStatus, expectedTotal) => {
     const gemini = geminiStub();
     const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient: makeGemma(), enabled: true });
@@ -551,6 +606,75 @@ describe('Rodada Codex PR #428 — P2-1 (tokens do Gemma no fallback) e P2-2 (te
     } finally {
       restore();
     }
+  });
+});
+
+describe('Rodada 3 Codex PR #428 — usage reportado sobrevive à rejeição do corpo (truncada/vazia)', () => {
+  // Reprodução do Codex: a truncada reportou 6.024 tokens do Gemma.
+  const USAGE_6024 = { prompt_tokens: 5904, completion_tokens: 120, total_tokens: 6024 };
+
+  function truncatedFetch(usage?: unknown) {
+    return vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: '{"name": "Cai' }, finish_reason: 'length' }],
+        ...(usage ? { usage } : {}),
+      }),
+    }));
+  }
+
+  it('(a) reprodução do Codex: truncada reportando 6024 do Gemma + 300 do Gemini → reconcilia 6324', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: truncatedFetch(USAGE_6024) });
+    const gemini = geminiStub();
+    const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient, enabled: true });
+    const budget = {
+      reserveBudget: vi.fn(async () => ({ id: 'res-1', reservedTokens: 2000 })),
+      reconcileBudget: vi.fn(async () => {}),
+      releaseBudget: vi.fn(async () => {}),
+    };
+    const handler = createEnrichStoreProductHandler({ geminiClient: provider, db: null, budgetManager: budget });
+
+    const res = await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
+    expect(res.modelUsed).toBe('gemini-3.8-flash');
+    expect(res.tokens.totalTokens).toBe(6324);
+    expect(res.tokens.promptTokens).toBe(6104); // 5904 do Gemma + 200 do Gemini
+    expect(res.tokens.candidatesTokens).toBe(220); // 120 do Gemma + 100 do Gemini
+    expect(res.attempts[0]).toMatchObject({ status: 'truncated', usageKnown: true, totalTokens: 6024 });
+    expect(res.visionFallback).toMatchObject({ from: 'cloudflare-workers-ai', reason: 'truncated' });
+
+    const handlerRes = await handler({
+      auth: { uid: 'admin-1' },
+      authProfile: { role: 'admin', active: true },
+      data: { imageBase64: 'data:image/png;base64,QUJD' },
+    });
+    expect(handlerRes.success).toBe(true);
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 6324);
+  });
+
+  it('(b) vazia COM usage reportado (1020): soma o uso conhecido + Gemini (300) = 1320', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('') });
+    const gemini = geminiStub();
+    const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient, enabled: true });
+
+    const res = await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
+    expect(res.modelUsed).toBe('gemini-3.8-flash');
+    expect(res.tokens.totalTokens).toBe(1320);
+    expect(res.attempts[0]).toMatchObject({ status: 'empty_response', usageKnown: true, totalTokens: 1020 });
+  });
+
+  it('(c) truncada SEM usage: comportamento atual preservado — reserva (2000) + Gemini (300) = 2300', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: truncatedFetch(undefined) });
+    const gemini = geminiStub();
+    const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient, enabled: true });
+
+    const res = await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 });
+    expect(res.modelUsed).toBe('gemini-3.8-flash');
+    expect(res.tokens.totalTokens).toBe(2300);
+    // Sem inventar breakdown: os campos de detalhe são só os do Gemini.
+    expect(res.tokens.promptTokens).toBe(200);
+    expect(res.tokens.candidatesTokens).toBe(100);
+    expect(res.attempts[0]).toMatchObject({ status: 'truncated', usageKnown: false });
   });
 });
 

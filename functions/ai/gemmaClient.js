@@ -126,6 +126,27 @@ class GemmaVisionClient {
 
     const choice = data?.choices?.[0];
     const text = choice?.message?.content;
+
+    // O `usage` é extraído e anexado à attempt ANTES de qualquer throw
+    // que rejeite o corpo (achado do Codex, rodada 2 do PR #428): a
+    // chamada truncada ou vazia também foi faturada, e descartar o uso
+    // reportado aqui faria o agregador do fallback tratá-lo como
+    // desconhecido e subcontar o orçamento com a reserva fixa. Sem
+    // `usage` na resposta, a attempt segue com usageKnown=false e o
+    // comportamento anterior (reserva no agregador) se mantém.
+    const usage = data?.usage || {};
+    const promptTokens = Number(usage.prompt_tokens || 0) || 0;
+    const candidatesTokens = Number(usage.completion_tokens || 0) || 0;
+    const totalTokens = Number(usage.total_tokens || 0) || (promptTokens + candidatesTokens);
+    attempt.usageKnown = Boolean(usage.total_tokens || usage.prompt_tokens || usage.completion_tokens);
+    Object.assign(attempt, {
+      promptTokens,
+      cachedContentTokens: 0,
+      candidatesTokens,
+      reasoningTokens: 0,
+      totalTokens,
+    });
+
     if (typeof text !== 'string' || !text.trim()) {
       const err = new Error('O Gemma não retornou conteúdo para a análise da imagem.');
       throw withAttempt(err, 'empty_response');
@@ -137,20 +158,8 @@ class GemmaVisionClient {
       throw withAttempt(err, 'truncated');
     }
 
-    const usage = data.usage || {};
-    const promptTokens = Number(usage.prompt_tokens || 0) || 0;
-    const candidatesTokens = Number(usage.completion_tokens || 0) || 0;
-    const totalTokens = Number(usage.total_tokens || 0) || (promptTokens + candidatesTokens);
     attempt.status = 'success';
     attempt.durationMs = Date.now() - startedAt;
-    attempt.usageKnown = Boolean(usage.total_tokens || usage.prompt_tokens || usage.completion_tokens);
-    Object.assign(attempt, {
-      promptTokens,
-      cachedContentTokens: 0,
-      candidatesTokens,
-      reasoningTokens: 0,
-      totalTokens,
-    });
 
     return {
       data: {
