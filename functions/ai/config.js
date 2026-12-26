@@ -48,6 +48,40 @@ const MODEL_CONFIG = {
   CIRCUIT_BREAKER_COOLDOWN_MS: 60000,
 };
 
+// Gemma 4 via Cloudflare Workers AI como provedor primário de VISÃO somente
+// do enriquecimento de produto da lojinha, com o caminho Gemini atual como
+// fallback automático. Medido em 2026-12-26 na conta do Luisices: com o
+// thinking desligado (chat_template_kwargs.enable_thinking=false) a mesma
+// pergunta visual respondeu em 0,6–0,9s, contra 18,9s com thinking ligado.
+// ATTEMPT_TIMEOUT_MS=15s é ~17× o tempo típico medido (cobre cold start e
+// fila do free tier) e, dentro da janela de visão de 60s
+// (TIMEOUTS.VISION_TOTAL_MS), preserva 45s para as janelas atuais do
+// Gemini (23s + 250ms + 22s). MAX_TOKENS enxuto basta para o JSON do
+// cadastro (nome, categoria, descrição, prazo, selo e tags) com thinking
+// desligado. A flag é desligada por padrão: sem flag, sem token ou sem
+// account id, o comportamento é idêntico ao atual (Gemini direto).
+const GEMMA_CONFIG = {
+  MODEL: '@cf/google/gemma-4-26b-a4b-it',
+  PROVIDER: 'cloudflare-workers-ai',
+  ATTEMPT_TIMEOUT_MS: 15000,
+  MAX_TOKENS: 1024,
+  // Sucesso do Gemma SEM metadados de uso (`usage` ausente na resposta):
+  // o total reconciliado no orçamento é a reserva da operação de visão,
+  // não zero — espelho da regra conservadora do settleFailedReservation.
+  // O valor é a reserva que os handlers de visão passam ao reserveBudget
+  // (e o default `estimatedTokens` do AiBudgetManager); se ela mudar lá,
+  // muda aqui junto.
+  UNKNOWN_USAGE_RESERVE_TOKENS: 2000,
+  ENABLED_ENV: 'GEMMA_VISION_STORE_ENABLED',
+  ACCOUNT_ID_ENV: 'CLOUDFLARE_ACCOUNT_ID',
+  TOKEN_ENV: 'CLOUDFLARE_WORKERS_AI_TOKEN',
+};
+
+function isGemmaStoreVisionFlagOn(env = process.env) {
+  const raw = env?.[GEMMA_CONFIG.ENABLED_ENV];
+  return typeof raw === 'string' && ['true', '1'].includes(raw.trim().toLowerCase());
+}
+
 // Tarifas oficiais de referência por milhão de tokens (USD). O 3.8/3.6 Flash
 // dobra em 2027-01-01; cachedContentTokenCount é subconjunto do prompt e tem
 // tarifa própria de cache implícito.
@@ -131,6 +165,8 @@ module.exports = {
   PROVIDER_TIMEZONE,
   TIMEOUTS,
   MODEL_CONFIG,
+  GEMMA_CONFIG,
+  isGemmaStoreVisionFlagOn,
   MODEL_PRICING_USD,
   MODEL_PRICING_SCHEDULES_USD,
   getModelPricingUsd,
