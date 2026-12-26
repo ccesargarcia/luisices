@@ -110,13 +110,18 @@ function applyUnknownUsageReserve(resp) {
 // contrato) — preservar só os tokens do Gemini subconta os orçamentos
 // diários do usuário e do projeto, porque o handler reconcilia a reserva
 // exclusivamente contra `resp.tokens.totalTokens`. Soma os campos
-// conhecidos das tentativas do Gemma; quando NENHUMA tentativa traz uso
-// conhecido (erro HTTP, timeout, corpo inválido), vale a regra
-// conservadora da T1: a chamada que aconteceu sem uso conhecido conta a
-// reserva da operação (UNKNOWN_USAGE_RESERVE_TOKENS), nunca zero — e sem
+// conhecidos das tentativas do Gemma; quando NENHUMA tentativa dele traz
+// uso conhecido (erro HTTP, timeout, corpo inválido), vale a regra
+// conservadora da T1: a reserva da operação
+// (UNKNOWN_USAGE_RESERVE_TOKENS) substitui a perna Gemma, nunca zero —
+// é a mesma regra do caminho de erro (aggregateErrorTokens), para o
+// preço da perna não depender do desfecho do outro provedor. Sem
 // inventar breakdown nem custo em USD: só o total recebe a reserva, os
 // campos de detalhe ficam com os do provedor que respondeu.
-function gemmaUsageTotals(attempts) {
+// Soma campo a campo SOMENTE as attempts com uso reportado
+// (usageKnown). Attempts sem uso não contribuem — quem chama decide a
+// regra conservadora para o "nada conhecido" (reserva).
+function sumKnownUsage(attempts) {
   const totals = {
     promptTokens: 0,
     cachedContentTokens: 0,
@@ -134,10 +139,55 @@ function gemmaUsageTotals(attempts) {
     totals.reasoningTokens += Number(a.reasoningTokens || 0) || 0;
     totals.totalTokens += Number(a.totalTokens || 0) || 0;
   }
+  return { totals, anyKnown };
+}
+
+function gemmaUsageTotals(attempts) {
+  const { totals, anyKnown } = sumKnownUsage(attempts);
   if (!anyKnown) {
     return { ...totals, totalTokens: GEMMA_CONFIG.UNKNOWN_USAGE_RESERVE_TOKENS };
   }
   return totals;
+}
+
+// Agregado de uso para o caminho de ERRO (rodadas 4/4b do Codex no
+// PR #428): na falha dupla (Gemma rejeitado/falho E Gemini também
+// falhou), o uso já faturado não pode sumir — sem isto o handler fica
+// com totalTokens = 0 e o settle reconcilia só a reserva, subcontando
+// os orçamentos diários. A regra é a MESMA da perna Gemma no caminho
+// de sucesso/fallback (gemmaUsageTotals), aplicada às duas pernas:
+// - usos conhecidos são somados campo a campo (dos dois provedores);
+// - a reserva (UNKNOWN_USAGE_RESERVE_TOKENS) substitui a perna Gemma
+//   sempre que houve tentativa do Gemma e NENHUMA tentativa dele tem
+//   uso conhecido — o preço de um fato não depende do desfecho do
+//   outro provedor (a perna Gemma de M7 e de M11 é a mesma chamada
+//   falhada sem uso reportado e vale a reserva nas duas células); se
+//   ao menos uma tentativa do Gemma é conhecida, somam-se só os
+//   conhecidos, sem reserva (cauda C-A);
+// - a perna Gemini conta só o uso conhecido das tentativas dela.
+// Quando nada é conhecido em lugar nenhum, o agregado é a reserva
+// única (M12 = 2000, não 4000) — anexá-lo ou não dá no mesmo, porque
+// o settle reconcilia a reserva uma única vez. Retorna null quando o
+// agregado é 0 (nenhuma tentativa com uso nem perna Gemma a
+// precificar — ex.: erro legado sem esta frente): o erro segue sem
+// `tokens` e vale o comportamento anterior do settleFailedReservation
+// (ramo da reserva ou release, conforme as attempts).
+function aggregateErrorTokens(gemmaAttempts, geminiAttempts) {
+  const gemma = sumKnownUsage(gemmaAttempts);
+  const gemini = sumKnownUsage(geminiAttempts);
+  const totals = {
+    promptTokens: gemma.totals.promptTokens + gemini.totals.promptTokens,
+    cachedContentTokens: gemma.totals.cachedContentTokens + gemini.totals.cachedContentTokens,
+    candidatesTokens: gemma.totals.candidatesTokens + gemini.totals.candidatesTokens,
+    reasoningTokens: gemma.totals.reasoningTokens + gemini.totals.reasoningTokens,
+    totalTokens: gemma.totals.totalTokens + gemini.totals.totalTokens,
+  };
+  const gemmaAttempted = Array.isArray(gemmaAttempts) && gemmaAttempts.length > 0;
+  if (gemmaAttempted && !gemma.anyKnown) {
+    // Só o total recebe a reserva — sem inventar breakdown da perna.
+    totals.totalTokens += GEMMA_CONFIG.UNKNOWN_USAGE_RESERVE_TOKENS;
+  }
+  return totals.totalTokens > 0 ? totals : null;
 }
 
 function aggregateFallbackTokens(gemmaAttempts, geminiResp) {
@@ -227,8 +277,20 @@ function createStoreVisionProvider({ geminiClient, gemmaClient, enabled = false 
           },
         };
       } catch (geminiErr) {
-        geminiErr.attempts = [...gemmaAttempts, ...(geminiErr?.attempts || [])];
+        const geminiAttempts = geminiErr?.attempts || [];
+        const allAttempts = [...gemmaAttempts, ...geminiAttempts];
+        geminiErr.attempts = allAttempts;
         geminiErr.providerAttempted = true;
+        // Rodadas 4/4b do Codex (PR #428): o agregado de uso das duas
+        // pernas vai em `error.tokens`, no mesmo formato de
+        // `resp.tokens` do caminho de sucesso, e o handler o promove a
+        // knownTokens do settle — ver aggregateErrorTokens para a
+        // regra (conhecidos somados; reserva no lugar da perna Gemma
+        // sem uso conhecido). Agregado 0 não anexa nada.
+        const errorTokens = aggregateErrorTokens(gemmaAttempts, geminiAttempts);
+        if (errorTokens && geminiErr && typeof geminiErr === 'object') {
+          geminiErr.tokens = errorTokens;
+        }
         throw geminiErr;
       }
     }

@@ -678,6 +678,265 @@ describe('Rodada 3 Codex PR #428 — usage reportado sobrevive à rejeição do 
   });
 });
 
+describe('Matriz de reconciliação de uso (rodada 4 — Codex PR #428)', () => {
+  // Enumeração completa das células alcançáveis do caminho de visão da
+  // lojinha: [Gemma: sucesso | rejeitado/falha | nem chamado] × [uso do
+  // Gemma: conhecido | desconhecido] × [Gemini: sucesso | falha | nem
+  // chamado]. Regra de reconciliação por célula (rodada 4b):
+  // - uso conhecido é SEMPRE somado (dos dois provedores);
+  // - a reserva (UNKNOWN_USAGE_RESERVE_TOKENS = 2000) substitui a PERNA
+  //   DO GEMMA sempre que nenhuma tentativa do Gemma tem uso conhecido
+  //   — nos DOIS caminhos (sucesso/fallback e erro): o preço de um fato
+  //   não depende do desfecho do outro provedor, então a mesma perna
+  //   Gemma falhada sem uso vale a reserva em M7 (Gemini acerta) e em
+  //   M11 (Gemini também falha); as pernas do Gemini contam só o uso
+  //   conhecido delas;
+  // - quando nada é conhecido em lugar nenhum, é essa mesma reserva
+  //   única (M12 = 2000, não 4000);
+  // - Gemma nem chamado = caminho legado intacto (sucesso reconcilia os
+  //   tokens do Gemini; falha com tentativa reconcilia a reserva pelo
+  //   ramo do settle; falha sem tentativa nenhuma LIBERA a reserva).
+  const RESERVE = GEMMA_CONFIG.UNKNOWN_USAGE_RESERVE_TOKENS;
+  const USAGE_6024 = { prompt_tokens: 5904, completion_tokens: 120, total_tokens: 6024 };
+
+  const request = {
+    auth: { uid: 'admin-1' },
+    authProfile: { role: 'admin', active: true },
+    data: { imageBase64: 'data:image/png;base64,QUJD', currentName: 'Caixa Safari' },
+  };
+
+  function fakeBudget() {
+    return {
+      reserveBudget: vi.fn(async () => ({ id: 'res-1', reservedTokens: RESERVE })),
+      reconcileBudget: vi.fn(async () => {}),
+      releaseBudget: vi.fn(async () => {}),
+    };
+  }
+
+  function geminiErrorWith(attempts: any[], providerAttempted?: boolean) {
+    const err: any = new Error('Gemini indisponível');
+    err.attempts = attempts;
+    err.providerAttempted = providerAttempted ?? attempts.length > 0;
+    return err;
+  }
+
+  function geminiFailing(err: any) {
+    return { generateContent: vi.fn(async () => { throw err; }) };
+  }
+
+  function truncatedFetch(usage?: unknown) {
+    return vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: '{"name": "Cai' }, finish_reason: 'length' }],
+        ...(usage ? { usage } : {}),
+      }),
+    }));
+  }
+
+  function noUsageFetch(text: string = PRODUCT_JSON) {
+    return vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: text }, finish_reason: 'stop' }] }),
+    }));
+  }
+
+  async function runHandler(gemmaClient: any, gemini: any, enabled = true) {
+    const provider = createStoreVisionProvider({ geminiClient: gemini, gemmaClient, enabled });
+    const budget = fakeBudget();
+    const handler = createEnrichStoreProductHandler({ geminiClient: provider, db: null, budgetManager: budget });
+    const outcome = await handler(request).then(
+      (res: any) => ({ res, err: null as any }),
+      (err: any) => ({ res: null as any, err }),
+    );
+    return { budget, ...outcome };
+  }
+
+  it('M1 — Gemma nem chamado (flag desligada) × Gemini sucesso → reconcilia os tokens do Gemini (300, legado)', async () => {
+    const gemmaFetch = gemmaOkFetch();
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaFetch });
+    const { budget, res, err } = await runHandler(gemmaClient, geminiStub(), false);
+    expect(err).toBeNull();
+    expect(res.success).toBe(true);
+    expect(gemmaFetch).not.toHaveBeenCalled();
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 300);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+
+  it('M2 — Gemma nem chamado × Gemini falha com tentativa (uso desconhecido) → reconcilia a reserva (2000, legado)', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch() });
+    const gemini = geminiFailing(geminiErrorWith([
+      { model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'http_500', usageKnown: false },
+    ]));
+    const { budget, err } = await runHandler(gemmaClient, gemini, false);
+    expect(err.message).toBe('Gemini indisponível');
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), RESERVE);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+
+  it('M3 — Gemma nem chamado × Gemini falha fail-fast (sem tentativa) → LIBERA a reserva (legado)', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch() });
+    const gemini = geminiFailing(geminiErrorWith([], false));
+    const { budget, err } = await runHandler(gemmaClient, gemini, false);
+    expect(err.message).toBe('Gemini indisponível');
+    expect(budget.releaseBudget).toHaveBeenCalledTimes(1);
+    expect(budget.reconcileBudget).not.toHaveBeenCalled();
+  });
+
+  it('M4 — Gemma sucesso × uso conhecido (1020) × Gemini nem chamado → reconcilia 1020', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch() });
+    const gemini = geminiStub();
+    const { budget, res, err } = await runHandler(gemmaClient, gemini);
+    expect(err).toBeNull();
+    expect(res.success).toBe(true);
+    expect(gemini.generateContent).not.toHaveBeenCalled();
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 1020);
+  });
+
+  it('M5 — Gemma sucesso × uso desconhecido × Gemini nem chamado → reconcilia a reserva (2000, T1)', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: noUsageFetch() });
+    const { budget, res, err } = await runHandler(gemmaClient, geminiStub());
+    expect(err).toBeNull();
+    expect(res.success).toBe(true);
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), RESERVE);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+
+  it('M6 — Gemma rejeitado (fora do contrato) × uso conhecido (1020) × Gemini sucesso (300) → reconcilia 1320', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('{"name": 123}') });
+    const { budget, res, err } = await runHandler(gemmaClient, geminiStub());
+    expect(err).toBeNull();
+    expect(res.success).toBe(true);
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 1320);
+  });
+
+  it('M7 — Gemma falha (HTTP 500) × uso desconhecido × Gemini sucesso (300) → reconcilia reserva + 300 = 2300', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(500) });
+    const { budget, res, err } = await runHandler(gemmaClient, geminiStub());
+    expect(err).toBeNull();
+    expect(res.success).toBe(true);
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 2300);
+  });
+
+  it('M8 — Gemma rejeitado (truncada) × uso conhecido (6024) × Gemini sucesso (300) → reconcilia 6324', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: truncatedFetch(USAGE_6024) });
+    const { budget, res, err } = await runHandler(gemmaClient, geminiStub());
+    expect(err).toBeNull();
+    expect(res.success).toBe(true);
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 6324);
+  });
+
+  it('M9 — REPRODUÇÃO DO CODEX: Gemma truncada × uso conhecido (6024) × Gemini TAMBÉM falha → reconcilia 6024, não a reserva', async () => {
+    // Nível provider: o erro relançado carrega o uso agregado em
+    // error.tokens (mesmo formato de resp.tokens) e as attempts dos dois.
+    const providerGemma = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: truncatedFetch(USAGE_6024) });
+    const providerGemini = geminiFailing(geminiErrorWith([
+      { model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'http_503', usageKnown: false },
+    ]));
+    const provider = createStoreVisionProvider({ geminiClient: providerGemini, gemmaClient: providerGemma, enabled: true });
+    const perr = await provider.generateContent(PAYLOAD, { totalTimeoutMs: 60000 }).catch((e: any) => e);
+    expect(perr.message).toBe('Gemini indisponível');
+    expect(perr.providerAttempted).toBe(true);
+    expect(perr.attempts).toHaveLength(2);
+    expect(perr.tokens).toEqual({
+      promptTokens: 5904,
+      cachedContentTokens: 0,
+      candidatesTokens: 120,
+      reasoningTokens: 0,
+      totalTokens: 6024,
+    });
+
+    // Nível handler: o settle reconcilia o uso faturado do Gemma.
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: truncatedFetch(USAGE_6024) });
+    const gemini = geminiFailing(geminiErrorWith([
+      { model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'http_503', usageKnown: false },
+    ]));
+    const { budget, err } = await runHandler(gemmaClient, gemini);
+    expect(err.message).toBe('Gemini indisponível');
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 6024);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+
+  it('M9b — Gemma truncada × uso conhecido (6024) × erro do Gemini SEM attempts → reconcilia 6024', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: truncatedFetch(USAGE_6024) });
+    const gemini = geminiFailing(new Error('Gemini indisponível'));
+    const { budget, err } = await runHandler(gemmaClient, gemini);
+    expect(err.message).toBe('Gemini indisponível');
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 6024);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+
+  it('M10 — Gemma rejeitado × uso conhecido (1020) × Gemini falha COM uso conhecido (250) → reconcilia 1270 (soma dos conhecidos)', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch('{"name": 123}') });
+    const gemini = geminiFailing(geminiErrorWith([
+      {
+        model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'truncated', usageKnown: true,
+        promptTokens: 200, cachedContentTokens: 0, candidatesTokens: 50, reasoningTokens: 0, totalTokens: 250,
+      },
+    ]));
+    const { budget, err } = await runHandler(gemmaClient, gemini);
+    expect(err.message).toBe('Gemini indisponível');
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 1270);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+
+  it('M11 — Gemma falha × uso desconhecido × Gemini falha COM uso conhecido (250) → reconcilia 2250 (reserva pela perna Gemma + conhecido do Gemini)', async () => {
+    // Regressão da rodada 4b: a perna Gemma é idêntica à de M7 (chamada
+    // falhada, HTTP 500, sem uso reportado) e vale a reserva nas duas
+    // células — com a fórmula antiga do caminho de erro (só somar
+    // conhecidos), esta célula reconciliava 250 e o teste falhava.
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(500) });
+    const gemini = geminiFailing(geminiErrorWith([
+      {
+        model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'truncated', usageKnown: true,
+        promptTokens: 200, cachedContentTokens: 0, candidatesTokens: 50, reasoningTokens: 0, totalTokens: 250,
+      },
+    ]));
+    const { budget, err } = await runHandler(gemmaClient, gemini);
+    expect(err.message).toBe('Gemini indisponível');
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), 2250);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+
+  it('M12 — Gemma falha × uso desconhecido × Gemini falha × uso desconhecido → reconcilia a reserva UMA vez (2000, não 4000)', async () => {
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: httpErrorFetch(429) });
+    const gemini = geminiFailing(geminiErrorWith([
+      { model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'http_500', usageKnown: false },
+    ]));
+    const { budget, err } = await runHandler(gemmaClient, gemini);
+    expect(err.message).toBe('Gemini indisponível');
+    expect(budget.reconcileBudget).toHaveBeenCalledTimes(1);
+    expect(budget.reconcileBudget).toHaveBeenCalledWith(expect.objectContaining({ id: 'res-1' }), RESERVE);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+
+  it('M13 — Gemma sucesso × uso conhecido (1020) × reconcile de dentro do try LANÇA → o settle retenta com o mesmo uso real (1020), sem release', async () => {
+    // Sonda P-E do revisor dobrada na bateria: o sucesso do Gemma já
+    // faturou 1020 conhecidos; se o reconcileBudget de dentro do try
+    // lança, o catch mantém o total apurado da resposta (resp.tokens)
+    // como knownTokens e o settleFailedReservation retenta reconciliar
+    // com o MESMO uso real — sem liberar a reserva e sem promover
+    // `tokens` do erro do reconcile, que não é erro de provedor e não
+    // carrega uso nenhum (nada de lixo entra no total).
+    const gemmaClient = new GemmaVisionClient({ apiToken: 't', accountId: 'a', fetchFn: gemmaOkFetch() });
+    const provider = createStoreVisionProvider({ geminiClient: geminiStub(), gemmaClient, enabled: true });
+    const budget = fakeBudget();
+    budget.reconcileBudget = vi.fn()
+      .mockRejectedValueOnce(new Error('falha transitória ao reconciliar'))
+      .mockResolvedValue(undefined);
+    const handler = createEnrichStoreProductHandler({ geminiClient: provider, db: null, budgetManager: budget });
+
+    const err = await handler(request).catch((e: any) => e);
+    expect(err.message).toBe('falha transitória ao reconciliar');
+    expect(budget.reconcileBudget).toHaveBeenCalledTimes(2);
+    expect(budget.reconcileBudget).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: 'res-1' }), 1020);
+    expect(budget.reconcileBudget).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: 'res-1' }), 1020);
+    expect(budget.releaseBudget).not.toHaveBeenCalled();
+  });
+});
+
 describe('createAiEnrichmentServices (fiação real, fetch global roteado)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();

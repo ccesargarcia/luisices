@@ -2274,6 +2274,15 @@ function createEnrichStoreProductHandler(deps = {}) {
       };
     } catch (error) {
       geminiAttempts = error.attempts || geminiAttempts;
+      // Rodada 4 do Codex (PR #428): na falha dupla atrás do provider de
+      // visão da lojinha, o erro pode carregar o uso agregado já faturado
+      // em `error.tokens` (mesmo formato de `resp.tokens`) — ex.: Gemma
+      // cobrou, foi rejeitado e o Gemini também falhou. Promover esse
+      // total a knownTokens faz o settle reconciliar o uso real em vez
+      // de só a reserva. Erros legados do GeminiClient não trazem
+      // `tokens`: o valor fica 0 e o comportamento é o anterior.
+      const errorTokens = Number(error?.tokens?.totalTokens || 0) || 0;
+      if (errorTokens > totalTokens) totalTokens = errorTokens;
       await settleFailedReservation(budgetManager, reservation, error, totalTokens, geminiAttempts);
       throw error;
     }
