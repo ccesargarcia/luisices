@@ -253,8 +253,8 @@ function createStoreVisionProvider({ geminiClient, gemmaClient, enabled = false 
       // (23s + 250ms + 22s). O Gemini recebe o MENOR entre o restante da
       // janela total e o restante do orçamento de provedor — com o Gemma
       // instantâneo, são ~45s (as janelas por tentativa de 23s/22s do
-      // GeminiClient não mudam); com o Gemma consumindo os 15s dele,
-      // restam ~30s de tentativas do Gemini. Assim a folga de ~15s da
+      // GeminiClient não mudam); com o Gemma consumindo os 30s dele,
+      // restam ~15s de tentativas do Gemini. Assim a folga de ~15s da
       // janela de 60s continua existindo para auth, download da imagem,
       // reserva e reconciliação, e a rota Vercel (maxDuration=60) não
       // mata um fallback recuperável antes da resposta.

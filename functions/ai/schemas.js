@@ -292,13 +292,14 @@ Analise a imagem da arte produzida e retorne ESTRITAMENTE em formato JSON puro:
 const STORE_PRODUCT_VISION_PROMPT = `Você é um especialista em e-commerce e papelaria personalizada da Luisices.
 Analise a foto do produto e gere o cadastro completo para a lojinha em JSON puro:
 {
-  "name": "Nome comercial atraente",
+  "name": "Nome comercial curto (máximo 60 caracteres)",
   "category": "Categoria sugerida",
   "description": "Texto completo formatado com seções, tópicos e emojis para o catálogo",
   "leadTimeDays": 5,
   "badge": "Lançamento, Mais Vendido ou Personalizado",
   "suggestedTags": ["tag1", "tag2", "tag3"]
-}`;
+}
+Importante: o "name" deve ser um nome comercial curto, com no máximo 60 caracteres.`;
 
 module.exports = {
   TOOLS_DECLARATIONS,
