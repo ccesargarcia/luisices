@@ -207,10 +207,18 @@ jobs:
           DEPLOY_RULES_AND_INDEXES: ${{ inputs.deploy_rules_and_indexes }}
           INPUT_FN: ${{ inputs.functions_target }}
           GCLOUD_PROJECT: luisices-dev
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}          
         run: |
           trap 'rm -f functions/.env.luisices-dev "$HOME/order_tracking_encryption_key.txt" "$HOME/origin_secret.txt"' EXIT
+          # Gemma 4 (visão da lojinha) — SÓ DEV: mesmas variáveis do
+          # deploy-dev.yml, para um deploy manual não apagar a configuração.
+          # O job de produção deste arquivo NÃO recebe estas linhas.
+          printf 'GEMMA_VISION_STORE_ENABLED=true\n' > functions/.env.luisices-dev
+          if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.luisices-dev
+          fi          
           if [ -n "$SENTRY_DSN" ]; then
-            printf 'SENTRY_DSN=%s\nSENTRY_ENVIRONMENT=development\n' "$SENTRY_DSN" > functions/.env.luisices-dev
+            printf 'SENTRY_DSN=%s\nSENTRY_ENVIRONMENT=development\n' "$SENTRY_DSN" >> functions/.env.luisices-dev
           fi
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$HOME/firebase-service-account.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$HOME/firebase-service-account.json"
