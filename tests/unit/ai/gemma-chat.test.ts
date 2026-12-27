@@ -564,4 +564,157 @@ describe('Integração createAiAgentChatHandler + synthesisError.tokens + create
     expect(services.chatProvider).toBeDefined();
     expect(services.chatProvider.gemmaActive).toBe(false);
   });
+
+  it('settle da rodada 1 em falha dupla promove error.tokens quando maior que a reserva (5000 vs 2000)', async () => {
+    const budgetManager = makeBudgetMock();
+    const doubleErr: Error & { providerAttempted?: boolean; attempts?: unknown[]; tokens?: Record<string, number> } = new Error('Falha dupla');
+    doubleErr.providerAttempted = true;
+    doubleErr.attempts = [
+      { model: GEMMA_CHAT_CONFIG.MODEL, provider: 'cloudflare-workers-ai', status: 'empty_response', usageKnown: true, totalTokens: 3200 },
+      { model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'http_503', usageKnown: true, totalTokens: 1800 },
+    ];
+    doubleErr.tokens = { promptTokens: 4000, cachedContentTokens: 0, candidatesTokens: 1000, reasoningTokens: 0, totalTokens: 5000 };
+
+    const handler = createAiAgentChatHandler({
+      geminiClient: { generateContent: vi.fn() },
+      chatProvider: { generateContent: vi.fn(async () => { throw doubleErr; }) },
+      repositories: { getCatalogKnowledge: vi.fn(async () => '') },
+      toolsExecutor: {},
+      budgetManager,
+      cache: null,
+      db: null,
+    });
+
+    await expect(handler({
+      auth: { uid: 'u1' },
+      authProfile: { role: 'admin', isActive: true, displayName: 'Caio' },
+      data: { message: 'Me ajuda a pensar numa mensagem carinhosa' },
+    })).rejects.toThrow('Falha dupla');
+
+    expect(budgetManager.reconcileBudget).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'u1', reservedTokens: 2000 }),
+      5000,
+    );
+  });
+
+  it('settle da rodada 1 em falha dupla promove error.tokens quando menor que a reserva (310 vs 2000)', async () => {
+    const budgetManager = makeBudgetMock();
+    const doubleErr: Error & { providerAttempted?: boolean; attempts?: unknown[]; tokens?: Record<string, number> } = new Error('Falha dupla leve');
+    doubleErr.providerAttempted = true;
+    doubleErr.attempts = [
+      { model: GEMMA_CHAT_CONFIG.MODEL, provider: 'cloudflare-workers-ai', status: 'empty_response', usageKnown: true, totalTokens: 210 },
+      { model: 'gemini-3.8-flash', provider: 'gemini-api', status: 'http_503', usageKnown: true, totalTokens: 100 },
+    ];
+    doubleErr.tokens = { promptTokens: 300, cachedContentTokens: 0, candidatesTokens: 10, reasoningTokens: 0, totalTokens: 310 };
+
+    const handler = createAiAgentChatHandler({
+      geminiClient: { generateContent: vi.fn() },
+      chatProvider: { generateContent: vi.fn(async () => { throw doubleErr; }) },
+      repositories: { getCatalogKnowledge: vi.fn(async () => '') },
+      toolsExecutor: {},
+      budgetManager,
+      cache: null,
+      db: null,
+    });
+
+    await expect(handler({
+      auth: { uid: 'u1' },
+      authProfile: { role: 'admin', isActive: true, displayName: 'Caio' },
+      data: { message: 'Me ajuda a pensar numa mensagem carinhosa' },
+    })).rejects.toThrow('Falha dupla leve');
+
+    expect(budgetManager.reconcileBudget).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'u1', reservedTokens: 2000 }),
+      310,
+    );
+  });
+
+  it('ciclo completo com createChatProvider real dentro do handler: rodada 1 Gemma → tools → síntese Gemma com tool_call_id FIFO', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchFn = vi.fn(async (_url: string, init: { body: string }) => {
+      const parsed = JSON.parse(init.body);
+      capturedBodies.push(parsed);
+      if (capturedBodies.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [{
+              finish_reason: 'tool_calls',
+              message: {
+                content: null,
+                tool_calls: [
+                  { id: 'orig_1', type: 'function', function: { name: 'query_customers', arguments: JSON.stringify({ searchTerm: 'Maria' }) } },
+                  { id: 'orig_2', type: 'function', function: { name: 'query_customers', arguments: JSON.stringify({ searchTerm: 'João' }) } },
+                ],
+              },
+            }],
+            usage: { prompt_tokens: 400, completion_tokens: 50, total_tokens: 450 },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{
+            finish_reason: 'stop',
+            message: { content: 'Maria e João estão ativos em SP.' },
+          }],
+          usage: { prompt_tokens: 600, completion_tokens: 30, total_tokens: 630 },
+        }),
+      };
+    });
+
+    const geminiClient = { generateContent: vi.fn() };
+    const gemmaClient = new GemmaChatClient({ apiToken: 'tok', accountId: 'acc', fetchFn });
+    const realProvider = createChatProvider({ geminiClient, gemmaClient, enabled: true });
+    const budgetManager = makeBudgetMock();
+
+    const handler = createAiAgentChatHandler({
+      geminiClient,
+      chatProvider: realProvider,
+      repositories: { getCatalogKnowledge: vi.fn(async () => '') },
+      toolsExecutor: {
+        executeQueryCustomers: vi.fn(async ({ searchTerm }: { searchTerm: string }) => ({
+          customers: [{ name: searchTerm, phone: '11999990000', city: 'SP' }],
+          totalScoped: 10,
+          totalFiltered: 1,
+        })),
+      },
+      budgetManager,
+      cache: null,
+      db: null,
+    });
+
+    const resp = await handler({
+      auth: { uid: 'u1' },
+      authProfile: { role: 'admin', isActive: true, displayName: 'Caio' },
+      data: { message: 'Preciso revisar o contexto de Maria e João antes do atendimento' },
+    });
+
+    expect(resp.success).toBe(true);
+    expect(resp.synthesisUsed).toBe(true);
+    expect(resp.reply).toBe('Maria e João estão ativos em SP.');
+    expect(resp.modelUsed).toBe(GEMMA_CHAT_CONFIG.MODEL);
+    expect(geminiClient.generateContent).not.toHaveBeenCalled();
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(budgetManager.reconcileBudget).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'u1' }),
+      450 + 630,
+    );
+
+    const synthesisMessages = capturedBodies[1].messages as Array<Record<string, unknown>>;
+    const assistantMsg = synthesisMessages.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls));
+    const toolMsgs = synthesisMessages.filter((m) => m.role === 'tool');
+    expect(assistantMsg?.tool_calls).toEqual([
+      expect.objectContaining({ id: 'call_1', function: expect.objectContaining({ name: 'query_customers' }) }),
+      expect.objectContaining({ id: 'call_2', function: expect.objectContaining({ name: 'query_customers' }) }),
+    ]);
+    expect(toolMsgs).toHaveLength(2);
+    expect(toolMsgs[0]).toMatchObject({ role: 'tool', tool_call_id: 'call_1', name: 'query_customers' });
+    expect(toolMsgs[1]).toMatchObject({ role: 'tool', tool_call_id: 'call_2', name: 'query_customers' });
+    expect(String(toolMsgs[0].content)).toContain('Maria');
+    expect(String(toolMsgs[1].content)).toContain('João');
+  });
 });

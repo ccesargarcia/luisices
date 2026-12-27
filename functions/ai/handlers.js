@@ -2024,6 +2024,13 @@ function createAiAgentChatHandler(deps = {}) {
       return responsePayload;
     } catch (error) {
       geminiAttempts = error.attempts || geminiAttempts;
+      // Espelho das pontes da galeria e da lojinha (PR #428): na falha
+      // dupla atrás do chatProvider, o erro pode carregar o uso agregado
+      // já faturado em `error.tokens` — ex.: Gemma cobrou, foi rejeitado e
+      // o Gemini também falhou. Promover esse total a totalTokensConsumed
+      // faz o settle reconciliar o uso real em vez de só a reserva.
+      const errorTokens = Number(error?.tokens?.totalTokens || 0) || 0;
+      if (errorTokens > totalTokensConsumed) totalTokensConsumed = errorTokens;
       logCopilotTelemetry({
         route: 'gemini',
         catalogLoaded: catalogNeeded,
