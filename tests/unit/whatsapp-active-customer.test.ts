@@ -151,3 +151,80 @@ describe('resolveWhatsAppActiveCustomer — o vínculo da conversa manda', () =>
     expect(resolved.name).toBe(PHONE);
   });
 });
+
+describe('resolveWhatsAppActiveCustomer — vínculo com o telefone do cliente editado (P2 do Codex no PR #438)', () => {
+  // O cliente vinculado mudou de número DEPOIS que o vínculo foi gravado:
+  // o telefone atual dele não é mais o da conversa. Preferir o vínculo
+  // velho faz o send.js rejeitar TODO envio com "Cliente não
+  // corresponde ao telefone informado." (ele confere o telefone ATUAL do
+  // cliente passado) — antes do PR #438, o match por telefone permitia
+  // enviar. O vínculo só manda quando o telefone dele confere com o da
+  // conversa; divergindo, vale o match por telefone (o servidor revalida
+  // no authorizeChat, sem perda de segurança).
+  const linkedEdited = {
+    id: 'cust-a',
+    name: 'Cliente Da Amanda',
+    phone: '(11) 98888-0000',
+  } as unknown as Customer;
+
+  // Outro cliente — inclusive do mesmo parceiro — hoje corresponde ao
+  // telefone da conversa.
+  const currentMatch = {
+    id: 'cust-b',
+    name: 'Cliente Atual Do Telefone',
+    phone: '(11) 97552-6876',
+  } as unknown as Customer;
+
+  it('vínculo resolvido com telefone DIVERGENTE × match válido: o match vence', () => {
+    const resolved = resolveWhatsAppActiveCustomer({
+      selectedPhone: PHONE,
+      conversation: chat({ customerId: 'cust-a' }),
+      customers: [linkedEdited, currentMatch],
+    });
+    expect(resolved.customerId).toBe('cust-b');
+    expect(resolved.name).toBe('Cliente Atual Do Telefone');
+    expect(resolved.phone).toBe(currentMatch.phone);
+  });
+
+  it('vínculo resolvido com telefone DIVERGENTE × sem match: comportamento atual preservado (vínculo como gravado)', () => {
+    const resolved = resolveWhatsAppActiveCustomer({
+      selectedPhone: PHONE,
+      conversation: chat({ customerId: 'cust-a' }),
+      customers: [linkedEdited],
+    });
+    expect(resolved.customerId).toBe('cust-a');
+    expect(resolved.name).toBe('Nome Gravado Na Conversa');
+    expect(resolved.phone).toBe(PHONE);
+  });
+
+  it('vínculo com telefone batendo SEM o DDI 55 × match por telefone: o vínculo vence', () => {
+    const linkedSemDdi = {
+      id: 'cust-a',
+      name: 'Cliente Da Amanda',
+      phone: '11975526876',
+    } as unknown as Customer;
+    const resolved = resolveWhatsAppActiveCustomer({
+      selectedPhone: PHONE,
+      conversation: chat({ customerId: 'cust-a' }),
+      customers: [currentMatch, linkedSemDdi],
+    });
+    expect(resolved.customerId).toBe('cust-a');
+    expect(resolved.name).toBe('Nome Gravado Na Conversa');
+    expect(resolved.phone).toBe(PHONE);
+  });
+
+  it('vínculo com telefone batendo COM máscara × match por telefone: o vínculo vence', () => {
+    const linkedMascarado = {
+      id: 'cust-a',
+      name: 'Cliente Da Amanda',
+      phone: '(11) 97552-6876',
+    } as unknown as Customer;
+    const resolved = resolveWhatsAppActiveCustomer({
+      selectedPhone: PHONE,
+      conversation: chat({ customerId: 'cust-a' }),
+      customers: [currentMatch, linkedMascarado],
+    });
+    expect(resolved.customerId).toBe('cust-a');
+    expect(resolved.name).toBe('Nome Gravado Na Conversa');
+  });
+});

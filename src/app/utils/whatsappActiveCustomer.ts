@@ -31,6 +31,16 @@ export interface ResolveWhatsAppActiveCustomerParams {
  * válido passaria a falhar com "Cliente não corresponde ao telefone
  * informado." no servidor.
  *
+ * Refinamento (P2 do Codex no PR #438): resolver na lista não basta — o
+ * vínculo só manda quando o telefone ATUAL do cliente vinculado,
+ * normalizado, também bate com o telefone da conversa. Se o cliente
+ * mudou de número depois que o vínculo foi gravado, o send.js rejeita
+ * todo envio com o vínculo velho ("Cliente não corresponde ao telefone
+ * informado.", porque ele confere o telefone atual do cliente passado);
+ * nesse caso vale o match por telefone, que o servidor revalida no
+ * authorizeChat — sem perda de segurança. Sem match válido, mantém-se o
+ * comportamento anterior (vínculo como estava gravado).
+ *
  * Função pura extraída da página para ser testável isoladamente
  * (precedente: whatsappConversationMerge.ts).
  */
@@ -52,7 +62,12 @@ export function resolveWhatsAppActiveCustomer({
 
   if (recordedId) {
     const linked = customers.find((c) => c.id === recordedId);
-    if (linked) {
+    // `selectedPhone` já é o telefone normalizado da conversa (é contra
+    // ele que o match por telefone compara); o telefone do vinculado é
+    // normalizado com o mesmo util antes de comparar.
+    const linkedPhoneMatches =
+      linked != null && normalizePhoneForWhatsApp(linked.phone) === selectedPhone;
+    if (linked && linkedPhoneMatches) {
       // Nome exibido vem do registro da conversa quando o vínculo dela é usado.
       return {
         name: chatName || linked.name,
