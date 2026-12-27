@@ -361,8 +361,8 @@ jobs:
           # flags DESLIGADAS; ligar cada ponto é passo separado (false -> true
           # + redeploy). Em produção o token não é defineSecret: ele é lido do
           # .env via process.env (ver functions/common/secrets.js).
-          printf 'GEMMA_VISION_STORE_ENABLED=false\n' >> functions/.env.papelaria-dashboard
-          printf 'GEMMA_VISION_GALLERY_ENABLED=false\n' >> functions/.env.papelaria-dashboard
+          printf 'GEMMA_VISION_STORE_ENABLED=true\n' >> functions/.env.papelaria-dashboard
+          printf 'GEMMA_VISION_GALLERY_ENABLED=true\n' >> functions/.env.papelaria-dashboard
           printf 'GEMMA_CHAT_ENABLED=false\n' >> functions/.env.papelaria-dashboard
           if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.papelaria-dashboard
