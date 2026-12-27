@@ -58,9 +58,10 @@ const MODEL_CONFIG = {
   CIRCUIT_BREAKER_COOLDOWN_MS: 60000,
 };
 
-// Gemma 4 via Cloudflare Workers AI como provedor primário de VISÃO somente
-// do enriquecimento de produto da lojinha, com o caminho Gemini atual como
-// fallback automático. Medido em 2026-12-26 na conta do Luisices: com o
+// Gemma 4 via Cloudflare Workers AI como provedor primário de VISÃO dos
+// enriquecimentos da lojinha e da galeria — cada ponto atrás da sua
+// própria flag (ENABLED_ENV e GALLERY_ENABLED_ENV) —, com o caminho
+// Gemini atual como fallback automático. Medido em 2026-12-26 na conta do Luisices: com o
 // thinking desligado (chat_template_kwargs.enable_thinking=false) a mesma
 // pergunta visual respondeu em 0,6–0,9s, contra 18,9s com thinking ligado.
 // ATTEMPT_TIMEOUT_MS=30s: a pergunta leve media 0,6–0,9s, mas com o
@@ -86,12 +87,18 @@ const GEMMA_CONFIG = {
   // muda aqui junto.
   UNKNOWN_USAGE_RESERVE_TOKENS: 2000,
   ENABLED_ENV: 'GEMMA_VISION_STORE_ENABLED',
+  GALLERY_ENABLED_ENV: 'GEMMA_VISION_GALLERY_ENABLED',
   ACCOUNT_ID_ENV: 'CLOUDFLARE_ACCOUNT_ID',
   TOKEN_ENV: 'CLOUDFLARE_WORKERS_AI_TOKEN',
 };
 
 function isGemmaStoreVisionFlagOn(env = process.env) {
   const raw = env?.[GEMMA_CONFIG.ENABLED_ENV];
+  return typeof raw === 'string' && ['true', '1'].includes(raw.trim().toLowerCase());
+}
+
+function isGemmaGalleryVisionFlagOn(env = process.env) {
+  const raw = env?.[GEMMA_CONFIG.GALLERY_ENABLED_ENV];
   return typeof raw === 'string' && ['true', '1'].includes(raw.trim().toLowerCase());
 }
 
@@ -180,6 +187,7 @@ module.exports = {
   MODEL_CONFIG,
   GEMMA_CONFIG,
   isGemmaStoreVisionFlagOn,
+  isGemmaGalleryVisionFlagOn,
   MODEL_PRICING_USD,
   MODEL_PRICING_SCHEDULES_USD,
   getModelPricingUsd,

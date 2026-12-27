@@ -4,7 +4,7 @@ const config = require('./config');
 const { AiBudgetManager } = require('./budget');
 const { GeminiClient } = require('./geminiClient');
 const { GemmaVisionClient } = require('./gemmaClient');
-const { createStoreVisionProvider } = require('./storeVisionProvider');
+const { createStoreVisionProvider, createGalleryVisionProvider } = require('./storeVisionProvider');
 const {
   createEnrichGalleryItemHandler,
   createEnrichStoreProductHandler,
@@ -21,13 +21,15 @@ function createAiEnrichmentServices(adminInstance, apiKey, options = {}) {
   });
   const budgetManager = new AiBudgetManager(db);
 
-  // Somente o enriquecimento da lojinha (ponto 3) ganha o Gemma 4 como
-  // provedor primário de visão, atrás da flag GEMMA_VISION_STORE_ENABLED.
-  // Sem flag, sem token ou sem account id, o handler recebe um provider
-  // que delega direto ao GeminiClient — comportamento idêntico ao atual.
-  // A galeria continua no GeminiClient puro. Na rota Vercel, token e
-  // account id vêm de process.env; nas Functions, o token chega por
-  // options.gemma.apiToken (secret CLOUDFLARE_WORKERS_AI_TOKEN).
+  // Os enriquecimentos de visão (lojinha, ponto 3, e galeria) ganham o
+  // Gemma 4 como provedor primário, cada um atrás da sua flag
+  // (GEMMA_VISION_STORE_ENABLED / GEMMA_VISION_GALLERY_ENABLED) e com o
+  // contrato do seu ponto. Sem a flag do ponto, sem token ou sem
+  // account id, o handler daquele ponto recebe um provider que delega
+  // direto ao GeminiClient — comportamento idêntico ao anterior a esta
+  // frente. Na rota Vercel, token e account id vêm de process.env; nas
+  // Functions, o token chega por options.gemma.apiToken (secret
+  // CLOUDFLARE_WORKERS_AI_TOKEN).
   const gemmaOptions = options.gemma || {};
   const gemmaClient = new GemmaVisionClient({
     apiToken: gemmaOptions.apiToken !== undefined
@@ -45,11 +47,18 @@ function createAiEnrichmentServices(adminInstance, apiKey, options = {}) {
       ? gemmaOptions.enabled
       : config.isGemmaStoreVisionFlagOn(),
   });
+  const galleryVisionProvider = createGalleryVisionProvider({
+    geminiClient,
+    gemmaClient,
+    enabled: gemmaOptions.galleryEnabled !== undefined
+      ? gemmaOptions.galleryEnabled
+      : config.isGemmaGalleryVisionFlagOn(),
+  });
 
   return {
     handlers: {
       enrichGalleryItemWithAi: createEnrichGalleryItemHandler({
-        geminiClient,
+        geminiClient: galleryVisionProvider,
         db,
         storage,
         budgetManager,
