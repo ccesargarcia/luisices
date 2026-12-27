@@ -201,9 +201,10 @@ export function OrderTable({
                     </div>
                     {/* Idem OrderCard: com a ação illustrated_note o botão
                         abre a Nota Ilustrada e renderiza mesmo sem
-                        telefone; o ramo de WhatsApp segue exigindo
-                        telefone normalizado. */}
-                    {(whatsappOrderAction === 'illustrated_note'
+                        telefone — exceto permuta, cujo ramo da Nota é
+                        excluído no onClick; o ramo de WhatsApp segue
+                        exigindo telefone normalizado. */}
+                    {((whatsappOrderAction === 'illustrated_note' && !order.isExchange)
                       || normalizePhoneForWhatsApp(order.customerPhone)) && (
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span className="text-xs text-muted-foreground">{order.customerPhone}</span>

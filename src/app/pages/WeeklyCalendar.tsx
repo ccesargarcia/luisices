@@ -354,9 +354,11 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
 
   const renderWhatsAppButton = (order: Order) => {
     // Com a ação illustrated_note, o botão abre a Nota Ilustrada — que não
-    // precisa de telefone — e renderiza mesmo sem telefone; só o ramo de
-    // abrir o WhatsApp depende do telefone normalizado.
-    if (settings?.whatsappOrderAction !== 'illustrated_note'
+    // precisa de telefone — e renderiza mesmo sem telefone, mas só para
+    // NÃO-permuta: o ramo da Nota exclui permuta no onClick, então sem
+    // telefone o clique seria no-op. O ramo de WhatsApp depende do
+    // telefone normalizado.
+    if (!(settings?.whatsappOrderAction === 'illustrated_note' && !order.isExchange)
       && !normalizePhoneForWhatsApp(order.customerPhone)) return null;
     return (
       <Button

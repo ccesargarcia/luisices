@@ -7,6 +7,12 @@
 // esse caminho para pedidos sem telefone. Matriz por superfície:
 // {ação=whatsapp, ação=illustrated_note} × {telefone válido, telefone
 // ausente/não-string} — visibilidade do botão e destino do clique.
+// Rodada Codex (PR #436): a exceção sem-telefone NÃO vale para permuta
+// (isExchange) — o ramo da Nota exclui permuta no onClick, então sem
+// telefone o clique seria no-op. Células extras por superfície:
+// {permuta × illustrated_note × sem telefone → botão AUSENTE},
+// {permuta × illustrated_note × telefone válido → presente, clique abre
+// WhatsApp}, {permuta × whatsapp × telefone válido → presente}.
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -164,6 +170,32 @@ describe('Bloqueio B — botão de ação do pedido × Nota Ilustrada sem telefo
       expect(noteDialog()).not.toBeNull();
       expect(waUrl()).toBeUndefined();
     });
+
+    it('permuta + illustrated_note + telefone ausente: botão AUSENTE (exceção não vale p/ permuta)', () => {
+      settingsState.current = { whatsappOrderAction: 'illustrated_note' };
+      renderCard({ ...baseOrder, isExchange: true, customerPhone: undefined });
+      expect(cardButton()).toBeFalsy();
+    });
+
+    it('permuta + illustrated_note + telefone válido: botão visível e clique abre o WhatsApp (nota exclui permuta)', () => {
+      settingsState.current = { whatsappOrderAction: 'illustrated_note' };
+      renderCard({ ...baseOrder, isExchange: true });
+      const btn = cardButton();
+      expect(btn).toBeTruthy();
+      click(btn!);
+      expect(waUrl()).toContain('phone=5511999998888');
+      expect(noteDialog()).toBeNull();
+    });
+
+    it('permuta + ação whatsapp + telefone válido: botão visível e clique abre o WhatsApp', () => {
+      settingsState.current = { whatsappOrderAction: 'message' };
+      renderCard({ ...baseOrder, isExchange: true });
+      const btn = cardButton();
+      expect(btn).toBeTruthy();
+      click(btn!);
+      expect(waUrl()).toContain('phone=5511999998888');
+      expect(noteDialog()).toBeNull();
+    });
   });
 
   // ---------- OrderTable ----------
@@ -215,6 +247,29 @@ describe('Bloqueio B — botão de ação do pedido × Nota Ilustrada sem telefo
       expect(noteDialog()).not.toBeNull();
       expect(waUrl()).toBeUndefined();
     });
+
+    it('permuta + illustrated_note + telefone ausente: botão AUSENTE (exceção não vale p/ permuta)', () => {
+      renderTable({ ...baseOrder, isExchange: true, customerPhone: undefined }, 'illustrated_note');
+      expect(tableButton()).toBeNull();
+    });
+
+    it('permuta + illustrated_note + telefone válido: botão visível e clique abre o WhatsApp (nota exclui permuta)', () => {
+      renderTable({ ...baseOrder, isExchange: true }, 'illustrated_note');
+      const btn = tableButton();
+      expect(btn).not.toBeNull();
+      click(btn!);
+      expect(waUrl()).toContain('phone=5511999998888');
+      expect(noteDialog()).toBeNull();
+    });
+
+    it('permuta + ação whatsapp + telefone válido: botão visível e clique abre o WhatsApp', () => {
+      renderTable({ ...baseOrder, isExchange: true }, 'message');
+      const btn = tableButton();
+      expect(btn).not.toBeNull();
+      click(btn!);
+      expect(waUrl()).toContain('phone=5511999998888');
+      expect(noteDialog()).toBeNull();
+    });
   });
 
   // ---------- WeeklyCalendar ----------
@@ -262,6 +317,32 @@ describe('Bloqueio B — botão de ação do pedido × Nota Ilustrada sem telefo
       click(btn!);
       expect(noteDialog()).not.toBeNull();
       expect(waUrl()).toBeUndefined();
+    });
+
+    it('permuta + illustrated_note + telefone ausente: botão AUSENTE (exceção não vale p/ permuta)', () => {
+      settingsState.current = { whatsappOrderAction: 'illustrated_note' };
+      renderCalendar({ ...baseOrder, isExchange: true, customerPhone: undefined });
+      expect(calendarButton()).toBeNull();
+    });
+
+    it('permuta + illustrated_note + telefone válido: botão visível e clique abre o WhatsApp (nota exclui permuta)', () => {
+      settingsState.current = { whatsappOrderAction: 'illustrated_note' };
+      renderCalendar({ ...baseOrder, isExchange: true });
+      const btn = calendarButton();
+      expect(btn).not.toBeNull();
+      click(btn!);
+      expect(waUrl()).toContain('phone=5511999998888');
+      expect(noteDialog()).toBeNull();
+    });
+
+    it('permuta + ação whatsapp + telefone válido: botão visível e clique abre o WhatsApp', () => {
+      settingsState.current = { whatsappOrderAction: 'message' };
+      renderCalendar({ ...baseOrder, isExchange: true });
+      const btn = calendarButton();
+      expect(btn).not.toBeNull();
+      click(btn!);
+      expect(waUrl()).toContain('phone=5511999998888');
+      expect(noteDialog()).toBeNull();
     });
   });
 });

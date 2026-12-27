@@ -373,9 +373,10 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
               </div>
               {/* O botão também é a porta da Nota Ilustrada (ação
                   configurada), que NÃO precisa de telefone: com a ação
-                  illustrated_note ele renderiza mesmo sem telefone; só o
-                  ramo de abrir o WhatsApp depende do telefone. */}
-              {(settings?.whatsappOrderAction === 'illustrated_note'
+                  illustrated_note ele renderiza mesmo sem telefone — mas
+                  só para NÃO-permuta, pois o ramo da Nota exclui permuta
+                  no onClick (sem telefone, o clique seria no-op). */}
+              {((settings?.whatsappOrderAction === 'illustrated_note' && !order.isExchange)
                 || normalizePhoneForWhatsApp(order.customerPhone)) ? (
                 <Button
                   size="sm"
