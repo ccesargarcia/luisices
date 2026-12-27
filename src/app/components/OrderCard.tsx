@@ -7,7 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Phone, Calendar, Package, DollarSign, Tag, MessageCircle, Smartphone, Banknote, CreditCard, ArrowLeftRight, Repeat2, Users, Mic, Bot, AlertCircle, AlertTriangle, Link2, Loader2, Copy } from 'lucide-react';
 import { getTextColor } from '../utils/tagColors';
 import { isOrderCompletedUnpaid } from '../utils/orderArchiveGate';
-import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { normalizePhoneForWhatsApp, openWhatsAppForOrder } from '../utils/whatsapp';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { useUserSettings } from '../../hooks/useUserSettings';
@@ -371,22 +371,29 @@ export function OrderCard({ order, trackingUrl, onLoadTrackingUrl, onClick, isSe
                 <Phone className="size-4 text-muted-foreground shrink-0" />
                 <span className="truncate">{order.customerPhone}</span>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 gap-1 text-green-600 hover:text-green-700 hover:bg-green-50 shrink-0 px-2"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (settings?.whatsappOrderAction === 'illustrated_note' && !order.isExchange) {
-                    setIllustratedNoteOpen(true);
-                  } else {
-                    openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
-                  }
-                }}
-              >
-                <MessageCircle className="size-4" />
-                <span className="hidden sm:inline">WhatsApp</span>
-              </Button>
+              {/* O botão também é a porta da Nota Ilustrada (ação
+                  configurada), que NÃO precisa de telefone: com a ação
+                  illustrated_note ele renderiza mesmo sem telefone; só o
+                  ramo de abrir o WhatsApp depende do telefone. */}
+              {(settings?.whatsappOrderAction === 'illustrated_note'
+                || normalizePhoneForWhatsApp(order.customerPhone)) ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 gap-1 text-green-600 hover:text-green-700 hover:bg-green-50 shrink-0 px-2"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (settings?.whatsappOrderAction === 'illustrated_note' && !order.isExchange) {
+                      setIllustratedNoteOpen(true);
+                    } else {
+                      openWhatsAppForOrder(order, settings?.whatsappOrderTemplate, settings?.businessName);
+                    }
+                  }}
+                >
+                  <MessageCircle className="size-4" />
+                  <span className="hidden sm:inline">WhatsApp</span>
+                </Button>
+              ) : null}
             </div>
             <div className="flex items-center gap-2 text-sm">
               <Calendar className="size-4 text-muted-foreground" />

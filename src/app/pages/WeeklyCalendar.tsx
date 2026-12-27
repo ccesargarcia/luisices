@@ -31,7 +31,7 @@ import { useTickingToday } from '../../hooks/useTickingToday';
 import { AgendaFreshnessIndicator } from '../components/agenda/AgendaFreshnessIndicator';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
-import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { normalizePhoneForWhatsApp, openWhatsAppForOrder } from '../utils/whatsapp';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { QuoteIllustratedNoteDialog } from '../components/quotes/QuoteIllustratedNoteDialog';
 import { applyColorTheme, type ColorThemeKey } from '../utils/colorThemes';
@@ -353,7 +353,11 @@ export function WeeklyCalendar({ standalone = false }: { standalone?: boolean })
   };
 
   const renderWhatsAppButton = (order: Order) => {
-    if (!order.customerPhone?.trim()) return null;
+    // Com a ação illustrated_note, o botão abre a Nota Ilustrada — que não
+    // precisa de telefone — e renderiza mesmo sem telefone; só o ramo de
+    // abrir o WhatsApp depende do telefone normalizado.
+    if (settings?.whatsappOrderAction !== 'illustrated_note'
+      && !normalizePhoneForWhatsApp(order.customerPhone)) return null;
     return (
       <Button
         type="button"
