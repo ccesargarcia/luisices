@@ -42,7 +42,7 @@ import { useFirebaseOrders } from '../../hooks/useFirebaseOrders';
 import { firebaseOrderService } from '../../services/firebaseOrderService';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
-import { openWhatsAppForExchange, generateExchangeSummaryMessage, openWhatsApp } from '../utils/whatsapp';
+import { openWhatsAppForExchange, generateExchangeSummaryMessage, normalizePhoneForWhatsApp, openWhatsApp } from '../utils/whatsapp';
 import { PaginationControls } from '../components/common/PaginationControls';
 import { toast } from 'sonner';
 import { OrderStatus } from '../types';
@@ -986,7 +986,7 @@ export function Exchanges() {
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
-                    {account.customerPhone && (
+                    {normalizePhoneForWhatsApp(account.customerPhone) && (
                       <Button
                         size="icon"
                         variant="outline"
@@ -1212,16 +1212,18 @@ export function Exchanges() {
                           <td className="px-4 py-2"></td>
                           <td className="px-4 py-2"></td>
                           <td className="px-4 py-2" onClick={e => e.stopPropagation()}>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 gap-1.5 text-green-600 hover:text-green-700 border-green-200 hover:border-green-400 hover:bg-green-50 whitespace-nowrap"
-                              title="Enviar resumo de todas as permutas por WhatsApp"
-                              onClick={() => openWhatsApp(group.customerPhone, generateExchangeSummaryMessage(group.customerName, group.orders, businessName))}
-                            >
-                              <MessageCircle className="size-3.5" />
-                              <span className="hidden lg:inline text-xs">Enviar resumo</span>
-                            </Button>
+                            {normalizePhoneForWhatsApp(group.customerPhone) ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 gap-1.5 text-green-600 hover:text-green-700 border-green-200 hover:border-green-400 hover:bg-green-50 whitespace-nowrap"
+                                title="Enviar resumo de todas as permutas por WhatsApp"
+                                onClick={() => openWhatsApp(group.customerPhone, generateExchangeSummaryMessage(group.customerName, group.orders, businessName))}
+                              >
+                                <MessageCircle className="size-3.5" />
+                                <span className="hidden lg:inline text-xs">Enviar resumo</span>
+                              </Button>
+                            ) : null}
                           </td>
                         </tr>
                         {/* Individual order rows */}
@@ -1313,15 +1315,17 @@ export function Exchanges() {
                         <span className="font-semibold text-sm">{group.customerName}</span>
                         <span className="text-xs text-muted-foreground ml-2">{group.orders.length} permuta{group.orders.length !== 1 ? 's' : ''} • {maskCurrency(groupTotal)}</span>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="shrink-0 gap-1.5 text-green-600 hover:text-green-700 border-green-200 hover:bg-green-50"
-                        onClick={() => openWhatsApp(group.customerPhone, generateExchangeSummaryMessage(group.customerName, group.orders, businessName))}
-                      >
-                        <MessageCircle className="size-3.5" />
-                        Resumo
-                      </Button>
+                      {normalizePhoneForWhatsApp(group.customerPhone) ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="shrink-0 gap-1.5 text-green-600 hover:text-green-700 border-green-200 hover:bg-green-50"
+                          onClick={() => openWhatsApp(group.customerPhone, generateExchangeSummaryMessage(group.customerName, group.orders, businessName))}
+                        >
+                          <MessageCircle className="size-3.5" />
+                          Resumo
+                        </Button>
+                      ) : null}
                     </div>
                     {/* Individual order cards */}
                     {group.orders.map(order => {

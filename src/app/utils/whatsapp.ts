@@ -11,8 +11,11 @@ import {
  * Normaliza número de telefone brasileiro para envio ao WhatsApp (E.164 sem o sinal de +).
  * Garante que números com DDD (10 ou 11 dígitos) recebam o DDI 55 do Brasil,
  * e não duplica caso o usuário já tenha digitado 55.
+ * Telefone ausente (null/undefined) ou não-string — ex.: registro do Firestore
+ * sem o campo — devolve '' em vez de lançar: ausência nunca derruba a tela.
  */
-export function normalizePhoneForWhatsApp(phone: string): string {
+export function normalizePhoneForWhatsApp(phone: string | null | undefined): string {
+  if (typeof phone !== 'string') return '';
   const digits = phone.replace(/\D/g, '');
   if (!digits) return '';
 
@@ -34,7 +37,7 @@ export function normalizePhoneForWhatsApp(phone: string): string {
  * Formata um número de telefone para exibição visual amigável: (11) 99999-9999 ou (11) 9999-9999.
  */
 export function formatPhoneForDisplay(phone?: string | null): string {
-  if (!phone) return '';
+  if (typeof phone !== 'string') return '';
   let digits = phone.replace(/\D/g, '');
   if (!digits) return '';
 
@@ -53,8 +56,19 @@ export function formatPhoneForDisplay(phone?: string | null): string {
 /**
  * Formatar número de telefone para WhatsApp (remover caracteres especiais e garantir DDI)
  */
-export function formatPhoneForWhatsApp(phone: string): string {
+export function formatPhoneForWhatsApp(phone: string | null | undefined): string {
   return normalizePhoneForWhatsApp(phone);
+}
+
+/**
+ * Texto seguro para exibição e busca a partir de campo persistido:
+ * documentos do Firestore podem trazer número/objeto onde o tipo espera
+ * string, e métodos como slice/toLowerCase/includes/localeCompare
+ * quebrariam a tela. Não-string vira '' — mesmo padrão de
+ * normalizeSavedOrderNoticeName em whatsappNotices.ts.
+ */
+export function asDisplayText(value: unknown): string {
+  return typeof value === 'string' ? value : '';
 }
 
 /**
@@ -81,9 +95,14 @@ Obrigado pela preferência! 🙏`;
 
 export function generateOrderMessage(
   order: Order,
-  template = DEFAULT_ORDER_WHATSAPP_TEMPLATE,
+  template: string | null | undefined = DEFAULT_ORDER_WHATSAPP_TEMPLATE,
   businessName = 'Papelaria Personalizada',
 ): string {
+  // Template não-string (ex.: valor truthy inesperado salvo nas
+  // configurações) cai no modelo padrão — o default do parâmetro só
+  // cobria undefined, e `template.replace` quebrava para null/número/
+  // objeto/array/boolean persistidos.
+  const safeTemplate = typeof template === 'string' ? template : DEFAULT_ORDER_WHATSAPP_TEMPLATE;
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('pt-BR', {
       style: 'currency',
@@ -169,7 +188,7 @@ export function generateOrderMessage(
     observacoes: order.notes ? `📝 *Observações*\n━━━━━━━━━━━━━━━━━━━━\n${order.notes}` : '',
   };
 
-  return template.replace(/\{([a-z_]+)\}/gi, (placeholder, key: string) =>
+  return safeTemplate.replace(/\{([a-z_]+)\}/gi, (placeholder, key: string) =>
     Object.prototype.hasOwnProperty.call(values, key.toLowerCase()) ? values[key.toLowerCase()] : placeholder,
   ).replace(/\n{3,}/g, '\n\n').trim();
 }
@@ -177,8 +196,11 @@ export function generateOrderMessage(
 /**
  * Abrir WhatsApp com mensagem pré-formatada
  */
-export function openWhatsApp(phone: string, message: string): Window | null {
+export function openWhatsApp(phone: string | null | undefined, message: string): Window | null {
   const formattedPhone = formatPhoneForWhatsApp(phone);
+  // Sem telefone normalizável, abrir o WhatsApp genérico é ação morta:
+  // devolve null SEM abrir janela, para o chamador dar feedback honesto.
+  if (!formattedPhone) return null;
   const encodedMessage = encodeURIComponent(message);
 
   // WhatsApp Web ou App dependendo do dispositivo
@@ -198,8 +220,10 @@ export function openWhatsApp(phone: string, message: string): Window | null {
  * colar como imagem com legenda (mensagem única), em vez de enviar o texto
  * separado da imagem.
  */
-export function buildWhatsAppChatUrl(phone: string): string {
+export function buildWhatsAppChatUrl(phone: string | null | undefined): string {
   const formattedPhone = formatPhoneForWhatsApp(phone);
+  // Telefone ausente/inválido não gera URL genérica: devolve ''.
+  if (!formattedPhone) return '';
   const isMobile = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
   return isMobile
     ? `whatsapp://send?phone=${formattedPhone}`
@@ -211,8 +235,10 @@ export function buildWhatsAppChatUrl(phone: string): string {
  * Retorna a janela aberta (ou null quando o navegador bloqueia o pop-up),
  * para quem chama poder dar feedback honesto em vez de presumir sucesso.
  */
-export function openWhatsAppChat(phone: string): Window | null {
-  return window.open(buildWhatsAppChatUrl(phone), '_blank');
+export function openWhatsAppChat(phone: string | null | undefined): Window | null {
+  const url = buildWhatsAppChatUrl(phone);
+  if (!url) return null;
+  return window.open(url, '_blank');
 }
 
 /**
@@ -604,7 +630,7 @@ export function generateBespokeConsultationWhatsAppMessage(opts: BespokeConsulta
 
 export interface CustomerWhatsAppOptions {
   name: string;
-  phone: string;
+  phone: string | null | undefined;
   customMessage?: string;
 }
 
@@ -615,7 +641,10 @@ export function generateCustomerGreetingWhatsAppUrl(opts: CustomerWhatsAppOption
   const normalizedPhone = normalizePhoneForWhatsApp(opts.phone);
   if (!normalizedPhone) return '';
 
-  const firstName = opts.name?.trim().split(' ')[0] || 'Cliente';
+  // Nome persistido com tipo errado (número/objeto) vira '' via
+  // asDisplayText e cai no genérico — `?.` só protegia ausência e
+  // `opts.name?.trim()` lançava para número/objeto.
+  const firstName = asDisplayText(opts.name).trim().split(' ')[0] || 'Cliente';
   const message = opts.customMessage || `🌸 Olá, ${firstName}! Tudo bem? É da Luisices Papelaria de Afeto. Em que posso te ajudar hoje? ✨`;
   return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
 }
@@ -627,7 +656,8 @@ export function generateCustomerBirthdayWhatsAppUrl(opts: CustomerWhatsAppOption
   const normalizedPhone = normalizePhoneForWhatsApp(opts.phone);
   if (!normalizedPhone) return '';
 
-  const firstName = opts.name?.trim().split(' ')[0] || 'Cliente';
+  // Mesmo padrão da saudação: nome persistido não-string cai no genérico.
+  const firstName = asDisplayText(opts.name).trim().split(' ')[0] || 'Cliente';
   const message = opts.customMessage || `🎂 Parabéns, ${firstName}! Feliz Aniversário! 🎉🎈\n\nA equipe da Luisices deseja um novo ciclo repleto de afeto, saúde e momentos inesquecíveis! Para comemorar com você, preparamos um carinho especial para o seu próximo pedido. Um grande abraço! ✨`;
   return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
 }

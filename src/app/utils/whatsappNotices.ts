@@ -1,5 +1,5 @@
 import { Order } from '../types';
-import { formatOrderProductsForWhatsApp, normalizePhoneForWhatsApp } from './whatsapp';
+import { asDisplayText, formatOrderProductsForWhatsApp, normalizePhoneForWhatsApp } from './whatsapp';
 
 /**
  * Marcador estruturado gravado no INÍCIO das observações (`notes`) de todo
@@ -296,11 +296,15 @@ export function resolveSavedOrderNoticeImage(
   template: SavedOrderNoticeTemplate,
 ): EffectiveOrderNoticeImage | null {
   if (!template.image?.url) return null;
+  // O caminho guardado é dado persistido: com tipo errado (número/objeto),
+  // o nome do arquivo cai no padrão em vez de lançar em `.split`.
+  const storedPath = template.image.path;
+  const storedFilename = typeof storedPath === 'string' ? storedPath.split('/').pop() : undefined;
   return {
     imagePath: template.image.url,
     // O nome do arquivo no envio é o do próprio objeto do modelo
     // (`{templateId}.webp`, o último segmento do caminho guardado).
-    imageFilename: template.image.path.split('/').pop() || 'aviso-personalizado.webp',
+    imageFilename: storedFilename || 'aviso-personalizado.webp',
     label: template.name,
   };
 }
@@ -422,7 +426,8 @@ export function sortSavedOrderNoticeTemplates(
     }
     if (a.createdAt && !b.createdAt) return -1;
     if (!a.createdAt && b.createdAt) return 1;
-    return a.name.localeCompare(b.name, 'pt-BR');
+    // Nome persistido com tipo errado ordena como texto vazio, sem lançar.
+    return asDisplayText(a.name).localeCompare(asDisplayText(b.name), 'pt-BR');
   });
 }
 
@@ -434,7 +439,7 @@ export function sortSavedOrderNoticeTemplates(
  * de templates de WhatsApp.
  */
 export function interpolateOrderNoticeTemplate(
-  template: string,
+  template: string | null | undefined,
   order: Pick<Order, 'customerName' | 'productName' | 'items' | 'price' | 'deliveryDate'>,
   businessName?: string,
 ): string {
@@ -457,7 +462,11 @@ export function interpolateOrderNoticeTemplate(
     empresa: businessName || '',
   };
 
-  return template
+  // Modelo ausente/não-string (ex.: modelo salvo no Firestore sem o campo de
+  // texto) interpola como texto vazio — nunca lança.
+  const safeTemplate = typeof template === 'string' ? template : '';
+
+  return safeTemplate
     .replace(/\{([^{}]+)\}/g, (placeholder, rawKey: string) => {
       const key = rawKey.trim().toLowerCase();
       return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : placeholder;
@@ -481,7 +490,11 @@ export function isValidWhatsAppPhone(phone?: string | null): boolean {
  * - telefone válido → null (nenhum aviso).
  */
 export function getOrderNoticePhoneWarning(phone?: string | null): string | null {
-  if (!phone?.trim()) {
+  // Ausência de verdade (null/undefined/string vazia) → aviso de não
+  // cadastrado. Valor PRESENTE com tipo errado (número/objeto persistido)
+  // NÃO é ausência: é cadastro inválido e cai no aviso de inválido abaixo —
+  // `!phone?.trim()` lançava para número/objeto em vez de avisar.
+  if (phone == null || (typeof phone === 'string' && !phone.trim())) {
     return 'Este pedido não tem telefone do cliente cadastrado; o envio pelo WhatsApp ficará bloqueado.';
   }
   if (!isValidWhatsAppPhone(phone)) {

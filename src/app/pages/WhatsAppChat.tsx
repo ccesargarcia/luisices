@@ -5,6 +5,7 @@ import { useOrders } from '../../contexts/OrdersContext';
 import { firebaseWhatsAppService, WhatsAppStatusResult } from '../../services/firebaseWhatsAppService';
 import { WhatsAppMessage, WhatsAppConversation, Customer } from '../types';
 import { normalizePhoneForWhatsApp, formatPhoneForDisplay } from '../utils/whatsapp';
+import { mergeWhatsAppConversations } from '../utils/whatsappConversationMerge';
 import { secureRandomId } from '../utils/random';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -191,107 +192,20 @@ export function WhatsAppChat() {
     }
   }, [selectedPhone, customers, conversations]);
 
-  const mergedConversations = useMemo(() => {
-    const map = new Map<string, WhatsAppConversation>();
-    const allowedPhones = new Set<string>();
-    const allowedCustomerIds = new Set<string>();
-
-    for (const cust of customers) {
-      const cleanPhone = normalizePhoneForWhatsApp(cust.phone);
-      if (cleanPhone) allowedPhones.add(cleanPhone);
-      if (cust.id) allowedCustomerIds.add(cust.id);
-    }
-
-    for (const ord of orders) {
-      const cleanPhone = normalizePhoneForWhatsApp(ord.customerPhone);
-      if (cleanPhone) allowedPhones.add(cleanPhone);
-      if (ord.customerId) allowedCustomerIds.add(ord.customerId);
-    }
-
-    for (const chat of conversations) {
-      const chatPhone = normalizePhoneForWhatsApp(chat.phone) || chat.phone;
-      if (isFilterActive) {
-        const isBelongingCustomer =
-          (chat.customerId && allowedCustomerIds.has(chat.customerId)) ||
-          allowedPhones.has(chatPhone);
-        if (!isBelongingCustomer) {
-          continue;
-        }
-      } else if (!isAdmin) {
-        const isBelongingCustomer =
-          (chat.customerId && allowedCustomerIds.has(chat.customerId)) ||
-          allowedPhones.has(chatPhone);
-        const isSelfChat =
-          (chat as any).userId === user?.uid || (chat as any).sentByUid === user?.uid;
-        if (!isBelongingCustomer && !isSelfChat) {
-          continue;
-        }
-      }
-      map.set(chat.phone, { ...chat });
-    }
-
-    for (const cust of customers) {
-      const cleanPhone = normalizePhoneForWhatsApp(cust.phone);
-      if (!cleanPhone) continue;
-
-      const custOrders = orders.filter((o) => {
-        const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
-        return oPhone === cleanPhone || (cust.id && o.customerId === cust.id);
-      });
-
-      if (map.has(cleanPhone)) {
-        const existing = map.get(cleanPhone)!;
-        existing.customerName = cust.name || existing.customerName;
-        existing.customerId = cust.id;
-        existing.orderCount = custOrders.length;
-        if (custOrders.length > 0) {
-          existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
-        }
-      } else {
-        map.set(cleanPhone, {
-          id: cleanPhone,
-          phone: cleanPhone,
-          customerName: cust.name,
-          customerId: cust.id,
-          lastMessageText: '',
-          lastMessageTimestamp: cust.createdAt || '',
-          lastMessageSender: 'customer',
-          unreadCount: 0,
-          orderCount: custOrders.length,
-          lastOrderSummary: custOrders[0]
-            ? `${custOrders[0].productName} (${custOrders[0].quantity} un)`
-            : undefined,
-        });
-      }
-    }
-
-    let list = Array.from(map.values());
-
-    list.sort((a, b) => {
-      const timeA = a.lastMessageTimestamp ? new Date(a.lastMessageTimestamp).getTime() : 0;
-      const timeB = b.lastMessageTimestamp ? new Date(b.lastMessageTimestamp).getTime() : 0;
-      if (timeA !== timeB) return timeB - timeA;
-      return (a.customerName || '').localeCompare(b.customerName || '');
-    });
-
-    if (filterMode === 'unread') {
-      list = list.filter((c) => c.unreadCount > 0);
-    } else if (filterMode === 'with_orders') {
-      list = list.filter((c) => (c.orderCount || 0) > 0);
-    }
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      list = list.filter(
-        (c) =>
-          c.customerName?.toLowerCase().includes(q) ||
-          c.phone?.includes(q) ||
-          c.lastMessageText?.toLowerCase().includes(q)
-      );
-    }
-
-    return list;
-  }, [conversations, customers, orders, filterMode, searchQuery, isAdmin, user?.uid]);
+  const mergedConversations = useMemo(
+    () =>
+      mergeWhatsAppConversations({
+        conversations,
+        customers,
+        orders,
+        filterMode,
+        searchQuery,
+        isAdmin,
+        currentUserId: user?.uid,
+        isFilterActive,
+      }),
+    [conversations, customers, orders, filterMode, searchQuery, isAdmin, user?.uid]
+  );
 
   const displayedMessages = useMemo(() => {
     if (optimisticMessages.length === 0) return messages;
