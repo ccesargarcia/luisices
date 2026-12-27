@@ -102,6 +102,29 @@ function isGemmaGalleryVisionFlagOn(env = process.env) {
   return typeof raw === 'string' && ['true', '1'].includes(raw.trim().toLowerCase());
 }
 
+// Gemma 4 via Cloudflare Workers AI como provedor primário do CHAT do
+// Copiloto (atrás da flag própria GEMMA_CHAT_ENABLED, desligada por
+// padrão), com o caminho Gemini atual como fallback automático por rodada.
+// ATTEMPT_TIMEOUT_MS=18s deixa ~30s dentro de CHAT_TOTAL_MS (48s) para
+// fallback Gemini na mesma rodada ou síntese, mantendo a folga de 12s
+// abaixo do maxDuration=60 da Vercel.
+const GEMMA_CHAT_CONFIG = {
+  MODEL: GEMMA_CONFIG.MODEL,
+  PROVIDER: GEMMA_CONFIG.PROVIDER,
+  ATTEMPT_TIMEOUT_MS: 18000,
+  MAX_TOKENS: 1536,
+  SYNTHESIS_MAX_TOKENS: 768,
+  UNKNOWN_USAGE_RESERVE_TOKENS: 2000,
+  ENABLED_ENV: 'GEMMA_CHAT_ENABLED',
+  ACCOUNT_ID_ENV: GEMMA_CONFIG.ACCOUNT_ID_ENV,
+  TOKEN_ENV: GEMMA_CONFIG.TOKEN_ENV,
+};
+
+function isGemmaChatFlagOn(env = process.env) {
+  const raw = env?.[GEMMA_CHAT_CONFIG.ENABLED_ENV];
+  return typeof raw === 'string' && ['true', '1'].includes(raw.trim().toLowerCase());
+}
+
 // Tarifas oficiais de referência por milhão de tokens (USD). O 3.8/3.6 Flash
 // dobra em 2027-01-01; cachedContentTokenCount é subconjunto do prompt e tem
 // tarifa própria de cache implícito.
@@ -186,8 +209,10 @@ module.exports = {
   TIMEOUTS,
   MODEL_CONFIG,
   GEMMA_CONFIG,
+  GEMMA_CHAT_CONFIG,
   isGemmaStoreVisionFlagOn,
   isGemmaGalleryVisionFlagOn,
+  isGemmaChatFlagOn,
   MODEL_PRICING_USD,
   MODEL_PRICING_SCHEDULES_USD,
   getModelPricingUsd,

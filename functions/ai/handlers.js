@@ -767,12 +767,14 @@ async function downloadImageAsBase64(imageUrl, maxBytes = INPUT_LIMITS.MAX_IMAGE
 function createAiAgentChatHandler(deps = {}) {
   const {
     geminiClient,
+    chatProvider,
     repositories,
     toolsExecutor,
     budgetManager,
     cache,
     db,
   } = deps;
+  const activeChatClient = chatProvider || geminiClient;
 
   return async function handleAiAgentChat(request) {
     const handlerStartedAt = Date.now();
@@ -1809,8 +1811,8 @@ function createAiAgentChatHandler(deps = {}) {
         },
       };
 
-      // 6. Executa chamada ao Gemini
-      let geminiResp = await geminiClient.generateContent(geminiPayload, {
+      // 6. Executa chamada ao provedor de chat (Gemma 4 primário + Gemini fallback, ou Gemini direto)
+      let geminiResp = await activeChatClient.generateContent(geminiPayload, {
         totalTimeoutMs: TIMEOUTS.CHAT_TOTAL_MS,
         primaryAttemptTimeoutMs: TIMEOUTS.CHAT_ATTEMPT_MS,
         fallbackAttemptTimeoutMs: TIMEOUTS.CHAT_FALLBACK_ATTEMPT_MS,
@@ -1950,7 +1952,7 @@ function createAiAgentChatHandler(deps = {}) {
             };
 
             try {
-              const synthesisResp = await geminiClient.generateContent(synthesisPayload, {
+              const synthesisResp = await activeChatClient.generateContent(synthesisPayload, {
                 totalTimeoutMs: remainingMs,
                 primaryAttemptTimeoutMs: Math.min(TIMEOUTS.CHAT_ATTEMPT_MS, remainingMs),
                 fallbackAttemptTimeoutMs: TIMEOUTS.CHAT_FALLBACK_ATTEMPT_MS,
@@ -1967,7 +1969,11 @@ function createAiAgentChatHandler(deps = {}) {
               }
             } catch (synthesisError) {
               // A síntese é uma melhoria opcional; preserve os resultados reais
-              // das ferramentas e registre a tentativa para orçamento/telemetria.
+              // das ferramentas e registre a tentativa/uso para orçamento/telemetria.
+              if (synthesisError?.tokens?.totalTokens > 0) {
+                totalTokensConsumed += synthesisError.tokens.totalTokens;
+                cachedContentTokens += synthesisError.tokens.cachedContentTokens || 0;
+              }
               geminiAttempts = [...geminiAttempts, ...(synthesisError.attempts || [])];
             }
           }
@@ -2018,6 +2024,13 @@ function createAiAgentChatHandler(deps = {}) {
       return responsePayload;
     } catch (error) {
       geminiAttempts = error.attempts || geminiAttempts;
+      // Espelho das pontes da galeria e da lojinha (PR #428): na falha
+      // dupla atrás do chatProvider, o erro pode carregar o uso agregado
+      // já faturado em `error.tokens` — ex.: Gemma cobrou, foi rejeitado e
+      // o Gemini também falhou. Promover esse total a totalTokensConsumed
+      // faz o settle reconciliar o uso real em vez de só a reserva.
+      const errorTokens = Number(error?.tokens?.totalTokens || 0) || 0;
+      if (errorTokens > totalTokensConsumed) totalTokensConsumed = errorTokens;
       logCopilotTelemetry({
         route: 'gemini',
         catalogLoaded: catalogNeeded,
