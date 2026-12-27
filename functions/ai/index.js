@@ -9,6 +9,8 @@ const cache = require('./cache');
 const budget = require('./budget');
 const schemas = require('./schemas');
 const geminiClient = require('./geminiClient');
+const gemmaChatClient = require('./gemmaChatClient');
+const chatProvider = require('./chatProvider');
 const repositories = require('./repositories');
 const tools = require('./tools');
 const handlers = require('./handlers');
@@ -33,6 +35,24 @@ function createAiServices(adminInstance, apiKey, options = {}) {
   const toolsExec = new tools.AiToolsExecutor(repos);
   const budgetMgr = new budget.AiBudgetManager(db);
 
+  const gemmaOptions = options.gemma || {};
+  const gemmaChat = gemmaOptions.chatClient || new gemmaChatClient.GemmaChatClient({
+    apiToken: gemmaOptions.apiToken !== undefined
+      ? gemmaOptions.apiToken
+      : (process.env[config.GEMMA_CHAT_CONFIG.TOKEN_ENV] || ''),
+    accountId: gemmaOptions.accountId !== undefined
+      ? gemmaOptions.accountId
+      : (process.env[config.GEMMA_CHAT_CONFIG.ACCOUNT_ID_ENV] || ''),
+    fetchFn: gemmaOptions.fetchFn,
+  });
+  const activeChatProvider = chatProvider.createChatProvider({
+    geminiClient: client,
+    gemmaClient: gemmaChat,
+    enabled: gemmaOptions.chatEnabled !== undefined
+      ? gemmaOptions.chatEnabled
+      : config.isGemmaChatFlagOn(),
+  });
+
   return {
     config,
     authorization,
@@ -41,11 +61,13 @@ function createAiServices(adminInstance, apiKey, options = {}) {
     budgetManager: budgetMgr,
     schemas,
     geminiClient: client,
+    chatProvider: activeChatProvider,
     repositories: repos,
     toolsExecutor: toolsExec,
     handlers: {
       aiAgentChat: handlers.createAiAgentChatHandler({
         geminiClient: client,
+        chatProvider: activeChatProvider,
         repositories: repos,
         toolsExecutor: toolsExec,
         budgetManager: budgetMgr,
@@ -81,6 +103,8 @@ module.exports = {
   budget,
   schemas,
   geminiClient,
+  gemmaChatClient,
+  chatProvider,
   repositories,
   tools,
   handlers,
