@@ -760,7 +760,6 @@ jobs:
           printf 'GEMMA_VISION_STORE_ENABLED=true\n' > functions/.env.luisices-dev
           printf 'GEMMA_VISION_GALLERY_ENABLED=true\n' >> functions/.env.luisices-dev
           if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
-          printf '
             printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.luisices-dev
           fi          
           if [ -n "$SENTRY_DSN" ]; then
