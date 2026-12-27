@@ -369,7 +369,7 @@ jobs:
           fi
           if [ -n "$CLOUDFLARE_WORKERS_AI_TOKEN" ]; then
             printf 'CLOUDFLARE_WORKERS_AI_TOKEN=%s\n' "$CLOUDFLARE_WORKERS_AI_TOKEN" >> functions/.env.papelaria-dashboard
-fi
+          fi
           if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
             echo "❌ ERRO: Secret FIREBASE_SERVICE_ACCOUNT_PROD não encontrado no GitHub."
             exit 1
