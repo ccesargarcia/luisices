@@ -366,7 +366,7 @@ jobs:
           printf 'GEMMA_CHAT_ENABLED=false\n' >> functions/.env.papelaria-dashboard
           if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.papelaria-dashboard
-                    fi
+          fi
           if [ -n "$CLOUDFLARE_WORKERS_AI_TOKEN" ]; then
             printf 'CLOUDFLARE_WORKERS_AI_TOKEN=%s\n' "$CLOUDFLARE_WORKERS_AI_TOKEN" >> functions/.env.papelaria-dashboard
                     fi
