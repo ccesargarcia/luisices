@@ -215,6 +215,7 @@ jobs:
           # O job de produção deste arquivo NÃO recebe estas linhas.
           printf 'GEMMA_VISION_STORE_ENABLED=true\n' > functions/.env.luisices-dev
           printf 'GEMMA_VISION_GALLERY_ENABLED=true\n' >> functions/.env.luisices-dev
+          printf 'GEMMA_CHAT_ENABLED=true\n' >> functions/.env.luisices-dev
           if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.luisices-dev
           fi          
