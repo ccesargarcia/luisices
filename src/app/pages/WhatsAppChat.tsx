@@ -6,6 +6,7 @@ import { firebaseWhatsAppService, WhatsAppStatusResult } from '../../services/fi
 import { WhatsAppMessage, WhatsAppConversation, Customer } from '../types';
 import { normalizePhoneForWhatsApp, formatPhoneForDisplay } from '../utils/whatsapp';
 import { mergeWhatsAppConversations } from '../utils/whatsappConversationMerge';
+import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
 import { secureRandomId } from '../utils/random';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -160,36 +161,30 @@ export function WhatsAppChat() {
   useEffect(() => {
     if (!selectedPhone) return;
 
-    const matchedCustomer = customers.find((c) => {
-      const cleanCustPhone = normalizePhoneForWhatsApp(c.phone);
-      return cleanCustPhone === selectedPhone;
+    // O vínculo gravado na conversa manda (ver whatsappActiveCustomer.ts):
+    // casar o cliente só por telefone ligava a conversa ao cliente do
+    // parceiro errado e o envio morria no 403 do authorizeChat.
+    const matchedChat = conversations.find((c) => c.phone === selectedPhone);
+    const resolved = resolveWhatsAppActiveCustomer({
+      selectedPhone,
+      conversation: matchedChat,
+      customers,
     });
 
-    if (matchedCustomer) {
-      setActiveCustomer({
-        name: matchedCustomer.name,
-        phone: matchedCustomer.phone,
-        customerId: matchedCustomer.id,
-      });
-      return;
-    }
-
-    const matchedChat = conversations.find((c) => c.phone === selectedPhone);
-    if (matchedChat) {
-      setActiveCustomer({
-        name: matchedChat.customerName || selectedPhone,
-        phone: matchedChat.phone,
-        customerId: matchedChat.customerId || undefined,
-      });
-      return;
-    }
-
-    if (!activeCustomer || activeCustomer.phone !== selectedPhone) {
-      setActiveCustomer({
-        name: selectedPhone,
-        phone: selectedPhone,
-      });
-    }
+    setActiveCustomer((prev) => {
+      // Enquanto clientes/conversas ainda carregam, não rebaixa uma
+      // identidade já definida para esta conversa (ex.: recém-escolhida
+      // na lista) à identidade crua do telefone.
+      if (
+        !resolved.customerId &&
+        resolved.name === selectedPhone &&
+        prev &&
+        prev.phone === selectedPhone
+      ) {
+        return prev;
+      }
+      return resolved;
+    });
   }, [selectedPhone, customers, conversations]);
 
   const mergedConversations = useMemo(

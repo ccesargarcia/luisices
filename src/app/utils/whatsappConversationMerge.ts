@@ -85,11 +85,30 @@ export function mergeWhatsAppConversations({
 
     if (map.has(cleanPhone)) {
       const existing = map.get(cleanPhone)!;
-      existing.customerName = cust.name || existing.customerName;
-      existing.customerId = cust.id;
-      existing.orderCount = custOrders.length;
-      if (custOrders.length > 0) {
-        existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
+      // O vínculo gravado na conversa manda: com customerId gravado, a
+      // identidade (nome/id) e os pedidos exibidos são os do cliente
+      // vinculado — nunca os do cliente casado por telefone, que pode ser
+      // de outro parceiro (o envio confere o vínculo no servidor).
+      const recordedId =
+        typeof existing.customerId === 'string' && existing.customerId
+          ? existing.customerId
+          : null;
+      if (recordedId) {
+        const linkedOrders = orders.filter((o) => {
+          const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
+          return o.customerId === recordedId || oPhone === cleanPhone;
+        });
+        existing.orderCount = linkedOrders.length;
+        if (linkedOrders.length > 0) {
+          existing.lastOrderSummary = `${linkedOrders[0].productName} (${linkedOrders[0].quantity} un)`;
+        }
+      } else {
+        existing.customerName = cust.name || existing.customerName;
+        existing.customerId = cust.id;
+        existing.orderCount = custOrders.length;
+        if (custOrders.length > 0) {
+          existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
+        }
       }
     } else {
       map.set(cleanPhone, {
