@@ -192,6 +192,16 @@ describe('Avisos de WhatsApp do pedido (whatsapp-order-notices)', () => {
       expect(getOrderNoticePhoneWarning('11999998888')).toBeNull();
       expect(getOrderNoticePhoneWarning('+55 (11) 99999-8888')).toBeNull();
     });
+
+    it('regressão rodada 3 (bloqueio A): telefone persistido como número/objeto devolve o aviso de INVÁLIDO, sem lançar', () => {
+      expect(getOrderNoticePhoneWarning(5511999998888 as unknown as string)).toContain('inválido');
+      expect(getOrderNoticePhoneWarning({} as unknown as string)).toContain('inválido');
+      expect(getOrderNoticePhoneWarning(0 as unknown as string)).toContain('inválido');
+    });
+
+    it('regressão rodada 3: telefone null continua sendo ausência (aviso de não cadastrado)', () => {
+      expect(getOrderNoticePhoneWarning(null)).toContain('não tem telefone');
+    });
   });
 
   describe('interpolação de variáveis', () => {
@@ -226,6 +236,12 @@ describe('Avisos de WhatsApp do pedido (whatsapp-order-notices)', () => {
 
     it('preserva variáveis desconhecidas para correção do modelo', () => {
       expect(interpolateOrderNoticeTemplate('Código {codigo}', baseOrder)).toBe('Código {codigo}');
+    });
+
+    it('regressão: template ausente (undefined/null) devolve vazio, sem lançar', () => {
+      expect(interpolateOrderNoticeTemplate(undefined as unknown as string, baseOrder)).toBe('');
+      expect(interpolateOrderNoticeTemplate(null as unknown as string, baseOrder)).toBe('');
+      expect(interpolateOrderNoticeTemplate(42 as unknown as string, baseOrder)).toBe('');
     });
 
     it('templates padrão dos três avisos fixos interpolam sem deixar variáveis conhecidas', () => {
@@ -1055,6 +1071,16 @@ describe('Modelos salvos de avisos (whatsappNotices)', () => {
       expect(resolveSavedOrderNoticeImage(tpl({ image: null }))).toBeNull();
     });
 
+    it('regressão rodada 3 (varredura): caminho da imagem persistido com tipo errado cai no nome de arquivo padrão, sem lançar', () => {
+      for (const badPath of [42, { segment: 'arte.webp' }] as unknown as string[]) {
+        const image = resolveSavedOrderNoticeImage(
+          tpl({ image: { url: 'https://cdn.example/arte.webp', path: badPath } }),
+        );
+        expect(image?.imagePath).toBe('https://cdn.example/arte.webp');
+        expect(image?.imageFilename).toBe('aviso-personalizado.webp');
+      }
+    });
+
     it('com imagem, a arte usa a URL do modelo, o nome dele como rótulo e o nome do objeto dele como nome do arquivo', () => {
       const image = resolveSavedOrderNoticeImage(
         tpl({
@@ -1202,6 +1228,16 @@ describe('Modelos salvos de avisos (whatsappNotices)', () => {
       const sorted = sortSavedOrderNoticeTemplates(input);
       expect(input.map((t) => t.id)).toEqual(['2', '1']);
       expect(sorted.map((t) => t.id)).toEqual(['1', '2']);
+    });
+
+    it('regressão rodada 3 (varredura): nome persistido não-string não lança e ordena como texto vazio', () => {
+      const sorted = sortSavedOrderNoticeTemplates([
+        tpl({ id: 'b', name: 'Bruno', createdAt: null }),
+        tpl({ id: 'n', name: 42 as unknown as string, createdAt: null }),
+        tpl({ id: 'a', name: 'Ana', createdAt: null }),
+        tpl({ id: 'o', name: { first: 'Zé' } as unknown as string, createdAt: null }),
+      ]);
+      expect(sorted.map((t) => t.id)).toEqual(['n', 'o', 'a', 'b']);
     });
   });
 });

@@ -14,7 +14,7 @@ import {
   DialogFooter,
 } from '../ui/dialog';
 import { cn } from '../ui/utils';
-import { formatPhoneForDisplay } from '../../utils/whatsapp';
+import { asDisplayText, formatPhoneForDisplay } from '../../utils/whatsapp';
 import { Customer } from '../../types';
 
 interface NewChatModalProps {
@@ -43,7 +43,10 @@ export function NewChatModal({
     if (!modalCustomerSearch.trim()) return customers.slice(0, 30);
     const q = modalCustomerSearch.toLowerCase().trim();
     return customers.filter(
-      (c) => c.name?.toLowerCase().includes(q) || c.phone?.includes(q) || c.email?.toLowerCase().includes(q)
+      (c) =>
+        asDisplayText(c.name).toLowerCase().includes(q) ||
+        asDisplayText(c.phone).includes(q) ||
+        asDisplayText(c.email).toLowerCase().includes(q)
     ).slice(0, 30);
   }, [customers, modalCustomerSearch]);
 
@@ -159,7 +162,7 @@ export function NewChatModal({
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Avatar className="size-8 shrink-0 border">
                           <AvatarFallback className="bg-primary/10 text-primary dark:text-primary text-xs font-semibold">
-                            {c.name ? c.name.slice(0, 2).toUpperCase() : 'CL'}
+                            {asDisplayText(c.name).slice(0, 2).toUpperCase() || 'CL'}
                           </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">

@@ -1,7 +1,7 @@
 import React, { memo } from 'react';
 import { formatDate, getDaysUntilBirthday } from '../../utils/date';
 import { formatCurrency } from '../../utils/currency';
-import { generateCustomerGreetingWhatsAppUrl, generateCustomerBirthdayWhatsAppUrl } from '../../utils/whatsapp';
+import { asDisplayText, generateCustomerGreetingWhatsAppUrl, generateCustomerBirthdayWhatsAppUrl } from '../../utils/whatsapp';
 import { Customer } from '../../types';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '../ui/card';
 import { Button } from '../ui/button';
@@ -108,7 +108,7 @@ function CustomerCardComponent({
               />
             ) : (
               <span className="text-base font-semibold text-muted-foreground">
-                {customer.name.charAt(0).toUpperCase()}
+                {asDisplayText(customer.name).charAt(0).toUpperCase()}
               </span>
             )}
           </div>

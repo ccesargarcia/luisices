@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { formatDateShort, parseLocalDate } from '../utils/date';
 import { formatCurrency } from '../utils/currency';
-import { openWhatsAppForOrder } from '../utils/whatsapp';
+import { normalizePhoneForWhatsApp, openWhatsAppForOrder } from '../utils/whatsapp';
 import { orderToIllustratedNoteQuote } from '../utils/quoteIllustratedNote';
 import { QuoteIllustratedNoteDialog } from './quotes/QuoteIllustratedNoteDialog';
 import { useHideFinancialValues } from '../../hooks/useHideFinancialValues';
@@ -199,7 +199,13 @@ export function OrderTable({
                     <div className="font-medium text-foreground truncate max-w-[180px]">
                       {order.customerName || 'Cliente não informado'}
                     </div>
-                    {order.customerPhone && (
+                    {/* Idem OrderCard: com a ação illustrated_note o botão
+                        abre a Nota Ilustrada e renderiza mesmo sem
+                        telefone — exceto permuta, cujo ramo da Nota é
+                        excluído no onClick; o ramo de WhatsApp segue
+                        exigindo telefone normalizado. */}
+                    {((whatsappOrderAction === 'illustrated_note' && !order.isExchange)
+                      || normalizePhoneForWhatsApp(order.customerPhone)) && (
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span className="text-xs text-muted-foreground">{order.customerPhone}</span>
                         <button

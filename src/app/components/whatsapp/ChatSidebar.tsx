@@ -4,7 +4,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Avatar, AvatarFallback } from '../ui/avatar';
 import { Badge } from '../ui/badge';
-import { formatPhoneForDisplay } from '../../utils/whatsapp';
+import { asDisplayText, formatPhoneForDisplay } from '../../utils/whatsapp';
 
 export interface MergedConversation {
   id: string;
@@ -154,7 +154,7 @@ export function ChatSidebar({
               >
                 <Avatar className="size-10 shrink-0 border border-border">
                   <AvatarFallback className="bg-primary/10 text-primary dark:text-primary text-xs font-bold">
-                    {chat.customerName ? chat.customerName.slice(0, 2).toUpperCase() : 'WA'}
+                    {asDisplayText(chat.customerName).slice(0, 2).toUpperCase() || 'WA'}
                   </AvatarFallback>
                 </Avatar>
 

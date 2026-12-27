@@ -14,7 +14,7 @@ import {
 import { Button } from '../ui/button';
 import { Avatar, AvatarFallback } from '../ui/avatar';
 import { Badge } from '../ui/badge';
-import { formatPhoneForDisplay } from '../../utils/whatsapp';
+import { asDisplayText, formatPhoneForDisplay } from '../../utils/whatsapp';
 import { WhatsAppMessage, Order } from '../../types';
 import { cn } from '../ui/utils';
 import { MessageBubble } from './MessageBubble';
@@ -135,7 +135,7 @@ export function ChatArea({
           {/* Avatar com inicial do cliente */}
           <Avatar className="size-8 sm:size-9 shrink-0 border border-border/60">
             <AvatarFallback className="bg-primary text-white text-xs font-bold">
-              {activeCustomer?.name ? activeCustomer.name.slice(0, 2).toUpperCase() : 'WA'}
+              {asDisplayText(activeCustomer?.name).slice(0, 2).toUpperCase() || 'WA'}
             </AvatarFallback>
           </Avatar>
 

@@ -119,4 +119,29 @@ describe('Componente: CustomerCard (Design System e Responsividade)', () => {
     expect(html).toContain('Aniversário hoje!');
     expect(html).toContain('Parabenizar');
   });
+
+  it('regressão rodada 3 (varredura): nome persistido não-string não derruba o card (avatar e links de saudação)', () => {
+    const customer = { ...baseCustomer, name: 42 as unknown as string };
+
+    const html = renderToStaticMarkup(
+      <CustomerCard
+        customer={customer}
+        isSelected={false}
+        onToggleSelect={vi.fn()}
+        onOpenHistory={vi.fn()}
+        onOpenEdit={vi.fn()}
+        onOpenDelete={vi.fn()}
+        onOpenNewOrder={vi.fn()}
+        canEdit={true}
+        canDelete={true}
+        canCreateOrder={true}
+      />
+    );
+
+    // O link de saudação continua gerado, com o nome genérico no lugar do
+    // nome inválido — e a inicial do avatar não lança sobre o número.
+    expect(html).toContain('wa.me/5511988887777');
+    const hrefs = [...html.matchAll(/href="([^"]*wa\.me[^"]*)"/g)].map((m) => decodeURIComponent(m[1]));
+    expect(hrefs.some((h) => h.includes('Olá, Cliente!'))).toBe(true);
+  });
 });
