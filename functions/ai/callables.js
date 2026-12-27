@@ -7,7 +7,7 @@ const moduleInitializationStartedAt = process.hrtime.bigint();
 const { getFirestore } = require('firebase-admin/firestore');
 const getAuth = () => require('firebase-admin/auth').getAuth();
 const { onCall } = require('../common/sentryFunctions');
-const { GEMINI_API_KEY, COPILOT_TELEMETRY_SALT } = require('../common/secrets');
+const { GEMINI_API_KEY, COPILOT_TELEMETRY_SALT, CLOUDFLARE_WORKERS_AI_TOKEN } = require('../common/secrets');
 const { assertActiveSession } = require('../common/helpers');
 const { createAiServices } = require('./index');
 const { mapToHttpsError } = require('./httpsError');
@@ -21,16 +21,37 @@ let moduleInitializationMs = null;
 // Em produção o salt não é um defineSecret (secret inexistente lá): o
 // objeto fallback não tem `name` e incluí-lo no array quebraria o deploy.
 // Só vincula quando é um secret de verdade (dev/emulador).
+function getCloudflareWorkersAiToken() {
+  try {
+    return (typeof CLOUDFLARE_WORKERS_AI_TOKEN?.value === 'function'
+      ? CLOUDFLARE_WORKERS_AI_TOKEN.value()
+      : process.env.CLOUDFLARE_WORKERS_AI_TOKEN) || '';
+  } catch {
+    return '';
+  }
+}
+
 const copilotSaltSecrets = typeof COPILOT_TELEMETRY_SALT?.name === 'string'
   ? [COPILOT_TELEMETRY_SALT]
   : [];
 
+// Mesmo padrão de enrichmentCallables.js: em produção o token do Workers AI
+// ainda não é um defineSecret (o objeto fallback não tem `name`), então só
+// vincula quando é um secret real (dev/emulador).
+const cloudflareWorkersAiSecrets = typeof CLOUDFLARE_WORKERS_AI_TOKEN?.name === 'string'
+  ? [CLOUDFLARE_WORKERS_AI_TOKEN]
+  : [];
+
 const aiAgentChat = onCall(
-  { cors: true, timeoutSeconds: 120, memory: '1GiB', maxInstances: 10, secrets: [GEMINI_API_KEY, ...copilotSaltSecrets] },
+  { cors: true, timeoutSeconds: 120, memory: '1GiB', maxInstances: 10, secrets: [GEMINI_API_KEY, ...copilotSaltSecrets, ...cloudflareWorkersAiSecrets] },
   withFirstInvocationSpan('aiAgentChat', async (request) => {
     const rawKey =
       (typeof GEMINI_API_KEY?.value === 'function' ? GEMINI_API_KEY.value() : process.env.GEMINI_API_KEY) || '';
-    const aiServices = createAiServices({ firestore: getFirestore, auth: getAuth }, rawKey);
+    const aiServices = createAiServices(
+      { firestore: getFirestore, auth: getAuth },
+      rawKey,
+      { gemma: { apiToken: getCloudflareWorkersAiToken() } },
+    );
     try {
       const { profile } = await assertActiveSession(request);
       request.authProfile = profile;

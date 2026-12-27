@@ -34,6 +34,8 @@ on:
         required: false
       ALEXA_SKILL_ID:
         required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
       DEV_ALEXA_IDENTITY_HMAC_KEY:
         required: false
       DEV_EVOLUTION_API_KEY:
@@ -71,6 +73,8 @@ on:
       PROD_ALEXA_IDENTITY_HMAC_KEY:
         required: false
       PROD_ALEXA_SKILL_ID:
+        required: false
+      PROD_CLOUDFLARE_WORKERS_AI_TOKEN:
         required: false
       PROD_EVOLUTION_API_KEY:
         required: false
@@ -207,10 +211,20 @@ jobs:
           DEPLOY_RULES_AND_INDEXES: ${{ inputs.deploy_rules_and_indexes }}
           INPUT_FN: ${{ inputs.functions_target }}
           GCLOUD_PROJECT: luisices-dev
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}          
         run: |
           trap 'rm -f functions/.env.luisices-dev "$HOME/order_tracking_encryption_key.txt" "$HOME/origin_secret.txt"' EXIT
+          # Gemma 4 (visão da lojinha e da galeria) — SÓ DEV: mesmas variáveis do
+          # deploy-dev.yml, para um deploy manual não apagar a configuração.
+          # O job de produção deste arquivo NÃO recebe estas linhas.
+          printf 'GEMMA_VISION_STORE_ENABLED=true\n' > functions/.env.luisices-dev
+          printf 'GEMMA_VISION_GALLERY_ENABLED=true\n' >> functions/.env.luisices-dev
+          printf 'GEMMA_CHAT_ENABLED=true\n' >> functions/.env.luisices-dev
+          if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.luisices-dev
+          fi          
           if [ -n "$SENTRY_DSN" ]; then
-            printf 'SENTRY_DSN=%s\nSENTRY_ENVIRONMENT=development\n' "$SENTRY_DSN" > functions/.env.luisices-dev
+            printf 'SENTRY_DSN=%s\nSENTRY_ENVIRONMENT=development\n' "$SENTRY_DSN" >> functions/.env.luisices-dev
           fi
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$HOME/firebase-service-account.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$HOME/firebase-service-account.json"
@@ -332,6 +346,8 @@ jobs:
           ALEXA_HMAC: ${{ secrets.PROD_ALEXA_IDENTITY_HMAC_KEY || secrets.ALEXA_IDENTITY_HMAC_KEY }}
           ALEXA_SKILL_ID: ${{ secrets.PROD_ALEXA_SKILL_ID || secrets.ALEXA_PROD_SKILL_ID || secrets.ALEXA_SKILL_ID }}
           ORDER_TRACKING_ENCRYPTION_KEY: ${{ secrets.PROD_ORDER_TRACKING_ENCRYPTION_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKERS_AI_TOKEN: ${{ secrets.PROD_CLOUDFLARE_WORKERS_AI_TOKEN }}
           UPDATE_SECRETS: ${{ inputs.update_secrets }}
           DEPLOY_RULES_AND_INDEXES: ${{ inputs.deploy_rules_and_indexes }}
           INPUT_FN: ${{ inputs.functions_target }}
@@ -340,6 +356,19 @@ jobs:
           trap 'rm -f functions/.env.papelaria-dashboard "$HOME/order_tracking_encryption_key.txt" "$HOME/origin_secret_prod.txt"' EXIT
           if [ -n "$SENTRY_DSN" ]; then
             printf 'SENTRY_DSN=%s\nSENTRY_ENVIRONMENT=production\n' "$SENTRY_DSN" > functions/.env.papelaria-dashboard
+          fi
+          # Gemma 4 (lojinha, galeria e chat) — PRODUÇÃO: provisionamento com as
+          # flags DESLIGADAS; ligar cada ponto é passo separado (false -> true
+          # + redeploy). Em produção o token não é defineSecret: ele é lido do
+          # .env via process.env (ver functions/common/secrets.js).
+          printf 'GEMMA_VISION_STORE_ENABLED=false\n' >> functions/.env.papelaria-dashboard
+          printf 'GEMMA_VISION_GALLERY_ENABLED=false\n' >> functions/.env.papelaria-dashboard
+          printf 'GEMMA_CHAT_ENABLED=false\n' >> functions/.env.papelaria-dashboard
+          if [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" >> functions/.env.papelaria-dashboard
+          fi
+          if [ -n "$CLOUDFLARE_WORKERS_AI_TOKEN" ]; then
+            printf 'CLOUDFLARE_WORKERS_AI_TOKEN=%s\n' "$CLOUDFLARE_WORKERS_AI_TOKEN" >> functions/.env.papelaria-dashboard
           fi
           if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
             echo "❌ ERRO: Secret FIREBASE_SERVICE_ACCOUNT_PROD não encontrado no GitHub."

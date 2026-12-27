@@ -30,6 +30,10 @@ const SECRETS_TO_SYNC = [
   { name: 'RESEND_WEBHOOK_SECRET', value: process.env.RESEND_WEBHOOK_SECRET },
   { name: 'EVOLUTION_API_KEY', value: process.env.EVOLUTION_API_KEY },
   { name: 'GEMINI_API_KEY', value: process.env.GEMINI_API_KEY },
+  // OPCIONAL: token do Gemma 4 (Workers AI) da lojinha, atrás de flag
+  // desligada por padrão. Sem valor no ambiente, o loop abaixo pula o
+  // item em silêncio (continue) — ausência NUNCA falha a sincronização.
+  { name: 'CLOUDFLARE_WORKERS_AI_TOKEN', value: process.env.CLOUDFLARE_WORKERS_AI_TOKEN },
   { name: 'COPILOT_TELEMETRY_SALT', value: process.env.COPILOT_TELEMETRY_SALT },
   { name: 'SUPERFRETE_SANDBOX_TOKEN', value: process.env.SUPERFRETE_SANDBOX_TOKEN },
   { name: 'ORDER_TRACKING_ENCRYPTION_KEY', value: process.env.ORDER_TRACKING_ENCRYPTION_KEY },

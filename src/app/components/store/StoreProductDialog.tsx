@@ -286,9 +286,9 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
 
       toast.success(editing ? "Produto da vitrine atualizado!" : "Produto publicado na vitrine da lojinha!");
       onOpenChange(false);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      toast.error("Erro ao salvar produto da lojinha");
+      toast.error(err?.message || "Erro ao salvar produto da lojinha");
     } finally {
       setSaving(false);
     }
