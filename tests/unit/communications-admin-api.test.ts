@@ -68,6 +68,7 @@ describe('Vercel Communications admin API edge-origin gate & dispatcher', () => 
     'getWhatsAppInstanceStatus',
     'markWhatsAppChatRead',
     'ensureWhatsAppConversation',
+    'checkWhatsAppChatOwnership',
     'sendCustomEmail',
     'getEmailUsage',
   ])('dispatches %s cleanly', async (action) => {

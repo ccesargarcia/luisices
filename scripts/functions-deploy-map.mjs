@@ -19,6 +19,7 @@ export const DOMAIN_FUNCTIONS = {
     'evolutionWhatsAppWebhook',
     'markWhatsAppChatRead',
     'ensureWhatsAppConversation',
+    'checkWhatsAppChatOwnership',
   ],
   alexa: [
     'approveAlexaDraft',
