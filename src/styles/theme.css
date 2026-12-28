@@ -82,6 +82,8 @@
   --catalog-chip-ink: #e8e0e3;
   --catalog-sun-icon: #fbbf24;
   --catalog-dark-surface-alt: #261f22;
+  --catalog-drawer-bg: #fff8f7;
+  --catalog-dark-inset-bg: #161214;
 
   /* Escala Semântica de Z-Index (Tokens de Camadas) */
   --z-sticky: 20;        /* Filtros fixos e cabeçalhos de tabelas */
@@ -388,6 +390,8 @@
   --color-catalog-chip-ink: var(--catalog-chip-ink);
   --color-catalog-sun-icon: var(--catalog-sun-icon);
   --color-catalog-dark-surface-alt: var(--catalog-dark-surface-alt);
+  --color-catalog-drawer-bg: var(--catalog-drawer-bg);
+  --color-catalog-dark-inset-bg: var(--catalog-dark-inset-bg);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);

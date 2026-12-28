@@ -338,4 +338,120 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     );
     expect(cartHtml).not.toContain('bg-background/95 border-t border-glass-border');
   });
+
+  it('Rodada 6 (Codex P2 PR #442): preserva cores, alphas e bordas exatas das superfícies de CartDrawer e SuccessModal', () => {
+    const css = fs.readFileSync(path.resolve('src/styles/theme.css'), 'utf8');
+    const rootBlock = css.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const darkBlock = css.match(/\.dark,\s*\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+
+    const round6Invariant: Array<[string, string]> = [
+      ['--catalog-drawer-bg', '#fff8f7'],
+      ['--catalog-dark-inset-bg', '#161214'],
+    ];
+    for (const [token, val] of round6Invariant) {
+      expect(rootBlock).toContain(`${token}: ${val};`);
+      expect(darkBlock).not.toContain(`${token}:`);
+      expect(css).toContain(`--color-${token.slice(2)}: var(${token});`);
+    }
+
+    // Tokens já existentes reutilizados (prova de valor invariante)
+    expect(rootBlock).toContain('--catalog-card-solid: #1f191b;');
+    expect(darkBlock).not.toContain('--catalog-card-solid:');
+    expect(rootBlock).toContain('--catalog-dark-surface-alt: #261f22;');
+    expect(darkBlock).not.toContain('--catalog-dark-surface-alt:');
+    expect(rootBlock).toContain('--catalog-dark-border-tint: #ebcdcd;');
+    expect(darkBlock).not.toContain('--catalog-dark-border-tint:');
+
+    const cartHtml = renderToStaticMarkup(
+      <CatalogCartDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        cart={[sampleCartItem as any]}
+        onUpdateQuantity={vi.fn()}
+        onRemoveItem={vi.fn()}
+        onClearCart={vi.fn()}
+        onUpdateCustomName={vi.fn()}
+        customerNotes=""
+        onUpdateCustomerNotes={vi.fn()}
+        businessInfo={{ pixDiscountText: '5% no PIX', minOrderAmount: 50 }}
+        subtotal={90}
+        submittingOrder={false}
+        onSendToWhatsApp={vi.fn()}
+      />,
+    );
+
+    // Casca do drawer: #fff8f7 light / #1f191b dark + bordas originais
+    expect(cartHtml).toContain(
+      'bg-catalog-drawer-bg dark:bg-catalog-card-solid border-t sm:border-t-0 sm:border-l border-stone-200/80 dark:border-stone-800',
+    );
+    // Header
+    expect(cartHtml).toContain('border-b border-stone-200/60 dark:border-catalog-dark-border-tint/10');
+    // Card de item do carrinho: branco 80% light / #261f22 sólido dark
+    expect(cartHtml).toContain(
+      'bg-white/80 dark:bg-catalog-dark-surface-alt border border-stone-200/70 dark:border-catalog-dark-border-tint/10',
+    );
+    expect(cartHtml).not.toContain('bg-card border border-glass-border');
+    // Miniatura, botão remover e controle de quantidade
+    expect(cartHtml).toContain('border border-white/60 shrink-0');
+    expect(cartHtml).toContain(
+      'text-red-500 hover:text-red-700 p-1.5 hover:bg-red-50 dark:hover:bg-red-950/30',
+    );
+    expect(cartHtml).toContain(
+      'bg-stone-100 dark:bg-catalog-dark-inset-bg rounded-lg p-0.5 border border-stone-200 dark:border-stone-700',
+    );
+    // Campo de personalização: branco sólido light / #161214 sólido dark + focus ring original
+    expect(cartHtml).toContain(
+      'bg-white dark:bg-catalog-dark-inset-bg border border-stone-200 dark:border-stone-700 text-foreground focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]',
+    );
+    // Textarea de observações: branco sólido light / #261f22 sólido dark + focus ring original
+    expect(cartHtml).toContain(
+      'bg-white dark:bg-catalog-dark-surface-alt border border-stone-200 dark:border-stone-700 text-foreground focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]',
+    );
+    expect(cartHtml).not.toContain('bg-input-background');
+    // Textos e botões de fechar/quantidade
+    expect(cartHtml).toContain('hover:bg-stone-200 dark:hover:bg-stone-800 text-stone-500');
+    expect(cartHtml).toContain('text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-800');
+
+    const emptyCartHtml = renderToStaticMarkup(
+      <CatalogCartDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        cart={[]}
+        onUpdateQuantity={vi.fn()}
+        onRemoveItem={vi.fn()}
+        onClearCart={vi.fn()}
+        onUpdateCustomName={vi.fn()}
+        customerNotes=""
+        onUpdateCustomerNotes={vi.fn()}
+        businessInfo={{}}
+        subtotal={0}
+        submittingOrder={false}
+        onSendToWhatsApp={vi.fn()}
+      />,
+    );
+    expect(emptyCartHtml).toContain('text-stone-400 space-y-2');
+    expect(emptyCartHtml).toContain('text-sm font-semibold text-stone-600 dark:text-stone-300');
+
+    // Superfície irmã: CatalogOrderSuccessModal
+    const successHtml = renderToStaticMarkup(
+      <CatalogOrderSuccessModal
+        orderInfo={{ orderCode: 'LUI-123', whatsappUrl: 'https://wa.me/5511999990000' }}
+        onClose={vi.fn()}
+        onClearAndFinish={vi.fn()}
+      />,
+    );
+    expect(successHtml).toContain(
+      'bg-white dark:bg-catalog-card-solid rounded-3xl max-w-md w-full p-6 shadow-2xl border border-stone-200/80 dark:border-catalog-dark-border-tint/20',
+    );
+    expect(successHtml).toContain(
+      'text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800',
+    );
+    expect(successHtml).toContain('text-xl font-black text-stone-900 dark:text-stone-100');
+    expect(successHtml).toContain(
+      'bg-stone-50 dark:bg-stone-900/50 border border-stone-200/60 dark:border-stone-800 text-left space-y-1.5 text-xs text-stone-600 dark:text-stone-300',
+    );
+    expect(successHtml).toContain('font-semibold text-stone-800 dark:text-stone-200');
+    expect(successHtml).toContain('text-stone-400 hover:text-stone-600 dark:hover:text-stone-300');
+    expect(successHtml).not.toContain('border-glass-border');
+  });
 });

@@ -34,13 +34,13 @@ export function CatalogOrderSuccessModal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="bg-background rounded-3xl max-w-md w-full p-6 shadow-2xl border border-glass-border relative text-center space-y-5 animate-scale-up focus:outline-none"
+        className="bg-white dark:bg-catalog-card-solid rounded-3xl max-w-md w-full p-6 shadow-2xl border border-stone-200/80 dark:border-catalog-dark-border-tint/20 relative text-center space-y-5 animate-scale-up focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <button 
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+          className="absolute top-4 right-4 p-2 rounded-full text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
           aria-label="Fechar"
           title="Fechar"
         >
@@ -55,20 +55,20 @@ export function CatalogOrderSuccessModal({
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary font-mono font-bold text-xs">
             Pedido #{orderInfo.orderCode}
           </div>
-          <h3 id={titleId} className="text-xl font-black text-foreground tracking-tight">
+          <h3 id={titleId} className="text-xl font-black text-stone-900 dark:text-stone-100 tracking-tight">
             Pedido Enviado com Sucesso!
           </h3>
-          <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+          <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 leading-relaxed">
             Seu pedido foi registrado em nosso ateliê. Abra o WhatsApp para enviar a mensagem com os itens e continuar o atendimento.
           </p>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-muted border border-glass-border text-left space-y-1.5 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2 font-semibold text-foreground">
+        <div className="p-3.5 rounded-2xl bg-stone-50 dark:bg-stone-900/50 border border-stone-200/60 dark:border-stone-800 text-left space-y-1.5 text-xs text-stone-600 dark:text-stone-300">
+          <div className="flex items-center gap-2 font-semibold text-stone-800 dark:text-stone-200">
             <Sparkles size={14} className="text-amber-500" />
             <span>Próximos passos no WhatsApp:</span>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[11px] text-stone-500 dark:text-stone-400">
             Envie a mensagem no aplicativo e informe seu CEP para cálculo do frete e opções de pagamento (PIX ou Cartão).
           </p>
         </div>
@@ -95,7 +95,7 @@ export function CatalogOrderSuccessModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-full py-2 text-muted-foreground hover:text-foreground text-xs font-medium transition-colors cursor-pointer"
+            className="w-full py-2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-300 text-xs font-medium transition-colors cursor-pointer"
           >
             Continuar Comprando
           </button>
