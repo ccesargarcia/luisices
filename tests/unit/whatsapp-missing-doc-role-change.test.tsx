@@ -314,3 +314,138 @@ describe('useWhatsAppMissingChatDocs — proveniência por papel das resoluçõe
     expect(subRecords[0].unsubscribe).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('useWhatsAppMissingChatDocs — snapshot seguido de erro terminal (P2 do #448)', () => {
+  it('admin: snapshot ausente → erro terminal apaga a resolução velha e o merge volta ao fail-safe', async () => {
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf('user-1')],
+      viewer: { uid: 'user-1', isAdmin: true },
+    });
+    expect(subscribeConversationMock).toHaveBeenCalledTimes(1);
+
+    // Snapshot ausente (ex.: cache local) antes da negação do servidor.
+    await act(async () => {
+      subRecords[0].onChat(null);
+    });
+    expect(latestResolved.has(PHONE)).toBe(true);
+    expect(latestResolved.get(PHONE)).toBeNull();
+
+    // Erro terminal do admin: a resolução anterior NÃO pode sobreviver.
+    await act(async () => {
+      subRecords[0].onError(new Error('permission-denied'));
+    });
+    expect(latestResolved.has(PHONE)).toBe(false);
+
+    // Merge volta ao fail-safe (sem dono presumido, selada, fora de "Minhas").
+    const list = buildWhatsAppConversationList({
+      conversations: [],
+      customers: [customerOf('user-1')],
+      orders: noOrders,
+      isAdmin: true,
+      currentUserId: 'user-1',
+      isFilterActive: false,
+      resolvedChatDocs: latestResolved,
+    });
+    const item = list.find((c) => c.phone === PHONE);
+    expect(item).toBeDefined();
+    expect(item!.userId ?? null).toBeNull();
+    expect(item!.readOnly).toBe(true);
+
+    // Tombstone mantém a assinatura encerrada sem loop no mesmo papel.
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf('user-1')],
+      viewer: { uid: 'user-1', isAdmin: true },
+    });
+    expect(subscribeConversationMock).toHaveBeenCalledTimes(1);
+    expect(latestResolved.has(PHONE)).toBe(false);
+
+    // Troca de papel invalida o tombstone e reassina sob o novo papel.
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf('user-1')],
+      viewer: { uid: 'user-1', isAdmin: false },
+    });
+    expect(subscribeConversationMock).toHaveBeenCalledTimes(2);
+    expect(latestResolved.has(PHONE)).toBe(false);
+  });
+
+  it('admin: snapshot com documento existente → erro terminal apaga a resolução velha e falha fechado', async () => {
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf('user-1')],
+      viewer: { uid: 'user-1', isAdmin: true },
+    });
+
+    await act(async () => {
+      subRecords[0].onChat(chatDocOf('user-1'));
+    });
+    expect(latestResolved.get(PHONE)?.userId).toBe('user-1');
+
+    await act(async () => {
+      subRecords[0].onError(new Error('permission-denied'));
+    });
+    expect(latestResolved.has(PHONE)).toBe(false);
+
+    const list = buildWhatsAppConversationList({
+      conversations: [],
+      customers: [customerOf('user-1')],
+      orders: noOrders,
+      isAdmin: true,
+      currentUserId: 'user-1',
+      isFilterActive: false,
+      resolvedChatDocs: latestResolved,
+    });
+    const item = list.find((c) => c.phone === PHONE);
+    expect(item).toBeDefined();
+    expect(item!.userId ?? null).toBeNull();
+    expect(item!.readOnly).toBe(true);
+  });
+
+  it('parceiro: snapshot ausente → erro terminal permanece resolvido-ausente (null)', async () => {
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf('partner-a')],
+      viewer: { uid: 'user-1', isAdmin: false },
+    });
+
+    await act(async () => {
+      subRecords[0].onChat(null);
+    });
+    expect(latestResolved.get(PHONE)).toBeNull();
+
+    await act(async () => {
+      subRecords[0].onError(new Error('permission-denied'));
+    });
+    expect(latestResolved.has(PHONE)).toBe(true);
+    expect(latestResolved.get(PHONE)).toBeNull();
+
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf('partner-a')],
+      viewer: { uid: 'user-1', isAdmin: false },
+    });
+    expect(subscribeConversationMock).toHaveBeenCalledTimes(1);
+    expect(latestResolved.get(PHONE)).toBeNull();
+  });
+
+  it('parceiro: snapshot com documento existente → erro terminal converte para resolvido-ausente (null)', async () => {
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf('partner-a')],
+      viewer: { uid: 'user-1', isAdmin: false },
+    });
+
+    await act(async () => {
+      subRecords[0].onChat(chatDocOf('partner-a'));
+    });
+    expect(latestResolved.get(PHONE)?.userId).toBe('partner-a');
+
+    await act(async () => {
+      subRecords[0].onError(new Error('permission-denied'));
+    });
+    expect(latestResolved.has(PHONE)).toBe(true);
+    expect(latestResolved.get(PHONE)).toBeNull();
+  });
+});

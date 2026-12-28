@@ -125,8 +125,10 @@ export function useWhatsAppMissingChatDocs(params: {
           if (!active) return;
           // Erro terminal NÃO é documento ausente para o admin (a
           // mesma regra da fonte da conversa aberta, P2-1 do #440):
-          // a entrada fica NÃO resolvida e o fail-safe do merge
-          // governa. Só o parceiro comum, cuja leitura de documento
+          // qualquer resolução anterior (ex.: snapshot ausente do
+          // cache antes da negação do servidor) é apagada para o
+          // telefone voltar a NÃO resolvido e o fail-safe do merge
+          // governar. Só o parceiro comum, cuja leitura de documento
           // inexistente/alheio as regras negam, converte o erro em
           // ausente — e para ele a decisão é no-op de qualquer forma.
           const resolved = resolveWhatsAppChatDocStateOnSubscriptionError(
@@ -138,6 +140,13 @@ export function useWhatsAppMissingChatDocs(params: {
               if (prev.get(phone) === null) return prev;
               const next = new Map(prev);
               next.set(phone, null);
+              return next;
+            });
+          } else {
+            setResolvedChatDocs((prev) => {
+              if (!prev.has(phone)) return prev;
+              const next = new Map(prev);
+              next.delete(phone);
               return next;
             });
           }
