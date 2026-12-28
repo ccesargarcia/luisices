@@ -3,12 +3,17 @@
  * de outro parceiro. Fonte única da decisão: lista, cabeçalho, composer e
  * filtro de dono consomem estas funções, sem condicionais duplicados.
  *
- * Regra (decisão de produto fechada): uma conversa é "de outro parceiro"
- * para o espectador quando o dono registrado da conversa
- * (`whatsapp_chats/<phone>.userId`, como ele chega ao cliente) é diferente
- * do uid do usuário logado. O selo só se aplica ao espectador ADMIN —
- * parceiro comum nem recebe conversa alheia na lista (a assinatura e o
- * merge já escopam), então para ele a decisão é sempre "sem selo" (no-op).
+ * Regra (decisão de produto fechada + correção de isolamento 2026-12-28):
+ * uma conversa é "de outro parceiro" para o espectador quando o dono
+ * registrado da conversa (`whatsapp_chats/<phone>.userId`, como ele chega
+ * ao cliente) é diferente do uid do usuário logado.
+ * - ADMIN: visualiza todas; dono diferente ou ausente/inválido → selo
+ *   LIGADO (fail closed), consistente com o authorizeChat.
+ * - PARCEIRO comum (não-admin): quando existe documento/registro com dono
+ *   válido DIFERENTE do uid dele (ou sem uid confirmado), também bloqueia
+ *   (fail closed — nunca mais oferece composer/envio em conversa de outro
+ *   parceiro que morreria no 403). Sem dono válido ou documento ausente
+ *   (conversa nova/sintetizada ou não resolvida), permanece sem selo.
  *
  * Dono ausente ou inválido no dado persistido (campo legado pode vir
  * ausente, vazio ou não-string) → selo LIGADO para o admin (fail closed),
@@ -27,6 +32,29 @@ export interface WhatsAppConversationOwnership {
 
 export type WhatsAppOwnerFilter = 'all' | 'mine' | 'partners';
 
+export type WhatsAppChatOwnershipStatus = 'absent' | 'own' | 'other';
+
+/**
+ * Sentinela para representar posse confirmada de OUTRO parceiro vinda do
+ * callable `checkWhatsAppChatOwnership` sem expor `userId`, nome ou
+ * qualquer dado do documento alheio. Contém prefixo/caractere que não
+ * ocorre em UIDs do Firebase Auth.
+ */
+export const FOREIGN_CHAT_OWNER_SENTINEL = '__scope:other_partner__';
+
+export function createForeignChatOwnershipMarker(phone: string) {
+  return {
+    id: phone,
+    phone,
+    customerName: '',
+    userId: FOREIGN_CHAT_OWNER_SENTINEL,
+    lastMessageText: '',
+    lastMessageTimestamp: '',
+    lastMessageSender: 'customer' as const,
+    unreadCount: 0,
+  };
+}
+
 function recordedOwnerId(chat: WhatsAppConversationOwnership | null | undefined): string | null {
   const owner = chat?.userId;
   return typeof owner === 'string' && owner ? owner : null;
@@ -36,8 +64,12 @@ export function isWhatsAppConversationReadOnlyForViewer(
   viewer: WhatsAppConversationViewer,
   chat: WhatsAppConversationOwnership | null | undefined
 ): boolean {
-  if (!viewer?.isAdmin) return false;
   const owner = recordedOwnerId(chat);
+  if (!viewer?.isAdmin) {
+    if (!owner) return false;
+    if (!viewer?.uid) return true;
+    return owner !== viewer.uid;
+  }
   if (!owner) return true; // sem dono válido no registro: fail closed
   if (!viewer.uid) return true; // admin sem uid confirmado: fail closed
   return owner !== viewer.uid;
@@ -86,6 +118,15 @@ export function isWhatsAppConversationReadOnlyForViewer(
 export interface WhatsAppSelectedConversationSources {
   chatDoc?: WhatsAppConversationOwnership | null;
   customer?: WhatsAppConversationOwnership | null;
+  /**
+   * Verdadeiro quando a assinatura dedicada da conversa selecionada
+   * terminou em ERRO e a posse ainda NÃO foi resolvida (callable de posse
+   * pendente, rejeitado ou respondeu `own` aguardando snapshot). Nesse
+   * estado explícito, a escrita bloqueia (fail-closed) inclusive para o
+   * parceiro comum — diferente de `chatDoc: null` (resolvido-ausente,
+   * conversa nova) e do carregamento inicial sem erro.
+   */
+  ownershipUnresolvedAfterError?: boolean;
 }
 
 /**
@@ -166,7 +207,154 @@ export function resolveWhatsAppSelectedConversationReadOnly(
   if (sources?.chatDoc === null) {
     return isWhatsAppConversationReadOnlyForViewer(viewer, sources.customer ?? undefined);
   }
+  if (sources?.ownershipUnresolvedAfterError) {
+    return true;
+  }
   return isWhatsAppConversationReadOnlyForViewer(viewer, undefined);
+}
+
+/**
+ * Assinatura dedicada do documento da conversa aberta com reinício único
+ * quando o callable de posse resolve `own` após erro terminal (P2C do
+ * Codex no PR #453).
+ *
+ * Em conversa nova, a seleção pode ocorrer antes de `ensureConversation`
+ * criar o documento: nas Rules, doc inexistente gera `permission-denied`
+ * (listener terminal). Quando `checkChatOwnership` resolve `own`, o
+ * listener morto é substituído UMA única vez por ciclo de seleção para
+ * receber o snapshot fresco do documento próprio. Um segundo erro + `own`
+ * não reinicia de novo (trava anti-loop) e mantém o estado não resolvido
+ * (fail-closed). Troca de seleção/desmontagem invalida respostas em voo.
+ */
+export interface SelectedWhatsAppChatDocSubscription {
+  unsubscribe: () => void;
+  retry: () => void;
+}
+
+export function subscribeSelectedWhatsAppChatDoc<
+  TChat extends WhatsAppConversationOwnership,
+>(params: {
+  phone: string;
+  viewer: WhatsAppConversationViewer;
+  subscribeConversation: (
+    phone: string,
+    onChat: (chat: TChat | null) => void,
+    onError: (err: unknown) => void
+  ) => () => void;
+  checkChatOwnership: (
+    phones: string[]
+  ) => Promise<Record<string, WhatsAppChatOwnershipStatus>>;
+  createForeignMarker: (phone: string) => TChat;
+  onStateChange: (
+    state: {
+      phone: string;
+      chat: TChat | null | undefined;
+      ownershipUnresolvedAfterError?: boolean;
+    } | null
+  ) => void;
+}): SelectedWhatsAppChatDocSubscription {
+  const {
+    phone,
+    viewer,
+    subscribeConversation,
+    checkChatOwnership,
+    createForeignMarker,
+    onStateChange,
+  } = params;
+
+  let active = true;
+  let hasRestarted = false;
+  let currentAttemptId = 0;
+  let currentUnsubscribe: (() => void) | null = null;
+
+  const startSubscription = () => {
+    if (!active) return;
+    currentAttemptId += 1;
+    const attemptId = currentAttemptId;
+    if (currentUnsubscribe) {
+      currentUnsubscribe();
+      currentUnsubscribe = null;
+    }
+    let attemptActive = true;
+    const isCurrent = () => active && attemptActive && attemptId === currentAttemptId;
+    const rawUnsubscribe = subscribeConversation(
+      phone,
+      (chat) => {
+        if (!isCurrent()) return;
+        onStateChange({
+          phone,
+          chat,
+          ownershipUnresolvedAfterError: false,
+        });
+      },
+      () => {
+        if (!isCurrent()) return;
+        const errorState = resolveWhatsAppChatDocStateOnSubscriptionError(viewer, phone);
+        if (!errorState) {
+          // Admin: erro terminal permanece não resolvido (fail closed).
+          onStateChange(null);
+          return;
+        }
+        const unresolvedState = {
+          phone,
+          chat: undefined,
+          ownershipUnresolvedAfterError: true,
+        };
+        onStateChange(unresolvedState);
+        void Promise.resolve(checkChatOwnership([phone]))
+          .then((ownership) => {
+            if (!isCurrent()) return;
+            const status = ownership?.[phone];
+            if (status === 'other') {
+              onStateChange({
+                phone,
+                chat: createForeignMarker(phone),
+                ownershipUnresolvedAfterError: false,
+              });
+            } else if (status === 'absent') {
+              onStateChange({
+                phone,
+                chat: null,
+                ownershipUnresolvedAfterError: false,
+              });
+            } else if (status === 'own' && !hasRestarted) {
+              hasRestarted = true;
+              attemptActive = false;
+              startSubscription();
+            } else {
+              onStateChange(unresolvedState);
+            }
+          })
+          .catch(() => {
+            if (isCurrent()) onStateChange(unresolvedState);
+          });
+      }
+    );
+    currentUnsubscribe = () => {
+      attemptActive = false;
+      rawUnsubscribe();
+    };
+  };
+
+  startSubscription();
+
+  return {
+    unsubscribe: () => {
+      active = false;
+      if (currentUnsubscribe) {
+        currentUnsubscribe();
+        currentUnsubscribe = null;
+      }
+    },
+    retry: () => {
+      if (!active) return;
+      // Retry manual explícito abre um ciclo novo: zera o contador de
+      // reinício em `own`, substitui o listener morto e recomeça a
+      // verificação sem enfraquecer o fail-closed enquanto não resolve.
+      hasRestarted = false;
+      startSubscription();
+    },
+  };
 }
 
 /**

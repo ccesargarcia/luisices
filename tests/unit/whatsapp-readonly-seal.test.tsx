@@ -373,4 +373,39 @@ describe('Selo de somente-leitura — UI', () => {
       .join(' ');
     expect(menusText).toContain('Selecionar várias');
   });
+
+  it('posse não verificada (P1 release #454): cópia honesta com botão "Tentar novamente" e sem afirmar que é de outro parceiro', async () => {
+    const onRetryOwnershipCheck = vi.fn();
+    const el = await render(
+      <ChatArea
+        {...areaProps({
+          readOnly: true,
+          ownershipUnresolved: true,
+          onRetryOwnershipCheck,
+        })}
+      />
+    );
+    expect(el.textContent).toContain('Não foi possível verificar esta conversa');
+    expect(el.textContent).toContain('Posse não verificada');
+    expect(el.textContent).not.toContain('Somente leitura — conversa de outro parceiro');
+    expect(el.querySelector('textarea')).toBeNull();
+
+    const retryBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Tentar novamente')
+    );
+    expect(retryBtn).toBeTruthy();
+    await act(async () => {
+      retryBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onRetryOwnershipCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('selo confirmado (other/admin): mantém texto "Somente leitura — conversa de outro parceiro" sem botão de retry', async () => {
+    const el = await render(<ChatArea {...areaProps({ readOnly: true, ownershipUnresolved: false })} />);
+    expect(el.textContent).toContain('conversa de outro parceiro');
+    const retryBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Tentar novamente')
+    );
+    expect(retryBtn).toBeUndefined();
+  });
 });

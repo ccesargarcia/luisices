@@ -4,6 +4,7 @@ import { db, functions, auth } from '../lib/firebase';
 import { WhatsAppMessage, WhatsAppConversation } from '../app/types';
 import { normalizePhoneForWhatsApp } from '../app/utils/whatsapp';
 import { getVercelApiUrl } from '../app/utils/betaHost';
+import { WhatsAppChatOwnershipStatus } from '../app/utils/whatsappConversationAccess';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 
 async function callBetaWhatsAppApi<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -258,6 +259,42 @@ export const firebaseWhatsAppService = {
         onError?.(err);
       }
     );
+  },
+
+  /**
+   * Consulta somente-leitura de posse de conversas (somente o tri-estado
+   * `absent` | `own` | `other`, sem expor dados do documento de outro parceiro).
+   * Usado pelo não-admin para distinguir `permission-denied` de documento
+   * inexistente vs documento de outro parceiro.
+   */
+  async checkChatOwnership(
+    phones: string[]
+  ): Promise<Record<string, WhatsAppChatOwnershipStatus>> {
+    const cleanPhones = Array.from(
+      new Set(phones.map((p) => normalizePhoneForWhatsApp(p)).filter(Boolean))
+    );
+    if (cleanPhones.length === 0) return {};
+
+    const payload = { phones: cleanPhones };
+    const data = await executeWithGcpFallback<{
+      ownership: Record<string, WhatsAppChatOwnershipStatus>;
+    }>(
+      'communicationsAdmin',
+      () =>
+        callBetaWhatsAppApi<{
+          ownership: Record<string, WhatsAppChatOwnershipStatus>;
+        }>('checkWhatsAppChatOwnership', payload),
+      async () => {
+        const callable = httpsCallable<
+          typeof payload,
+          { ownership: Record<string, WhatsAppChatOwnershipStatus> }
+        >(functions, 'checkWhatsAppChatOwnership');
+        const result = await callable(payload);
+        return result.data;
+      }
+    );
+
+    return data?.ownership || {};
   },
 
   /**

@@ -13,6 +13,9 @@ interface ChatInputProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Fase 2: conversa de outro parceiro aberta pelo admin — composer selado. */
   readOnly?: boolean;
+  /** P1 release #454: posse não verificada após erro de assinatura (não-admin). */
+  ownershipUnresolved?: boolean;
+  onRetryOwnershipCheck?: () => void;
 }
 
 export function ChatInput({
@@ -23,6 +26,8 @@ export function ChatInput({
   activeCustomerName,
   textareaRef,
   readOnly = false,
+  ownershipUnresolved = false,
+  onRetryOwnershipCheck,
 }: ChatInputProps) {
   const handleApplyTemplate = (tmpl: (typeof QUICK_TEMPLATES)[0]) => {
     if (readOnly) return;
@@ -55,16 +60,42 @@ export function ChatInput({
         </div>
 
         <div className="p-3 border-t luisices-glass-input shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <div
-            role="note"
-            className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-600"
-          >
-            <Lock className="size-4 shrink-0" />
-            <span>
-              <strong>Somente leitura</strong> — conversa de outro parceiro. Você pode acompanhar o
-              histórico, mas não enviar mensagens nesta conversa.
-            </span>
-          </div>
+          {ownershipUnresolved ? (
+            <div
+              role="note"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-600"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Lock className="size-4 shrink-0" />
+                <span>
+                  <strong>Não foi possível verificar esta conversa</strong> — o envio está
+                  bloqueado até confirmarmos a posse.
+                </span>
+              </div>
+              {onRetryOwnershipCheck && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onRetryOwnershipCheck}
+                  className="h-7 px-2.5 text-xs border-amber-500/40 text-amber-700 hover:bg-amber-500/15 shrink-0 cursor-pointer"
+                >
+                  Tentar novamente
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div
+              role="note"
+              className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-600"
+            >
+              <Lock className="size-4 shrink-0" />
+              <span>
+                <strong>Somente leitura</strong> — conversa de outro parceiro. Você pode acompanhar o
+                histórico, mas não enviar mensagens nesta conversa.
+              </span>
+            </div>
+          )}
         </div>
       </>
     );

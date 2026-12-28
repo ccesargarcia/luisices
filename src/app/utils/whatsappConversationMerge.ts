@@ -97,6 +97,8 @@ export function buildWhatsAppConversationList({
     if (ord.customerId) allowedCustomerIds.add(ord.customerId);
   }
 
+  const resolvedExistingPhones = new Set<string>();
+
   // Consideração de UM documento de conversa (da lista ou da fonte
   // dedicada): mesmas regras de telefone e de escopo para as duas
   // origens — documento resolvido não é atalho em volta do recorte de
@@ -110,6 +112,21 @@ export function buildWhatsAppConversationList({
     const chatPhone = normalizePhoneForWhatsApp(chat.phone);
     if (!chatPhone) {
       return;
+    }
+    // Isolamento por parceiro (aceite de produção 2026-12-28):
+    // para não-admin, documento registrado com dono válido DIFERENTE
+    // do uid dele (ou sem uid confirmado) é EXCLUÍDO na construção —
+    // não entra na lista nem pode ser ressuscitado por busca,
+    // filterMode ou ownerFilter. Também registra o telefone em
+    // `resolvedExistingPhones` para impedir síntese fantasma a partir
+    // do cadastro de cliente do parceiro A.
+    if (!isAdmin) {
+      const docOwner =
+        typeof chat.userId === 'string' && chat.userId ? chat.userId : null;
+      if (docOwner && (!currentUserId || docOwner !== currentUserId)) {
+        resolvedExistingPhones.add(chatPhone);
+        return;
+      }
     }
     if (isFilterActive) {
       const isBelongingCustomer =
@@ -145,7 +162,6 @@ export function buildWhatsAppConversationList({
   // parceiro. Telefones com documento existente ficam marcados: mesmo
   // quando o escopo exclui o documento, o loop de clientes NÃO
   // sintetiza linha-fantasma para ele.
-  const resolvedExistingPhones = new Set<string>();
   if (resolvedChatDocs) {
     for (const [phone, doc] of resolvedChatDocs) {
       if (!doc) continue;

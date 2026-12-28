@@ -12,10 +12,11 @@ import {
 import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
 import { useWhatsAppMissingChatDocs } from '../hooks/useWhatsAppMissingChatDocs';
 import {
+  createForeignChatOwnershipMarker,
   resolveWhatsAppBulkDeleteConfirmAction,
-  resolveWhatsAppChatDocStateOnSubscriptionError,
   resolveWhatsAppSealFlipCleanup,
   resolveWhatsAppSelectedConversationReadOnly,
+  subscribeSelectedWhatsAppChatDoc,
   WhatsAppOwnerFilter,
 } from '../utils/whatsappConversationAccess';
 import { secureRandomId } from '../utils/random';
@@ -199,38 +200,29 @@ export function WhatsAppChat() {
   // estado ausente/divergente = fonte ainda não resolveu.
   const [selectedChatDocState, setSelectedChatDocState] = useState<{
     phone: string;
-    chat: WhatsAppConversation | null;
+    chat: WhatsAppConversation | null | undefined;
+    ownershipUnresolvedAfterError?: boolean;
   } | null>(null);
 
+  const selectedChatDocRetryRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
-    if (!selectedPhone) return;
-    let active = true;
-    const unsubscribe = firebaseWhatsAppService.subscribeConversation(
-      selectedPhone,
-      (chat) => {
-        if (active) setSelectedChatDocState({ phone: selectedPhone, chat });
-      },
-      () => {
-        // Erro terminal da assinatura NÃO é documento ausente para o
-        // admin (P2-1 da re-review): para ele, a fonte fica NÃO
-        // resolvida e o fail closed do resolver governa — o cliente
-        // casado não destrava. Só o parceiro comum, cuja leitura de
-        // documento inexistente/alheio as regras negam, converte o
-        // erro em ausente (e para ele a decisão é no-op de qualquer
-        // forma). Ver resolveWhatsAppChatDocStateOnSubscriptionError.
-        if (active) {
-          setSelectedChatDocState(
-            resolveWhatsAppChatDocStateOnSubscriptionError(
-              { uid: user?.uid, isAdmin },
-              selectedPhone
-            )
-          );
-        }
-      }
-    );
+    if (!selectedPhone) {
+      selectedChatDocRetryRef.current = null;
+      return;
+    }
+    const handle = subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
+      phone: selectedPhone,
+      viewer: { uid: user?.uid, isAdmin },
+      subscribeConversation: firebaseWhatsAppService.subscribeConversation,
+      checkChatOwnership: firebaseWhatsAppService.checkChatOwnership,
+      createForeignMarker: createForeignChatOwnershipMarker,
+      onStateChange: setSelectedChatDocState,
+    });
+    selectedChatDocRetryRef.current = handle.retry;
     return () => {
-      active = false;
-      unsubscribe();
+      selectedChatDocRetryRef.current = null;
+      handle.unsubscribe();
     };
   }, [selectedPhone, isAdmin, user?.uid]);
 
@@ -238,6 +230,11 @@ export function WhatsAppChat() {
     selectedChatDocState && selectedChatDocState.phone === selectedPhone
       ? selectedChatDocState.chat
       : undefined;
+
+  const selectedOwnershipUnresolvedAfterError =
+    selectedChatDocState && selectedChatDocState.phone === selectedPhone
+      ? Boolean(selectedChatDocState.ownershipUnresolvedAfterError)
+      : false;
 
   // Cliente casado pelo telefone da conversa selecionada — a fonte da
   // sintetizada quando o documento não existe. É o PRIMEIRO cliente da
@@ -260,8 +257,9 @@ export function WhatsAppChat() {
       resolveWhatsAppSelectedConversationReadOnly({ uid: user?.uid, isAdmin }, selectedPhone, {
         chatDoc: selectedChatDoc,
         customer: selectedCustomer,
+        ownershipUnresolvedAfterError: selectedOwnershipUnresolvedAfterError,
       }),
-    [selectedPhone, selectedChatDoc, selectedCustomer, user?.uid, isAdmin]
+    [selectedPhone, selectedChatDoc, selectedCustomer, selectedOwnershipUnresolvedAfterError, user?.uid, isAdmin]
   );
 
   // Fase 2: se o selo liga com a conversa já aberta (erro terminal da
@@ -773,6 +771,12 @@ export function WhatsAppChat() {
             onClearSelection={handleClearSelection}
             onBulkDelete={handleOpenBulkDelete}
             readOnly={selectedReadOnly}
+            ownershipUnresolved={selectedOwnershipUnresolvedAfterError}
+            onRetryOwnershipCheck={
+              selectedOwnershipUnresolvedAfterError
+                ? () => selectedChatDocRetryRef.current?.()
+                : undefined
+            }
           />
         </div>
       </div>

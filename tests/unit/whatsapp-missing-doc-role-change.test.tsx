@@ -39,13 +39,15 @@ import { WhatsAppConversationViewer } from '../../src/app/utils/whatsappConversa
  * resultante na célula decisiva.
  */
 
-const { subscribeConversationMock } = vi.hoisted(() => ({
+const { subscribeConversationMock, checkChatOwnershipMock } = vi.hoisted(() => ({
   subscribeConversationMock: vi.fn(),
+  checkChatOwnershipMock: vi.fn(),
 }));
 
 vi.mock('../../src/services/firebaseWhatsAppService', () => ({
   firebaseWhatsAppService: {
     subscribeConversation: subscribeConversationMock,
+    checkChatOwnership: checkChatOwnershipMock,
   },
 }));
 
@@ -120,6 +122,8 @@ beforeEach(() => {
   subRecords.length = 0;
   latestResolved = new Map();
   subscribeConversationMock.mockReset();
+  checkChatOwnershipMock.mockReset();
+  checkChatOwnershipMock.mockResolvedValue({ [PHONE]: 'absent' });
   subscribeConversationMock.mockImplementation(
     (
       phone: string,
@@ -159,8 +163,10 @@ describe('useWhatsAppMissingChatDocs — proveniência por papel das resoluçõe
 
     await act(async () => {
       subRecords[0].onError(new Error('permission-denied'));
+      await Promise.resolve();
+      await Promise.resolve();
     });
-    // Semântica de parceiro: erro = resolvido-ausente.
+    // Semântica de parceiro (com callable confirmando absent): resolvido-ausente.
     expect(latestResolved.get(PHONE)).toBeNull();
 
     // PROMOÇÃO AO VIVO: o AuthContext entrega isAdmin=true sem
