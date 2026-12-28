@@ -157,6 +157,93 @@ describe('mergeWhatsAppConversations — conversa sem telefone fora do merge (bl
     expect(noMatch).toHaveLength(0);
   });
 
+  it('vínculo gravado na conversa MANDA sobre o match por telefone (identidade e pedidos são do cliente vinculado)', () => {
+    // Mesmo telefone cadastrado como cliente de dois parceiros: a conversa
+    // está vinculada ao cliente A, mas a lista também tem o cliente B com o
+    // mesmo telefone (por último — na regra antiga, o último match vencia e
+    // a identidade da conversa virava a do parceiro errado).
+    const recordedChat = {
+      id: '5511975526876',
+      phone: '5511975526876',
+      customerName: 'Nome Gravado Na Conversa',
+      customerId: 'cust-a',
+      lastMessageText: 'Oi',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const custA = {
+      id: 'cust-a',
+      name: 'Cliente Da Amanda',
+      phone: '(11) 97552-6876',
+      createdAt: '2026-12-01T12:00:00.000Z',
+    } as unknown as Customer;
+    const custB = {
+      id: 'cust-b',
+      name: 'Cliente Do Caio',
+      phone: '(11) 97552-6876',
+      createdAt: '2026-12-01T12:00:00.000Z',
+    } as unknown as Customer;
+    const orderA = {
+      customerId: 'cust-a',
+      customerPhone: '5511888887777',
+      productName: 'Produto A',
+      quantity: 2,
+    } as unknown as Order;
+    const orderB = {
+      customerId: 'cust-b',
+      customerPhone: '5511777776666',
+      productName: 'Produto B',
+      quantity: 1,
+    } as unknown as Order;
+
+    const list = mergeWhatsAppConversations({
+      conversations: [recordedChat],
+      customers: [custA, custB],
+      orders: [orderA, orderB],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'user-1',
+      isFilterActive: false,
+    });
+
+    const item = list.find((c) => c.phone === '5511975526876');
+    expect(item).toBeDefined();
+    expect(item!.customerId).toBe('cust-a');
+    expect(item!.customerName).toBe('Nome Gravado Na Conversa');
+    // Pedidos contados são os do cliente vinculado (ou do telefone da conversa).
+    expect(item!.orderCount).toBe(1);
+    expect(item!.lastOrderSummary).toContain('Produto A');
+  });
+
+  it('conversa SEM vínculo gravado continua adotando o cliente casado por telefone', () => {
+    const unlinkedChat = {
+      id: '5511999998888',
+      phone: '5511999998888',
+      customerName: '5511999998888',
+      customerId: undefined,
+      lastMessageText: 'Oi',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const list = mergeWhatsAppConversations({
+      conversations: [unlinkedChat],
+      customers: [customer],
+      orders: [] as Order[],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'user-1',
+      isFilterActive: false,
+    });
+    const item = list.find((c) => c.phone === '5511999998888');
+    expect(item).toBeDefined();
+    expect(item!.customerId).toBe('cust-1');
+    expect(item!.customerName).toBe('Mariana Silva');
+  });
+
   it('comportamento preservado: conversa válida de número cru diferente do cliente casa pelo normalizado', () => {
     // chat.phone cru '5511999998888' x cliente '(11) 99999-8888': o merge
     // enriquece a conversa existente em vez de criar entrada sintética.
