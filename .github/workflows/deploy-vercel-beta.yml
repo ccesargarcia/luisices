@@ -95,6 +95,59 @@ jobs:
               echo "Último run ancestral de ${label} (${workflow_file}) para ${SOURCE_SHA} não passou (run ${found_id}, head_sha ${found_sha}, status=${found_status}, conclusion=${found_conclusion}); Beta não será publicado." >&2
               exit 1
             fi
+
+            local pathspec_file
+            pathspec_file="$(mktemp)"
+            if ! python3 - ".github/workflows/${workflow_file}" > "$pathspec_file" <<'PY'
+          import sys
+          import yaml
+
+          wf_path = sys.argv[1]
+          with open(wf_path, 'r', encoding='utf-8') as f:
+              doc = yaml.safe_load(f)
+
+          if not isinstance(doc, dict):
+              raise SystemExit(f'YAML inválido em {wf_path}')
+
+          # No YAML 1.1, a chave 'on' vira booleano True no yaml.safe_load.
+          on_cfg = doc.get('on') if 'on' in doc else doc.get(True)
+          if not isinstance(on_cfg, dict):
+              raise SystemExit(f'Seção on ausente ou inválida em {wf_path}')
+
+          push_cfg = on_cfg.get('push')
+          if not isinstance(push_cfg, dict):
+              raise SystemExit(f'Seção on.push ausente ou inválida em {wf_path}')
+
+          paths = push_cfg.get('paths')
+          paths_ignore = push_cfg.get('paths-ignore')
+
+          if isinstance(paths, list) and len(paths) > 0:
+              entries = [str(p) for p in paths]
+          elif isinstance(paths_ignore, list) and len(paths_ignore) > 0:
+              entries = ['.'] + [f':(exclude){p}' for p in paths_ignore]
+          else:
+              raise SystemExit(f'Filtro on.push.paths / paths-ignore não encontrado em {wf_path}')
+
+          sys.stdout.buffer.write(b'\0'.join(e.encode('utf-8') for e in entries) + b'\0')
+          PY
+            then
+              rm -f "$pathspec_file"
+              echo "Falha ao extrair filtro de paths de .github/workflows/${workflow_file}; Beta não será publicado." >&2
+              exit 1
+            fi
+
+            local -a pathspec=()
+            mapfile -d '' -t pathspec < "$pathspec_file"
+            rm -f "$pathspec_file"
+            if [ "${#pathspec[@]}" -eq 0 ]; then
+              echo "Filtro de paths vazio em .github/workflows/${workflow_file}; Beta não será publicado." >&2
+              exit 1
+            fi
+
+            if ! git diff --quiet "$found_sha" "$SOURCE_SHA" -- "${pathspec[@]}"; then
+              echo "Existem mudanças relevantes para ${label} (${workflow_file}) após o run ${found_id} (head_sha ${found_sha}) até ${SOURCE_SHA}; Beta não será publicado." >&2
+              exit 1
+            fi
             echo "${label} aprovado: run ${found_id} (head_sha ${found_sha})."
           }
 
