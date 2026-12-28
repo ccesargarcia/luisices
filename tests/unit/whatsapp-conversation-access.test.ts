@@ -346,3 +346,102 @@ describe('selo da conversa aberta × filtros de apresentação (Codex PR #440)',
     expect(viaStages).toEqual(viaMerge);
   });
 });
+
+/**
+ * 2º achado do Codex no PR #440 ("Resolve ownership for newly created
+ * custom-number chats"): admin inicia conversa por Número Avulso com
+ * número SEM cliente e SEM conversa existente. O `ensure` criava o
+ * documento SEM `lastMessageTimestamp`; a assinatura da lista ordena
+ * por esse campo e o Firestore exclui da query documentos sem o campo
+ * ordenado — nenhuma fonte do resolver (lista mesclada completa, array
+ * cru) recebia a conversa nova, a decisão fail-clausurava e o composer
+ * ficava desabilitado para sempre (a primeira mensagem, que gravaria
+ * o campo, nunca saía). Correção na RAIZ (backend): o ensure completa
+ * o documento com o `lastMessageTimestamp` da criação quando o campo
+ * está ausente (tests/unit/whatsapp-conversation-core.test.ts cobre a
+ * emissão, com fail-first). Aqui, a cadeia do cliente com o documento
+ * EXATAMENTE como a assinatura passa a entregá-lo: ele entra na lista
+ * completa e a conversa aberta do criador decide SEM selo.
+ */
+describe('conversa criada por Número Avulso (Codex PR #440, 2º achado)', () => {
+  const buildBase = {
+    orders: [] as Order[],
+    customers: [] as Customer[],
+    isFilterActive: false,
+  };
+
+  function ensuredDoc(phone: string, userId: string): WhatsAppConversation {
+    // Documento como o ensure o grava após a correção e a assinatura o
+    // entrega: dono = quem criou (Número Avulso não tem cliente, então
+    // authorizeChat define customerOwner || uid = uid do criador) e
+    // lastMessageTimestamp = instante da criação.
+    return {
+      id: phone,
+      phone,
+      customerName: phone,
+      customerId: null,
+      userId,
+      lastMessageText: '',
+      lastMessageTimestamp: '2026-12-27T23:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+  }
+
+  it('admin cria por Número Avulso: o documento entra na lista completa e a conversa aberta NÃO é selada', () => {
+    const raw = [ensuredDoc('5511988887777', 'admin-1')];
+    const complete = buildWhatsAppConversationList({
+      ...buildBase,
+      conversations: raw,
+      isAdmin: true,
+      currentUserId: 'admin-1',
+    });
+    expect(complete.find((c) => c.phone === '5511988887777')).toBeDefined();
+    expect(complete[0].readOnly).toBe(false);
+    const decision = resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
+      merged: complete,
+      raw,
+    });
+    expect(decision).toBe(false); // o criador envia a primeira mensagem
+  });
+
+  it('espelho: documento de parceiro (criado via cliente dele) aberto pelo admin continua selado', () => {
+    const raw = [ensuredDoc('5511988887777', 'partner-a')];
+    const complete = buildWhatsAppConversationList({
+      ...buildBase,
+      conversations: raw,
+      isAdmin: true,
+      currentUserId: 'admin-1',
+    });
+    expect(complete[0].readOnly).toBe(true);
+    const decision = resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
+      merged: complete,
+      raw,
+    });
+    expect(decision).toBe(true);
+  });
+
+  it('parceiro abre a própria conversa de Número Avulso: sem selo (no-op)', () => {
+    const raw = [ensuredDoc('5511988887777', 'partner-a')];
+    const complete = buildWhatsAppConversationList({
+      ...buildBase,
+      conversations: raw,
+      isAdmin: false,
+      currentUserId: 'partner-a',
+    });
+    expect(complete.find((c) => c.phone === '5511988887777')).toBeDefined();
+    const decision = resolveWhatsAppSelectedConversationReadOnly(partner, '5511988887777', {
+      merged: complete,
+      raw,
+    });
+    expect(decision).toBe(false);
+  });
+
+  it('fail closed permanece: número que nenhuma fonte conhece segue selado para o admin', () => {
+    const decision = resolveWhatsAppSelectedConversationReadOnly(admin, '5511000000000', {
+      merged: [],
+      raw: [],
+    });
+    expect(decision).toBe(true);
+  });
+});

@@ -43,14 +43,31 @@ async function ensureWhatsAppConversationCore({ request, db, chatScope, normaliz
     }
   }
   const chatOwner = await chatScope(request, cleanPhone, { customerId, create: true });
-  await db.collection('whatsapp_chats').doc(cleanPhone).set({
+  const chatRef = db.collection('whatsapp_chats').doc(cleanPhone);
+  const chatData = {
     userId: chatOwner,
     id: cleanPhone,
     phone: cleanPhone,
     customerName: customerName || cleanPhone,
     customerId: customerId || null,
     updatedAt: serverTimestamp(),
-  }, { merge: true });
+  };
+  // A assinatura da lista (subscribeConversations) ordena por
+  // lastMessageTimestamp, e o Firestore EXCLUI da query documentos sem
+  // o campo ordenado: uma conversa criada aqui sem ele nascia invisível
+  // para a lista e para todas as fontes do selo de somente-leitura —
+  // a conversa aberta do próprio criador (ex.: Número Avulso, sem
+  // cliente e sem conversa prévia) fail-clausurava e a primeira
+  // mensagem, que gravaria o campo, nunca saía. Completa o documento
+  // com o instante da criação (string ISO, o formato de todos os
+  // escritores do campo) SOMENTE quando o campo está ausente: quem já
+  // tem timestamp gravado (inclusive null, estado pós-exclusão) não é
+  // tocado — reinicializar conversa existente não reordena a lista.
+  const existingChat = await chatRef.get();
+  if (!existingChat.exists || existingChat.data().lastMessageTimestamp === undefined) {
+    chatData.lastMessageTimestamp = new Date().toISOString();
+  }
+  await chatRef.set(chatData, { merge: true });
   return { success: true };
 }
 
