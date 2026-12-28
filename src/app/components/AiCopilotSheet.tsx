@@ -1207,15 +1207,16 @@ export function AiCopilotSheet({
                 />
                 <div className="min-w-0">
                   <span className="text-xs font-semibold truncate block text-foreground">{attachedImage.name}</span>
-                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium block">Pronta para análise multimodal com IA ✨</span>
+                  <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium block">Pronta para análise multimodal com IA</span>
                 </div>
               </div>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-7 text-muted-foreground hover:text-destructive shrink-0"
+                className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:size-8 text-muted-foreground hover:text-destructive shrink-0"
                 onClick={() => setAttachedImage(null)}
+                aria-label="Remover anexo"
                 title="Remover anexo"
               >
                 <X className="size-4" />
@@ -1245,8 +1246,9 @@ export function AiCopilotSheet({
               type="button"
               variant="outline"
               size="icon"
-              className="shrink-0 h-[40px] w-[40px] text-muted-foreground hover:text-foreground"
+              className="shrink-0 h-11 w-11 sm:h-[40px] sm:w-[40px] text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
+              aria-label="Anexar foto ou referência para a IA analisar"
               title="Anexar foto ou referência para a IA analisar"
               disabled={loading}
             >
@@ -1280,8 +1282,9 @@ export function AiCopilotSheet({
               type="submit"
               size="icon"
               disabled={(!input.trim() && !attachedImage) || loading}
-              className="shrink-0 h-[40px] min-w-[40px] px-2"
-              title='Enviar mensagem'
+              className="shrink-0 h-11 min-w-[44px] sm:h-[40px] sm:min-w-[40px] px-2"
+              aria-label="Enviar mensagem"
+              title="Enviar mensagem"
             >
               {loading ? (
                 <Loader2 className="size-4 animate-spin" />

@@ -608,7 +608,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
                 <Label htmlFor="sp-customizable" className="text-xs font-semibold cursor-pointer flex items-center gap-1.5">
-                  <Sparkles size={13} className="text-[#613d3e] dark:text-[#f4b7b9]" />
+                  <Sparkles size={13} className="text-catalog-accent-light dark:text-catalog-accent-dark" />
                   Permite Personalização com Nome ou Tema
                 </Label>
                 <p className="text-[11px] text-muted-foreground">

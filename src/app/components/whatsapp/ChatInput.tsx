@@ -1,5 +1,5 @@
 import React, { forwardRef } from 'react';
-import { Send, Loader2, Sparkles } from 'lucide-react';
+import { Send, Loader2, Sparkles, Lock } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
 import { QUICK_TEMPLATES } from './constants';
@@ -11,6 +11,8 @@ interface ChatInputProps {
   onSend: () => void;
   activeCustomerName?: string;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** Fase 2: conversa de outro parceiro aberta pelo admin — composer selado. */
+  readOnly?: boolean;
 }
 
 export function ChatInput({
@@ -20,14 +22,53 @@ export function ChatInput({
   onSend,
   activeCustomerName,
   textareaRef,
+  readOnly = false,
 }: ChatInputProps) {
   const handleApplyTemplate = (tmpl: (typeof QUICK_TEMPLATES)[0]) => {
+    if (readOnly) return;
     const generated = tmpl.getText(activeCustomerName || '');
     setInputText(generated);
     if (textareaRef.current) {
       textareaRef.current.focus();
     }
   };
+
+  if (readOnly) {
+    return (
+      <>
+        <div className="px-3 py-2 border-t luisices-glass flex items-center gap-1.5 overflow-x-auto shrink-0">
+          <span className="text-[10px] font-semibold text-muted-foreground shrink-0 uppercase tracking-wide flex items-center gap-1">
+            <Sparkles className="size-3 text-amber-500" />
+            Modelos Rápidos:
+          </span>
+          {QUICK_TEMPLATES.map((tmpl) => (
+            <button
+              key={tmpl.id}
+              type="button"
+              disabled
+              title="Somente leitura — conversa de outro parceiro"
+              className="text-[11px] px-2.5 py-1 rounded-md bg-background border text-muted-foreground shrink-0 font-medium opacity-50 cursor-not-allowed"
+            >
+              {tmpl.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="p-3 border-t luisices-glass-input shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div
+            role="note"
+            className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-600"
+          >
+            <Lock className="size-4 shrink-0" />
+            <span>
+              <strong>Somente leitura</strong> — conversa de outro parceiro. Você pode acompanhar o
+              histórico, mas não enviar mensagens nesta conversa.
+            </span>
+          </div>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>

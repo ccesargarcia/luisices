@@ -890,7 +890,7 @@ export function ArtisanPricingPage() {
       setHasPendingSale(false);
       refreshOrders();
       if (inventoryUpdated) {
-        toast.success(`🎉 Venda lançada com sucesso! Pedido ${order.orderNumber} registrado no Dashboard.`);
+        toast.success(`Venda lançada com sucesso! Pedido ${order.orderNumber} registrado no Início.`);
       } else {
         toast.warning(`Pedido ${order.orderNumber} criado, mas o estoque não foi atualizado por completo. Confira os insumos utilizados.`);
       }
@@ -1811,7 +1811,7 @@ export function ArtisanPricingPage() {
                   </div>
 
                   {/* Card Rosa de Markup / Margem de Lucro */}
-                  <div className="rounded-2xl p-4 sm:p-5 bg-[#fdf2f7] dark:bg-pink-950/25 border border-pink-200/90 dark:border-pink-900/50 space-y-3.5 shadow-2xs">
+                  <div className="rounded-2xl p-4 sm:p-5 bg-pricing-accent-surface dark:bg-pink-950/25 border border-pink-200/90 dark:border-pink-900/50 space-y-3.5 shadow-2xs">
                     {/* Linha Superior: Rótulo Dinâmico + Dropdown [ Markup v ] + Badge [ 490% ] */}
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-semibold text-xs sm:text-sm text-foreground">
@@ -1830,7 +1830,7 @@ export function ArtisanPricingPage() {
                         </Select>
 
                         {/* Badge roxa/vinho com o valor percentual */}
-                        <span className="inline-flex items-center justify-center min-w-16 px-3.5 py-1 rounded-full bg-[#8c3570] dark:bg-[#a64386] text-white font-bold text-xs sm:text-sm shadow-xs">
+                        <span className="inline-flex items-center justify-center min-w-16 px-3.5 py-1 rounded-full bg-pricing-accent dark:bg-pricing-accent-dark-badge text-white font-bold text-xs sm:text-sm shadow-xs">
                           {pricingMode === 'markup' ? `${markupPercent}%` : `${profitMarginPercent}%`}
                         </span>
                       </div>
@@ -1844,7 +1844,7 @@ export function ArtisanPricingPage() {
                       step={pricingMode === 'markup' ? 5 : 1}
                       value={pricingMode === 'markup' ? markupPercent : profitMarginPercent}
                       onChange={(e) => handleSliderChange(Number(e.target.value))}
-                      className="w-full h-2 rounded-lg bg-pink-200 dark:bg-pink-900/60 accent-[#8c3570] cursor-pointer"
+                      className="w-full h-2 rounded-lg bg-pink-200 dark:bg-pink-900/60 accent-pricing-accent cursor-pointer"
                     />
 
                     {/* Texto explicativo dinâmico */}
@@ -1889,14 +1889,14 @@ export function ArtisanPricingPage() {
                         onClick={() => setPaymentMethod('pix')}
                         className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
                           paymentMethod === 'pix'
-                            ? 'border-[#8c3570] bg-pink-50/60 dark:bg-pink-950/30 ring-1 ring-[#8c3570]'
+                            ? 'border-pricing-accent bg-pink-50/60 dark:bg-pink-950/30 ring-1 ring-pricing-accent'
                             : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                         }`}
                       >
                         <div className={`size-4.5 rounded-full border flex items-center justify-center shrink-0 ${
-                          paymentMethod === 'pix' ? 'border-[#8c3570]' : 'border-slate-300 dark:border-slate-600'
+                          paymentMethod === 'pix' ? 'border-pricing-accent' : 'border-slate-300 dark:border-slate-600'
                         }`}>
-                          {paymentMethod === 'pix' && <div className="size-2.5 rounded-full bg-[#8c3570]" />}
+                          {paymentMethod === 'pix' && <div className="size-2.5 rounded-full bg-pricing-accent" />}
                         </div>
                         <div className="size-8 rounded-lg bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
                           <svg className="size-4.5" viewBox="0 0 512 512" fill="currentColor">
@@ -1915,14 +1915,14 @@ export function ArtisanPricingPage() {
                         onClick={() => setPaymentMethod('cartao')}
                         className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
                           paymentMethod === 'cartao'
-                            ? 'border-[#8c3570] bg-pink-50/60 dark:bg-pink-950/30 ring-1 ring-[#8c3570]'
+                            ? 'border-pricing-accent bg-pink-50/60 dark:bg-pink-950/30 ring-1 ring-pricing-accent'
                             : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                         }`}
                       >
                         <div className={`size-4.5 rounded-full border flex items-center justify-center shrink-0 ${
-                          paymentMethod === 'cartao' ? 'border-[#8c3570]' : 'border-slate-300 dark:border-slate-600'
+                          paymentMethod === 'cartao' ? 'border-pricing-accent' : 'border-slate-300 dark:border-slate-600'
                         }`}>
-                          {paymentMethod === 'cartao' && <div className="size-2.5 rounded-full bg-[#8c3570]" />}
+                          {paymentMethod === 'cartao' && <div className="size-2.5 rounded-full bg-pricing-accent" />}
                         </div>
                         <div className="size-8 rounded-lg bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-400 flex items-center justify-center shrink-0">
                           <CreditCard className="size-4.5" />
@@ -1939,14 +1939,14 @@ export function ArtisanPricingPage() {
                         onClick={() => setPaymentMethod('dinheiro')}
                         className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
                           paymentMethod === 'dinheiro'
-                            ? 'border-[#8c3570] bg-pink-50/60 dark:bg-pink-950/30 ring-1 ring-[#8c3570]'
+                            ? 'border-pricing-accent bg-pink-50/60 dark:bg-pink-950/30 ring-1 ring-pricing-accent'
                             : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                         }`}
                       >
                         <div className={`size-4.5 rounded-full border flex items-center justify-center shrink-0 ${
-                          paymentMethod === 'dinheiro' ? 'border-[#8c3570]' : 'border-slate-300 dark:border-slate-600'
+                          paymentMethod === 'dinheiro' ? 'border-pricing-accent' : 'border-slate-300 dark:border-slate-600'
                         }`}>
-                          {paymentMethod === 'dinheiro' && <div className="size-2.5 rounded-full bg-[#8c3570]" />}
+                          {paymentMethod === 'dinheiro' && <div className="size-2.5 rounded-full bg-pricing-accent" />}
                         </div>
                         <div className="size-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                           <Banknote className="size-4.5" />
@@ -1963,9 +1963,9 @@ export function ArtisanPricingPage() {
                   <div className="space-y-2 pt-2 border-t">
                     <div className="flex justify-between items-center text-xs">
                       <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                        🔒 Sinal de Entrada / Início da Produção:
+                        Sinal de Entrada / Início da Produção:
                       </Label>
-                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] dark:bg-amber-950/60 dark:text-amber-300 font-semibold shadow-2xs">
+                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-pricing-deposit-badge-bg text-pricing-deposit-badge-fg dark:bg-amber-950/60 dark:text-amber-300 font-semibold shadow-2xs">
                         {depositOption === '100' ? '100% À vista' : `${depositOption}% Entrada`}
                       </span>
                     </div>
@@ -1976,7 +1976,7 @@ export function ArtisanPricingPage() {
                         onClick={() => setDepositOption('50')}
                         className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition-all ${
                           depositOption === '50'
-                            ? 'bg-[#8c3570] text-white border-[#8c3570] shadow-xs'
+                            ? 'bg-pricing-accent text-white border-pricing-accent shadow-xs'
                             : 'bg-muted/40 hover:bg-muted border-border text-muted-foreground'
                         }`}
                       >
@@ -1988,7 +1988,7 @@ export function ArtisanPricingPage() {
                         onClick={() => setDepositOption('30')}
                         className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition-all ${
                           depositOption === '30'
-                            ? 'bg-[#8c3570] text-white border-[#8c3570] shadow-xs'
+                            ? 'bg-pricing-accent text-white border-pricing-accent shadow-xs'
                             : 'bg-muted/40 hover:bg-muted border-border text-muted-foreground'
                         }`}
                       >
@@ -2000,7 +2000,7 @@ export function ArtisanPricingPage() {
                         onClick={() => setDepositOption('100')}
                         className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition-all ${
                           depositOption === '100'
-                            ? 'bg-[#8c3570] text-white border-[#8c3570] shadow-xs'
+                            ? 'bg-pricing-accent text-white border-pricing-accent shadow-xs'
                             : 'bg-muted/40 hover:bg-muted border-border text-muted-foreground'
                         }`}
                       >
@@ -2012,7 +2012,7 @@ export function ArtisanPricingPage() {
                         onClick={() => setDepositOption('custom')}
                         className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition-all ${
                           depositOption === 'custom'
-                            ? 'bg-[#8c3570] text-white border-[#8c3570] shadow-xs'
+                            ? 'bg-pricing-accent text-white border-pricing-accent shadow-xs'
                             : 'bg-muted/40 hover:bg-muted border-border text-muted-foreground'
                         }`}
                       >
@@ -2112,10 +2112,10 @@ export function ArtisanPricingPage() {
           <Card className="shadow-xs border-border/80">
             <CardHeader className="pb-3 border-b">
               <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                📋 Orçamentos Gerados (Aguardando Aprovação do Cliente)
+                Orçamentos Gerados (Aguardando Aprovação do Cliente)
               </CardTitle>
               <CardDescription className="text-xs">
-                Quando o cliente fechar, clique em "Aprovar Venda" para registrar a venda no Dashboard. Se não fechar, clique em "Cancelar".
+                Quando o cliente fechar, clique em "Aprovar Venda" para registrar a venda no Início. Se não fechar, clique em "Cancelar".
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-4">

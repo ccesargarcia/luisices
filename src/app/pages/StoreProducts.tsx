@@ -789,7 +789,7 @@ export function StoreProducts() {
 
                 {/* Selo de Destaque */}
                 {prod.badge && (
-                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#613d3e] text-white shadow-xs z-10">
+                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-store-preview-primary text-white shadow-xs z-10">
                     {prod.badge}
                   </span>
                 )}
@@ -930,7 +930,7 @@ export function StoreProducts() {
                       {prod.name}
                     </h3>
                     {prod.badge && (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#613d3e] text-white shrink-0">
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-store-preview-primary text-white shrink-0">
                         {prod.badge}
                       </span>
                     )}

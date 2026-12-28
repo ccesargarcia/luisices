@@ -36,6 +36,21 @@ describe('Escopo de caixas WhatsApp', () => {
     expect(await authorizeChat({}, '5511999999999', { ...deps, create: true })).toBe('partner-a');
     expect(transaction.set).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ userId: 'partner-a' }));
   });
+  it('admin envia na própria conversa', async () => {
+    const { deps } = fixture('partner-a', true);
+    expect(await authorizeChat({}, '5511999999999', deps)).toBe('partner-a');
+  });
+  it('admin é bloqueado em conversa de outro parceiro, com mensagem de somente leitura', async () => {
+    const { deps } = fixture('partner-b', true);
+    await expect(authorizeChat({}, '5511999999999', deps)).rejects.toMatchObject({
+      code: 'permission-denied',
+      message: expect.stringMatching(/somente leitura/i),
+    });
+  });
+  it('admin em conversa legada sem dono mantém o acesso (sem cliente vinculado)', async () => {
+    const { deps } = fixture(null, true);
+    expect(await authorizeChat({}, '5511999999999', deps)).toBe(null);
+  });
   it('não cria chat em operação de leitura ou exclusão', async () => {
     const { deps, transaction } = fixture(null, false, false);
     await expect(authorizeChat({}, '5511999999999', deps)).rejects.toMatchObject({ code: 'not-found' });

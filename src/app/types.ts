@@ -986,6 +986,10 @@ export interface WhatsAppConversation {
   phone: string;
   customerName: string;
   customerId?: string | null;
+  /** Dono registrado da conversa (`whatsapp_chats/<phone>.userId`), como chega do Firestore. */
+  userId?: string | null;
+  /** Anotado pelo merge da lista: selo de somente-leitura do admin (fase 2). */
+  readOnly?: boolean;
   photoUrl?: string | null;
   lastMessageText: string;
   lastMessageTimestamp: string;

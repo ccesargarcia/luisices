@@ -133,7 +133,7 @@ export function StoreContactTab({
 
             <div className="space-y-1.5">
               <Label htmlFor="m-biz-insta-colab" className="text-xs font-semibold flex items-center gap-1">
-                <AtSign className="size-3.5 text-[#E1306C]" />
+                <AtSign className="size-3.5 text-brand-instagram" />
                 Instagram Parceiro / Colab (Opcional)
               </Label>
               <Input

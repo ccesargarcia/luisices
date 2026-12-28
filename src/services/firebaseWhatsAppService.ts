@@ -1,4 +1,4 @@
-import { collection, query, where, orderBy, onSnapshot, limit } from 'firebase/firestore';
+import { collection, doc, query, where, orderBy, onSnapshot, limit } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions, auth } from '../lib/firebase';
 import { WhatsAppMessage, WhatsAppConversation } from '../app/types';
@@ -213,6 +213,48 @@ export const firebaseWhatsAppService = {
       },
       (err) => {
         console.error('[firebaseWhatsAppService] Erro ao carregar conversas:', err);
+        onError?.(err);
+      }
+    );
+  },
+
+  /**
+   * Escuta UMA conversa pelo ID do documento (`whatsapp_chats/<phone>`),
+   * sem passar pela consulta com teto da lista. É a fonte dedicada da
+   * decisão de somente-leitura da conversa aberta: listas perdem itens
+   * (limite, ordenação, filtro), o documento pelo ID não. Entrega `null`
+   * quando o documento não existe (conversa ainda não registrada) e
+   * chama `onError` em erro terminal da assinatura. Erro NÃO equivale
+   * a documento ausente para o admin (que lê qualquer documento —
+   * inexistente chega como snapshot `exists=false`, sem erro): a
+   * página mantém a fonte não resolvida para ele e o selo fica
+   * fechado; só o parceiro comum, cuja leitura de documento
+   * inexistente ou alheio as regras negam, trata o erro como ausente
+   * (ver `resolveWhatsAppChatDocStateOnSubscriptionError`).
+   */
+  subscribeConversation(
+    phone: string,
+    onUpdate: (chat: WhatsAppConversation | null) => void,
+    onError?: (err: any) => void
+  ) {
+    const cleanPhone = normalizePhoneForWhatsApp(phone);
+    if (!cleanPhone) {
+      onUpdate(null);
+      return () => {};
+    }
+
+    const chatRef = doc(db, 'whatsapp_chats', cleanPhone);
+    return onSnapshot(
+      chatRef,
+      (snapshot) => {
+        onUpdate(
+          snapshot.exists()
+            ? ({ id: snapshot.id, ...snapshot.data() } as WhatsAppConversation)
+            : null
+        );
+      },
+      (err) => {
+        console.error('[firebaseWhatsAppService] Erro ao carregar conversa:', err);
         onError?.(err);
       }
     );

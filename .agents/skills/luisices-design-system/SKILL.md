@@ -67,18 +67,64 @@ Hardcoded hex classes bypass the CSS variables and cause components to look comp
 
 ### 🔄 Hex to Semantic Token Translation Table:
 
+> ⚠️ **This table guides NEW design.** Migrating or refactoring an **existing** screen is governed by §2.1 (the Equivalence Rule) first: a row below is only a valid migration for a given use if the rendered result stays identical for that use. Rows marked † have already produced real regressions when applied as blanket migrations.
+
 | Hardcoded Anti-Pattern | Correct Semantic Tailwind Class | Theme Variable |
 | :--- | :--- | :--- |
-| `bg-[#fff8f7]`, `dark:bg-[#1f191b]` | `bg-background` | `var(--background)` |
-| `text-[#221a1a]`, `dark:text-[#e8e0e3]` | `text-foreground` | `var(--foreground)` |
-| `text-[#613d3e]`, `text-[#f4b7b9]`, `text-[var(--store-primary,...)]` | `text-primary` | `var(--primary)` |
-| `bg-[#613d3e]`, `bg-[#f4b7b9]` | `bg-primary text-primary-foreground` | `var(--primary)` |
-| `bg-white/80`, `dark:bg-[#261f22]` | `bg-card` | `var(--card)` |
-| `border-stone-200`, `dark:border-[#ebcdcd]/...` | `border-glass-border` | `var(--glass-border)` |
-| `text-[#504444]`, `text-stone-500` | `text-muted-foreground` | `var(--muted-foreground)` |
-| `bg-stone-100`, `dark:bg-[#161214]` | `bg-muted` | `var(--muted)` |
-| `bg-[#10B981]`, `bg-emerald-600` (Success/WhatsApp) | `bg-emerald-600 text-white` (or dedicated utility) | Custom status |
-| `bg-[#ba1a1a]`, `bg-red-600` | `bg-destructive text-destructive-foreground` | `var(--destructive)` |
+| `bg-[#fff8f7]`, `dark:bg-[#161214]` | `bg-background` † | `var(--background)` |
+| `text-[#221a1a]`, `dark:text-[#e8e0e3]` | `text-foreground` † | `var(--foreground)` |
+| `text-[#613d3e]`, `text-[#f4b7b9]` | `text-primary` † | `var(--primary)` |
+| `bg-[#613d3e]`, `bg-[#f4b7b9]` | `bg-primary text-primary-foreground` † | `var(--primary)` |
+| `bg-white/80`, `dark:bg-[#261f22]` | `bg-card` † | `var(--card)` |
+| `border-stone-200`, `dark:border-[#ebcdcd]/...` | `border-glass-border` † | `var(--glass-border)` |
+| `text-[#504444]` | `text-muted-foreground` | `var(--muted-foreground)` |
+| `bg-stone-100`, `dark:bg-[#161214]` | `bg-muted` † | `var(--muted)` |
+| `bg-[#10B981]`, `hover:bg-[#059669]` (Success/WhatsApp) | **Dedicated invariant token with the exact hex** (e.g. `--catalog-whatsapp-bg`/`--catalog-whatsapp-hover`) — never a named Tailwind color (§2.1) | Exact value |
+| `bg-[#ba1a1a]` | `bg-destructive text-destructive-foreground` | `var(--destructive)` |
+
+**`--store-primary` is NOT `--primary`.** `var(--store-primary)` is the store-configurable color of the public catalog (`businessInfo.primaryColor` / `catalogPrimaryColor`), set at runtime on the catalog and inherited by its dialogs (the cart drawer and the order success modal consume it; the product preview intentionally stays on `--primary`). Never map `text-[var(--store-primary,...)]` / `bg-[var(--store-primary,...)]` to `text-primary` / `bg-primary`: with any custom store color, the migrated surface renders in a different color from the rest of the store. Keep `var(--store-primary)` as-is.
+
+---
+
+## 🎯 2.1 The Equivalence Rule for Migrations (Emenda do Caio, 2026-12-27)
+
+**"Não quero que as cores mudem, que o comportamento mude — precisa ficar intacto."** Any migration, refactor, or token cleanup of an existing screen must preserve the rendered result **per use**, in light **and** dark: same color, same alpha, same gradient, same hover. Equivalence is judged per use, never per token — one token shared by uses whose originals differ is the defect class that cost five review rounds on the design-system stack (Dec/2026).
+
+### Tailwind v4 named colors are NOT the v3 hex values
+
+This repo runs **Tailwind v4 (OKLCH)**. Every named color renders differently from the identically-named v3 hex that older tables (and memory) suggest. Proven in this repo (converted from the installed `tailwindcss/theme.css`):
+
+| Hex (v3 value) | Named class | Tailwind v4 renders |
+| :--- | :--- | :--- |
+| `#10b981` | `emerald-500` | `#00bc7d` |
+| `#059669` | `emerald-600` | `#009966` |
+| `#fbbf24` | `amber-400` | `#ffb900` |
+| `#fef3c7` | `amber-100` | `#fef3c6` |
+| `#92400e` | `amber-800` | `#973c00` |
+| `#E1306C` | `pink-600` / `pink-400` | `#e60076` / `#fb64b6` |
+| `#e8e0e3` | `stone-200` | `#e7e5e4` |
+
+**Never substitute a hex for a named color (or vice versa) assuming equality.** Either verify the actual v4 value from the installed theme, or use a dedicated token carrying the exact original value.
+
+### Tokens with embedded alpha cannot take a `/N` modifier as a substitute
+
+`--card`, `--muted`, `--popover`, and `--glass-border`, among others (also `--border`, `--input`, `--sidebar-*`), already carry alpha in at least one theme (e.g. `--card` dark = `rgb(31 25 27 / 86%)`, `--muted` dark = 90%, `--glass-border` dark = 18%). Migrating `bg-[#1f191b]/80` to `bg-card/80` stacks the alphas (effective 68.8%, not 80%) and changes the RGB source. Before using a token with a `/N` modifier to replace a solid hex with `/N`, compute the **effective** alpha and RGB in each theme — or use a dedicated solid token and keep the original `N`.
+
+### A fixed color without `dark:` must not gain a dark variant
+
+If the original is a fixed hex/named class with **no** `dark:` variant, it renders the same in both themes. Migrating it to a themed token (`bg-primary`, `text-foreground`, `bg-background`, …) silently invents a dark rendering that never existed. Use a dedicated **invariant** token (defined only in `:root`, with the exact original value) — or restore the original class.
+
+### When the original was already a named class, restoring it literally is correct
+
+Not every surface must end on a semantic token. If the base code used `bg-stone-100 dark:bg-stone-800` and a migration moved it to `bg-muted`, the faithful correction is to restore the literal original classes — named classes render identically on both sides of the migration. Zero-hex hygiene never justifies a different rendered color.
+
+### The zero-hex guardrail is a floor, not a proof
+
+The guardrail `tests/unit/design-system-zero-hex.test.ts` scans color classes in `src/app` (`.ts`/`.tsx`) and allows `var(--token,#hex)` fallbacks. A green guardrail proves only that no hex literal sits in a scanned class — it says nothing about rendered equivalence. Equivalence is proven per use, as above, never by the guardrail.
+
+### Multi-theme note
+
+The equivalence rule governs **existing** rendering, including the public catalog, which is store-themed at runtime (`--store-primary`) and forced to light/dark by `applyCatalogTheme`. New design work follows §2's semantic tokens as before; what §2.1 forbids is changing what an existing screen already renders, in any theme, as a side effect of a cleanup.
 
 ---
 

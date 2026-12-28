@@ -491,7 +491,7 @@ export function StoreIdentityTab({
                         <Search size={13} className="opacity-60 shrink-0" />
                         <span className="truncate">Buscar produtos, temas, lembranças...</span>
                       </div>
-                      <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#613d3e] text-white text-[11px] font-bold shadow-2xs shrink-0 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-store-preview-primary text-white text-[11px] font-bold shadow-2xs shrink-0 whitespace-nowrap">
                         <ShoppingBag size={12} className="shrink-0" />
                         <span>Sacola <span className="hidden xs:inline">(R$ 0,00)</span></span>
                       </div>

@@ -340,7 +340,7 @@ export function StoreOrders() {
             href="/catalogo"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 px-3 h-8.5 rounded-md text-xs font-semibold bg-[#613d3e] hover:bg-[#4a2e2f] text-white shadow-xs transition-all shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-3 h-8.5 rounded-md text-xs font-semibold bg-store-orders-cta-bg hover:bg-store-orders-cta-hover text-white shadow-xs transition-all shrink-0 cursor-pointer"
           >
             <Globe className="w-3.5 h-3.5" />
             <span>Abrir Lojinha</span>
@@ -398,7 +398,7 @@ export function StoreOrders() {
         <Card className="bg-card/50">
           <CardHeader className="p-3 sm:p-4 pb-1 sm:pb-2">
             <CardDescription className="text-[11px] sm:text-xs font-medium truncate">Faturamento Estimado</CardDescription>
-            <CardTitle className="text-xl sm:text-2xl font-bold text-[#613d3e] dark:text-[#f4b7b9] truncate">
+            <CardTitle className="text-xl sm:text-2xl font-bold text-catalog-accent-light dark:text-catalog-accent-dark truncate">
               {formatCurrency(stats.totalPotential)}
             </CardTitle>
           </CardHeader>
@@ -515,7 +515,7 @@ export function StoreOrders() {
               href="/catalogo"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-[#613d3e] hover:bg-[#4a2e2f] text-white shadow-sm transition-all cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-store-orders-cta-bg hover:bg-store-orders-cta-hover text-white shadow-sm transition-all cursor-pointer"
             >
               <Globe className="w-4 h-4" />
               <span>Visualizar Catálogo Online</span>
@@ -536,7 +536,7 @@ export function StoreOrders() {
                 <div className="p-3.5 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 border-b bg-muted/20">
                   {/* Cabeçalho do Card */}
                   <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                    <span className="font-mono font-bold text-sm sm:text-base text-[#613d3e] dark:text-[#f4b7b9]">
+                    <span className="font-mono font-bold text-sm sm:text-base text-catalog-accent-light dark:text-catalog-accent-dark">
                       #{order.orderCode}
                     </span>
                     {renderStatusBadge(order.status)}
@@ -568,7 +568,7 @@ export function StoreOrders() {
                       <Button
                         size="sm"
                         onClick={() => handleOpenConvert(order)}
-                        className="h-8 text-xs bg-[#613d3e] hover:bg-[#4a2e2f] text-white shrink-0"
+                        className="h-8 text-xs bg-store-orders-cta-bg hover:bg-store-orders-cta-hover text-white shrink-0"
                       >
                         <Sparkles className="w-3.5 h-3.5 mr-1" />
                         Converter em Pedido Oficial
@@ -631,7 +631,7 @@ export function StoreOrders() {
                             </span>
                           </p>
                           {item.customName && (
-                            <p className="text-[11px] text-[#613d3e] dark:text-[#f4b7b9] font-medium truncate">
+                            <p className="text-[11px] text-catalog-accent-light dark:text-catalog-accent-dark font-medium truncate">
                               ✍️ {item.customName}
                             </p>
                           )}
@@ -668,7 +668,7 @@ export function StoreOrders() {
                     <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto">
                       <div className="text-left sm:text-right">
                         <span className="text-muted-foreground text-[11px] mr-1.5">Subtotal Estimado:</span>
-                        <span className="text-base font-black text-[#613d3e] dark:text-[#f4b7b9] tabular-nums">
+                        <span className="text-base font-black text-catalog-accent-light dark:text-catalog-accent-dark tabular-nums">
                           {formatCurrency(order.subtotal)}
                         </span>
                       </div>
@@ -767,7 +767,7 @@ export function StoreOrders() {
                             {item.quantity}x {item.productName}
                           </p>
                           {item.customName && (
-                            <p className="text-[11px] text-[#613d3e] dark:text-[#f4b7b9]">
+                            <p className="text-[11px] text-catalog-accent-light dark:text-catalog-accent-dark">
                               Personalização: {item.customName}
                             </p>
                           )}
@@ -794,7 +794,7 @@ export function StoreOrders() {
               {/* Subtotal */}
               <div className="flex justify-between items-center p-3 rounded-xl bg-muted/40 font-semibold text-sm">
                 <span>Subtotal dos Produtos:</span>
-                <span className="text-base font-black text-[#613d3e] dark:text-[#f4b7b9]">
+                <span className="text-base font-black text-catalog-accent-light dark:text-catalog-accent-dark">
                   {formatCurrency(detailOrder.subtotal)}
                 </span>
               </div>
@@ -887,7 +887,7 @@ export function StoreOrders() {
                       handleOpenConvert(detailOrder);
                       setDetailOrder(null);
                     }}
-                    className="bg-[#613d3e] hover:bg-[#4a2e2f] text-white"
+                    className="bg-store-orders-cta-bg hover:bg-store-orders-cta-hover text-white"
                   >
                     <Sparkles className="w-3.5 h-3.5 mr-1.5" />
                     Converter em Pedido Oficial

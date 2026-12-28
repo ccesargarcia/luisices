@@ -2001,7 +2001,7 @@ IMPORTANTE:
                 </span>
               </div>
             </CardHeader>
-            <CardContent className="p-0 text-xs bg-[#fff8f7] text-[#221a1a]">
+            <CardContent className="p-0 text-xs bg-store-preview-bg text-store-preview-fg">
               {/* Aviso do Topo */}
               {formData.catalogAnnouncement && (
                 <div className="px-3 py-1.5 bg-amber-400/20 text-amber-900 border-b border-amber-400/30 text-[10px] font-semibold text-center flex items-center justify-center gap-1">
@@ -2034,7 +2034,7 @@ IMPORTANTE:
                     />
                   </div>
                 ) : (
-                  <span className={`text-[11px] font-bold ${formData.catalogHeaderTextColor === 'light' ? 'text-white' : 'text-[#613d3e]'}`}>
+                  <span className={`text-[11px] font-bold ${formData.catalogHeaderTextColor === 'light' ? 'text-white' : 'text-store-preview-primary'}`}>
                     {formData.catalogStoreName || 'Luisices'}
                   </span>
                 )}
@@ -2046,7 +2046,7 @@ IMPORTANTE:
                   <Search size={11} className="opacity-60 shrink-0" />
                   <span className="truncate">Buscar mimos...</span>
                 </div>
-                <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#613d3e] text-white text-[10px] font-bold shrink-0">
+                <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-store-preview-primary text-white text-[10px] font-bold shrink-0">
                   <ShoppingBag size={10} />
                   <span>R$ 0,00</span>
                 </div>
@@ -2066,7 +2066,7 @@ IMPORTANTE:
                 </div>
               ) : currentCatalogBanner ? (
                 <div className="m-2.5 rounded-xl overflow-hidden border border-white/60 shadow-2xs">
-                  <div className="relative w-full aspect-[3.5/1] bg-gradient-to-r from-[#fceee9] via-[#f7d6d0] to-[#ede7f6] overflow-hidden flex items-center justify-center text-stone-400">
+                  <div className="relative w-full aspect-[3.5/1] [background-image:var(--banner-fallback-gradient-light)] overflow-hidden flex items-center justify-center text-stone-400">
                     <img src={currentCatalogBanner} alt="Capa da Loja" className="w-full h-full object-cover" />
                   </div>
                 </div>
@@ -2087,14 +2087,14 @@ IMPORTANTE:
                       </div>
                     ) : null}
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-xs leading-tight text-[#221a1a] truncate">
+                      <p className="font-bold text-xs leading-tight text-store-preview-fg truncate">
                         {formData.catalogStoreName || 'Luisices'}
                       </p>
-                      <p className="font-semibold text-[10px] text-[#613d3e] leading-snug truncate">
+                      <p className="font-semibold text-[10px] text-store-preview-primary leading-snug truncate">
                         {formData.catalogStoreTagline || 'Papelaria artesanal feita à mão'}
                       </p>
                     </div>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#613d3e]/10 text-[#613d3e] font-semibold shrink-0">
+                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-store-preview-primary/10 text-store-preview-primary font-semibold shrink-0">
                       {formData.catalogBadge || 'Atelier'}
                     </span>
                   </div>
@@ -2112,7 +2112,7 @@ IMPORTANTE:
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-[11px] truncate">Planner Espiral Floral 2025</p>
-                  <p className="text-[10px] text-[#613d3e] font-bold">R$ 89,90</p>
+                  <p className="text-[10px] text-store-preview-primary font-bold">R$ 89,90</p>
                 </div>
               </div>
 
@@ -2126,7 +2126,7 @@ IMPORTANTE:
                     className="max-h-7 w-auto object-contain mx-auto mb-1.5"
                   />
                 ) : null}
-                <p className="font-bold text-[#613d3e] text-[11px]">
+                <p className="font-bold text-store-preview-primary text-[11px]">
                   {formData.catalogStoreName || 'Luisices'}
                 </p>
                 {formData.catalogFooterText && (

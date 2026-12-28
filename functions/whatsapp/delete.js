@@ -14,6 +14,7 @@ const {
 const { withFirstInvocationSpan } = require('../common/sentry');
 const { authorizeChat } = require('./chatScope');
 const { isAuthorizedForWhatsApp } = require('./authorization');
+const { recomputeWhatsAppChatSummary } = require('./deleteCore');
 
 let moduleInitializationMs = null;
 const chatScope = (request, phone, options = {}) => authorizeChat(request, phone, {
@@ -118,28 +119,11 @@ const deleteWhatsAppMessage = onCall(
 
     if (cleanNumber) {
       try {
-        const lastMsgSnap = await getFirestore()
-          .collection('whatsapp_messages')
-          .where('chatId', '==', cleanNumber)
-          .orderBy('timestamp', 'desc')
-          .limit(1)
-          .get();
-
-        if (!lastMsgSnap.empty) {
-          const lastMsg = lastMsgSnap.docs[0].data();
-          await getFirestore().collection('whatsapp_chats').doc(cleanNumber).set({
-            lastMessageText: lastMsg.text || '',
-            lastMessageTimestamp: lastMsg.timestamp || new Date().toISOString(),
-            lastMessageSender: lastMsg.sender || 'me',
-            updatedAt: FieldValue.serverTimestamp(),
-          }, { merge: true });
-        } else {
-          await getFirestore().collection('whatsapp_chats').doc(cleanNumber).set({
-            lastMessageText: '',
-            lastMessageTimestamp: null,
-            updatedAt: FieldValue.serverTimestamp(),
-          }, { merge: true });
-        }
+        await recomputeWhatsAppChatSummary({
+          db: getFirestore(),
+          cleanNumber,
+          serverTimestamp: () => FieldValue.serverTimestamp(),
+        });
       } catch (err) {
         console.warn('[deleteWhatsAppMessage] Erro ao atualizar resumo do chat:', err);
       }
