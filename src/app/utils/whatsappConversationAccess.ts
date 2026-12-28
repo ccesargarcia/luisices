@@ -118,6 +118,15 @@ export function isWhatsAppConversationReadOnlyForViewer(
 export interface WhatsAppSelectedConversationSources {
   chatDoc?: WhatsAppConversationOwnership | null;
   customer?: WhatsAppConversationOwnership | null;
+  /**
+   * Verdadeiro quando a assinatura dedicada da conversa selecionada
+   * terminou em ERRO e a posse ainda NÃO foi resolvida (callable de posse
+   * pendente, rejeitado ou respondeu `own` aguardando snapshot). Nesse
+   * estado explícito, a escrita bloqueia (fail-closed) inclusive para o
+   * parceiro comum — diferente de `chatDoc: null` (resolvido-ausente,
+   * conversa nova) e do carregamento inicial sem erro.
+   */
+  ownershipUnresolvedAfterError?: boolean;
 }
 
 /**
@@ -197,6 +206,9 @@ export function resolveWhatsAppSelectedConversationReadOnly(
   }
   if (sources?.chatDoc === null) {
     return isWhatsAppConversationReadOnlyForViewer(viewer, sources.customer ?? undefined);
+  }
+  if (sources?.ownershipUnresolvedAfterError) {
+    return true;
   }
   return isWhatsAppConversationReadOnlyForViewer(viewer, undefined);
 }

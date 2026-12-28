@@ -255,4 +255,70 @@ describe('isolamento total WhatsApp — matriz dono do documento × espectador (
       })
     ).toBe(true);
   });
+
+  describe('P2B Codex — conversa aberta com posse NÃO resolvida após erro de assinatura', () => {
+    it('erro + callable rejeita/pendente → selo ativo (composer bloqueado) para o parceiro', () => {
+      expect(
+        resolveWhatsAppSelectedConversationReadOnly(partnerA, PHONE, {
+          chatDoc: undefined,
+          customer: customerOf('partner-a'),
+          ownershipUnresolvedAfterError: true,
+        })
+      ).toBe(true);
+    });
+
+    it('erro + callable "absent" → resolvido-ausente, sem selo (composer livre)', () => {
+      expect(
+        resolveWhatsAppSelectedConversationReadOnly(partnerA, PHONE, {
+          chatDoc: null,
+          customer: customerOf('partner-a'),
+          ownershipUnresolvedAfterError: false,
+        })
+      ).toBe(false);
+    });
+
+    it('erro + callable "own" (aguardando snapshot) → bloqueado; depois snapshot próprio entrega → selo cai', () => {
+      // Enquanto o documento próprio não chega pela assinatura: bloqueado.
+      expect(
+        resolveWhatsAppSelectedConversationReadOnly(partnerA, PHONE, {
+          chatDoc: undefined,
+          customer: customerOf('partner-a'),
+          ownershipUnresolvedAfterError: true,
+        })
+      ).toBe(true);
+
+      // Snapshot de sucesso entrega o documento próprio: bloqueio cai.
+      expect(
+        resolveWhatsAppSelectedConversationReadOnly(partnerA, PHONE, {
+          chatDoc: chatDocOf('partner-a', { customerId: 'cust-a' }),
+          customer: customerOf('partner-a'),
+          ownershipUnresolvedAfterError: false,
+        })
+      ).toBe(false);
+    });
+
+    it('admin nos mesmos caminhos: inalterado (indefinido já bloqueia, absent próprio livre, doc próprio livre)', () => {
+      expect(
+        resolveWhatsAppSelectedConversationReadOnly(admin, PHONE, {
+          chatDoc: undefined,
+          customer: customerOf('admin-1'),
+          ownershipUnresolvedAfterError: true,
+        })
+      ).toBe(true);
+      expect(
+        resolveWhatsAppSelectedConversationReadOnly(admin, PHONE, {
+          chatDoc: null,
+          customer: customerOf('admin-1'),
+          ownershipUnresolvedAfterError: false,
+        })
+      ).toBe(false);
+      expect(
+        resolveWhatsAppSelectedConversationReadOnly(admin, PHONE, {
+          chatDoc: chatDocOf('admin-1', { customerId: 'cust-admin' }),
+          customer: customerOf('admin-1'),
+          ownershipUnresolvedAfterError: false,
+        })
+      ).toBe(false);
+    });
+  });
 });

@@ -200,7 +200,8 @@ export function WhatsAppChat() {
   // estado ausente/divergente = fonte ainda não resolveu.
   const [selectedChatDocState, setSelectedChatDocState] = useState<{
     phone: string;
-    chat: WhatsAppConversation | null;
+    chat: WhatsAppConversation | null | undefined;
+    ownershipUnresolvedAfterError?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -209,16 +210,19 @@ export function WhatsAppChat() {
     const unsubscribe = firebaseWhatsAppService.subscribeConversation(
       selectedPhone,
       (chat) => {
-        if (active) setSelectedChatDocState({ phone: selectedPhone, chat });
+        if (active) {
+          setSelectedChatDocState({
+            phone: selectedPhone,
+            chat,
+            ownershipUnresolvedAfterError: false,
+          });
+        }
       },
       () => {
         // Erro terminal da assinatura NÃO é documento ausente para o
         // admin (P2-1 da re-review): para ele, a fonte fica NÃO
         // resolvida e o fail closed do resolver governa — o cliente
-        // casado não destrava. Só o parceiro comum, cuja leitura de
-        // documento inexistente/alheio as regras negam, converte o
-        // erro em ausente (e para ele a decisão é no-op de qualquer
-        // forma). Ver resolveWhatsAppChatDocStateOnSubscriptionError.
+        // casado não destrava. Ver resolveWhatsAppChatDocStateOnSubscriptionError.
         if (active) {
           const errorState = resolveWhatsAppChatDocStateOnSubscriptionError(
             { uid: user?.uid, isAdmin },
@@ -230,9 +234,16 @@ export function WhatsAppChat() {
             return;
           }
           // Não-admin: permission-denied não distingue doc inexistente de
-          // doc de outro parceiro — consulta o callable antes de liberar
-          // composer/envio. Se falhar, mantém não resolvido.
-          setSelectedChatDocState(null);
+          // doc de outro parceiro. Enquanto o callable de posse estiver
+          // pendente, falhar ou responder `own` (aguardando snapshot), a
+          // conversa aberta permanece explicitamente NÃO resolvida e
+          // bloqueada (fail-closed — P2 do Codex no PR #453).
+          const unresolvedState = {
+            phone: selectedPhone,
+            chat: undefined,
+            ownershipUnresolvedAfterError: true,
+          };
+          setSelectedChatDocState(unresolvedState);
           void Promise.resolve(firebaseWhatsAppService.checkChatOwnership([selectedPhone]))
             .then((ownership) => {
               if (!active) return;
@@ -241,15 +252,20 @@ export function WhatsAppChat() {
                 setSelectedChatDocState({
                   phone: selectedPhone,
                   chat: createForeignChatOwnershipMarker(selectedPhone),
+                  ownershipUnresolvedAfterError: false,
                 });
               } else if (status === 'absent') {
-                setSelectedChatDocState({ phone: selectedPhone, chat: null });
+                setSelectedChatDocState({
+                  phone: selectedPhone,
+                  chat: null,
+                  ownershipUnresolvedAfterError: false,
+                });
               } else {
-                setSelectedChatDocState(null);
+                setSelectedChatDocState(unresolvedState);
               }
             })
             .catch(() => {
-              if (active) setSelectedChatDocState(null);
+              if (active) setSelectedChatDocState(unresolvedState);
             });
         }
       }
@@ -264,6 +280,11 @@ export function WhatsAppChat() {
     selectedChatDocState && selectedChatDocState.phone === selectedPhone
       ? selectedChatDocState.chat
       : undefined;
+
+  const selectedOwnershipUnresolvedAfterError =
+    selectedChatDocState && selectedChatDocState.phone === selectedPhone
+      ? Boolean(selectedChatDocState.ownershipUnresolvedAfterError)
+      : false;
 
   // Cliente casado pelo telefone da conversa selecionada — a fonte da
   // sintetizada quando o documento não existe. É o PRIMEIRO cliente da
@@ -286,8 +307,9 @@ export function WhatsAppChat() {
       resolveWhatsAppSelectedConversationReadOnly({ uid: user?.uid, isAdmin }, selectedPhone, {
         chatDoc: selectedChatDoc,
         customer: selectedCustomer,
+        ownershipUnresolvedAfterError: selectedOwnershipUnresolvedAfterError,
       }),
-    [selectedPhone, selectedChatDoc, selectedCustomer, user?.uid, isAdmin]
+    [selectedPhone, selectedChatDoc, selectedCustomer, selectedOwnershipUnresolvedAfterError, user?.uid, isAdmin]
   );
 
   // Fase 2: se o selo liga com a conversa já aberta (erro terminal da
