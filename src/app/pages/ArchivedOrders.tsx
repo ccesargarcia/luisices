@@ -374,7 +374,7 @@ export function ArchivedOrders() {
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Pedidos Arquivados</h1>
               <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-                Histórico de pedidos concluídos arquivados para não poluir sua esteira diária de produção
+                Histórico de pedidos concluídos arquivados para não poluir sua produção diária
               </p>
             </div>
           </div>

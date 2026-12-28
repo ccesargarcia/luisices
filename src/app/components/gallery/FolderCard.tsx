@@ -83,7 +83,7 @@ export function FolderCard({
             }}
           >
             {/* Padrão visual elegante de fundo */}
-            <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px]" />
+            <div className="absolute inset-0 opacity-15 bg-[radial-gradient(white_1px,transparent_1px)] [background-size:16px_16px]" />
             <div className="size-12 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shadow-xs group-hover:scale-110 transition-transform duration-300">
               <FolderHeart className="size-6" />
             </div>

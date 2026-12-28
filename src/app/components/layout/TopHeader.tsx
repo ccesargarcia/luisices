@@ -248,7 +248,7 @@ export function TopHeader({
                     <PackagePlus className="size-4 text-primary shrink-0" />
                     <div className="flex flex-col">
                       <span className="font-medium text-sm">Novo Pedido</span>
-                      <span className="text-[11px] text-muted-foreground">Cadastrar na esteira</span>
+                      <span className="text-[11px] text-muted-foreground">Cadastrar na produção</span>
                     </div>
                   </DropdownMenuItem>
                 )}

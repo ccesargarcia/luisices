@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { X, Tag, Clock, ShoppingBag, MessageCircle, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '../../utils/currency';
@@ -9,6 +9,7 @@ import {
   generateProductInquiryWhatsAppMessage,
 } from '../../utils/whatsapp';
 import type { CatalogProduct } from '../../pages/PublicCatalog';
+import { useCatalogDialogA11y } from './useCatalogDialogA11y';
 
 export interface CatalogProductPreviewModalProps {
   product: CatalogProduct | null;
@@ -33,6 +34,11 @@ export function CatalogProductPreviewModal({
   enableOnlineOrders,
   onAddToCart,
 }: CatalogProductPreviewModalProps) {
+  const titleId = useId();
+  const dialogRef = useCatalogDialogA11y({
+    open: Boolean(product),
+    onClose,
+  });
   if (!product) return null;
 
   return (
@@ -44,7 +50,14 @@ export function CatalogProductPreviewModal({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full sm:max-w-2xl md:max-w-3xl h-auto max-h-[90vh] sm:max-h-[85vh] flex flex-col md:flex-row rounded-t-3xl sm:rounded-3xl bg-background border border-glass-border shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 sm:zoom-in-95">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="relative z-10 w-full sm:max-w-2xl md:max-w-3xl h-auto max-h-[90vh] sm:max-h-[85vh] flex flex-col md:flex-row rounded-t-3xl sm:rounded-3xl bg-background border border-glass-border shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 sm:zoom-in-95 focus:outline-none"
+      >
 
         {/* Coluna Esquerda (Desktop): Imagem */}
         <div className="relative h-40 sm:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
@@ -111,7 +124,7 @@ export function CatalogProductPreviewModal({
                   <Tag size={11} className="shrink-0" />
                   <span>{product.category || 'Geral'}</span>
                 </span>
-                <h3 className="text-base sm:text-xl font-extrabold text-foreground leading-snug">
+                <h3 id={titleId} className="text-base sm:text-xl font-extrabold text-foreground leading-snug">
                   {product.name}
                 </h3>
               </div>

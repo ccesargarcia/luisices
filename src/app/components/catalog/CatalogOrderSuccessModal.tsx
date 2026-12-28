@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { X, CheckCircle2, Sparkles, MessageCircle } from 'lucide-react';
+import { useCatalogDialogA11y } from './useCatalogDialogA11y';
 
 export interface CatalogOrderSuccessModalProps {
   orderInfo: {
@@ -15,6 +16,11 @@ export function CatalogOrderSuccessModal({
   onClose,
   onClearAndFinish,
 }: CatalogOrderSuccessModalProps) {
+  const titleId = useId();
+  const dialogRef = useCatalogDialogA11y({
+    open: Boolean(orderInfo),
+    onClose,
+  });
   if (!orderInfo) return null;
 
   return (
@@ -23,12 +29,19 @@ export function CatalogOrderSuccessModal({
       onClick={onClose}
     >
       <div 
-        className="bg-white dark:bg-[#1f191b] rounded-3xl max-w-md w-full p-6 shadow-2xl border border-stone-200/80 dark:border-[#ebcdcd]/20 relative text-center space-y-5 animate-scale-up"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="bg-white dark:bg-catalog-card-solid rounded-3xl max-w-md w-full p-6 shadow-2xl border border-stone-200/80 dark:border-catalog-dark-border-tint/20 relative text-center space-y-5 animate-scale-up focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <button 
+          type="button"
           onClick={onClose}
           className="absolute top-4 right-4 p-2 rounded-full text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
+          aria-label="Fechar"
           title="Fechar"
         >
           <X size={18} />
@@ -39,10 +52,10 @@ export function CatalogOrderSuccessModal({
         </div>
 
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--store-primary,#613d3e)]/10 dark:bg-[#f4b7b9]/15 text-[var(--store-primary,#613d3e)] dark:text-[#f4b7b9] font-mono font-bold text-xs">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark font-mono font-bold text-xs">
             Pedido #{orderInfo.orderCode}
           </div>
-          <h3 className="text-xl font-black text-stone-900 dark:text-stone-100 tracking-tight">
+          <h3 id={titleId} className="text-xl font-black text-stone-900 dark:text-stone-100 tracking-tight">
             Pedido Enviado com Sucesso!
           </h3>
           <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 leading-relaxed">
@@ -65,13 +78,14 @@ export function CatalogOrderSuccessModal({
             href={orderInfo.whatsappUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full py-3 px-4 rounded-[var(--btn-radius)] bg-[#10B981] hover:bg-[#059669] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all active:scale-98 cursor-pointer"
+            className="w-full py-3 px-4 rounded-[var(--btn-radius)] bg-catalog-whatsapp-bg hover:bg-catalog-whatsapp-hover text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all active:scale-98 cursor-pointer"
           >
             <MessageCircle size={16} />
             <span>Reabrir WhatsApp</span>
           </a>
 
           <button
+            type="button"
             onClick={onClearAndFinish}
             className="w-full py-2.5 px-4 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 font-semibold text-xs sm:text-sm transition-colors cursor-pointer"
           >
@@ -79,6 +93,7 @@ export function CatalogOrderSuccessModal({
           </button>
 
           <button
+            type="button"
             onClick={onClose}
             className="w-full py-2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-300 text-xs font-medium transition-colors cursor-pointer"
           >
