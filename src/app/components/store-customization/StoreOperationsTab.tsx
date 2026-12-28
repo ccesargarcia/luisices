@@ -194,7 +194,7 @@ export function StoreOperationsTab({
           <div className="pt-2">
             <p className="text-[10px] text-muted-foreground flex items-center gap-1">
               <Info className="size-3 opacity-60" />
-              Novas feature flags serão adicionadas automaticamente conforme novas funcionalidades forem implementadas.
+              Novos recursos da lojinha serão adicionados automaticamente conforme novas funcionalidades forem implementadas.
             </p>
           </div>
         </CardContent>

@@ -204,8 +204,10 @@ export function EditFolderDialog({
                   key={fc.value}
                   type="button"
                   title={fc.label}
+                  aria-label={fc.label}
+                  aria-pressed={color === fc.value}
                   onClick={() => setColor(fc.value)}
-                  className="size-8 rounded-full transition-all hover:scale-110 focus:outline-none"
+                  className="size-8 rounded-full transition-all hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   style={{
                     backgroundColor: fc.value,
                     boxShadow:

@@ -192,7 +192,7 @@ const PERMISSION_CATEGORIES: ModuleCategory[] = [
       {
         key: 'customers',
         label: 'Clientes',
-        description: 'Cadastro de clientes, raio-x e histórico da carteira',
+        description: 'Cadastro de clientes, visão completa e histórico da carteira',
         type: 'crud',
         actions: [
           { key: 'view', label: 'Ver Carteira' },

@@ -48,6 +48,40 @@
   --atmospheric-blush: #f7d6d0;
   --atmospheric-lavender: #d1c4e9;
   --atmospheric-blue: #bbdefb;
+  --catalog-dark-panel: #1e1a1c;
+  --catalog-bg-gradient: linear-gradient(135deg, #fceee9 0%, #fff8f7 52%, #ede7f6 100%);
+  --catalog-dark-border-tint: #ebcdcd;
+  --catalog-orb-blush: #f7d6d0;
+  --catalog-orb-lavender: #d1c4e9;
+  --catalog-orb-blue: #bbdefb;
+  --catalog-dusty-rose: #d4a0a2;
+  --catalog-panel-accent: #d39a9c;
+  --catalog-panel-accent-hover: #c4898b;
+  --catalog-panel-cta-text: #161214;
+  --catalog-panel-ink: #1e1a1c;
+  --pricing-accent: #8c3570;
+  --pricing-accent-dark-badge: #a64386;
+  --pricing-accent-surface: #fdf2f7;
+  --banner-fallback-gradient: linear-gradient(to right, #fceee9, #f7d6d0, #ede7f6);
+  --banner-fallback-gradient-light: linear-gradient(to right, #fceee9, #f7d6d0, #ede7f6);
+  --store-preview-bg: #fff8f7;
+  --store-preview-fg: #221a1a;
+  --store-preview-primary: #613d3e;
+  --store-orders-cta-bg: #613d3e;
+  --store-orders-cta-hover: #4a2e2f;
+  --pricing-deposit-badge-bg: #fef3c7;
+  --pricing-deposit-badge-fg: #92400e;
+  --brand-instagram: #E1306C;
+  --catalog-whatsapp-bg: #10B981;
+  --catalog-whatsapp-hover: #059669;
+  --catalog-floating-whatsapp-bg: #25D366;
+  --catalog-floating-whatsapp-hover: #1EBE5D;
+  --catalog-card-solid: #1f191b;
+  --catalog-chip-bg: #2b2225;
+  --catalog-chip-hover: #34292d;
+  --catalog-chip-ink: #e8e0e3;
+  --catalog-sun-icon: #fbbf24;
+  --catalog-dark-surface-alt: #261f22;
 
   /* Escala Semântica de Z-Index (Tokens de Camadas) */
   --z-sticky: 20;        /* Filtros fixos e cabeçalhos de tabelas */
@@ -108,6 +142,12 @@
   --atmospheric-blush: rgb(91 50 52 / 22%);
   --atmospheric-lavender: rgb(40 25 45 / 28%);
   --atmospheric-blue: rgb(18 28 32 / 30%);
+  --catalog-dark-panel: #1a1618;
+  --catalog-bg-gradient: none;
+  --catalog-orb-blush: #5b3234;
+  --catalog-orb-lavender: #28192d;
+  --catalog-orb-blue: #121c20;
+  --banner-fallback-gradient: linear-gradient(to right, #2a1a1f, #3d2429, #1d1624);
 }
 
 /* ─── TEMA CLARO CUSTOMIZADO: PINK LUISICES ─────────────────────────── */
@@ -317,6 +357,37 @@
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+  --color-catalog-dark-panel: var(--catalog-dark-panel);
+  --color-catalog-dark-border-tint: var(--catalog-dark-border-tint);
+  --color-catalog-orb-blush: var(--catalog-orb-blush);
+  --color-catalog-orb-lavender: var(--catalog-orb-lavender);
+  --color-catalog-orb-blue: var(--catalog-orb-blue);
+  --color-catalog-dusty-rose: var(--catalog-dusty-rose);
+  --color-catalog-panel-accent: var(--catalog-panel-accent);
+  --color-catalog-panel-accent-hover: var(--catalog-panel-accent-hover);
+  --color-catalog-panel-cta-text: var(--catalog-panel-cta-text);
+  --color-catalog-panel-ink: var(--catalog-panel-ink);
+  --color-pricing-accent: var(--pricing-accent);
+  --color-pricing-accent-dark-badge: var(--pricing-accent-dark-badge);
+  --color-pricing-accent-surface: var(--pricing-accent-surface);
+  --color-store-preview-bg: var(--store-preview-bg);
+  --color-store-preview-fg: var(--store-preview-fg);
+  --color-store-preview-primary: var(--store-preview-primary);
+  --color-store-orders-cta-bg: var(--store-orders-cta-bg);
+  --color-store-orders-cta-hover: var(--store-orders-cta-hover);
+  --color-pricing-deposit-badge-bg: var(--pricing-deposit-badge-bg);
+  --color-pricing-deposit-badge-fg: var(--pricing-deposit-badge-fg);
+  --color-brand-instagram: var(--brand-instagram);
+  --color-catalog-whatsapp-bg: var(--catalog-whatsapp-bg);
+  --color-catalog-whatsapp-hover: var(--catalog-whatsapp-hover);
+  --color-catalog-floating-whatsapp-bg: var(--catalog-floating-whatsapp-bg);
+  --color-catalog-floating-whatsapp-hover: var(--catalog-floating-whatsapp-hover);
+  --color-catalog-card-solid: var(--catalog-card-solid);
+  --color-catalog-chip-bg: var(--catalog-chip-bg);
+  --color-catalog-chip-hover: var(--catalog-chip-hover);
+  --color-catalog-chip-ink: var(--catalog-chip-ink);
+  --color-catalog-sun-icon: var(--catalog-sun-icon);
+  --color-catalog-dark-surface-alt: var(--catalog-dark-surface-alt);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
@@ -482,15 +553,6 @@
       radial-gradient(circle at 85% 25%, rgb(40 25 45 / 28%) 0, transparent 50%),
       radial-gradient(circle at 50% 80%, rgb(18 28 32 / 30%) 0, transparent 60%);
     color: #e8e0e3;
-  }
-
-  html.dark .text-foreground,
-  html.dark .text-card-foreground {
-    color: #c9c0b8;
-  }
-
-  html.dark .text-muted-foreground {
-    color: #9b9197;
   }
 
   /* ─── TOASTS E FEEDBACKS VISUAIS 100% SÓLIDOS E OPACOS (LEGADO DEV/PROD) ─── */

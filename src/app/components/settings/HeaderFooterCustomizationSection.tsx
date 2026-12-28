@@ -351,7 +351,7 @@ export function HeaderFooterCustomizationSection({
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground mt-1">
-              O modo compacto preserva o espaço vertical na esteira de produção e telas operacionais.
+              O modo compacto preserva o espaço vertical na produção e na lista de pedidos do Início.
             </p>
           </div>
 

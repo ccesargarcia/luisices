@@ -195,7 +195,7 @@ export function CustomerHistoryDialog({
               <TabsContent value="pedidos" className="flex-1 overflow-y-auto mt-3">
                 <div className="flex items-center justify-between pb-2 mb-2 border-b border-border/40">
                   <span className="text-xs text-muted-foreground font-medium">
-                    {orders.length} {orders.length === 1 ? 'pedido carregado' : 'pedidos carregados'} — lista operacional; consulte o Raio X para indicadores históricos.
+                    {orders.length} {orders.length === 1 ? 'pedido carregado' : 'pedidos carregados'} — lista de pedidos do Início; consulte o painel de indicadores para o histórico completo.
                   </span>
                   {onOpenNewOrder && customer && (
                     <Button
