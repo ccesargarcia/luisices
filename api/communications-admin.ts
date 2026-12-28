@@ -78,6 +78,10 @@ export default async function handler(
         const { ensureWhatsAppConversation } = require('../functions/whatsapp/conversations.js');
         return ensureWhatsAppConversation(request);
       },
+      checkWhatsAppChatOwnership: (request) => {
+        const { checkWhatsAppChatOwnership } = require('../functions/whatsapp/conversations.js');
+        return checkWhatsAppChatOwnership(request);
+      },
       sendCustomEmail: (request) => {
         const { sendCustomEmail } = require('../functions/email/send.js');
         return sendCustomEmail(request);

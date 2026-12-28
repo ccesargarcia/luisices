@@ -8,6 +8,7 @@ const { normalizeWhatsAppNumber, assertActiveSession } = require('../common/help
 const { isAuthorizedForWhatsApp } = require('./authorization');
 const { authorizeChat } = require('./chatScope');
 const { markWhatsAppChatReadCore, ensureWhatsAppConversationCore } = require('./conversationCore');
+const { checkWhatsAppChatOwnershipCore } = require('./ownershipCore');
 
 let moduleInitializationMs = null;
 const chatScope = (request, phone, options = {}) => authorizeChat(request, phone, {
@@ -29,7 +30,15 @@ const withWhatsAppAuthorization = (name, core) => onCallWithTelemetry(withFirstI
 
 const markWhatsAppChatRead = withWhatsAppAuthorization('markWhatsAppChatRead', markWhatsAppChatReadCore);
 const ensureWhatsAppConversation = withWhatsAppAuthorization('ensureWhatsAppConversation', ensureWhatsAppConversationCore);
+const checkWhatsAppChatOwnership = onCallWithTelemetry(withFirstInvocationSpan('checkWhatsAppChatOwnership', async (request) => {
+  return checkWhatsAppChatOwnershipCore({
+    request,
+    db: getFirestore(),
+    assertActiveSession,
+    normalizePhone: normalizeWhatsAppNumber,
+  });
+}, () => moduleInitializationMs));
 
 moduleInitializationMs = Number((Number(process.hrtime.bigint() - moduleInitializationStartedAt) / 1e6).toFixed(2));
 
-module.exports = { markWhatsAppChatRead, ensureWhatsAppConversation };
+module.exports = { markWhatsAppChatRead, ensureWhatsAppConversation, checkWhatsAppChatOwnership };

@@ -3,12 +3,17 @@
  * de outro parceiro. Fonte única da decisão: lista, cabeçalho, composer e
  * filtro de dono consomem estas funções, sem condicionais duplicados.
  *
- * Regra (decisão de produto fechada): uma conversa é "de outro parceiro"
- * para o espectador quando o dono registrado da conversa
- * (`whatsapp_chats/<phone>.userId`, como ele chega ao cliente) é diferente
- * do uid do usuário logado. O selo só se aplica ao espectador ADMIN —
- * parceiro comum nem recebe conversa alheia na lista (a assinatura e o
- * merge já escopam), então para ele a decisão é sempre "sem selo" (no-op).
+ * Regra (decisão de produto fechada + correção de isolamento 2026-12-28):
+ * uma conversa é "de outro parceiro" para o espectador quando o dono
+ * registrado da conversa (`whatsapp_chats/<phone>.userId`, como ele chega
+ * ao cliente) é diferente do uid do usuário logado.
+ * - ADMIN: visualiza todas; dono diferente ou ausente/inválido → selo
+ *   LIGADO (fail closed), consistente com o authorizeChat.
+ * - PARCEIRO comum (não-admin): quando existe documento/registro com dono
+ *   válido DIFERENTE do uid dele (ou sem uid confirmado), também bloqueia
+ *   (fail closed — nunca mais oferece composer/envio em conversa de outro
+ *   parceiro que morreria no 403). Sem dono válido ou documento ausente
+ *   (conversa nova/sintetizada ou não resolvida), permanece sem selo.
  *
  * Dono ausente ou inválido no dado persistido (campo legado pode vir
  * ausente, vazio ou não-string) → selo LIGADO para o admin (fail closed),
@@ -27,6 +32,29 @@ export interface WhatsAppConversationOwnership {
 
 export type WhatsAppOwnerFilter = 'all' | 'mine' | 'partners';
 
+export type WhatsAppChatOwnershipStatus = 'absent' | 'own' | 'other';
+
+/**
+ * Sentinela para representar posse confirmada de OUTRO parceiro vinda do
+ * callable `checkWhatsAppChatOwnership` sem expor `userId`, nome ou
+ * qualquer dado do documento alheio. Contém prefixo/caractere que não
+ * ocorre em UIDs do Firebase Auth.
+ */
+export const FOREIGN_CHAT_OWNER_SENTINEL = '__scope:other_partner__';
+
+export function createForeignChatOwnershipMarker(phone: string) {
+  return {
+    id: phone,
+    phone,
+    customerName: '',
+    userId: FOREIGN_CHAT_OWNER_SENTINEL,
+    lastMessageText: '',
+    lastMessageTimestamp: '',
+    lastMessageSender: 'customer' as const,
+    unreadCount: 0,
+  };
+}
+
 function recordedOwnerId(chat: WhatsAppConversationOwnership | null | undefined): string | null {
   const owner = chat?.userId;
   return typeof owner === 'string' && owner ? owner : null;
@@ -36,8 +64,12 @@ export function isWhatsAppConversationReadOnlyForViewer(
   viewer: WhatsAppConversationViewer,
   chat: WhatsAppConversationOwnership | null | undefined
 ): boolean {
-  if (!viewer?.isAdmin) return false;
   const owner = recordedOwnerId(chat);
+  if (!viewer?.isAdmin) {
+    if (!owner) return false;
+    if (!viewer?.uid) return true;
+    return owner !== viewer.uid;
+  }
   if (!owner) return true; // sem dono válido no registro: fail closed
   if (!viewer.uid) return true; // admin sem uid confirmado: fail closed
   return owner !== viewer.uid;

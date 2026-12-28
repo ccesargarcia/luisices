@@ -3,11 +3,14 @@ import { firebaseWhatsAppService } from '../../services/firebaseWhatsAppService'
 import { Customer, WhatsAppConversation } from '../types';
 import { normalizePhoneForWhatsApp } from '../utils/whatsapp';
 import {
+  createForeignChatOwnershipMarker,
   getWhatsAppMissingDocResolutionViewerKey,
   resolveWhatsAppChatDocStateOnSubscriptionError,
   shouldInvalidateWhatsAppMissingDocResolutions,
   WhatsAppConversationViewer,
 } from '../utils/whatsappConversationAccess';
+
+const OWNERSHIP_BATCH_LIMIT = 100;
 
 /**
  * Fonte dedicada dos documentos FALTANTES da lista (achado P2 do
@@ -64,6 +67,10 @@ export function useWhatsAppMissingChatDocs(params: {
   // proveniência é resolução errada esperando a troca de papel —
   // ver `shouldInvalidateWhatsAppMissingDocResolutions`.
   const resolutionViewerKeyRef = useRef<string | null>(null);
+  const ownershipGenerationRef = useRef(0);
+  const queuedOwnershipPhonesRef = useRef(new Set<string>());
+  const flushScheduledRef = useRef(false);
+  const pendingOwnershipPhonesRef = useRef(new Set<string>());
 
   const missingCustomerPhones = useMemo(() => {
     const listed = new Set<string>();
@@ -93,11 +100,90 @@ export function useWhatsAppMissingChatDocs(params: {
     // (resolvido-ausente) seria revisitado — o merge sintetizaria a
     // linha com o dono do cliente pela sessão inteira.
     if (shouldInvalidateWhatsAppMissingDocResolutions(resolutionViewerKeyRef.current, viewer)) {
+      ownershipGenerationRef.current += 1;
+      queuedOwnershipPhonesRef.current.clear();
+      pendingOwnershipPhonesRef.current.clear();
+      flushScheduledRef.current = false;
       for (const unsubscribe of subscriptions.values()) unsubscribe();
       subscriptions.clear();
       setResolvedChatDocs((prev) => (prev.size === 0 ? prev : new Map()));
     }
     resolutionViewerKeyRef.current = getWhatsAppMissingDocResolutionViewerKey(viewer);
+
+    const scheduleOwnershipCheck = (phone: string) => {
+      if (isAdmin) return;
+      if (
+        queuedOwnershipPhonesRef.current.has(phone) ||
+        pendingOwnershipPhonesRef.current.has(phone)
+      ) {
+        return;
+      }
+      queuedOwnershipPhonesRef.current.add(phone);
+      if (flushScheduledRef.current) return;
+      flushScheduledRef.current = true;
+      const gen = ownershipGenerationRef.current;
+
+      queueMicrotask(() => {
+        flushScheduledRef.current = false;
+        if (ownershipGenerationRef.current !== gen) return;
+        const batchPhones = Array.from(queuedOwnershipPhonesRef.current);
+        queuedOwnershipPhonesRef.current.clear();
+        if (batchPhones.length === 0) return;
+
+        for (let i = 0; i < batchPhones.length; i += OWNERSHIP_BATCH_LIMIT) {
+          const chunk = batchPhones.slice(i, i + OWNERSHIP_BATCH_LIMIT);
+          for (const p of chunk) pendingOwnershipPhonesRef.current.add(p);
+
+          void Promise.resolve(firebaseWhatsAppService.checkChatOwnership(chunk))
+            .then((ownership) => {
+              if (ownershipGenerationRef.current !== gen) return;
+              for (const p of chunk) pendingOwnershipPhonesRef.current.delete(p);
+              setResolvedChatDocs((prev) => {
+                let next: Map<string, WhatsAppConversation | null> | null = null;
+                const ensureNext = () => {
+                  if (!next) next = new Map(prev);
+                  return next;
+                };
+                for (const p of chunk) {
+                  if (!subscriptions.has(p)) continue;
+                  const status = ownership?.[p];
+                  if (status === 'absent') {
+                    if (prev.get(p) !== null) ensureNext().set(p, null);
+                  } else if (status === 'other') {
+                    ensureNext().set(p, createForeignChatOwnershipMarker(p));
+                  } else if (status === 'own') {
+                    // Documento é do próprio parceiro (Rules permitem a
+                    // leitura): não sintetizar por cima; remove eventual
+                    // `null` antigo se existir.
+                    if (prev.get(p) === null) ensureNext().delete(p);
+                  } else {
+                    // Status ausente/inesperado: mantém não resolvido.
+                    if (prev.has(p)) ensureNext().delete(p);
+                  }
+                }
+                return next ?? prev;
+              });
+            })
+            .catch(() => {
+              if (ownershipGenerationRef.current !== gen) return;
+              for (const p of chunk) pendingOwnershipPhonesRef.current.delete(p);
+              // Callable falhou/indisponível: mantém NÃO resolvido
+              // (nunca presumir `absent` no erro).
+              setResolvedChatDocs((prev) => {
+                let next: Map<string, WhatsAppConversation | null> | null = null;
+                for (const p of chunk) {
+                  if (!subscriptions.has(p)) continue;
+                  if (prev.has(p)) {
+                    if (!next) next = new Map(prev);
+                    next.delete(p);
+                  }
+                }
+                return next ?? prev;
+              });
+            });
+        }
+      });
+    };
     // Assina os telefones faltantes ainda sem assinatura.
     for (const phone of missingCustomerPhones) {
       if (subscriptions.has(phone)) continue;
@@ -136,12 +222,10 @@ export function useWhatsAppMissingChatDocs(params: {
             phone
           );
           if (resolved) {
-            setResolvedChatDocs((prev) => {
-              if (prev.get(phone) === null) return prev;
-              const next = new Map(prev);
-              next.set(phone, null);
-              return next;
-            });
+            // Não-admin: permission-denied não distingue doc inexistente
+            // de doc de outro parceiro — consulta o callable de posse
+            // (em lote) antes de gravar `null` (absent) ou marcador `other`.
+            scheduleOwnershipCheck(phone);
           } else {
             setResolvedChatDocs((prev) => {
               if (!prev.has(phone)) return prev;
@@ -169,6 +253,8 @@ export function useWhatsAppMissingChatDocs(params: {
       if (!missingCustomerPhones.has(phone)) {
         unsubscribe();
         subscriptions.delete(phone);
+        queuedOwnershipPhonesRef.current.delete(phone);
+        pendingOwnershipPhonesRef.current.delete(phone);
         setResolvedChatDocs((prev) => {
           if (!prev.has(phone)) return prev;
           const next = new Map(prev);
@@ -184,6 +270,10 @@ export function useWhatsAppMissingChatDocs(params: {
   useEffect(() => {
     const subscriptions = missingDocSubscriptionsRef.current;
     return () => {
+      ownershipGenerationRef.current += 1;
+      queuedOwnershipPhonesRef.current.clear();
+      pendingOwnershipPhonesRef.current.clear();
+      flushScheduledRef.current = false;
       for (const unsubscribe of subscriptions.values()) unsubscribe();
       subscriptions.clear();
     };

@@ -12,6 +12,7 @@ import {
 import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
 import { useWhatsAppMissingChatDocs } from '../hooks/useWhatsAppMissingChatDocs';
 import {
+  createForeignChatOwnershipMarker,
   resolveWhatsAppBulkDeleteConfirmAction,
   resolveWhatsAppChatDocStateOnSubscriptionError,
   resolveWhatsAppSealFlipCleanup,
@@ -219,12 +220,37 @@ export function WhatsAppChat() {
         // erro em ausente (e para ele a decisão é no-op de qualquer
         // forma). Ver resolveWhatsAppChatDocStateOnSubscriptionError.
         if (active) {
-          setSelectedChatDocState(
-            resolveWhatsAppChatDocStateOnSubscriptionError(
-              { uid: user?.uid, isAdmin },
-              selectedPhone
-            )
+          const errorState = resolveWhatsAppChatDocStateOnSubscriptionError(
+            { uid: user?.uid, isAdmin },
+            selectedPhone
           );
+          if (!errorState) {
+            // Admin: erro terminal permanece não resolvido (fail closed).
+            setSelectedChatDocState(null);
+            return;
+          }
+          // Não-admin: permission-denied não distingue doc inexistente de
+          // doc de outro parceiro — consulta o callable antes de liberar
+          // composer/envio. Se falhar, mantém não resolvido.
+          setSelectedChatDocState(null);
+          void Promise.resolve(firebaseWhatsAppService.checkChatOwnership([selectedPhone]))
+            .then((ownership) => {
+              if (!active) return;
+              const status = ownership?.[selectedPhone];
+              if (status === 'other') {
+                setSelectedChatDocState({
+                  phone: selectedPhone,
+                  chat: createForeignChatOwnershipMarker(selectedPhone),
+                });
+              } else if (status === 'absent') {
+                setSelectedChatDocState({ phone: selectedPhone, chat: null });
+              } else {
+                setSelectedChatDocState(null);
+              }
+            })
+            .catch(() => {
+              if (active) setSelectedChatDocState(null);
+            });
         }
       }
     );
