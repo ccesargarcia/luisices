@@ -214,6 +214,131 @@ export function resolveWhatsAppSelectedConversationReadOnly(
 }
 
 /**
+ * Assinatura dedicada do documento da conversa aberta com reinício único
+ * quando o callable de posse resolve `own` após erro terminal (P2C do
+ * Codex no PR #453).
+ *
+ * Em conversa nova, a seleção pode ocorrer antes de `ensureConversation`
+ * criar o documento: nas Rules, doc inexistente gera `permission-denied`
+ * (listener terminal). Quando `checkChatOwnership` resolve `own`, o
+ * listener morto é substituído UMA única vez por ciclo de seleção para
+ * receber o snapshot fresco do documento próprio. Um segundo erro + `own`
+ * não reinicia de novo (trava anti-loop) e mantém o estado não resolvido
+ * (fail-closed). Troca de seleção/desmontagem invalida respostas em voo.
+ */
+export function subscribeSelectedWhatsAppChatDoc<
+  TChat extends WhatsAppConversationOwnership,
+>(params: {
+  phone: string;
+  viewer: WhatsAppConversationViewer;
+  subscribeConversation: (
+    phone: string,
+    onChat: (chat: TChat | null) => void,
+    onError: (err: unknown) => void
+  ) => () => void;
+  checkChatOwnership: (
+    phones: string[]
+  ) => Promise<Record<string, WhatsAppChatOwnershipStatus>>;
+  createForeignMarker: (phone: string) => TChat;
+  onStateChange: (
+    state: {
+      phone: string;
+      chat: TChat | null | undefined;
+      ownershipUnresolvedAfterError?: boolean;
+    } | null
+  ) => void;
+}): () => void {
+  const {
+    phone,
+    viewer,
+    subscribeConversation,
+    checkChatOwnership,
+    createForeignMarker,
+    onStateChange,
+  } = params;
+
+  let active = true;
+  let hasRestarted = false;
+  let currentUnsubscribe: (() => void) | null = null;
+
+  const startSubscription = () => {
+    if (!active) return;
+    if (currentUnsubscribe) {
+      currentUnsubscribe();
+      currentUnsubscribe = null;
+    }
+    let attemptActive = true;
+    const rawUnsubscribe = subscribeConversation(
+      phone,
+      (chat) => {
+        if (!active || !attemptActive) return;
+        onStateChange({
+          phone,
+          chat,
+          ownershipUnresolvedAfterError: false,
+        });
+      },
+      () => {
+        if (!active || !attemptActive) return;
+        const errorState = resolveWhatsAppChatDocStateOnSubscriptionError(viewer, phone);
+        if (!errorState) {
+          // Admin: erro terminal permanece não resolvido (fail closed).
+          onStateChange(null);
+          return;
+        }
+        const unresolvedState = {
+          phone,
+          chat: undefined,
+          ownershipUnresolvedAfterError: true,
+        };
+        onStateChange(unresolvedState);
+        void Promise.resolve(checkChatOwnership([phone]))
+          .then((ownership) => {
+            if (!active || !attemptActive) return;
+            const status = ownership?.[phone];
+            if (status === 'other') {
+              onStateChange({
+                phone,
+                chat: createForeignMarker(phone),
+                ownershipUnresolvedAfterError: false,
+              });
+            } else if (status === 'absent') {
+              onStateChange({
+                phone,
+                chat: null,
+                ownershipUnresolvedAfterError: false,
+              });
+            } else if (status === 'own' && !hasRestarted) {
+              hasRestarted = true;
+              attemptActive = false;
+              startSubscription();
+            } else {
+              onStateChange(unresolvedState);
+            }
+          })
+          .catch(() => {
+            if (active && attemptActive) onStateChange(unresolvedState);
+          });
+      }
+    );
+    currentUnsubscribe = () => {
+      attemptActive = false;
+      rawUnsubscribe();
+    };
+  };
+
+  startSubscription();
+
+  return () => {
+    active = false;
+    if (currentUnsubscribe) {
+      currentUnsubscribe();
+      currentUnsubscribe = null;
+    }
+  };
+}
+
+/**
  * Estado residual de escrita quando o selo LIGA com a conversa já
  * aberta (flip de permissão no meio da sessão) e a limpeza que a
  * página aplica — decisão do efeito do flip em `WhatsAppChat`.

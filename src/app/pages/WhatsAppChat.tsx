@@ -14,9 +14,9 @@ import { useWhatsAppMissingChatDocs } from '../hooks/useWhatsAppMissingChatDocs'
 import {
   createForeignChatOwnershipMarker,
   resolveWhatsAppBulkDeleteConfirmAction,
-  resolveWhatsAppChatDocStateOnSubscriptionError,
   resolveWhatsAppSealFlipCleanup,
   resolveWhatsAppSelectedConversationReadOnly,
+  subscribeSelectedWhatsAppChatDoc,
   WhatsAppOwnerFilter,
 } from '../utils/whatsappConversationAccess';
 import { secureRandomId } from '../utils/random';
@@ -206,74 +206,14 @@ export function WhatsAppChat() {
 
   useEffect(() => {
     if (!selectedPhone) return;
-    let active = true;
-    const unsubscribe = firebaseWhatsAppService.subscribeConversation(
-      selectedPhone,
-      (chat) => {
-        if (active) {
-          setSelectedChatDocState({
-            phone: selectedPhone,
-            chat,
-            ownershipUnresolvedAfterError: false,
-          });
-        }
-      },
-      () => {
-        // Erro terminal da assinatura NÃO é documento ausente para o
-        // admin (P2-1 da re-review): para ele, a fonte fica NÃO
-        // resolvida e o fail closed do resolver governa — o cliente
-        // casado não destrava. Ver resolveWhatsAppChatDocStateOnSubscriptionError.
-        if (active) {
-          const errorState = resolveWhatsAppChatDocStateOnSubscriptionError(
-            { uid: user?.uid, isAdmin },
-            selectedPhone
-          );
-          if (!errorState) {
-            // Admin: erro terminal permanece não resolvido (fail closed).
-            setSelectedChatDocState(null);
-            return;
-          }
-          // Não-admin: permission-denied não distingue doc inexistente de
-          // doc de outro parceiro. Enquanto o callable de posse estiver
-          // pendente, falhar ou responder `own` (aguardando snapshot), a
-          // conversa aberta permanece explicitamente NÃO resolvida e
-          // bloqueada (fail-closed — P2 do Codex no PR #453).
-          const unresolvedState = {
-            phone: selectedPhone,
-            chat: undefined,
-            ownershipUnresolvedAfterError: true,
-          };
-          setSelectedChatDocState(unresolvedState);
-          void Promise.resolve(firebaseWhatsAppService.checkChatOwnership([selectedPhone]))
-            .then((ownership) => {
-              if (!active) return;
-              const status = ownership?.[selectedPhone];
-              if (status === 'other') {
-                setSelectedChatDocState({
-                  phone: selectedPhone,
-                  chat: createForeignChatOwnershipMarker(selectedPhone),
-                  ownershipUnresolvedAfterError: false,
-                });
-              } else if (status === 'absent') {
-                setSelectedChatDocState({
-                  phone: selectedPhone,
-                  chat: null,
-                  ownershipUnresolvedAfterError: false,
-                });
-              } else {
-                setSelectedChatDocState(unresolvedState);
-              }
-            })
-            .catch(() => {
-              if (active) setSelectedChatDocState(unresolvedState);
-            });
-        }
-      }
-    );
-    return () => {
-      active = false;
-      unsubscribe();
-    };
+    return subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
+      phone: selectedPhone,
+      viewer: { uid: user?.uid, isAdmin },
+      subscribeConversation: firebaseWhatsAppService.subscribeConversation,
+      checkChatOwnership: firebaseWhatsAppService.checkChatOwnership,
+      createForeignMarker: createForeignChatOwnershipMarker,
+      onStateChange: setSelectedChatDocState,
+    });
   }, [selectedPhone, isAdmin, user?.uid]);
 
   const selectedChatDoc =
