@@ -5,7 +5,10 @@ import { useOrders } from '../../contexts/OrdersContext';
 import { firebaseWhatsAppService, WhatsAppStatusResult } from '../../services/firebaseWhatsAppService';
 import { WhatsAppMessage, WhatsAppConversation, Customer } from '../types';
 import { normalizePhoneForWhatsApp, formatPhoneForDisplay } from '../utils/whatsapp';
-import { mergeWhatsAppConversations } from '../utils/whatsappConversationMerge';
+import {
+  buildWhatsAppConversationList,
+  filterWhatsAppConversationsForDisplay,
+} from '../utils/whatsappConversationMerge';
 import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
 import {
   resolveWhatsAppSelectedConversationReadOnly,
@@ -134,24 +137,40 @@ export function WhatsAppChat() {
     return () => unsubscribe();
   }, [user?.uid, isAdmin]);
 
-  const mergedConversations = useMemo(
+  // Lista mesclada COMPLETA, construída uma única vez, SEM os filtros de
+  // apresentação da sidebar (busca/filterMode/ownerFilter). É ela — e
+  // nunca a lista exibida — que alimenta a decisão do selo da conversa
+  // aberta: permissão não muda com filtro de apresentação (achado do
+  // Codex no PR #440: a sintetizada do próprio admin sumia da lista
+  // filtrada e a conversa aberta selava até limpar o filtro).
+  const unfilteredMergedConversations = useMemo(
     () =>
-      mergeWhatsAppConversations({
+      buildWhatsAppConversationList({
         conversations,
         customers,
         orders,
-        filterMode,
-        searchQuery,
         isAdmin,
         currentUserId: user?.uid,
         isFilterActive,
-        ownerFilter,
       }),
-    [conversations, customers, orders, filterMode, searchQuery, isAdmin, user?.uid, ownerFilter]
+    [conversations, customers, orders, isAdmin, user?.uid, isFilterActive]
   );
 
-  // Fase 2: selo da conversa aberta — MESMA fonte da lista (a entrada
-  // mesclada, que conhece as sintetizadas de cliente e o dono delas),
+  // Lista EXIBIDA na sidebar: derivada da completa aplicando os filtros
+  // de apresentação. Só a exibição consome esta lista.
+  const mergedConversations = useMemo(
+    () =>
+      filterWhatsAppConversationsForDisplay(unfilteredMergedConversations, {
+        filterMode,
+        searchQuery,
+        ownerFilter,
+        viewer: { uid: user?.uid, isAdmin },
+      }),
+    [unfilteredMergedConversations, filterMode, searchQuery, ownerFilter, user?.uid, isAdmin]
+  );
+
+  // Fase 2: selo da conversa aberta — fonte primária é a lista mesclada
+  // COMPLETA (que conhece as sintetizadas de cliente e o dono delas),
   // com o array cru de documentos como fallback e fail closed só quando
   // nenhuma fonte conhece a conversa (ver
   // resolveWhatsAppSelectedConversationReadOnly). Declarado antes do
@@ -160,10 +179,10 @@ export function WhatsAppChat() {
   const selectedReadOnly = useMemo(
     () =>
       resolveWhatsAppSelectedConversationReadOnly({ uid: user?.uid, isAdmin }, selectedPhone, {
-        merged: mergedConversations,
+        merged: unfilteredMergedConversations,
         raw: conversations,
       }),
-    [selectedPhone, mergedConversations, conversations, user?.uid, isAdmin]
+    [selectedPhone, unfilteredMergedConversations, conversations, user?.uid, isAdmin]
   );
 
   useEffect(() => {

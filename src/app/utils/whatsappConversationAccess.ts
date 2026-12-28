@@ -50,8 +50,8 @@ export interface WhatsAppConversationLookupEntry extends WhatsAppConversationOwn
 /**
  * Decisão do selo para a conversa ABERTA na página — MESMA fonte da
  * lista, para as duas nunca divergirem (correção do P2-1 da re-review):
- * a entrada da lista mesclada (`mergedConversations`) é a fonte
- * primária, porque é ela que conhece as entradas sintetizadas de
+ * a entrada da lista mesclada COMPLETA (sem filtros de apresentação)
+ * é a fonte primária, porque é ela que conhece as entradas sintetizadas de
  * cliente (ainda sem documento em `whatsapp_chats`) e carrega o dono
  * delas (o dono do cadastro do cliente). Buscar o telefone só no array
  * cru de documentos não encontrava a sintetizada e o helper
@@ -61,10 +61,15 @@ export interface WhatsAppConversationLookupEntry extends WhatsAppConversationOwn
  * a mesma entrada sem selo, em "Minhas".
  *
  * Ordem das fontes:
- * 1. lista mesclada (docs reais + sintetizadas, com a anotação de dono);
+ * 1. lista mesclada COMPLETA (docs reais + sintetizadas, com a anotação
+ *    de dono) — NUNCA a lista filtrada pela apresentação: busca,
+ *    filterMode e ownerFilter são estado de exibição e não podem mudar
+ *    permissão (achado do Codex no PR #440: a sintetizada do próprio
+ *    admin excluída por um filtro sumia desta fonte e a conversa aberta
+ *    selava até o filtro ser limpo);
  * 2. array cru de documentos (fallback: documento real fora da lista
- *    exibida — ex.: filtrado pela busca — ou snapshot ainda a caminho
- *    do merge; o selo transitório se resolve quando o documento chega);
+ *    mesclada ou snapshot ainda a caminho do merge; o selo transitório
+ *    se resolve quando o documento chega);
  * 3. nenhuma fonte conhece a conversa → a decisão atômica sobre
  *    `undefined`: fail closed só para o admin.
  */

@@ -4,7 +4,11 @@ import {
   matchesWhatsAppOwnerFilter,
   resolveWhatsAppSelectedConversationReadOnly,
 } from '../../src/app/utils/whatsappConversationAccess';
-import { mergeWhatsAppConversations } from '../../src/app/utils/whatsappConversationMerge';
+import {
+  buildWhatsAppConversationList,
+  filterWhatsAppConversationsForDisplay,
+  mergeWhatsAppConversations,
+} from '../../src/app/utils/whatsappConversationMerge';
 import { Customer, Order, WhatsAppConversation } from '../../src/app/types';
 
 /**
@@ -222,5 +226,123 @@ describe('resolveWhatsAppSelectedConversationReadOnly', () => {
   it('sem telefone selecionado: sem selo', () => {
     expect(resolveWhatsAppSelectedConversationReadOnly(admin, null, { merged: [], raw: [] })).toBe(false);
     expect(resolveWhatsAppSelectedConversationReadOnly(admin, undefined, { merged: [], raw: [] })).toBe(false);
+  });
+});
+
+/**
+ * Achado do Codex no PR #440 ("Resolve selected ownership independently
+ * of sidebar filters"): a página alimentava o resolver com a lista
+ * mesclada JÁ FILTRADA pela apresentação. Mexer na busca ou escolher
+ * "Não Lidos"/"De parceiros" removia a sintetizada do próprio admin da
+ * fonte, o fallback cru não a encontrava (não há documento) e a
+ * conversa aberta virava somente-leitura, sem composer, até limpar o
+ * filtro. Correção: a página constrói a lista COMPLETA uma vez
+ * (buildWhatsAppConversationList), deriva a exibida por filtros
+ * (filterWhatsAppConversationsForDisplay) e o resolver lê SEMPRE a
+ * completa — permissão não muda com filtro de apresentação.
+ * (Fail-first provado por sonda no HEAD 3ec55946: decisão com a fonte
+ * filtrada retornava `true` para a sintetizada própria; esperado false.)
+ */
+describe('selo da conversa aberta × filtros de apresentação (Codex PR #440)', () => {
+  const buildBase = {
+    conversations: [] as WhatsAppConversation[],
+    orders: [] as Order[],
+    isFilterActive: false,
+    isAdmin: true,
+    currentUserId: 'admin-1',
+  };
+
+  function customer(id: string, phone: string, userId: string): Customer {
+    return {
+      id,
+      name: `Cliente ${id}`,
+      phone,
+      createdAt: '2026-12-01T12:00:00.000Z',
+      userId,
+    } as unknown as Customer;
+  }
+
+  const excludingFilters: Array<{
+    nome: string;
+    filters: { filterMode: 'all' | 'unread' | 'with_orders'; searchQuery: string; ownerFilter: 'all' | 'mine' | 'partners' };
+  }> = [
+    { nome: 'busca que não casa', filters: { filterMode: 'all', searchQuery: 'texto-que-nao-casa', ownerFilter: 'all' } },
+    { nome: "filterMode 'unread' (sintetizada tem unreadCount 0)", filters: { filterMode: 'unread', searchQuery: '', ownerFilter: 'all' } },
+    { nome: "ownerFilter 'partners' para a própria", filters: { filterMode: 'all', searchQuery: '', ownerFilter: 'partners' } },
+    { nome: "ownerFilter 'mine' para a de parceiro", filters: { filterMode: 'all', searchQuery: '', ownerFilter: 'mine' } },
+  ];
+
+  it.each(excludingFilters)(
+    'sintetizada PRÓPRIA do admin fora da exibição ($nome): decisão pela lista COMPLETA é sem selo',
+    ({ filters }) => {
+      const customers = [customer('cust-admin', '(11) 97777-1111', 'admin-1')];
+      const complete = buildWhatsAppConversationList({ ...buildBase, customers });
+      expect(complete).toHaveLength(1);
+      expect(complete[0].readOnly).toBe(false);
+
+      const displayed = filterWhatsAppConversationsForDisplay(complete, { ...filters, viewer: admin });
+      if (filters.ownerFilter !== 'mine') {
+        expect(displayed.find((c) => c.phone === complete[0].phone)).toBeUndefined();
+      }
+
+      const decision = resolveWhatsAppSelectedConversationReadOnly(admin, complete[0].phone, {
+        merged: complete,
+        raw: [],
+      });
+      expect(decision).toBe(false);
+    }
+  );
+
+  it.each(excludingFilters)(
+    'sintetizada de PARCEIRO fora da exibição ($nome): decisão pela lista COMPLETA é selada',
+    ({ filters }) => {
+      const customers = [customer('cust-parceiro', '(11) 97777-2222', 'partner-a')];
+      const complete = buildWhatsAppConversationList({ ...buildBase, customers });
+      expect(complete).toHaveLength(1);
+      expect(complete[0].readOnly).toBe(true);
+
+      const displayed = filterWhatsAppConversationsForDisplay(complete, { ...filters, viewer: admin });
+      if (filters.ownerFilter !== 'partners') {
+        expect(displayed.find((c) => c.phone === complete[0].phone)).toBeUndefined();
+      }
+
+      const decision = resolveWhatsAppSelectedConversationReadOnly(admin, complete[0].phone, {
+        merged: complete,
+        raw: [],
+      });
+      expect(decision).toBe(true);
+    }
+  );
+
+  it('equivalência: construir + filtrar produz a mesma lista exibida do merge composto', () => {
+    const conversations = [
+      {
+        id: '5511111111111',
+        phone: '5511111111111',
+        customerName: 'Cliente Doc',
+        userId: 'partner-a',
+        lastMessageText: 'Oi',
+        lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+        lastMessageSender: 'customer',
+        unreadCount: 2,
+      } as WhatsAppConversation,
+    ];
+    const customers = [customer('cust-admin', '(11) 97777-1111', 'admin-1')];
+    const filters = { filterMode: 'unread' as const, searchQuery: '', ownerFilter: 'partners' as const };
+
+    const viaStages = filterWhatsAppConversationsForDisplay(
+      buildWhatsAppConversationList({ ...buildBase, conversations, customers }),
+      { ...filters, viewer: admin }
+    );
+    const viaMerge = mergeWhatsAppConversations({
+      conversations,
+      customers,
+      orders: [],
+      isFilterActive: false,
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      ...filters,
+    });
+    expect(viaStages).toEqual(viaMerge);
   });
 });
