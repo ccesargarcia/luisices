@@ -64,7 +64,7 @@ function setupHarness(
     ownershipUnresolvedAfterError?: boolean;
   } | null = null;
 
-  const cleanup = subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
+  const handle = subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
     phone: PHONE,
     viewer,
     subscribeConversation,
@@ -83,7 +83,15 @@ function setupHarness(
         state && state.phone === PHONE ? Boolean(state.ownershipUnresolvedAfterError) : false,
     });
 
-  return { subs, subscribeConversation, checkChatOwnership, getState: () => state, isReadOnly, cleanup };
+  return {
+    subs,
+    subscribeConversation,
+    checkChatOwnership,
+    getState: () => state,
+    isReadOnly,
+    cleanup: handle.unsubscribe,
+    retry: handle.retry,
+  };
 }
 
 const flush = async () => {
@@ -196,6 +204,108 @@ describe('subscribeSelectedWhatsAppChatDoc — reinício único em `own` (P2C Co
     expect(h.checkChatOwnership).not.toHaveBeenCalled();
     expect(h.subs).toHaveLength(1);
     expect(h.getState()).toBeNull();
+    expect(h.isReadOnly()).toBe(true);
+  });
+
+  it('P1 release #454: rejeição do callable fica terminal selada até retry; retry com own + snapshot libera composer', async () => {
+    const h = setupHarness(partnerA);
+    h.checkChatOwnership
+      .mockRejectedValueOnce(new Error('transient-error'))
+      .mockResolvedValueOnce({ [PHONE]: 'own' });
+
+    h.subs[0].onError(new Error('permission-denied'));
+    await flush();
+    // Terminal selado enquanto não há retry manual.
+    expect(h.isReadOnly()).toBe(true);
+    expect(h.getState()?.ownershipUnresolvedAfterError).toBe(true);
+    expect(h.subs).toHaveLength(1);
+
+    // Nada muda sozinho.
+    await flush();
+    expect(h.subs).toHaveLength(1);
+    expect(h.checkChatOwnership).toHaveBeenCalledTimes(1);
+
+    // Usuário aciona retry: listener morto é substituído por nova assinatura.
+    h.retry();
+    expect(h.subs[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(h.subs).toHaveLength(2);
+
+    // Novo erro + callable responde own -> novo ciclo permite 1 reinício.
+    h.subs[1].onError(new Error('permission-denied'));
+    await flush();
+    expect(h.checkChatOwnership).toHaveBeenCalledTimes(2);
+    expect(h.subs).toHaveLength(3);
+    expect(h.isReadOnly()).toBe(true);
+
+    // Snapshot do documento próprio chega: selo cai e composer libera.
+    const doc = ownDoc('Recuperada após retry');
+    h.subs[2].onChat(doc);
+    expect(h.getState()?.ownershipUnresolvedAfterError).toBe(false);
+    expect(h.getState()?.chat).toBe(doc);
+    expect(h.isReadOnly()).toBe(false);
+  });
+
+  it('P1 release #454: retry com callable other confirma bloqueio e encerra estado não resolvido (sem retry)', async () => {
+    const h = setupHarness(partnerA);
+    h.checkChatOwnership
+      .mockRejectedValueOnce(new Error('transient-error'))
+      .mockResolvedValueOnce({ [PHONE]: 'other' });
+
+    h.subs[0].onError(new Error('permission-denied'));
+    await flush();
+    expect(h.getState()?.ownershipUnresolvedAfterError).toBe(true);
+
+    h.retry();
+    expect(h.subs).toHaveLength(2);
+    h.subs[1].onError(new Error('permission-denied'));
+    await flush();
+
+    expect(h.getState()?.ownershipUnresolvedAfterError).toBe(false);
+    expect(h.getState()?.chat?.userId).toBeTruthy();
+    expect(h.isReadOnly()).toBe(true);
+  });
+
+  it('P1 release #454: retry após cleanup/troca de seleção é no-op e não toca a seleção nova', async () => {
+    const h = setupHarness(partnerA, async () => {
+      throw new Error('transient-error');
+    });
+    h.subs[0].onError(new Error('permission-denied'));
+    await flush();
+    const stateBeforeCleanup = h.getState();
+
+    h.cleanup();
+    h.retry();
+    await flush();
+
+    expect(h.subs).toHaveLength(1);
+    expect(h.checkChatOwnership).toHaveBeenCalledTimes(1);
+    expect(h.getState()).toBe(stateBeforeCleanup);
+  });
+
+  it('P1 release #454: retries repetidos com rejeição repetida abrem ciclos explícitos sem laço automático', async () => {
+    const h = setupHarness(partnerA, async () => {
+      throw new Error('transient-error');
+    });
+
+    h.subs[0].onError(new Error('permission-denied'));
+    await flush();
+    expect(h.subs).toHaveLength(1);
+    expect(h.checkChatOwnership).toHaveBeenCalledTimes(1);
+
+    h.retry();
+    expect(h.subs).toHaveLength(2);
+    h.subs[1].onError(new Error('permission-denied'));
+    await flush();
+    expect(h.subs).toHaveLength(2);
+    expect(h.checkChatOwnership).toHaveBeenCalledTimes(2);
+    expect(h.isReadOnly()).toBe(true);
+
+    h.retry();
+    expect(h.subs).toHaveLength(3);
+    h.subs[2].onError(new Error('permission-denied'));
+    await flush();
+    expect(h.subs).toHaveLength(3);
+    expect(h.checkChatOwnership).toHaveBeenCalledTimes(3);
     expect(h.isReadOnly()).toBe(true);
   });
 });

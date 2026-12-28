@@ -57,6 +57,9 @@ interface ChatAreaProps {
   onBulkDelete: () => void;
   /** Fase 2: admin em conversa de outro parceiro — tela somente leitura. */
   readOnly?: boolean;
+  /** P1 release #454: posse ainda não verificada após erro de assinatura. */
+  ownershipUnresolved?: boolean;
+  onRetryOwnershipCheck?: () => void;
 }
 
 export function ChatArea({
@@ -88,6 +91,8 @@ export function ChatArea({
   onClearSelection,
   onBulkDelete,
   readOnly = false,
+  ownershipUnresolved = false,
+  onRetryOwnershipCheck,
 }: ChatAreaProps) {
   if (!selectedPhone) {
     return (
@@ -168,7 +173,7 @@ export function ChatArea({
                   className="text-[9px] sm:text-[10px] px-1.5 py-0 gap-1 font-semibold bg-amber-500/10 text-amber-600 border-amber-500/30 shrink-0"
                 >
                   <Lock className="size-2.5 shrink-0" />
-                  <span>Somente leitura</span>
+                  <span>{ownershipUnresolved ? 'Posse não verificada' : 'Somente leitura'}</span>
                 </Badge>
               )}
             </div>
@@ -347,6 +352,8 @@ export function ChatArea({
         activeCustomerName={activeCustomer?.name}
         textareaRef={textareaRef}
         readOnly={readOnly}
+        ownershipUnresolved={ownershipUnresolved}
+        onRetryOwnershipCheck={onRetryOwnershipCheck}
       />
     </>
   );

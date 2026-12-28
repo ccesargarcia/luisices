@@ -204,9 +204,14 @@ export function WhatsAppChat() {
     ownershipUnresolvedAfterError?: boolean;
   } | null>(null);
 
+  const selectedChatDocRetryRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
-    if (!selectedPhone) return;
-    return subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
+    if (!selectedPhone) {
+      selectedChatDocRetryRef.current = null;
+      return;
+    }
+    const handle = subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
       phone: selectedPhone,
       viewer: { uid: user?.uid, isAdmin },
       subscribeConversation: firebaseWhatsAppService.subscribeConversation,
@@ -214,6 +219,11 @@ export function WhatsAppChat() {
       createForeignMarker: createForeignChatOwnershipMarker,
       onStateChange: setSelectedChatDocState,
     });
+    selectedChatDocRetryRef.current = handle.retry;
+    return () => {
+      selectedChatDocRetryRef.current = null;
+      handle.unsubscribe();
+    };
   }, [selectedPhone, isAdmin, user?.uid]);
 
   const selectedChatDoc =
@@ -761,6 +771,12 @@ export function WhatsAppChat() {
             onClearSelection={handleClearSelection}
             onBulkDelete={handleOpenBulkDelete}
             readOnly={selectedReadOnly}
+            ownershipUnresolved={selectedOwnershipUnresolvedAfterError}
+            onRetryOwnershipCheck={
+              selectedOwnershipUnresolvedAfterError
+                ? () => selectedChatDocRetryRef.current?.()
+                : undefined
+            }
           />
         </div>
       </div>

@@ -226,6 +226,11 @@ export function resolveWhatsAppSelectedConversationReadOnly(
  * não reinicia de novo (trava anti-loop) e mantém o estado não resolvido
  * (fail-closed). Troca de seleção/desmontagem invalida respostas em voo.
  */
+export interface SelectedWhatsAppChatDocSubscription {
+  unsubscribe: () => void;
+  retry: () => void;
+}
+
 export function subscribeSelectedWhatsAppChatDoc<
   TChat extends WhatsAppConversationOwnership,
 >(params: {
@@ -247,7 +252,7 @@ export function subscribeSelectedWhatsAppChatDoc<
       ownershipUnresolvedAfterError?: boolean;
     } | null
   ) => void;
-}): () => void {
+}): SelectedWhatsAppChatDocSubscription {
   const {
     phone,
     viewer,
@@ -259,19 +264,23 @@ export function subscribeSelectedWhatsAppChatDoc<
 
   let active = true;
   let hasRestarted = false;
+  let currentAttemptId = 0;
   let currentUnsubscribe: (() => void) | null = null;
 
   const startSubscription = () => {
     if (!active) return;
+    currentAttemptId += 1;
+    const attemptId = currentAttemptId;
     if (currentUnsubscribe) {
       currentUnsubscribe();
       currentUnsubscribe = null;
     }
     let attemptActive = true;
+    const isCurrent = () => active && attemptActive && attemptId === currentAttemptId;
     const rawUnsubscribe = subscribeConversation(
       phone,
       (chat) => {
-        if (!active || !attemptActive) return;
+        if (!isCurrent()) return;
         onStateChange({
           phone,
           chat,
@@ -279,7 +288,7 @@ export function subscribeSelectedWhatsAppChatDoc<
         });
       },
       () => {
-        if (!active || !attemptActive) return;
+        if (!isCurrent()) return;
         const errorState = resolveWhatsAppChatDocStateOnSubscriptionError(viewer, phone);
         if (!errorState) {
           // Admin: erro terminal permanece não resolvido (fail closed).
@@ -294,7 +303,7 @@ export function subscribeSelectedWhatsAppChatDoc<
         onStateChange(unresolvedState);
         void Promise.resolve(checkChatOwnership([phone]))
           .then((ownership) => {
-            if (!active || !attemptActive) return;
+            if (!isCurrent()) return;
             const status = ownership?.[phone];
             if (status === 'other') {
               onStateChange({
@@ -317,7 +326,7 @@ export function subscribeSelectedWhatsAppChatDoc<
             }
           })
           .catch(() => {
-            if (active && attemptActive) onStateChange(unresolvedState);
+            if (isCurrent()) onStateChange(unresolvedState);
           });
       }
     );
@@ -329,12 +338,22 @@ export function subscribeSelectedWhatsAppChatDoc<
 
   startSubscription();
 
-  return () => {
-    active = false;
-    if (currentUnsubscribe) {
-      currentUnsubscribe();
-      currentUnsubscribe = null;
-    }
+  return {
+    unsubscribe: () => {
+      active = false;
+      if (currentUnsubscribe) {
+        currentUnsubscribe();
+        currentUnsubscribe = null;
+      }
+    },
+    retry: () => {
+      if (!active) return;
+      // Retry manual explícito abre um ciclo novo: zera o contador de
+      // reinício em `own`, substitui o listener morto e recomeça a
+      // verificação sem enfraquecer o fail-closed enquanto não resolve.
+      hasRestarted = false;
+      startSubscription();
+    },
   };
 }
 
