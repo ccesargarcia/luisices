@@ -54,6 +54,7 @@ expose('syncWhatsAppChatMessages', () => require('./whatsapp/sync').syncWhatsApp
 expose('getWhatsAppInstanceStatus', () => require('./whatsapp/status').getWhatsAppInstanceStatus);
 expose('markWhatsAppChatRead', () => require('./whatsapp/conversations').markWhatsAppChatRead);
 expose('ensureWhatsAppConversation', () => require('./whatsapp/conversations').ensureWhatsAppConversation);
+expose('checkWhatsAppChatOwnership', () => require('./whatsapp/conversations').checkWhatsAppChatOwnership);
 expose('evolutionWhatsAppWebhook', () => require('./whatsapp/webhook').evolutionWhatsAppWebhook);
 
 // ─── Pedidos e Vitrine Pública ─────────────────────────────────────────────

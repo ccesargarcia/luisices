@@ -59,8 +59,8 @@ describe('isWhatsAppConversationReadOnlyForViewer', () => {
     expect(isWhatsAppConversationReadOnlyForViewer(partner, { userId: 'partner-a' })).toBe(false);
   });
 
-  it('parceiro comum: no-op mesmo com dono diferente ou ausente (ele nem vê a conversa)', () => {
-    expect(isWhatsAppConversationReadOnlyForViewer(partner, { userId: 'partner-b' })).toBe(false);
+  it('parceiro comum: bloqueia quando dono válido é de outro parceiro; sem dono/ausente segue sem selo', () => {
+    expect(isWhatsAppConversationReadOnlyForViewer(partner, { userId: 'partner-b' })).toBe(true);
     expect(isWhatsAppConversationReadOnlyForViewer(partner, { userId: undefined })).toBe(false);
     expect(isWhatsAppConversationReadOnlyForViewer(partner, null)).toBe(false);
   });
@@ -549,9 +549,9 @@ describe('erro terminal da assinatura dedicada (P2-1 da re-review do PR #440)', 
     expect(decisionAfterSubscriptionError(admin, PHONE, null)).toBe(true);
   });
 
-  it('parceiro × erro: no-op mantido (sem selo com cliente próprio ou alheio)', () => {
+  it('parceiro × erro: cliente próprio ou ausente segue sem selo; cliente de outro parceiro bloqueia (fail closed)', () => {
     expect(decisionAfterSubscriptionError(partner, PHONE, { userId: 'partner-a' })).toBe(false);
-    expect(decisionAfterSubscriptionError(partner, PHONE, { userId: 'partner-b' })).toBe(false);
+    expect(decisionAfterSubscriptionError(partner, PHONE, { userId: 'partner-b' })).toBe(true);
     expect(decisionAfterSubscriptionError(partner, PHONE, null)).toBe(false);
   });
 });

@@ -124,7 +124,7 @@ on:
         options:
           - 'all'
           - 'alexaWebhook,approveAlexaPairing,setAlexaPermission,revokeAlexaBinding,toggleGlobalAlexaIntegration,getAlexaIntegrationStatus,approveAlexaDraft,cancelAlexaDraft'
-          - 'sendWhatsAppDirectMessage,deleteWhatsAppMessage,syncWhatsAppChatMessages,getWhatsAppInstanceStatus,evolutionWhatsAppWebhook,markWhatsAppChatRead,ensureWhatsAppConversation'
+          - 'sendWhatsAppDirectMessage,deleteWhatsAppMessage,syncWhatsAppChatMessages,getWhatsAppInstanceStatus,evolutionWhatsAppWebhook,markWhatsAppChatRead,ensureWhatsAppConversation,checkWhatsAppChatOwnership'
           - 'aiAgentChat,enrichGalleryItemWithAi,enrichStoreProductWithAi,getAiUsage,createOrder,updateComplexOrder,submitPublicCatalogOrder,getPublicCatalogProducts,calculateSuperfreteShipping,createSuperfreteLabel,galleryMedia'
           - 'createOrderTrackingLink,listOrderTrackingLinks,revokeOrderTrackingLink,revokeOrderTrackingLinkById,deleteOrderTrackingLink,deleteOrderTrackingLinksBatch,getPublicOrderTracking'
           - 'cleanupEmailDrafts,resendReceivingWebhook,sendCustomEmail,getEmailUsage'
