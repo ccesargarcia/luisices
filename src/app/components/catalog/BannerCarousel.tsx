@@ -162,7 +162,7 @@ export function BannerCarousel({
   if (validBanners.length === 1) {
     const single = validBanners[0];
     const content = (
-      <div className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient)] ${className}`}>
+      <div className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)] ${className}`}>
         <img
           src={single.imageUrl}
           alt={single.title || `Banner de capa de ${storeName}`}
@@ -207,7 +207,7 @@ export function BannerCarousel({
       aria-label={`Banners em destaque de ${storeName}`}
     >
       <div
-        className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient)]`}
+        className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)]`}
       >
         {validBanners.map((banner, idx) => {
           const isActive = idx === currentIndex;

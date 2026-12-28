@@ -40,12 +40,12 @@ export function CatalogFloatingWhatsApp({ businessInfo, cartBarVisible = false }
         href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(consultationMsg)}`}
         target="_blank"
         rel="noopener noreferrer"
-        className="relative size-14 rounded-full bg-catalog-floating-whatsapp-bg hover:bg-catalog-floating-whatsapp-hover text-white shadow-xl flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer ring-4 ring-white/60 dark:ring-background/60"
+        className="relative size-14 rounded-full bg-catalog-floating-whatsapp-bg hover:bg-catalog-floating-whatsapp-hover text-white shadow-xl flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer ring-4 ring-white/60 dark:ring-catalog-dark-inset-bg/60"
         title={businessInfo.floatingWhatsAppText || 'Fale Conosco no WhatsApp'}
         aria-label="Atendimento direto no WhatsApp"
       >
         <MessageCircle size={28} className="fill-white/20" />
-        <span className="absolute top-1 right-1 size-3.5 bg-emerald-300 rounded-full border-2 border-white dark:border-background animate-ping" />
+        <span className="absolute top-1 right-1 size-3.5 bg-emerald-300 rounded-full border-2 border-white dark:border-catalog-dark-inset-bg animate-ping" />
       </a>
     </aside>
   );

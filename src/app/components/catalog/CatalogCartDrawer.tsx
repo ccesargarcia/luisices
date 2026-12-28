@@ -85,11 +85,11 @@ export function CatalogCartDrawer({
         {/* Header do Carrinho */}
         <div className="p-4 sm:p-5 flex items-center justify-between border-b border-stone-200/60 dark:border-catalog-dark-border-tint/10 shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary">
+            <div className="p-2 rounded-xl bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark">
               <ShoppingBag size={18} />
             </div>
             <div>
-              <h3 id={titleId} className="text-sm sm:text-base font-bold text-foreground">
+              <h3 id={titleId} className="text-sm sm:text-base font-bold text-catalog-ink-light dark:text-catalog-ink-dark">
                 Sacola de Encomendas
               </h3>
               <span className="text-[11px] text-stone-400 font-medium">
@@ -149,10 +149,10 @@ export function CatalogCartDrawer({
                       decoding="async"
                     />
                     <div className="min-w-0">
-                      <h4 className="text-xs font-bold text-foreground truncate" title={item.product.name}>
+                      <h4 className="text-xs font-bold text-catalog-ink-light dark:text-catalog-ink-dark truncate" title={item.product.name}>
                         {item.product.name}
                       </h4>
-                      <span className="text-xs font-bold text-[var(--store-primary,#613d3e)] dark:text-primary tabular-nums">
+                      <span className="text-xs font-bold text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark tabular-nums">
                         {formatCurrency(item.product.price * item.quantity)}
                       </span>
                     </div>
@@ -181,7 +181,7 @@ export function CatalogCartDrawer({
                       maxLength={200}
                       value={item.customName || ''}
                       onChange={(e) => onUpdateCustomName(item.id, e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-lg bg-white dark:bg-catalog-dark-inset-bg border border-stone-200 dark:border-stone-700 text-foreground focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]"
+                      className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-lg bg-white dark:bg-catalog-dark-inset-bg border border-stone-200 dark:border-stone-700 text-catalog-ink-light dark:text-catalog-ink-dark focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]"
                     />
                   </div>
                 )}
@@ -221,7 +221,7 @@ export function CatalogCartDrawer({
           {/* Observações Gerais / Data do Evento */}
           {cart.length > 0 && (
             <div className="pt-2 space-y-1">
-              <label className="block text-xs font-semibold text-foreground">
+              <label className="block text-xs font-semibold text-catalog-ink-light dark:text-catalog-ink-dark">
                 Observações ou data do seu evento:
               </label>
               <textarea
@@ -230,7 +230,7 @@ export function CatalogCartDrawer({
                 placeholder="Ex: Preciso receber até dia 20 para o aniversário..."
                 value={customerNotes}
                 onChange={(e) => onUpdateCustomerNotes(e.target.value)}
-                className="w-full p-2.5 text-base sm:text-xs rounded-xl bg-white dark:bg-catalog-dark-surface-alt border border-stone-200 dark:border-stone-700 text-foreground focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]"
+                className="w-full p-2.5 text-base sm:text-xs rounded-xl bg-white dark:bg-catalog-dark-surface-alt border border-stone-200 dark:border-stone-700 text-catalog-ink-light dark:text-catalog-ink-dark focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]"
               />
             </div>
           )}
@@ -238,7 +238,7 @@ export function CatalogCartDrawer({
 
         {/* Footer do Carrinho com Envio WhatsApp */}
         {cart.length > 0 && (
-          <div className="p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-background/95 border-t border-stone-200/80 dark:border-stone-800 space-y-3 shrink-0">
+          <div className="p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-catalog-dark-inset-bg/95 border-t border-stone-200/80 dark:border-stone-800 space-y-3 shrink-0">
             {/* Desconto PIX no Carrinho */}
             {businessInfo.pixDiscountText && (
               <div className="flex items-center gap-1.5 p-2 rounded-xl bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-semibold">
@@ -249,7 +249,7 @@ export function CatalogCartDrawer({
 
             <div className="flex justify-between items-center text-sm font-bold">
               <span>Subtotal Estimado:</span>
-              <span className="text-lg text-[var(--store-primary,#613d3e)] dark:text-primary tabular-nums font-extrabold">
+              <span className="text-lg text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark tabular-nums font-extrabold">
                 {formatCurrency(subtotal)}
               </span>
             </div>

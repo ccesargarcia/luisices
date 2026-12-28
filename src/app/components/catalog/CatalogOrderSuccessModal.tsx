@@ -52,7 +52,7 @@ export function CatalogOrderSuccessModal({
         </div>
 
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary font-mono font-bold text-xs">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark font-mono font-bold text-xs">
             Pedido #{orderInfo.orderCode}
           </div>
           <h3 id={titleId} className="text-xl font-black text-stone-900 dark:text-stone-100 tracking-tight">

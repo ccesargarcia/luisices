@@ -99,7 +99,9 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     expect(pricingSrc).toContain('bg-pricing-accent-surface');
 
     const bannerSrc = fs.readFileSync(path.resolve('src/app/components/catalog/BannerCarousel.tsx'), 'utf8');
-    expect(bannerSrc).toContain('[background-image:var(--banner-fallback-gradient)]');
+    expect(bannerSrc).toContain(
+      '[background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)]',
+    );
 
     const customSrc = fs.readFileSync(path.resolve('src/app/pages/StoreCustomization.tsx'), 'utf8');
     expect(customSrc).toContain('[background-image:var(--banner-fallback-gradient-light)]');
@@ -272,8 +274,8 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
 
     const floatingSrc = fs.readFileSync(path.resolve('src/app/components/catalog/CatalogFloatingWhatsApp.tsx'), 'utf8');
     expect(floatingSrc).toContain('bg-catalog-floating-whatsapp-bg hover:bg-catalog-floating-whatsapp-hover');
-    expect(floatingSrc).toContain('ring-white/60 dark:ring-background/60');
-    expect(floatingSrc).toContain('border-white dark:border-background');
+    expect(floatingSrc).toContain('ring-white/60 dark:ring-catalog-dark-inset-bg/60');
+    expect(floatingSrc).toContain('border-white dark:border-catalog-dark-inset-bg');
     expect(floatingSrc).not.toContain('bg-emerald-600');
 
     const catalogSrc = fs.readFileSync(path.resolve('src/app/pages/PublicCatalog.tsx'), 'utf8');
@@ -282,7 +284,7 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     expect((catalogSrc.match(/dark:bg-catalog-chip-bg\/80/g) ?? []).length).toBe(3);
     expect((catalogSrc.match(/dark:hover:bg-catalog-chip-hover/g) ?? []).length).toBe(3);
     expect(catalogSrc).toContain('dark:hover:bg-catalog-chip-bg');
-    expect(catalogSrc).toContain('text-muted-foreground dark:text-catalog-chip-ink');
+    expect(catalogSrc).toContain('text-catalog-muted-ink-light dark:text-catalog-chip-ink');
     expect(catalogSrc).not.toContain('dark:bg-muted/80');
     expect(catalogSrc).not.toContain('dark:hover:bg-muted');
     expect(catalogSrc).toContain('text-catalog-sun-icon');
@@ -335,7 +337,7 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
       />,
     );
     expect(cartHtml).toContain(
-      'bg-white/95 dark:bg-background/95 border-t border-stone-200/80 dark:border-stone-800',
+      'bg-white/95 dark:bg-catalog-dark-inset-bg/95 border-t border-stone-200/80 dark:border-stone-800',
     );
     expect(cartHtml).not.toContain('bg-background/95 border-t border-glass-border');
   });
@@ -402,11 +404,11 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     );
     // Campo de personalização: branco sólido light / #161214 sólido dark + focus ring original
     expect(cartHtml).toContain(
-      'bg-white dark:bg-catalog-dark-inset-bg border border-stone-200 dark:border-stone-700 text-foreground focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]',
+      'bg-white dark:bg-catalog-dark-inset-bg border border-stone-200 dark:border-stone-700 text-catalog-ink-light dark:text-catalog-ink-dark focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]',
     );
     // Textarea de observações: branco sólido light / #261f22 sólido dark + focus ring original
     expect(cartHtml).toContain(
-      'bg-white dark:bg-catalog-dark-surface-alt border border-stone-200 dark:border-stone-700 text-foreground focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]',
+      'bg-white dark:bg-catalog-dark-surface-alt border border-stone-200 dark:border-stone-700 text-catalog-ink-light dark:text-catalog-ink-dark focus:outline-none focus:ring-1 focus:ring-[var(--store-primary,#613d3e)]',
     );
     expect(cartHtml).not.toContain('bg-input-background');
     // Textos e botões de fechar/quantidade
@@ -484,10 +486,10 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     );
     expect(floatingHtml).not.toContain('bg-card border border-glass-border');
 
-    // Achado 2 (P1): ring no dark em PublicCatalog (:1504 e :1793)
+    // Achado 2 (P1): ring no dark em PublicCatalog (:1504 e :1793) — invariante em temas customizados (R8)
     const catalogSrc = fs.readFileSync(path.resolve('src/app/pages/PublicCatalog.tsx'), 'utf8');
-    expect(catalogSrc).toContain('dark:focus:ring-primary/30');
-    expect(catalogSrc).toContain('dark:ring-primary/30');
+    expect(catalogSrc).toContain('dark:focus:ring-catalog-accent-dark/30');
+    expect(catalogSrc).toContain('dark:ring-catalog-accent-dark/30');
     expect(catalogSrc).not.toContain('dark:focus:ring-ring/30');
     expect(catalogSrc).not.toContain('dark:ring-ring/30');
 
@@ -499,5 +501,141 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     expect(customSrc).not.toContain(
       '[background-image:var(--banner-fallback-gradient-light)] overflow-hidden flex items-center justify-center text-muted-foreground',
     );
+  });
+
+  it('Rodada 8 (Codex P1 PR #442): tokens invariantes preservam acentos #613d3e/#f4b7b9 em todos os blocos de tema', () => {
+    const css = fs.readFileSync(path.resolve('src/styles/theme.css'), 'utf8');
+    const rootBlock = css.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+
+    const themeBlocks = [
+      css.match(/\.dark,\s*\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '',
+      css.match(/\.rose-atelier,\s*\[data-theme="rose-atelier"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '',
+      css.match(/\.deep-ocean,\s*\[data-theme="deep-ocean"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '',
+      css.match(/\.forest-glow,\s*\[data-theme="forest-glow"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '',
+      css.match(/\.sunset-amber,\s*\[data-theme="sunset-amber"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '',
+    ];
+
+    const invariantAccentTokens: Array<[string, string]> = [
+      ['--catalog-accent-light', '#613d3e'],
+      ['--catalog-accent-dark', '#f4b7b9'],
+    ];
+
+    for (const [token, val] of invariantAccentTokens) {
+      expect(rootBlock).toContain(`${token}: ${val};`);
+      expect(css).toContain(`--color-${token.slice(2)}: var(${token});`);
+      for (const block of themeBlocks) {
+        expect(block).not.toContain(`${token}:`);
+      }
+    }
+
+    const ordersSrc = fs.readFileSync(path.resolve('src/app/pages/StoreOrders.tsx'), 'utf8');
+    expect(
+      (ordersSrc.match(/text-catalog-accent-light dark:text-catalog-accent-dark/g) ?? []).length,
+    ).toBe(6);
+    expect(ordersSrc).not.toContain('text-primary ');
+    // Linha 927 já usava text-primary na base develop (9d19df3f) e deve permanecer intacta.
+    expect((ordersSrc.match(/text-primary(?![a-z-])/g) ?? []).length).toBe(1);
+    // Linha 984 já usava bg-primary na base develop (9d19df3f) e deve permanecer intacta.
+    expect((ordersSrc.match(/bg-primary hover:bg-primary\/90 text-primary-foreground/g) ?? []).length).toBe(1);
+
+    const productDialogSrc = fs.readFileSync(
+      path.resolve('src/app/components/store/StoreProductDialog.tsx'),
+      'utf8',
+    );
+    expect(productDialogSrc).toContain(
+      '<Sparkles size={13} className="text-catalog-accent-light dark:text-catalog-accent-dark" />',
+    );
+    expect(productDialogSrc).not.toContain('<Sparkles size={13} className="text-primary" />');
+
+    const cartSrc = fs.readFileSync(
+      path.resolve('src/app/components/catalog/CatalogCartDrawer.tsx'),
+      'utf8',
+    );
+    expect(cartSrc).not.toContain('dark:text-primary');
+    expect(cartSrc).not.toContain('dark:bg-primary/15');
+    expect((cartSrc.match(/dark:text-catalog-accent-dark/g) ?? []).length).toBe(3);
+    expect(cartSrc).toContain('dark:bg-catalog-accent-dark/15');
+
+    const successSrc = fs.readFileSync(
+      path.resolve('src/app/components/catalog/CatalogOrderSuccessModal.tsx'),
+      'utf8',
+    );
+    expect(successSrc).not.toContain('dark:text-primary');
+    expect(successSrc).not.toContain('dark:bg-primary/15');
+    expect(successSrc).toContain('dark:bg-catalog-accent-dark/15');
+    expect(successSrc).toContain('dark:text-catalog-accent-dark');
+  });
+
+  it('Rodada 9 (Famílias A–D): resolve todos os tokens invariantes em todos os 6 blocos de tema sem override', () => {
+    const css = fs.readFileSync(path.resolve('src/styles/theme.css'), 'utf8');
+    const rootBlock = css.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+
+    const allAltThemeBlocks = [
+      ['.dark', css.match(/\.dark,\s*\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''],
+      ['.rose-atelier', css.match(/\.rose-atelier,\s*\[data-theme="rose-atelier"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''],
+      ['.deep-ocean', css.match(/\.deep-ocean,\s*\[data-theme="deep-ocean"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''],
+      ['.forest-glow', css.match(/\.forest-glow,\s*\[data-theme="forest-glow"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''],
+      ['.sunset-amber', css.match(/\.sunset-amber,\s*\[data-theme="sunset-amber"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''],
+    ] as const;
+
+    const r9InvariantTokens: Array<[string, string, boolean]> = [
+      ['--catalog-accent-light', '#613d3e', true],
+      ['--catalog-accent-dark', '#f4b7b9', true],
+      ['--catalog-accent-dark-foreground', '#4c2527', true],
+      ['--catalog-drawer-bg', '#fff8f7', true],
+      ['--catalog-dark-inset-bg', '#161214', true],
+      ['--catalog-ink-light', '#221a1a', true],
+      ['--catalog-ink-dark', '#e8e0e3', true],
+      ['--catalog-muted-ink-light', '#504444', true],
+      ['--catalog-muted-ink-dark', '#c9c0b8', true],
+      ['--catalog-orb-blush-dark', '#5b3234', true],
+      ['--catalog-orb-lavender-dark', '#28192d', true],
+      ['--catalog-orb-blue-dark', '#121c20', true],
+      ['--catalog-dark-panel-dark', '#1a1618', true],
+      ['--banner-fallback-gradient-light', 'linear-gradient(to right, #fceee9, #f7d6d0, #ede7f6)', false],
+      ['--banner-fallback-gradient-dark', 'linear-gradient(to right, #2a1a1f, #3d2429, #1d1624)', false],
+    ];
+
+    for (const [token, expectedValue, needsThemeMap] of r9InvariantTokens) {
+      expect(rootBlock).toContain(`${token}: ${expectedValue};`);
+      if (needsThemeMap) {
+        expect(css).toContain(`--color-${token.slice(2)}: var(${token});`);
+      }
+      for (const [themeName, block] of allAltThemeBlocks) {
+        expect(block, `${token} não deve ser sobrescrito em ${themeName}`).not.toContain(`${token}:`);
+      }
+    }
+
+    const catalogSrc = fs.readFileSync(path.resolve('src/app/pages/PublicCatalog.tsx'), 'utf8');
+    // Família A: zero dark:*-primary / dark:text-primary-foreground remanescente
+    expect(catalogSrc).not.toMatch(/dark:(?:text|bg|border|ring|focus:ring|hover:bg|group-hover:text)-primary(?:-foreground)?/);
+    // Família B: zero dark:bg-background / dark:from-background remanescente e pares light/dark preservados
+    expect(catalogSrc).not.toMatch(/dark:(?:bg|from)-background/);
+    expect(catalogSrc).not.toContain('bg-background"');
+    expect((catalogSrc.match(/bg-catalog-drawer-bg dark:bg-catalog-dark-inset-bg/g) ?? []).length).toBe(2);
+    expect((catalogSrc.match(/from-catalog-drawer-bg dark:from-catalog-dark-inset-bg/g) ?? []).length).toBe(1);
+    // Família C: zero text-foreground / text-muted-foreground nos usos que tinham hex fixo
+    expect(catalogSrc).toContain('text-catalog-ink-light dark:text-catalog-ink-dark');
+    expect(catalogSrc).toContain('text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark');
+    // Família D: orbes e painéis com variante dark invariante (sem conflito em :2716)
+    expect((catalogSrc.match(/bg-catalog-orb-blush dark:bg-catalog-orb-blush-dark/g) ?? []).length).toBe(2);
+    expect((catalogSrc.match(/bg-catalog-orb-lavender dark:bg-catalog-orb-lavender-dark/g) ?? []).length).toBe(2);
+    expect((catalogSrc.match(/bg-catalog-orb-blue dark:bg-catalog-orb-blue-dark/g) ?? []).length).toBe(2);
+    expect((catalogSrc.match(/bg-catalog-dark-panel\/95 dark:bg-catalog-dark-panel-dark\/95/g) ?? []).length).toBe(1);
+    expect((catalogSrc.match(/bg-catalog-dark-panel\/95 dark:bg-catalog-dark-inset-bg\/98/g) ?? []).length).toBe(1);
+    expect(catalogSrc).not.toContain('dark:bg-catalog-dark-panel-dark/95 dark:bg-catalog-dark-inset-bg/98');
+
+    const cartSrc = fs.readFileSync(path.resolve('src/app/components/catalog/CatalogCartDrawer.tsx'), 'utf8');
+    expect(cartSrc).not.toContain('dark:bg-background/95');
+    expect(cartSrc).not.toContain('text-foreground');
+
+    const floatingSrc = fs.readFileSync(path.resolve('src/app/components/catalog/CatalogFloatingWhatsApp.tsx'), 'utf8');
+    expect(floatingSrc).not.toContain('dark:ring-background/60');
+    expect(floatingSrc).not.toContain('dark:border-background');
+
+    const bannerSrc = fs.readFileSync(path.resolve('src/app/components/catalog/BannerCarousel.tsx'), 'utf8');
+    expect(
+      (bannerSrc.match(/\[background-image:var\(--banner-fallback-gradient-light\)\] dark:\[background-image:var\(--banner-fallback-gradient-dark\)\]/g) ?? []).length,
+    ).toBe(2);
   });
 });

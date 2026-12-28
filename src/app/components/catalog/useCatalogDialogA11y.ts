@@ -7,10 +7,27 @@ interface UseCatalogDialogA11yOptions {
   escapeEnabled?: boolean;
 }
 
+interface EscapeStackEntry {
+  id: symbol;
+  onClose: () => void;
+}
+
+const escapeStack: EscapeStackEntry[] = [];
+
+function handleGlobalEscapeKeyDown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  const top = escapeStack[escapeStack.length - 1];
+  if (!top) return;
+  event.preventDefault();
+  event.stopPropagation();
+  top.onClose();
+}
+
 /**
  * Acessibilidade compartilhada para os modais/drawers customizados do catálogo público:
  * - Move foco para o diálogo ao abrir e restaura ao fechar;
- * - Fecha com Escape apenas quando `escapeEnabled` for verdadeiro (por padrão, igual a `open`).
+ * - Coordena Escape por uma pilha LIFO única para fechar somente o diálogo do topo
+ *   e impedir propagação para listeners de window.
  */
 export function useCatalogDialogA11y({
   open,
@@ -48,15 +65,25 @@ export function useCatalogDialogA11y({
   useEffect(() => {
     if (!open || !escapeEnabled) return;
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        event.preventDefault();
-        onCloseRef.current();
-      }
+    const entry: EscapeStackEntry = {
+      id: Symbol('catalog-dialog-escape'),
+      onClose: () => onCloseRef.current(),
     };
 
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    if (escapeStack.length === 0) {
+      document.addEventListener('keydown', handleGlobalEscapeKeyDown);
+    }
+    escapeStack.push(entry);
+
+    return () => {
+      const index = escapeStack.findIndex((item) => item.id === entry.id);
+      if (index !== -1) {
+        escapeStack.splice(index, 1);
+      }
+      if (escapeStack.length === 0) {
+        document.removeEventListener('keydown', handleGlobalEscapeKeyDown);
+      }
+    };
   }, [open, escapeEnabled]);
 
   return dialogRef;

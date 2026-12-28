@@ -1276,17 +1276,17 @@ export function PublicCatalog() {
       <div className={isDarkMode ? 'dark' : 'light'} style={{ '--store-primary': businessInfo.primaryColor || '#613d3e' } as React.CSSProperties}>
 
         <div
-          className={`min-h-[100dvh] flex flex-col items-center justify-center text-foreground transition-colors duration-500 font-sans
-          bg-background
+          className={`min-h-[100dvh] flex flex-col items-center justify-center text-catalog-ink-light dark:text-catalog-ink-dark transition-colors duration-500 font-sans
+          bg-catalog-drawer-bg dark:bg-catalog-dark-inset-bg
           [background-image:var(--catalog-bg-gradient)]
           dark:[background-image:none]
           relative selection:bg-[var(--store-primary,#613d3e)] selection:text-white px-6`}
         >
           {/* Camada de Gradientes Atmosféricos Fixos */}
           <div className="fixed inset-0 pointer-events-none opacity-80 dark:opacity-40 z-0">
-            <div className="absolute top-0 left-0 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full bg-catalog-orb-blush blur-3xl -translate-x-1/3 -translate-y-1/3" />
-            <div className="absolute top-1/3 right-0 w-80 sm:w-[450px] h-80 sm:h-[450px] rounded-full bg-catalog-orb-lavender blur-3xl translate-x-1/4" />
-            <div className="absolute bottom-10 left-1/4 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full bg-catalog-orb-blue blur-3xl" />
+            <div className="absolute top-0 left-0 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full bg-catalog-orb-blush dark:bg-catalog-orb-blush-dark blur-3xl -translate-x-1/3 -translate-y-1/3" />
+            <div className="absolute top-1/3 right-0 w-80 sm:w-[450px] h-80 sm:h-[450px] rounded-full bg-catalog-orb-lavender dark:bg-catalog-orb-lavender-dark blur-3xl translate-x-1/4" />
+            <div className="absolute bottom-10 left-1/4 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full bg-catalog-orb-blue dark:bg-catalog-orb-blue-dark blur-3xl" />
           </div>
 
           <div className="relative z-10 flex flex-col items-center text-center max-w-md space-y-6 animate-in fade-in-50 duration-700">
@@ -1318,7 +1318,7 @@ export function PublicCatalog() {
 
             {/* Mensagem personalizada ou padrão */}
             <div className="p-5 rounded-2xl bg-white/60 dark:bg-white/5 border border-[var(--store-primary,#613d3e)]/10 dark:border-white/10 backdrop-blur-sm shadow-sm max-w-sm">
-              <p className="text-sm sm:text-base text-foreground/70 dark:text-foreground/70 leading-relaxed">
+              <p className="text-sm sm:text-base text-catalog-ink-light/70 dark:text-catalog-ink-dark/70 leading-relaxed">
                 {storeUnpublishMessage || 'Nossa loja está temporariamente fora do ar para atualizações. Voltaremos em breve com novidades! 💕'}
               </p>
             </div>
@@ -1363,7 +1363,7 @@ export function PublicCatalog() {
             </div>
 
             {/* Rodapé */}
-            <p className="text-[11px] text-foreground/40 dark:text-foreground/30 pt-4">
+            <p className="text-[11px] text-catalog-ink-light/40 dark:text-catalog-ink-dark/30 pt-4">
               {businessInfo.footerCopyright || `© ${new Date().getFullYear()} ${businessInfo.name}. Todos os direitos reservados.`}
             </p>
           </div>
@@ -1415,18 +1415,18 @@ export function PublicCatalog() {
         Container Principal com Iluminação Atmosférica Radial (Glassmorphism & Depth) ou Papel Clean Solid
       */}
       <div
-        className={`min-h-[100dvh] flex flex-col justify-between text-foreground transition-colors duration-300 font-sans
+        className={`min-h-[100dvh] flex flex-col justify-between text-catalog-ink-light dark:text-catalog-ink-dark transition-colors duration-300 font-sans
         ${businessInfo.backgroundStyle === 'solid'
-          ? 'bg-stone-50 dark:bg-background'
-          : 'bg-background [background-image:var(--catalog-bg-gradient)] dark:[background-image:none]'}
+          ? 'bg-stone-50 dark:bg-catalog-dark-inset-bg'
+          : 'bg-catalog-drawer-bg dark:bg-catalog-dark-inset-bg [background-image:var(--catalog-bg-gradient)] dark:[background-image:none]'}
         relative selection:bg-[var(--store-primary,#613d3e)] selection:text-white ${featureFlags.enableOnlineOrders !== false && businessInfo.storeMode === 'cart' && totalItemsCount > 0 ? 'pb-24 sm:pb-20' : 'pb-4'}`}
       >
         {/* Camada de Gradientes Atmosféricos Fixos (desativada no modo clean solid) */}
         {businessInfo.backgroundStyle !== 'solid' && (
           <div className="fixed inset-0 pointer-events-none opacity-80 dark:opacity-40 z-0">
-            <div className="absolute top-0 left-0 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full bg-catalog-orb-blush blur-3xl -translate-x-1/3 -translate-y-1/3" />
-            <div className="absolute top-1/3 right-0 w-80 sm:w-[450px] h-80 sm:h-[450px] rounded-full bg-catalog-orb-lavender blur-3xl translate-x-1/4" />
-            <div className="absolute bottom-10 left-1/4 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full bg-catalog-orb-blue blur-3xl" />
+            <div className="absolute top-0 left-0 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full bg-catalog-orb-blush dark:bg-catalog-orb-blush-dark blur-3xl -translate-x-1/3 -translate-y-1/3" />
+            <div className="absolute top-1/3 right-0 w-80 sm:w-[450px] h-80 sm:h-[450px] rounded-full bg-catalog-orb-lavender dark:bg-catalog-orb-lavender-dark blur-3xl translate-x-1/4" />
+            <div className="absolute bottom-10 left-1/4 w-96 sm:w-[500px] h-96 sm:h-[500px] rounded-full bg-catalog-orb-blue dark:bg-catalog-orb-blue-dark blur-3xl" />
           </div>
         )}
 
@@ -1471,7 +1471,7 @@ export function PublicCatalog() {
           ) : (
             <div className="flex items-center justify-center px-4">
               <span className={`font-black text-base sm:text-lg tracking-tight ${titleFontClass} ${
-                businessInfo.headerTextColor === 'light' ? 'text-white' : 'text-[var(--store-primary,#613d3e)] dark:text-primary'
+                businessInfo.headerTextColor === 'light' ? 'text-white' : 'text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark'
               }`}>
                 {businessInfo.name}
               </span>
@@ -1501,7 +1501,7 @@ export function PublicCatalog() {
                 className={
                   isBetaStorefront
                     ? 'w-full min-h-[44px] pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-2xl bg-background/70 border border-glass-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all'
-                    : 'w-full pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-xl sm:rounded-2xl bg-stone-100/90 dark:bg-background/90 border border-stone-200/80 dark:border-stone-700 text-foreground placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--store-primary,#613d3e)]/30 dark:focus:ring-primary/30 transition-all shadow-inner'
+                    : 'w-full pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-xl sm:rounded-2xl bg-stone-100/90 dark:bg-catalog-dark-inset-bg/90 border border-stone-200/80 dark:border-stone-700 text-catalog-ink-light dark:text-catalog-ink-dark placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--store-primary,#613d3e)]/30 dark:focus:ring-catalog-accent-dark/30 transition-all shadow-inner'
                 }
               />
               {searchQuery && (
@@ -1551,7 +1551,7 @@ export function PublicCatalog() {
                 <button
                   onClick={toggleTheme}
                   title={isDarkMode ? 'Mudar para Modo Claro' : 'Mudar para Modo Escuro'}
-                  className="p-2.5 rounded-xl sm:rounded-2xl bg-stone-100/90 dark:bg-catalog-chip-bg/80 hover:bg-stone-200/80 dark:hover:bg-catalog-chip-hover text-muted-foreground dark:text-catalog-chip-ink border border-stone-200/80 dark:border-catalog-dark-border-tint/20 transition-all shadow-2xs cursor-pointer"
+                  className="p-2.5 rounded-xl sm:rounded-2xl bg-stone-100/90 dark:bg-catalog-chip-bg/80 hover:bg-stone-200/80 dark:hover:bg-catalog-chip-hover text-catalog-muted-ink-light dark:text-catalog-chip-ink border border-stone-200/80 dark:border-catalog-dark-border-tint/20 transition-all shadow-2xs cursor-pointer"
                   aria-label="Alternar tema"
                 >
                   {isDarkMode ? <Sun size={16} className="text-catalog-sun-icon" /> : <Moon size={16} className="text-[var(--store-primary,#613d3e)]" />}
@@ -1563,7 +1563,7 @@ export function PublicCatalog() {
               {featureFlags.enableOnlineOrders !== false && businessInfo.storeMode === 'cart' && (
               <button
                 onClick={() => setIsCartOpen(true)}
-                className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl sm:rounded-[var(--btn-radius)] bg-[var(--store-primary,#613d3e)] dark:bg-primary text-white dark:text-primary-foreground hover:opacity-95 active:scale-98 transition-all shadow-sm font-bold text-xs sm:text-sm cursor-pointer"
+                className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl sm:rounded-[var(--btn-radius)] bg-[var(--store-primary,#613d3e)] dark:bg-catalog-accent-dark text-white dark:text-catalog-accent-dark-foreground hover:opacity-95 active:scale-98 transition-all shadow-sm font-bold text-xs sm:text-sm cursor-pointer"
                 aria-label="Abrir sacola de encomendas"
               >
                 <div className="relative">
@@ -1681,7 +1681,7 @@ export function PublicCatalog() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3.5">
                     {businessInfo.logo && !logoError && (
-                      <div className="relative h-14 sm:h-16 w-auto min-w-[56px] max-w-[120px] rounded-xl overflow-hidden bg-stone-100/80 dark:bg-background/60 p-1 flex items-center justify-center shrink-0 border border-stone-200/60 dark:border-stone-800 shadow-2xs">
+                      <div className="relative h-14 sm:h-16 w-auto min-w-[56px] max-w-[120px] rounded-xl overflow-hidden bg-stone-100/80 dark:bg-catalog-dark-inset-bg/60 p-1 flex items-center justify-center shrink-0 border border-stone-200/60 dark:border-stone-800 shadow-2xs">
                         <img
                           src={businessInfo.logo}
                           alt={businessInfo.name}
@@ -1691,11 +1691,11 @@ export function PublicCatalog() {
                       </div>
                     )}
                     <div className="space-y-1">
-                      <h2 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight text-foreground leading-tight">
+                      <h2 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight text-catalog-ink-light dark:text-catalog-ink-dark leading-tight">
                         {businessInfo.name}
                       </h2>
                       {businessInfo.tagline && (
-                        <p className="text-sm sm:text-base font-medium text-[var(--store-primary,#613d3e)] dark:text-primary leading-snug">
+                        <p className="text-sm sm:text-base font-medium text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark leading-snug">
                           {businessInfo.tagline}
                         </p>
                       )}
@@ -1706,12 +1706,12 @@ export function PublicCatalog() {
                   {(businessInfo.badge || businessInfo.statusText) && (
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {businessInfo.badge ? (
-                        <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary">
+                        <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark">
                           {businessInfo.badge}
                         </span>
                       ) : null}
                       {businessInfo.statusText ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground font-medium bg-stone-100/80 dark:bg-background/60 px-3 py-1 rounded-full border border-stone-200/60 dark:border-stone-800">
+                        <span className="inline-flex items-center gap-1.5 text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark font-medium bg-stone-100/80 dark:bg-catalog-dark-inset-bg/60 px-3 py-1 rounded-full border border-stone-200/60 dark:border-stone-800">
                           <span className="size-2 rounded-full bg-catalog-whatsapp-bg animate-pulse shrink-0" />
                           {businessInfo.statusText}
                         </span>
@@ -1721,20 +1721,20 @@ export function PublicCatalog() {
                 </div>
 
                 {businessInfo.heroDescription ? (
-                  <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-2xl">
+                  <p className="text-xs sm:text-sm text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark leading-relaxed max-w-2xl">
                     {businessInfo.heroDescription}
                   </p>
                 ) : null}
 
                 {/* Destaques de confiança (Pills informativas) */}
-                <div className="pt-1 flex flex-wrap gap-2 text-[11px] text-muted-foreground font-medium">
-                  <span className="inline-flex items-center gap-1 bg-stone-100/80 dark:bg-background/60 px-2.5 py-1 rounded-full border border-stone-200/60 dark:border-stone-800">
-                    <Sparkle size={12} className="text-[var(--store-primary,#613d3e)] dark:text-primary" /> Feito à mão com afeto
+                <div className="pt-1 flex flex-wrap gap-2 text-[11px] text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark font-medium">
+                  <span className="inline-flex items-center gap-1 bg-stone-100/80 dark:bg-catalog-dark-inset-bg/60 px-2.5 py-1 rounded-full border border-stone-200/60 dark:border-stone-800">
+                    <Sparkle size={12} className="text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark" /> Feito à mão com afeto
                   </span>
-                  <span className="inline-flex items-center gap-1 bg-stone-100/80 dark:bg-background/60 px-2.5 py-1 rounded-full border border-stone-200/60 dark:border-stone-800">
+                  <span className="inline-flex items-center gap-1 bg-stone-100/80 dark:bg-catalog-dark-inset-bg/60 px-2.5 py-1 rounded-full border border-stone-200/60 dark:border-stone-800">
                     <ShieldCheck size={12} className="text-emerald-600 dark:text-emerald-400" /> Aprovação da arte prévia
                   </span>
-                  <span className="inline-flex items-center gap-1 bg-stone-100/80 dark:bg-background/60 px-2.5 py-1 rounded-full border border-stone-200/60 dark:border-stone-800">
+                  <span className="inline-flex items-center gap-1 bg-stone-100/80 dark:bg-catalog-dark-inset-bg/60 px-2.5 py-1 rounded-full border border-stone-200/60 dark:border-stone-800">
                     <Truck size={12} className="text-sky-600 dark:text-sky-400" /> Envio seguro para todo Brasil
                   </span>
                 </div>
@@ -1747,11 +1747,11 @@ export function PublicCatalog() {
             /* FORMATO 2: CARROSSEL DE CHIPS HORIZONTAIS COM SELEÇÃO MÚLTIPLA */
             <div className="space-y-3">
               {/* Barra Superior de Contagem e Seletor de Ordenação */}
-              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground pt-1">
+              <div className="flex items-center justify-between gap-2 text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark pt-1">
                 <span className="font-medium">
                   <strong>{filteredProducts.length}</strong> {filteredProducts.length === 1 ? 'criação encontrada' : 'criações encontradas'}
                   {!isAllCategories && (
-                    <span className="ml-1 text-[var(--store-primary,#613d3e)] dark:text-primary font-bold">
+                    <span className="ml-1 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark font-bold">
                       ({selectedCategories.length} {selectedCategories.length === 1 ? 'tema ativo' : 'temas ativos'})
                     </span>
                   )}
@@ -1763,7 +1763,7 @@ export function PublicCatalog() {
                     Ordenar:
                   </label>
                   <Select value={sortBy} onValueChange={(val) => setSortBy(val)}>
-                    <SelectTrigger id="catalog-sort" aria-label="Ordenar produtos" className="h-8 text-xs w-[130px] bg-white/90 dark:bg-background/90 border-stone-200 dark:border-stone-700">
+                    <SelectTrigger id="catalog-sort" aria-label="Ordenar produtos" className="h-8 text-xs w-[130px] bg-white/90 dark:bg-catalog-dark-inset-bg/90 border-stone-200 dark:border-stone-700">
                       <SelectValue placeholder="Ordenar" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1779,7 +1779,7 @@ export function PublicCatalog() {
 
               {/* Carrossel Horizontal em Linha Única com Contadores */}
               <div className="relative group">
-                <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-background to-transparent pointer-events-none z-10" />
+                <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-catalog-drawer-bg dark:from-catalog-dark-inset-bg to-transparent pointer-events-none z-10" />
                 <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 pt-0.5 no-scrollbar scroll-smooth flex-nowrap -mx-1 px-1">
                   {categories.map((cat) => {
                     const isActive = isCategorySelected(cat);
@@ -1790,8 +1790,8 @@ export function PublicCatalog() {
                         onClick={() => toggleCategory(cat)}
                         className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer shadow-xs ${
                           isActive
-                            ? 'bg-[var(--store-primary,#613d3e)] dark:bg-primary text-white dark:text-primary-foreground shadow-sm scale-102 ring-2 ring-[var(--store-primary,#613d3e)]/20 dark:ring-primary/30'
-                            : 'bg-white/70 dark:bg-catalog-card-solid/80 border border-stone-200/70 dark:border-catalog-dark-border-tint/15 text-muted-foreground hover:bg-white dark:hover:bg-catalog-chip-bg'
+                            ? 'bg-[var(--store-primary,#613d3e)] dark:bg-catalog-accent-dark text-white dark:text-catalog-accent-dark-foreground shadow-sm scale-102 ring-2 ring-[var(--store-primary,#613d3e)]/20 dark:ring-catalog-accent-dark/30'
+                            : 'bg-white/70 dark:bg-catalog-card-solid/80 border border-stone-200/70 dark:border-catalog-dark-border-tint/15 text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark hover:bg-white dark:hover:bg-catalog-chip-bg'
                         }`}
                       >
                         {cat === 'todos' && <Sparkles size={12} />}
@@ -1799,7 +1799,7 @@ export function PublicCatalog() {
                         {typeof count === 'number' && (
                           <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
                             isActive
-                              ? 'bg-white/20 dark:bg-black/20 text-white dark:text-primary-foreground'
+                              ? 'bg-white/20 dark:bg-black/20 text-white dark:text-catalog-accent-dark-foreground'
                               : 'bg-stone-200/70 dark:bg-stone-800 text-stone-600 dark:text-stone-300'
                           }`}>
                             {count}
@@ -1814,14 +1814,14 @@ export function PublicCatalog() {
           ) : businessInfo.categoryFilterStyle === 'bottom_sheet' ? (
             /* FORMATO 3: GAVETA / BOTTOM SHEET (ESTILO APP NATIVO) */
             <div className="space-y-3">
-              <div className="min-h-12 py-2 px-3.5 sm:px-4 rounded-2xl bg-white/85 dark:bg-catalog-card-solid/90 backdrop-blur-md border border-stone-200/70 dark:border-catalog-dark-border-tint/15 flex flex-wrap items-center justify-between gap-2.5 text-xs text-muted-foreground shadow-xs">
+              <div className="min-h-12 py-2 px-3.5 sm:px-4 rounded-2xl bg-white/85 dark:bg-catalog-card-solid/90 backdrop-blur-md border border-stone-200/70 dark:border-catalog-dark-border-tint/15 flex flex-wrap items-center justify-between gap-2.5 text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark shadow-xs">
                 
                 {/* Lado Esquerdo: Botão Principal de Filtro + Pills Multi-seleção */}
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
                     onClick={() => setIsBottomSheetOpen(true)}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--store-primary,#613d3e)] dark:bg-primary text-white dark:text-primary-foreground font-bold text-xs shadow-sm hover:opacity-95 active:scale-95 transition cursor-pointer min-h-[44px]"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--store-primary,#613d3e)] dark:bg-catalog-accent-dark text-white dark:text-catalog-accent-dark-foreground font-bold text-xs shadow-sm hover:opacity-95 active:scale-95 transition cursor-pointer min-h-[44px]"
                   >
                     <SlidersHorizontal size={14} />
                     <span>Temas &amp; Ocasiões</span>
@@ -1834,7 +1834,7 @@ export function PublicCatalog() {
                   {!isAllCategories && (
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {selectedCategories.map((cat) => (
-                        <div key={cat} className="flex items-center gap-1.5 bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary px-2.5 py-1 rounded-xl text-xs font-semibold border border-[var(--store-primary,#613d3e)]/20 dark:border-primary/30">
+                        <div key={cat} className="flex items-center gap-1.5 bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark px-2.5 py-1 rounded-xl text-xs font-semibold border border-[var(--store-primary,#613d3e)]/20 dark:border-catalog-accent-dark/30">
                           <span className="capitalize truncate max-w-[130px] sm:max-w-none">{cat}</span>
                           <button
                             type="button"
@@ -1867,7 +1867,7 @@ export function PublicCatalog() {
                       Ordenar:
                     </label>
                     <Select value={sortBy} onValueChange={(val) => setSortBy(val)}>
-                      <SelectTrigger id="catalog-sort" aria-label="Ordenar produtos" className="h-8 text-xs w-[130px] bg-white/90 dark:bg-background/90 border-stone-200 dark:border-stone-700">
+                      <SelectTrigger id="catalog-sort" aria-label="Ordenar produtos" className="h-8 text-xs w-[130px] bg-white/90 dark:bg-catalog-dark-inset-bg/90 border-stone-200 dark:border-stone-700">
                         <SelectValue placeholder="Ordenar" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1885,16 +1885,16 @@ export function PublicCatalog() {
           ) : (
             /* FORMATO 1: DROPDOWN COMPACTO COM METADADOS (CONCEITO 3 - PADRÃO) */
             <div className="relative z-30" ref={categoryDropdownRef}>
-              <div className="min-h-12 py-2 px-3.5 sm:px-4 rounded-2xl bg-white/85 dark:bg-catalog-card-solid/90 backdrop-blur-md border border-stone-200/70 dark:border-catalog-dark-border-tint/15 flex flex-wrap items-center justify-between gap-2.5 text-xs text-muted-foreground shadow-xs">
+              <div className="min-h-12 py-2 px-3.5 sm:px-4 rounded-2xl bg-white/85 dark:bg-catalog-card-solid/90 backdrop-blur-md border border-stone-200/70 dark:border-catalog-dark-border-tint/15 flex flex-wrap items-center justify-between gap-2.5 text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark shadow-xs">
                 
                 {/* Lado Esquerdo: Metadados com Gatilho Interativo de Dropdown */}
                 <div className="flex items-center gap-1.5 flex-wrap font-medium">
-                  <span>Mostrando <strong className="text-foreground font-bold">{filteredProducts.length} {filteredProducts.length === 1 ? 'criação' : 'criações'}</strong> em</span>
+                  <span>Mostrando <strong className="text-catalog-ink-light dark:text-catalog-ink-dark font-bold">{filteredProducts.length} {filteredProducts.length === 1 ? 'criação' : 'criações'}</strong> em</span>
                   
                   <button 
                     type="button"
                     onClick={() => setIsCategoryDropdownOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 hover:bg-[var(--store-primary,#613d3e)]/20 dark:hover:bg-primary/25 text-[var(--store-primary,#613d3e)] dark:text-primary font-bold text-xs border border-[var(--store-primary,#613d3e)]/25 dark:border-primary/30 transition active:scale-95 cursor-pointer shadow-2xs"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 hover:bg-[var(--store-primary,#613d3e)]/20 dark:hover:bg-catalog-accent-dark/25 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark font-bold text-xs border border-[var(--store-primary,#613d3e)]/25 dark:border-catalog-accent-dark/30 transition active:scale-95 cursor-pointer shadow-2xs"
                     title="Explorar temas e ocasiões do ateliê"
                   >
                     <SlidersHorizontal size={13} className="shrink-0" />
@@ -1923,7 +1923,7 @@ export function PublicCatalog() {
                       Ordenar:
                     </label>
                     <Select value={sortBy} onValueChange={(val) => setSortBy(val)}>
-                      <SelectTrigger id="catalog-sort" aria-label="Ordenar produtos" className="h-8 text-xs w-[130px] bg-white/90 dark:bg-background/90 border-stone-200 dark:border-stone-700">
+                      <SelectTrigger id="catalog-sort" aria-label="Ordenar produtos" className="h-8 text-xs w-[130px] bg-white/90 dark:bg-catalog-dark-inset-bg/90 border-stone-200 dark:border-stone-700">
                         <SelectValue placeholder="Ordenar" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1940,7 +1940,7 @@ export function PublicCatalog() {
 
               {/* FLOATING DROPDOWN POPOVER (Temas & Ocasiões) */}
               {isCategoryDropdownOpen && (
-                <div className="absolute left-0 right-0 top-full mt-2 p-4 rounded-2xl bg-catalog-dark-panel/95 backdrop-blur-2xl border border-catalog-panel-accent/40 shadow-2xl z-50 text-white space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
+                <div className="absolute left-0 right-0 top-full mt-2 p-4 rounded-2xl bg-catalog-dark-panel/95 dark:bg-catalog-dark-panel-dark/95 backdrop-blur-2xl border border-catalog-panel-accent/40 shadow-2xl z-50 text-white space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
                   
                   {/* Cabeçalho do Popover */}
                   <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
@@ -2110,13 +2110,13 @@ export function PublicCatalog() {
 
                     {/* Badge de Destaque / Categoria (se habilitado) */}
                     {prod.badge && (businessInfo.showBadgeBestSeller || businessInfo.showBadgeNew) && (
-                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[var(--store-primary,#613d3e)]/90 dark:bg-primary/90 text-white dark:text-primary-foreground backdrop-blur-xs shadow-xs">
+                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[var(--store-primary,#613d3e)]/90 dark:bg-catalog-accent-dark/90 text-white dark:text-catalog-accent-dark-foreground backdrop-blur-xs shadow-xs">
                         {prod.badge}
                       </span>
                     )}
 
                     {/* Preço sobre a imagem em telas pequenas */}
-                    <span className="sm:hidden absolute bottom-2 right-2 px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-white/95 dark:bg-background/95 text-foreground backdrop-blur-xs tabular-nums shadow-xs">
+                    <span className="sm:hidden absolute bottom-2 right-2 px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-white/95 dark:bg-catalog-dark-inset-bg/95 text-catalog-ink-light dark:text-catalog-ink-dark backdrop-blur-xs tabular-nums shadow-xs">
                       {formatCurrency(prod.price)}
                     </span>
                   </div>
@@ -2124,12 +2124,12 @@ export function PublicCatalog() {
                   {/* Detalhes do Produto */}
                   <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between space-y-2">
                     <div className="space-y-1.5">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary border border-[var(--store-primary,#613d3e)]/20 dark:border-primary/20 w-fit max-w-full">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark border border-[var(--store-primary,#613d3e)]/20 dark:border-catalog-accent-dark/20 w-fit max-w-full">
                         <Tag size={10} className="shrink-0" />
                         <span className="truncate">{prod.category || 'Geral'}</span>
                       </span>
                       <h3 
-                        className={`text-xs sm:text-sm font-bold text-foreground line-clamp-2 leading-snug cursor-pointer group-hover:text-[var(--store-primary,#613d3e)] dark:group-hover:text-primary transition-colors ${titleFontClass}`}
+                        className={`text-xs sm:text-sm font-bold text-catalog-ink-light dark:text-catalog-ink-dark line-clamp-2 leading-snug cursor-pointer group-hover:text-[var(--store-primary,#613d3e)] dark:group-hover:text-catalog-accent-dark transition-colors ${titleFontClass}`}
                         onClick={() => prod.status !== 'paused' && handleOpenPreview(prod)}
                         title={prod.name}
                       >
@@ -2147,7 +2147,7 @@ export function PublicCatalog() {
                           </div>
                         )}
                         {businessInfo.showBadgeCustomizable && prod.isCustomizable && (
-                          <span className="text-[10px] font-semibold text-[var(--store-primary,#613d3e)] dark:text-primary inline-flex items-center gap-0.5 ml-auto">
+                          <span className="text-[10px] font-semibold text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark inline-flex items-center gap-0.5 ml-auto">
                             <Sparkles size={10} /> Personalizável
                           </span>
                         )}
@@ -2155,7 +2155,7 @@ export function PublicCatalog() {
 
                       <div className="hidden sm:flex items-baseline justify-between pt-0.5">
                         <span className="text-xs text-stone-400 font-medium">Valor:</span>
-                        <span className="text-base font-extrabold text-[var(--store-primary,#613d3e)] dark:text-primary tabular-nums">
+                        <span className="text-base font-extrabold text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark tabular-nums">
                           {formatCurrency(prod.price)}
                         </span>
                       </div>
@@ -2210,7 +2210,7 @@ export function PublicCatalog() {
                           e.stopPropagation();
                           handleOpenPreview(prod);
                         }}
-                        className="w-full mt-2 py-2 sm:py-2.5 px-3 rounded-[var(--btn-radius)] font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 bg-stone-100 dark:bg-stone-800 text-[var(--store-primary,#613d3e)] dark:text-primary border border-[var(--store-primary,#613d3e)]/20 dark:border-primary/20 hover:bg-[var(--store-primary,#613d3e)]/10 active:scale-98 transition-all cursor-pointer"
+                        className="w-full mt-2 py-2 sm:py-2.5 px-3 rounded-[var(--btn-radius)] font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 bg-stone-100 dark:bg-stone-800 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark border border-[var(--store-primary,#613d3e)]/20 dark:border-catalog-accent-dark/20 hover:bg-[var(--store-primary,#613d3e)]/10 active:scale-98 transition-all cursor-pointer"
                         title="Ver detalhes do produto"
                       >
                         <Eye size={13} className="shrink-0" />
@@ -2227,15 +2227,15 @@ export function PublicCatalog() {
           {!loadingProducts && displayedProducts.length < filteredProducts.length && (
             <div className="mt-12 mb-6 flex flex-col items-center justify-center text-center space-y-4 max-w-sm mx-auto px-4">
               <div className="w-full space-y-1.5">
-                <div className="flex items-center justify-between text-xs text-muted-foreground font-medium">
+                <div className="flex items-center justify-between text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark font-medium">
                   <span>Mostrando <strong>{displayedProducts.length}</strong> de <strong>{filteredProducts.length}</strong> criações</span>
-                  <span className="font-semibold text-[var(--store-primary,#613d3e)] dark:text-primary">
+                  <span className="font-semibold text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark">
                     {Math.round((displayedProducts.length / filteredProducts.length) * 100)}%
                   </span>
                 </div>
                 <div className="w-full h-1.5 bg-stone-200 dark:bg-stone-800 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-[var(--store-primary,#613d3e)] dark:bg-primary rounded-full transition-all duration-300 ease-out"
+                    className="h-full bg-[var(--store-primary,#613d3e)] dark:bg-catalog-accent-dark rounded-full transition-all duration-300 ease-out"
                     style={{ width: `${Math.min(100, Math.round((displayedProducts.length / filteredProducts.length) * 100))}%` }}
                   />
                 </div>
@@ -2254,7 +2254,7 @@ export function PublicCatalog() {
                 <button
                   type="button"
                   onClick={() => setVisibleCount(filteredProducts.length)}
-                  className="inline-flex items-center justify-center px-4 py-2.5 rounded-full border border-stone-300 dark:border-stone-700 bg-white/80 dark:bg-catalog-card-solid/80 hover:bg-stone-100 dark:hover:bg-stone-800 text-foreground text-xs md:text-sm font-semibold transition-all active:scale-95 cursor-pointer"
+                  className="inline-flex items-center justify-center px-4 py-2.5 rounded-full border border-stone-300 dark:border-stone-700 bg-white/80 dark:bg-catalog-card-solid/80 hover:bg-stone-100 dark:hover:bg-stone-800 text-catalog-ink-light dark:text-catalog-ink-dark text-xs md:text-sm font-semibold transition-all active:scale-95 cursor-pointer"
                 >
                   Ver Todos ({filteredProducts.length})
                 </button>
@@ -2266,7 +2266,7 @@ export function PublicCatalog() {
           {!loadingProducts && filteredProducts.length > 0 && displayedProducts.length >= filteredProducts.length && filteredProducts.length > effectivePageSize && (
             <div className="mt-10 mb-6 flex flex-col items-center justify-center text-center py-4 text-xs text-muted-foreground">
               <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-stone-100/80 dark:bg-stone-900/60 border border-stone-200 dark:border-stone-800">
-                <Check size={13} className="text-[var(--store-primary,#613d3e)] dark:text-primary" />
+                <Check size={13} className="text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark" />
                 <span>Você visualizou todas as <strong>{filteredProducts.length}</strong> criações</span>
               </div>
             </div>
@@ -2274,7 +2274,7 @@ export function PublicCatalog() {
 
           {/* Feedback de Busca Vazia / Catálogo Vazio */}
           {!loadingProducts && filteredProducts.length === 0 && (
-            <div className="text-center py-16 text-muted-foreground bg-white/40 dark:bg-catalog-card-solid/50 rounded-3xl p-8 border border-white/50 max-w-lg mx-auto">
+            <div className="text-center py-16 text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark bg-white/40 dark:bg-catalog-card-solid/50 rounded-3xl p-8 border border-white/50 max-w-lg mx-auto">
               <Search size={32} className="mx-auto text-stone-400 mb-2 opacity-50" />
               <p className="text-sm font-semibold">
                 {catalogLoadError && products.length === 0
@@ -2321,18 +2321,18 @@ export function PublicCatalog() {
                 )}
                 <div className={`space-y-4 ${businessInfo.aboutImageUrl ? 'w-full lg:w-2/3' : 'w-full'}`}>
                   {businessInfo.aboutBadge && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary border border-[var(--store-primary,#613d3e)]/20 dark:border-primary/20">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark border border-[var(--store-primary,#613d3e)]/20 dark:border-catalog-accent-dark/20">
                       <Heart size={12} className="text-rose-500 fill-rose-500/20" />
                       <span>{businessInfo.aboutBadge}</span>
                     </span>
                   )}
                   {businessInfo.aboutTitle && (
-                    <h3 className="text-xl sm:text-2xl font-black text-foreground tracking-tight leading-tight">
+                    <h3 className="text-xl sm:text-2xl font-black text-catalog-ink-light dark:text-catalog-ink-dark tracking-tight leading-tight">
                       {businessInfo.aboutTitle}
                     </h3>
                   )}
                   {businessInfo.aboutText && (
-                    <div className="text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
+                    <div className="text-xs sm:text-sm text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark leading-relaxed whitespace-pre-line">
                       {businessInfo.aboutText}
                     </div>
                   )}
@@ -2342,11 +2342,11 @@ export function PublicCatalog() {
                     <div className={`grid grid-cols-1 ${businessInfo.aboutPillars.length === 2 ? 'sm:grid-cols-2' : businessInfo.aboutPillars.length >= 3 ? 'sm:grid-cols-3' : ''} gap-3 pt-3`}>
                       {businessInfo.aboutPillars.map((p: InstitutionalPillarItem, idx: number) => (
                         <div key={p.id || idx} className="p-3.5 rounded-2xl bg-stone-50/80 dark:bg-catalog-dark-surface-alt/80 border border-stone-200/60 dark:border-stone-800 space-y-1">
-                          <h4 className="text-xs font-bold text-[var(--store-primary,#613d3e)] dark:text-primary">
+                          <h4 className="text-xs font-bold text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark">
                             {p.title}
                           </h4>
                           {p.text && (
-                            <p className="text-[11px] text-muted-foreground leading-snug">
+                            <p className="text-[11px] text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark leading-snug">
                               {p.text}
                             </p>
                           )}
@@ -2364,13 +2364,13 @@ export function PublicCatalog() {
             <section className="mt-12 p-6 sm:p-10 rounded-3xl bg-white/70 dark:bg-catalog-card-solid/70 backdrop-blur-md border border-white/60 dark:border-catalog-dark-border-tint/15 shadow-sm space-y-8 animate-in fade-in duration-300">
               <div className="text-center max-w-xl mx-auto space-y-2">
                 {businessInfo.howItWorksBadge && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary border border-[var(--store-primary,#613d3e)]/20 dark:border-primary/20">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark border border-[var(--store-primary,#613d3e)]/20 dark:border-catalog-accent-dark/20">
                     <Clock size={12} />
                     <span>{businessInfo.howItWorksBadge}</span>
                   </span>
                 )}
                 {businessInfo.howItWorksTitle && (
-                  <h3 className="text-xl sm:text-2xl font-black text-foreground tracking-tight">
+                  <h3 className="text-xl sm:text-2xl font-black text-catalog-ink-light dark:text-catalog-ink-dark tracking-tight">
                     {businessInfo.howItWorksTitle}
                   </h3>
                 )}
@@ -2389,14 +2389,14 @@ export function PublicCatalog() {
                       className="relative p-5 rounded-2xl bg-stone-50/80 dark:bg-catalog-dark-surface-alt/80 border border-stone-200/70 dark:border-stone-800 flex flex-col justify-between space-y-3 hover:border-[var(--store-primary,#613d3e)]/30 transition-all shadow-2xs"
                     >
                       <div className="space-y-2">
-                        <div className="size-8 rounded-xl bg-[var(--store-primary,#613d3e)] dark:bg-primary text-white dark:text-primary-foreground font-black text-sm flex items-center justify-center shadow-xs">
+                        <div className="size-8 rounded-xl bg-[var(--store-primary,#613d3e)] dark:bg-catalog-accent-dark text-white dark:text-catalog-accent-dark-foreground font-black text-sm flex items-center justify-center shadow-xs">
                           {idx + 1}
                         </div>
-                        <h4 className="text-xs sm:text-sm font-bold text-foreground">
+                        <h4 className="text-xs sm:text-sm font-bold text-catalog-ink-light dark:text-catalog-ink-dark">
                           {s.title}
                         </h4>
                         {s.text && (
-                          <p className="text-[11px] sm:text-xs text-muted-foreground leading-relaxed">
+                          <p className="text-[11px] sm:text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark leading-relaxed">
                             {s.text}
                           </p>
                         )}
@@ -2419,7 +2419,7 @@ export function PublicCatalog() {
                   </span>
                 )}
                 {businessInfo.featuresTitle && (
-                  <h3 className="text-xl sm:text-2xl font-black text-foreground tracking-tight">
+                  <h3 className="text-xl sm:text-2xl font-black text-catalog-ink-light dark:text-catalog-ink-dark tracking-tight">
                     {businessInfo.featuresTitle}
                   </h3>
                 )}
@@ -2445,11 +2445,11 @@ export function PublicCatalog() {
                         <div className={`size-10 rounded-xl ${color} flex items-center justify-center shrink-0`}>
                           <Icon size={18} />
                         </div>
-                        <h4 className="text-xs sm:text-sm font-bold text-foreground">
+                        <h4 className="text-xs sm:text-sm font-bold text-catalog-ink-light dark:text-catalog-ink-dark">
                           {f.title}
                         </h4>
                         {f.text && (
-                          <p className="text-[11px] sm:text-xs text-muted-foreground leading-relaxed">
+                          <p className="text-[11px] sm:text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark leading-relaxed">
                             {f.text}
                           </p>
                         )}
@@ -2472,7 +2472,7 @@ export function PublicCatalog() {
                   </span>
                 )}
                 {businessInfo.faqTitle && (
-                  <h3 className="text-xl sm:text-2xl font-black text-foreground tracking-tight">
+                  <h3 className="text-xl sm:text-2xl font-black text-catalog-ink-light dark:text-catalog-ink-dark tracking-tight">
                     {businessInfo.faqTitle}
                   </h3>
                 )}
@@ -2492,16 +2492,16 @@ export function PublicCatalog() {
                           onClick={() => setExpandedFaq(isOpen ? null : idx)}
                           className="w-full p-4 text-left flex items-center justify-between gap-3 cursor-pointer hover:bg-stone-100/60 dark:hover:bg-stone-800/40 transition-colors"
                         >
-                          <span className="text-xs sm:text-sm font-bold text-foreground">
+                          <span className="text-xs sm:text-sm font-bold text-catalog-ink-light dark:text-catalog-ink-dark">
                             {faq.question}
                           </span>
                           <ChevronDown
                             size={16}
-                            className={`text-stone-400 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180 text-[var(--store-primary,#613d3e)] dark:text-primary' : ''}`}
+                            className={`text-stone-400 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark' : ''}`}
                           />
                         </button>
                         {isOpen && (
-                          <div className="px-4 pb-4 pt-1 text-xs sm:text-sm text-muted-foreground leading-relaxed border-t border-stone-200/40 dark:border-stone-800/60 animate-in fade-in-50 duration-150 whitespace-pre-line">
+                          <div className="px-4 pb-4 pt-1 text-xs sm:text-sm text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark leading-relaxed border-t border-stone-200/40 dark:border-stone-800/60 animate-in fade-in-50 duration-150 whitespace-pre-line">
                             {faq.answer}
                           </div>
                         )}
@@ -2522,18 +2522,18 @@ export function PublicCatalog() {
                   className="p-6 sm:p-10 rounded-3xl bg-white/70 dark:bg-catalog-card-solid/70 backdrop-blur-md border border-white/60 dark:border-catalog-dark-border-tint/15 shadow-sm space-y-4 animate-in fade-in duration-300"
                 >
                   {sec.badge && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary border border-[var(--store-primary,#613d3e)]/20 dark:border-primary/20">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark border border-[var(--store-primary,#613d3e)]/20 dark:border-catalog-accent-dark/20">
                       <Sparkles size={12} />
                       <span>{sec.badge}</span>
                     </span>
                   )}
                   {sec.title && (
-                    <h3 className="text-xl sm:text-2xl font-black text-foreground tracking-tight">
+                    <h3 className="text-xl sm:text-2xl font-black text-catalog-ink-light dark:text-catalog-ink-dark tracking-tight">
                       {sec.title}
                     </h3>
                   )}
                   {sec.content && (
-                    <div className="text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
+                    <div className="text-xs sm:text-sm text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark leading-relaxed whitespace-pre-line">
                       {sec.content}
                     </div>
                   )}
@@ -2543,7 +2543,7 @@ export function PublicCatalog() {
           )}
 
           {/* Footer Institucional Responsivo com Multi-colunas */}
-          <footer className="mt-8 pt-8 pb-6 border-t border-stone-200/60 dark:border-catalog-dark-border-tint/15 text-xs text-muted-foreground">
+          <footer className="mt-8 pt-8 pb-6 border-t border-stone-200/60 dark:border-catalog-dark-border-tint/15 text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-8 text-center md:text-left">
               {/* Coluna 1: Ateliê & Sobre */}
               <div className="space-y-2.5">
@@ -2556,12 +2556,12 @@ export function PublicCatalog() {
                       className="size-7 rounded-full object-cover border border-white/60"
                     />
                   ) : null}
-                  <h4 className="font-bold text-sm text-[var(--store-primary,#613d3e)] dark:text-primary">
+                  <h4 className="font-bold text-sm text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark">
                     {businessInfo.name}
                   </h4>
                 </div>
                 {businessInfo.footerText && (
-                  <p className="text-xs text-muted-foreground leading-relaxed max-w-sm mx-auto md:mx-0">
+                  <p className="text-xs text-catalog-muted-ink-light dark:text-catalog-muted-ink-dark leading-relaxed max-w-sm mx-auto md:mx-0">
                     {businessInfo.footerText}
                   </p>
                 )}
@@ -2636,13 +2636,13 @@ export function PublicCatalog() {
                 </h5>
                 {businessInfo.footerLocation && (
                   <p className="flex items-center justify-center md:justify-start gap-1.5">
-                    <MapPin size={13} className="text-[var(--store-primary,#613d3e)] dark:text-primary shrink-0" />
+                    <MapPin size={13} className="text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark shrink-0" />
                     <span>{businessInfo.footerLocation}</span>
                   </p>
                 )}
                 {businessInfo.footerBusinessHours && (
                   <p className="flex items-center justify-center md:justify-start gap-1.5">
-                    <Clock size={13} className="text-[var(--store-primary,#613d3e)] dark:text-primary shrink-0" />
+                    <Clock size={13} className="text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark shrink-0" />
                     <span>{businessInfo.footerBusinessHours}</span>
                   </p>
                 )}
@@ -2669,12 +2669,12 @@ export function PublicCatalog() {
             className={
               isBetaStorefront
                 ? 'fixed bottom-0 inset-x-0 sm:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-floating-bar p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-2.5 sm:px-5 bg-card/90 backdrop-blur-2xl border-t sm:border border-glass-border sm:rounded-2xl shadow-[var(--glass-shadow)] animate-in slide-in-from-bottom-4 duration-200'
-                : 'fixed bottom-0 inset-x-0 sm:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-floating-bar p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-2.5 sm:px-5 bg-white/95 dark:bg-background/95 backdrop-blur-xl border-t sm:border border-stone-200/80 dark:border-catalog-dark-border-tint/20 sm:rounded-2xl shadow-2xl animate-in slide-in-from-bottom-4 duration-200'
+                : 'fixed bottom-0 inset-x-0 sm:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-floating-bar p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-2.5 sm:px-5 bg-white/95 dark:bg-catalog-dark-inset-bg/95 backdrop-blur-xl border-t sm:border border-stone-200/80 dark:border-catalog-dark-border-tint/20 sm:rounded-2xl shadow-2xl animate-in slide-in-from-bottom-4 duration-200'
             }
           >
             <div className="max-w-md sm:w-[480px] mx-auto flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="relative p-2 rounded-xl bg-[var(--store-primary,#613d3e)]/10 dark:bg-primary/15 text-[var(--store-primary,#613d3e)] dark:text-primary">
+                <div className="relative p-2 rounded-xl bg-[var(--store-primary,#613d3e)]/10 dark:bg-catalog-accent-dark/15 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark">
                   <ShoppingBag size={18} />
                   <span className="absolute -top-1.5 -right-1.5 size-4.5 bg-amber-400 text-stone-950 text-[10px] font-black rounded-full flex items-center justify-center tabular-nums shadow-xs">
                     {totalItemsCount}
@@ -2684,7 +2684,7 @@ export function PublicCatalog() {
                   <span className="block text-[10px] uppercase font-bold text-stone-500 dark:text-stone-400 tracking-wider">
                     {totalItemsCount} {totalItemsCount === 1 ? 'item' : 'itens'} na sacola
                   </span>
-                  <span className="text-sm sm:text-base font-extrabold text-[var(--store-primary,#613d3e)] dark:text-primary tabular-nums">
+                  <span className="text-sm sm:text-base font-extrabold text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark tabular-nums">
                     {formatCurrency(subtotal)}
                   </span>
                 </div>
@@ -2692,7 +2692,7 @@ export function PublicCatalog() {
 
               <button
                 onClick={() => setIsCartOpen(true)}
-                className="px-4 py-2.5 rounded-xl bg-[var(--store-primary,#613d3e)] dark:bg-primary text-white dark:text-primary-foreground font-bold text-xs flex items-center gap-2 shadow-md hover:opacity-95 active:scale-95 transition-all cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[var(--store-primary,#613d3e)] dark:bg-catalog-accent-dark text-white dark:text-catalog-accent-dark-foreground font-bold text-xs flex items-center gap-2 shadow-md hover:opacity-95 active:scale-95 transition-all cursor-pointer"
               >
                 <span>Ver Sacola</span>
                 <Send size={13} />
@@ -2713,7 +2713,7 @@ export function PublicCatalog() {
 
             {/* Container da Gaveta (Bottom Sheet no celular com safe-area / Modal elegante centralizado no Desktop) */}
             <div 
-              className="relative w-full sm:max-w-lg max-h-[88dvh] sm:max-h-[80vh] rounded-t-3xl sm:rounded-3xl bg-catalog-dark-panel/95 dark:bg-background/98 backdrop-blur-2xl border-t sm:border border-catalog-panel-accent/35 shadow-2xl z-10 text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4"
+              className="relative w-full sm:max-w-lg max-h-[88dvh] sm:max-h-[80vh] rounded-t-3xl sm:rounded-3xl bg-catalog-dark-panel/95 dark:bg-catalog-dark-inset-bg/98 backdrop-blur-2xl border-t sm:border border-catalog-panel-accent/35 shadow-2xl z-10 text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4"
               role="dialog"
               aria-modal="true"
               aria-label="Filtro de temas e ocasiões"
