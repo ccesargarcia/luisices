@@ -11,6 +11,9 @@ import {
 } from '../utils/whatsappConversationMerge';
 import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
 import {
+  resolveWhatsAppBulkDeleteConfirmAction,
+  resolveWhatsAppChatDocStateOnSubscriptionError,
+  resolveWhatsAppSealFlipCleanup,
   resolveWhatsAppSelectedConversationReadOnly,
   WhatsAppOwnerFilter,
 } from '../utils/whatsappConversationAccess';
@@ -71,6 +74,8 @@ export function WhatsAppChat() {
   const [syncingMessages, setSyncingMessages] = useState(false);
   const [messageToDelete, setMessageToDelete] = useState<WhatsAppMessage | null>(null);
   const [deletingMessage, setDeletingMessage] = useState(false);
+  const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   // Seleção múltipla
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -169,21 +174,111 @@ export function WhatsAppChat() {
     [unfilteredMergedConversations, filterMode, searchQuery, ownerFilter, user?.uid, isAdmin]
   );
 
-  // Fase 2: selo da conversa aberta — fonte primária é a lista mesclada
-  // COMPLETA (que conhece as sintetizadas de cliente e o dono delas),
-  // com o array cru de documentos como fallback e fail closed só quando
-  // nenhuma fonte conhece a conversa (ver
-  // resolveWhatsAppSelectedConversationReadOnly). Declarado antes do
+  // Fase 2: fonte dedicada do documento da conversa selecionada
+  // (`whatsapp_chats/<phone>` por ID, assinatura de documento único).
+  // A decisão do selo da conversa aberta lê o PRÓPRIO item, nunca uma
+  // lista: a assinatura da lista tem `limit(100)` e perde a conversa
+  // antiga — empurrada para fora dos 100 mais recentes, ela sumia de
+  // todas as fontes e a conversa aberta do próprio dono selava
+  // (3º achado do Codex no PR #440). O estado é chaveado pelo telefone:
+  // documento de uma conversa nunca alimenta a decisão de outra.
+  // `chat: null` = documento resolvido como inexistente (sintetizada);
+  // estado ausente/divergente = fonte ainda não resolveu.
+  const [selectedChatDocState, setSelectedChatDocState] = useState<{
+    phone: string;
+    chat: WhatsAppConversation | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!selectedPhone) return;
+    let active = true;
+    const unsubscribe = firebaseWhatsAppService.subscribeConversation(
+      selectedPhone,
+      (chat) => {
+        if (active) setSelectedChatDocState({ phone: selectedPhone, chat });
+      },
+      () => {
+        // Erro terminal da assinatura NÃO é documento ausente para o
+        // admin (P2-1 da re-review): para ele, a fonte fica NÃO
+        // resolvida e o fail closed do resolver governa — o cliente
+        // casado não destrava. Só o parceiro comum, cuja leitura de
+        // documento inexistente/alheio as regras negam, converte o
+        // erro em ausente (e para ele a decisão é no-op de qualquer
+        // forma). Ver resolveWhatsAppChatDocStateOnSubscriptionError.
+        if (active) {
+          setSelectedChatDocState(
+            resolveWhatsAppChatDocStateOnSubscriptionError(
+              { uid: user?.uid, isAdmin },
+              selectedPhone
+            )
+          );
+        }
+      }
+    );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [selectedPhone, isAdmin, user?.uid]);
+
+  const selectedChatDoc =
+    selectedChatDocState && selectedChatDocState.phone === selectedPhone
+      ? selectedChatDocState.chat
+      : undefined;
+
+  // Cliente casado pelo telefone da conversa selecionada — a fonte da
+  // sintetizada quando o documento não existe. É o PRIMEIRO cliente da
+  // base com o telefone, o mesmo cujo dono a lista sintetiza no merge.
+  const selectedCustomer = useMemo(
+    () =>
+      selectedPhone
+        ? customers.find((c) => normalizePhoneForWhatsApp(c.phone) === selectedPhone) ?? null
+        : null,
+    [customers, selectedPhone]
+  );
+
+  // Selo da conversa aberta (ver resolveWhatsAppSelectedConversationReadOnly):
+  // documento dedicado primeiro, cliente casado quando não há documento,
+  // fail closed enquanto nenhuma das duas resolve. Declarado antes do
   // efeito das mensagens, que o usa para não marcar conversa selada
   // como lida.
   const selectedReadOnly = useMemo(
     () =>
       resolveWhatsAppSelectedConversationReadOnly({ uid: user?.uid, isAdmin }, selectedPhone, {
-        merged: unfilteredMergedConversations,
-        raw: conversations,
+        chatDoc: selectedChatDoc,
+        customer: selectedCustomer,
       }),
-    [selectedPhone, unfilteredMergedConversations, conversations, user?.uid, isAdmin]
+    [selectedPhone, selectedChatDoc, selectedCustomer, user?.uid, isAdmin]
   );
+
+  // Fase 2: se o selo liga com a conversa já aberta (erro terminal da
+  // fonte dedicada, ou documento de outro dono que nasce no meio da
+  // sessão), NENHUM estado residual de escrita sobrevive ao flip de
+  // permissão: o modo de seleção sai na hora (seleções feitas antes do
+  // selo não ressuscitam se ele desligar depois) e os diálogos de
+  // exclusão abertos fecham — a tela selada não exibe a confirmação
+  // operável da escrita que o selo nega. Exceção declarada: exclusão
+  // EM VOO na virada — o diálogo dela não fecha por baixo da operação
+  // (botões desabilitados, e o onOpenChange já recusa o fechamento
+  // pelo usuário); quem fecha é o handler ao concluir, e se a
+  // conclusão deixar o diálogo aberto (erro), este efeito reexecuta
+  // com a flag de voo desligada e fecha — as flags de voo estão nas
+  // dependências justamente para isso. A decisão é de
+  // resolveWhatsAppSealFlipCleanup.
+  useEffect(() => {
+    const cleanup = resolveWhatsAppSealFlipCleanup(selectedReadOnly, {
+      messageToDeletePending: Boolean(messageToDelete),
+      bulkDeleteDialogOpen,
+      deletingMessage,
+      bulkDeleting,
+    });
+    if (cleanup.clearSelection) {
+      setIsSelectionMode(false);
+      setSelectedMessageIds(new Set());
+    }
+    if (cleanup.closeMessageDeleteDialog) setMessageToDelete(null);
+    if (cleanup.closeBulkDeleteDialog) setBulkDeleteDialogOpen(false);
+  }, [selectedReadOnly, messageToDelete, bulkDeleteDialogOpen, deletingMessage, bulkDeleting]);
 
   useEffect(() => {
     if (!selectedPhone) {
@@ -394,9 +489,6 @@ export function WhatsAppChat() {
     });
   };
 
-  const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
-
   const handleSelectAll = () => {
     if (selectedMessageIds.size === displayedMessages.length && displayedMessages.length > 0) {
       setSelectedMessageIds(new Set());
@@ -416,9 +508,24 @@ export function WhatsAppChat() {
   };
 
   const handleConfirmBulkDelete = async () => {
-    if (selectedMessageIds.size === 0 || !selectedPhone || bulkDeleting) return;
-    if (selectedReadOnly) {
+    // A ordem das guardas é decisão de resolveWhatsAppBulkDeleteConfirmAction:
+    // o ramo do selo vem ANTES do esvaziamento da seleção (senão o
+    // confirmar de um diálogo aberto com a seleção zerada — pelo flip
+    // do selo ou por qualquer outro caminho — ficava inerte, sem
+    // fechar nem avisar), e seleção vazia/sem conversa FECHA o diálogo.
+    const confirmAction = resolveWhatsAppBulkDeleteConfirmAction({
+      readOnly: selectedReadOnly,
+      bulkDeleting,
+      selectedCount: selectedMessageIds.size,
+      hasPhone: Boolean(selectedPhone),
+    });
+    if (confirmAction === 'ignore') return;
+    if (confirmAction === 'blocked-read-only') {
       toast.info('Somente leitura — conversa de outro parceiro. Não é possível apagar mensagens.');
+      setBulkDeleteDialogOpen(false);
+      return;
+    }
+    if (confirmAction === 'close-empty' || !selectedPhone) {
       setBulkDeleteDialogOpen(false);
       return;
     }

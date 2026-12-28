@@ -43,50 +43,185 @@ export function isWhatsAppConversationReadOnlyForViewer(
   return owner !== viewer.uid;
 }
 
-export interface WhatsAppConversationLookupEntry extends WhatsAppConversationOwnership {
-  phone?: unknown;
+/**
+ * Fontes da decisão do selo da conversa ABERTA — o PRÓPRIO item, nunca
+ * uma coleção (correção de raiz do 3º achado do Codex no PR #440,
+ * "Resolve selected ownership outside the capped conversation query").
+ *
+ * Histórico da classe: toda fonte em formato de LISTA tem um jeito de
+ * perder o item aberto. A decisão já leu (1) a lista mesclada exibida
+ * — a sintetizada sem documento não era encontrada e o admin via o
+ * selo no próprio cliente (P2-1 da re-review); (2) a lista mesclada
+ * COMPLETA — a sintetizada excluída por um filtro de apresentação
+ * sumia da fonte e a conversa aberta selava até limpar o filtro
+ * (1º achado do Codex); e as duas listas, no fundo, eram a MESMA
+ * assinatura com `limit(100)`: a conversa antiga do próprio admin, sem
+ * cliente correspondente, é empurrada para fora dos 100 chats mais
+ * recentes por qualquer outra conversa que receba mensagem — some das
+ * duas fontes com a conversa ABERTA, e o ensure do Número Avulso
+ * preserva o timestamp existente, então reabrir não a traz de volta.
+ *
+ * Fontes atuais, em ordem:
+ * 1. `chatDoc` — o documento `whatsapp_chats/<phone>` obtido pela fonte
+ *    dedicada da página (assinatura de documento único,
+ *    `subscribeConversation`): é a verdade de base, o mesmo `userId`
+ *    que anota a lista e que o backend confere no `authorizeChat`, e
+ *    reage ao snapshot mais recente (documento que nasce pelo ensure ou
+ *    pela 1ª mensagem destrava o selo sem reload). Tri-estado:
+ *    objeto = o documento; `null` = resolvido, o documento NÃO existe;
+ *    `undefined` = a fonte ainda não resolveu (assinatura a caminho ou
+ *    erro terminal) → fail closed transitório para o admin, e o cliente
+ *    NÃO destrava nesse estado: o documento pode ser de outro parceiro
+ *    com o telefone casado a um cliente do admin.
+ * 2. `customer` — só com o documento resolvido como ausente (conversa
+ *    sintetizada): o dono é o dono do cadastro do cliente casado pelo
+ *    telefone, o mesmo dono que a lista sintetiza.
+ * 3. Sem documento e sem cliente → a decisão atômica sobre `undefined`:
+ *    fail closed só para o admin.
+ *
+ * A lista (label, filtro de dono, contagens) segue com a decisão
+ * atômica sobre cada entrada dela — apresentação; quem decide a
+ * conversa aberta é o item.
+ */
+export interface WhatsAppSelectedConversationSources {
+  chatDoc?: WhatsAppConversationOwnership | null;
+  customer?: WhatsAppConversationOwnership | null;
 }
 
 /**
- * Decisão do selo para a conversa ABERTA na página — MESMA fonte da
- * lista, para as duas nunca divergirem (correção do P2-1 da re-review):
- * a entrada da lista mesclada COMPLETA (sem filtros de apresentação)
- * é a fonte primária, porque é ela que conhece as entradas sintetizadas de
- * cliente (ainda sem documento em `whatsapp_chats`) e carrega o dono
- * delas (o dono do cadastro do cliente). Buscar o telefone só no array
- * cru de documentos não encontrava a sintetizada e o helper
- * fail-clausurava: o admin abria o PRÓPRIO cliente sem conversa
- * registrada e via o selo com o texto "conversa de outro parceiro",
- * com o envio da primeira mensagem morto — sendo que a lista mostrava
- * a mesma entrada sem selo, em "Minhas".
+ * Estado que a página grava quando a assinatura dedicada do documento
+ * termina em ERRO (achado P2-1 da re-review do PR #440). Erro NÃO é
+ * documento ausente — e a diferença é o espectador:
  *
- * Ordem das fontes:
- * 1. lista mesclada COMPLETA (docs reais + sintetizadas, com a anotação
- *    de dono) — NUNCA a lista filtrada pela apresentação: busca,
- *    filterMode e ownerFilter são estado de exibição e não podem mudar
- *    permissão (achado do Codex no PR #440: a sintetizada do próprio
- *    admin excluída por um filtro sumia desta fonte e a conversa aberta
- *    selava até o filtro ser limpo);
- * 2. array cru de documentos (fallback: documento real fora da lista
- *    mesclada ou snapshot ainda a caminho do merge; o selo transitório
- *    se resolve quando o documento chega);
- * 3. nenhuma fonte conhece a conversa → a decisão atômica sobre
- *    `undefined`: fail closed só para o admin.
+ * - ADMIN: as regras permitem ao admin ler qualquer documento da
+ *   coleção; documento inexistente chega como snapshot `exists=false`,
+ *   SEM erro. Um erro terminal para o admin (revogação de acesso, erro
+ *   interno do cliente) NÃO prova ausência: a fonte fica NÃO resolvida
+ *   (retorna `null`, a página limpa o estado) e o fail closed do
+ *   resolver governa — o cliente casado NÃO destrava, porque o
+ *   documento pode ser de outro parceiro com o telefone casado a um
+ *   cliente do admin. Converter o erro em "ausente" abria o selo pelo
+ *   resto da seleção (o listener morre no erro e nada corrige o
+ *   estado), prometendo um envio que o `authorizeChat` nega.
+ * - PARCEIRO comum: é para ele que o erro existe como caminho normal —
+ *   as regras negam a leitura de documento inexistente ou alheio
+ *   (`permission-denied`). Para ele, erro equivale a ausente e a
+ *   decisão cai para o cliente casado; como o selo é no-op para
+ *   parceiro, a conversão não muda decisão nenhuma.
  */
+export function resolveWhatsAppChatDocStateOnSubscriptionError(
+  viewer: WhatsAppConversationViewer,
+  phone: string
+): { phone: string; chat: null } | null {
+  if (viewer?.isAdmin) return null;
+  return { phone, chat: null };
+}
+
 export function resolveWhatsAppSelectedConversationReadOnly(
   viewer: WhatsAppConversationViewer,
   selectedPhone: string | null | undefined,
-  sources: {
-    merged?: readonly WhatsAppConversationLookupEntry[] | null;
-    raw?: readonly WhatsAppConversationLookupEntry[] | null;
-  }
+  sources: WhatsAppSelectedConversationSources
 ): boolean {
   if (!selectedPhone) return false;
-  const fromMerged = sources?.merged?.find((c) => c?.phone === selectedPhone);
-  if (fromMerged) return isWhatsAppConversationReadOnlyForViewer(viewer, fromMerged);
-  const fromRaw = sources?.raw?.find((c) => c?.phone === selectedPhone);
-  if (fromRaw) return isWhatsAppConversationReadOnlyForViewer(viewer, fromRaw);
+  if (sources?.chatDoc) {
+    return isWhatsAppConversationReadOnlyForViewer(viewer, sources.chatDoc);
+  }
+  if (sources?.chatDoc === null) {
+    return isWhatsAppConversationReadOnlyForViewer(viewer, sources.customer ?? undefined);
+  }
   return isWhatsAppConversationReadOnlyForViewer(viewer, undefined);
+}
+
+/**
+ * Estado residual de escrita quando o selo LIGA com a conversa já
+ * aberta (flip de permissão no meio da sessão) e a limpeza que a
+ * página aplica — decisão do efeito do flip em `WhatsAppChat`.
+ *
+ * A classe é "estado residual × flip de permissão": a virada do selo
+ * acontece sem troca de conversa (erro terminal da fonte dedicada, ou
+ * documento de outro dono que nasce no meio da sessão — telefone
+ * duplicado entre donos é a realidade viva deste projeto), então tudo
+ * o que estava aberto/montado sob a permissão antiga precisa ser
+ * desfeito na virada, não só escondido. O modo de seleção foi a
+ * primeira célula (P3-1: a barra sumia, mas os checkboxes das bolhas
+ * seguiam operáveis); os diálogos de confirmação de exclusão foram a
+ * segunda (P3 da verificação final): abertos antes do flip, os dois
+ * permaneciam sobre a conversa selada — o de mensagem única com o
+ * botão destrutivo habilitado, e o de lote exibindo a contagem zerada
+ * pela própria limpeza da seleção.
+ *
+ * Exceção declarada — exclusão EM VOO na virada: o diálogo da
+ * operação em andamento NÃO fecha por baixo dela. Os botões já estão
+ * desabilitados nesse estado (a affordance é inerte) e o
+ * `onOpenChange` dos dois diálogos já recusa o fechamento pelo
+ * usuário durante a exclusão; quem fecha é o handler ao concluir.
+ * Para a conclusão que deixa o diálogo aberto (erro na exclusão), a
+ * página mantém as flags de voo nas dependências do efeito: quando a
+ * flag desliga com o selo ainda ligado, o efeito reexecuta e esta
+ * decisão passa a mandar fechar — o invariante "nenhum estado
+ * residual de escrita sobrevive ao flip" vale no repouso, sem nunca
+ * tornar a exclusão em voo operável nem travada sem saída.
+ */
+export interface WhatsAppSealFlipResidualWriteState {
+  messageToDeletePending: boolean;
+  bulkDeleteDialogOpen: boolean;
+  deletingMessage: boolean;
+  bulkDeleting: boolean;
+}
+
+export interface WhatsAppSealFlipCleanup {
+  clearSelection: boolean;
+  closeMessageDeleteDialog: boolean;
+  closeBulkDeleteDialog: boolean;
+}
+
+export function resolveWhatsAppSealFlipCleanup(
+  readOnly: boolean,
+  residual: WhatsAppSealFlipResidualWriteState
+): WhatsAppSealFlipCleanup {
+  if (!readOnly) {
+    return { clearSelection: false, closeMessageDeleteDialog: false, closeBulkDeleteDialog: false };
+  }
+  return {
+    clearSelection: true,
+    closeMessageDeleteDialog: residual.messageToDeletePending && !residual.deletingMessage,
+    closeBulkDeleteDialog: residual.bulkDeleteDialogOpen && !residual.bulkDeleting,
+  };
+}
+
+/**
+ * Ação do confirmar do diálogo de exclusão em lote — a ORDEM das
+ * guardas é a decisão (célula B do P3 da verificação final do PR
+ * #440). Na ordem anterior, o retorno por "seleção vazia" vinha ANTES
+ * do ramo do selo: com o diálogo aberto e a seleção esvaziada (pelo
+ * flip do selo, que zerava a seleção sem fechar o diálogo), o
+ * confirmar retornava cedo sem fechar nem avisar — inerte sobre um
+ * diálogo que exibia "Apagar 0 mensagem(ns)".
+ *
+ * Ordem desta decisão:
+ * 1. `ignore` — exclusão em voo: o diálogo resolve pelo próprio
+ *    handler; confirmar de novo não faz nada.
+ * 2. `blocked-read-only` — selo ligado, com seleção ou sem: avisa e
+ *    FECHA o diálogo. O ramo do selo é alcançável em qualquer estado
+ *    da seleção.
+ * 3. `close-empty` — sem selo, mas seleção vazia ou sem conversa:
+ *    confirmar FECHA o diálogo. Vale para QUALQUER caminho que
+ *    esvazie a seleção com o diálogo aberto (não só o flip): o
+ *    confirmar nunca fica inerte sem fechar.
+ * 4. `proceed` — o caminho normal da exclusão em lote.
+ */
+export type WhatsAppBulkDeleteConfirmAction = 'ignore' | 'blocked-read-only' | 'close-empty' | 'proceed';
+
+export function resolveWhatsAppBulkDeleteConfirmAction(input: {
+  readOnly: boolean;
+  bulkDeleting: boolean;
+  selectedCount: number;
+  hasPhone: boolean;
+}): WhatsAppBulkDeleteConfirmAction {
+  if (input.bulkDeleting) return 'ignore';
+  if (input.readOnly) return 'blocked-read-only';
+  if (input.selectedCount === 0 || !input.hasPhone) return 'close-empty';
+  return 'proceed';
 }
 
 export function matchesWhatsAppOwnerFilter(

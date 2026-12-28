@@ -232,6 +232,75 @@ describe('Selo de somente-leitura — UI', () => {
     expect((bulkBtn as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('flip do selo com seleção ativa (estado residual): checkbox some e clique na bolha não alterna', async () => {
+    const onToggleMessageSelection = vi.fn();
+    const msg = {
+      id: 'm1',
+      chatId: '5511999998888',
+      phone: '5511999998888',
+      sender: 'customer' as const,
+      text: 'Oi',
+      status: 'delivered' as const,
+      timestamp: '2026-12-10T10:00:00.000Z',
+    };
+    // Root próprio: a célula é a TROCA de props no meio da sessão (o selo
+    // liga com a conversa aberta e a página ainda segura isSelectionMode).
+    const flipContainer = document.createElement('div');
+    document.body.appendChild(flipContainer);
+    const flipRoot = createRoot(flipContainer);
+    const bubbleText = () =>
+      Array.from(flipContainer.querySelectorAll('div')).find((d) => d.textContent === 'Oi');
+    try {
+      // Controle anti-vacuidade: sem selo, em modo seleção, o checkbox
+      // existe e o clique na bolha alterna a seleção.
+      await act(async () => {
+        flipRoot.render(
+          <ChatArea
+            {...areaProps({
+              isSelectionMode: true,
+              selectedMessageIds: new Set(['m1']),
+              displayedMessages: [msg],
+              onToggleMessageSelection,
+            })}
+          />
+        );
+      });
+      expect(flipContainer.querySelector('[role="checkbox"]')).not.toBeNull();
+      await act(async () => {
+        bubbleText()!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(onToggleMessageSelection).toHaveBeenCalledWith('m1');
+      onToggleMessageSelection.mockClear();
+
+      // Flip: readOnly liga e as props de seleção chegam RESIDUAIS
+      // (isSelectionMode ainda true) — nenhum render pode mostrar
+      // checkbox operável em conversa selada.
+      await act(async () => {
+        flipRoot.render(
+          <ChatArea
+            {...areaProps({
+              readOnly: true,
+              isSelectionMode: true,
+              selectedMessageIds: new Set(['m1']),
+              displayedMessages: [msg],
+              onToggleMessageSelection,
+            })}
+          />
+        );
+      });
+      expect(flipContainer.querySelector('[role="checkbox"]')).toBeNull();
+      await act(async () => {
+        bubbleText()!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(onToggleMessageSelection).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        flipRoot.unmount();
+      });
+      flipContainer.remove();
+    }
+  });
+
   it('bolha selada: item "Selecionar várias" ausente no dropdown e no menu de contexto', async () => {
     const msg = {
       id: 'm1',

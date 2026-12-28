@@ -118,6 +118,11 @@ export function ChatArea({
   const isAllSelected =
     displayedMessages.length > 0 && selectedMessageIds.size === displayedMessages.length;
 
+  // Selo manda no render: mesmo que a página ainda segure isSelectionMode
+  // residual no commit em que o selo liga, as bolhas nunca recebem modo
+  // de seleção operável em conversa somente leitura.
+  const bubbleSelectionMode = isSelectionMode && !readOnly;
+
   return (
     <>
       {/* Header do Chat Selecionado */}
@@ -319,7 +324,7 @@ export function ChatArea({
               isMe={msg.sender === 'me'}
               onDelete={onDeleteMessage}
               onRetry={onRetryMessage}
-              isSelectionMode={isSelectionMode}
+              isSelectionMode={bubbleSelectionMode}
               isSelected={selectedMessageIds.has(msg.id)}
               onToggleSelection={() => onToggleMessageSelection(msg.id)}
               readOnly={readOnly}

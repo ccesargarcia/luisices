@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   isWhatsAppConversationReadOnlyForViewer,
   matchesWhatsAppOwnerFilter,
+  resolveWhatsAppBulkDeleteConfirmAction,
+  resolveWhatsAppChatDocStateOnSubscriptionError,
+  resolveWhatsAppSealFlipCleanup,
   resolveWhatsAppSelectedConversationReadOnly,
 } from '../../src/app/utils/whatsappConversationAccess';
 import {
@@ -10,6 +13,7 @@ import {
   mergeWhatsAppConversations,
 } from '../../src/app/utils/whatsappConversationMerge';
 import { Customer, Order, WhatsAppConversation } from '../../src/app/types';
+import { normalizePhoneForWhatsApp } from '../../src/app/utils/whatsapp';
 
 /**
  * Fase 2 — selo de somente-leitura do admin em conversa de outro parceiro.
@@ -91,23 +95,32 @@ describe('matchesWhatsAppOwnerFilter', () => {
 });
 
 /**
- * Correção do P2-1 da re-review: a decisão do selo da conversa ABERTA
- * tem de usar a MESMA fonte da lista (o merge), que conhece as entradas
- * sintetizadas de cliente (sem documento em whatsapp_chats) e anota o
- * dono delas como o dono do cadastro do cliente. Antes, a página buscava
- * o telefone só no array cru de documentos; a sintetizada não era
- * encontrada e o helper fail-clausurava — o admin abria o PRÓPRIO cliente
- * sem conversa registrada e via "Somente leitura — conversa de outro
- * parceiro", com o envio da primeira mensagem morto.
+ * Correção de raiz — 3º achado do Codex no PR #440 ("Resolve selected
+ * ownership outside the capped conversation query"): TODA fonte em
+ * formato de LISTA tem um jeito de perder o item aberto. A 1ª correção
+ * lia a lista mesclada (a sintetizada sumia dela sem documento); a 2ª
+ * passou a ler a lista COMPLETA (a sintetizada sumia com filtro de
+ * apresentação); agora o `limit(100)` da assinatura: a conversa antiga
+ * do próprio admin, sem cliente correspondente, é empurrada para fora
+ * dos 100 chats mais recentes e some das duas listas — que, no fundo,
+ * eram a MESMA assinatura com dois recortes. A decisão do selo da
+ * conversa ABERTA não lê coleção nenhuma: lê o PRÓPRIO item.
+ *
+ * Fontes do resolver, em ordem:
+ * 1. `chatDoc` — o documento `whatsapp_chats/<phone>` obtido pela fonte
+ *    dedicada (assinatura de documento único da página). É a verdade
+ *    de base: o mesmo `userId` que anota a lista e que o backend
+ *    confere. `undefined` = a fonte ainda não resolveu (assinatura a
+ *    caminho) → fail closed transitório para o admin; o cliente NÃO
+ *    destrava antes do documento, porque o documento pode ser de outro
+ *    parceiro com o telefone casado a um cliente do admin.
+ * 2. `customer` — resolvido o documento como AUSENTE (`chatDoc: null`,
+ *    conversa sintetizada), o dono é o dono do cadastro do cliente
+ *    casado pelo telefone — o mesmo dono que a lista sintetiza.
+ * 3. Sem documento e sem cliente → fail closed (número desconhecido).
+ * Parceiro comum: no-op em todas as fontes (ele nem vê conversa alheia).
  */
-describe('resolveWhatsAppSelectedConversationReadOnly', () => {
-  const mergeBase = {
-    orders: [] as Order[],
-    filterMode: 'all' as const,
-    searchQuery: '',
-    isFilterActive: false,
-  };
-
+describe('resolveWhatsAppSelectedConversationReadOnly — fonte dedicada do documento', () => {
   function customer(id: string, phone: string, userId: string): Customer {
     return {
       id,
@@ -131,54 +144,131 @@ describe('resolveWhatsAppSelectedConversationReadOnly', () => {
     } as WhatsAppConversation;
   }
 
-  it('admin × cliente PRÓPRIO sem documento (sintetizada): conversa aberta SEM selo, igual à lista', () => {
-    const merged = mergeWhatsAppConversations({
-      ...mergeBase,
-      conversations: [],
-      customers: [customer('cust-admin', '(11) 97777-1111', 'admin-1')],
-      isAdmin: true,
-      currentUserId: 'admin-1',
+  it('admin × conversa PRÓPRIA fora do top-100, sem cliente correspondente: o documento dedicado decide — sem selo', () => {
+    // Célula do Codex: nenhuma fonte de lista conhece o telefone (a
+    // conversa saiu dos 100 mais recentes e não há cliente para
+    // sintetizar); o documento existe e é do próprio admin.
+    const decision = resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
+      chatDoc: chatDoc('5511988887777', 'admin-1'),
+      customer: null,
     });
-    expect(merged).toHaveLength(1);
-    expect(merged[0].readOnly).toBe(false); // a lista diz "não selada"
-    const decision = resolveWhatsAppSelectedConversationReadOnly(admin, merged[0].phone, {
-      merged,
-      raw: [],
-    });
-    expect(decision).toBe(false); // a conversa aberta tem de concordar
+    expect(decision).toBe(false);
   });
 
-  it('admin × cliente de PARCEIRO sem documento (sintetizada): conversa aberta selada, igual à lista', () => {
-    const merged = mergeWhatsAppConversations({
-      ...mergeBase,
-      conversations: [],
-      customers: [customer('cust-parceiro', '(11) 97777-2222', 'partner-a')],
-      isAdmin: true,
-      currentUserId: 'admin-1',
-    });
-    expect(merged).toHaveLength(1);
-    expect(merged[0].readOnly).toBe(true);
-    const decision = resolveWhatsAppSelectedConversationReadOnly(admin, merged[0].phone, {
-      merged,
-      raw: [],
+  it('espelho: documento de PARCEIRO fora das listas → selado', () => {
+    const decision = resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
+      chatDoc: chatDoc('5511988887777', 'partner-a'),
+      customer: null,
     });
     expect(decision).toBe(true);
   });
 
-  it('parceiro comum × sintetizada própria: sem selo (no-op)', () => {
-    const merged = mergeWhatsAppConversations({
-      ...mergeBase,
-      conversations: [],
-      customers: [customer('cust-parceiro', '(11) 97777-3333', 'partner-a')],
-      isAdmin: false,
-      currentUserId: 'partner-a',
-    });
-    expect(merged).toHaveLength(1);
-    const decision = resolveWhatsAppSelectedConversationReadOnly(partner, merged[0].phone, {
-      merged,
-      raw: [],
-    });
-    expect(decision).toBe(false);
+  it('documento presente manda sobre o cliente casado por telefone (a verdade de base é o documento)', () => {
+    // Telefone é cliente do admin, mas a conversa registrada é do parceiro: selada.
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
+        chatDoc: chatDoc('5511988887777', 'partner-a'),
+        customer: { userId: 'admin-1' },
+      })
+    ).toBe(true);
+    // Telefone é cliente do parceiro, mas a conversa registrada é do admin: livre.
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
+        chatDoc: chatDoc('5511988887777', 'admin-1'),
+        customer: { userId: 'partner-a' },
+      })
+    ).toBe(false);
+  });
+
+  it('documento sem dono válido: fail closed (a mesma decisão da anotação da lista)', () => {
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
+        chatDoc: chatDoc('5511988887777', undefined),
+        customer: { userId: 'admin-1' },
+      })
+    ).toBe(true);
+  });
+
+  it('documento ainda não resolvido: fail closed transitório para o admin — o cliente NÃO destrava antes do documento', () => {
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
+        chatDoc: undefined,
+        customer: { userId: 'admin-1' },
+      })
+    ).toBe(true);
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(partner, '5511988887777', {
+        chatDoc: undefined,
+        customer: { userId: 'partner-a' },
+      })
+    ).toBe(false);
+  });
+
+  it('transição: documento que surge depois da abertura destrava o selo do dono (e mantém o de parceiro)', () => {
+    const phone = '5511988887777';
+    // Abertura: a assinatura do documento ainda não resolveu.
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, phone, { chatDoc: undefined, customer: null })
+    ).toBe(true);
+    // O documento do próprio admin chega (ensure da 1ª mensagem, snapshot): destrava sem reload.
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, phone, {
+        chatDoc: chatDoc(phone, 'admin-1'),
+        customer: null,
+      })
+    ).toBe(false);
+    // Se o documento que chega é de parceiro, a conversa permanece selada.
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, phone, {
+        chatDoc: chatDoc(phone, 'partner-a'),
+        customer: null,
+      })
+    ).toBe(true);
+  });
+
+  it('sem documento (sintetizada): o dono é o dono do cadastro do cliente casado', () => {
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, '5511977771111', {
+        chatDoc: null,
+        customer: customer('cust-admin', '(11) 97777-1111', 'admin-1'),
+      })
+    ).toBe(false);
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, '5511977772222', {
+        chatDoc: null,
+        customer: customer('cust-parceiro', '(11) 97777-2222', 'partner-a'),
+      })
+    ).toBe(true);
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(partner, '5511977773333', {
+        chatDoc: null,
+        customer: customer('cust-parceiro', '(11) 97777-3333', 'partner-a'),
+      })
+    ).toBe(false);
+  });
+
+  it('sem documento e sem cliente: fail closed para o admin; parceiro sem selo', () => {
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, '5599999999999', {
+        chatDoc: null,
+        customer: null,
+      })
+    ).toBe(true);
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(partner, '5599999999999', {
+        chatDoc: null,
+        customer: null,
+      })
+    ).toBe(false);
+  });
+
+  it('sem telefone selecionado: sem selo', () => {
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, null, { chatDoc: undefined, customer: null })
+    ).toBe(false);
+    expect(
+      resolveWhatsAppSelectedConversationReadOnly(admin, undefined, { chatDoc: undefined, customer: null })
+    ).toBe(false);
   });
 
   it('consistência lista × conversa aberta em lista mista (docs reais + sintetizadas)', () => {
@@ -187,63 +277,41 @@ describe('resolveWhatsAppSelectedConversationReadOnly', () => {
       customer('cust-admin', '(11) 97777-1111', 'admin-1'),
       customer('cust-parceiro', '(11) 97777-2222', 'partner-a'),
     ];
-    const merged = mergeWhatsAppConversations({
-      ...mergeBase,
+    const complete = buildWhatsAppConversationList({
       conversations,
       customers,
+      orders: [] as Order[],
       isAdmin: true,
       currentUserId: 'admin-1',
+      isFilterActive: false,
     });
-    expect(merged.length).toBeGreaterThanOrEqual(4);
-    for (const entry of merged) {
+    expect(complete.length).toBeGreaterThanOrEqual(4);
+    for (const entry of complete) {
+      // Fontes dedicadas da conversa aberta, como a página as obtém:
+      // o documento pelo ID (ou null, se não existe) e o cliente casado
+      // pelo telefone (o primeiro da base, como o merge sintetiza).
+      const doc = conversations.find((c) => c.phone === entry.phone) ?? null;
+      const cust =
+        customers.find((c) => normalizePhoneForWhatsApp(c.phone) === entry.phone) ?? null;
       const decision = resolveWhatsAppSelectedConversationReadOnly(admin, entry.phone, {
-        merged,
-        raw: conversations,
+        chatDoc: doc,
+        customer: cust,
       });
       expect(decision).toBe(entry.readOnly);
     }
   });
-
-  it('documento real fora da lista (fallback cru): decisão vem do documento', () => {
-    const raw = [chatDoc('5511111111111', 'admin-1'), chatDoc('5522222222222', 'partner-a')];
-    expect(
-      resolveWhatsAppSelectedConversationReadOnly(admin, '5511111111111', { merged: [], raw })
-    ).toBe(false);
-    expect(
-      resolveWhatsAppSelectedConversationReadOnly(admin, '5522222222222', { merged: [], raw })
-    ).toBe(true);
-  });
-
-  it('nenhuma fonte conhece a conversa: fail closed só para o admin', () => {
-    expect(
-      resolveWhatsAppSelectedConversationReadOnly(admin, '5599999999999', { merged: [], raw: [] })
-    ).toBe(true);
-    expect(
-      resolveWhatsAppSelectedConversationReadOnly(partner, '5599999999999', { merged: [], raw: [] })
-    ).toBe(false);
-  });
-
-  it('sem telefone selecionado: sem selo', () => {
-    expect(resolveWhatsAppSelectedConversationReadOnly(admin, null, { merged: [], raw: [] })).toBe(false);
-    expect(resolveWhatsAppSelectedConversationReadOnly(admin, undefined, { merged: [], raw: [] })).toBe(false);
-  });
 });
 
 /**
- * Achado do Codex no PR #440 ("Resolve selected ownership independently
- * of sidebar filters"): a página alimentava o resolver com a lista
- * mesclada JÁ FILTRADA pela apresentação. Mexer na busca ou escolher
- * "Não Lidos"/"De parceiros" removia a sintetizada do próprio admin da
- * fonte, o fallback cru não a encontrava (não há documento) e a
- * conversa aberta virava somente-leitura, sem composer, até limpar o
- * filtro. Correção: a página constrói a lista COMPLETA uma vez
- * (buildWhatsAppConversationList), deriva a exibida por filtros
- * (filterWhatsAppConversationsForDisplay) e o resolver lê SEMPRE a
- * completa — permissão não muda com filtro de apresentação.
- * (Fail-first provado por sonda no HEAD 3ec55946: decisão com a fonte
- * filtrada retornava `true` para a sintetizada própria; esperado false.)
+ * 1º achado do Codex no PR #440 ("Resolve selected ownership
+ * independently of sidebar filters"), sob o modelo de fontes atual:
+ * como a decisão da conversa aberta NÃO recebe lista nenhuma (nem a
+ * exibida, nem a completa), filtro de apresentação não tem como
+ * alterá-la. Os testes abaixo mantêm o cenário original — a entrada
+ * fora da lista EXIBIDA — e afirmam a decisão pelas fontes dedicadas
+ * (documento/cliente), idêntica à anotação da lista completa.
  */
-describe('selo da conversa aberta × filtros de apresentação (Codex PR #440)', () => {
+describe('selo da conversa aberta × filtros de apresentação (Codex PR #440, 1º achado)', () => {
   const buildBase = {
     conversations: [] as WhatsAppConversation[],
     orders: [] as Order[],
@@ -273,7 +341,7 @@ describe('selo da conversa aberta × filtros de apresentação (Codex PR #440)',
   ];
 
   it.each(excludingFilters)(
-    'sintetizada PRÓPRIA do admin fora da exibição ($nome): decisão pela lista COMPLETA é sem selo',
+    'sintetizada PRÓPRIA do admin fora da exibição ($nome): decisão pela fonte dedicada é sem selo',
     ({ filters }) => {
       const customers = [customer('cust-admin', '(11) 97777-1111', 'admin-1')];
       const complete = buildWhatsAppConversationList({ ...buildBase, customers });
@@ -286,15 +354,15 @@ describe('selo da conversa aberta × filtros de apresentação (Codex PR #440)',
       }
 
       const decision = resolveWhatsAppSelectedConversationReadOnly(admin, complete[0].phone, {
-        merged: complete,
-        raw: [],
+        chatDoc: null,
+        customer: customers[0],
       });
       expect(decision).toBe(false);
     }
   );
 
   it.each(excludingFilters)(
-    'sintetizada de PARCEIRO fora da exibição ($nome): decisão pela lista COMPLETA é selada',
+    'sintetizada de PARCEIRO fora da exibição ($nome): decisão pela fonte dedicada é selada',
     ({ filters }) => {
       const customers = [customer('cust-parceiro', '(11) 97777-2222', 'partner-a')];
       const complete = buildWhatsAppConversationList({ ...buildBase, customers });
@@ -307,8 +375,8 @@ describe('selo da conversa aberta × filtros de apresentação (Codex PR #440)',
       }
 
       const decision = resolveWhatsAppSelectedConversationReadOnly(admin, complete[0].phone, {
-        merged: complete,
-        raw: [],
+        chatDoc: null,
+        customer: customers[0],
       });
       expect(decision).toBe(true);
     }
@@ -349,32 +417,17 @@ describe('selo da conversa aberta × filtros de apresentação (Codex PR #440)',
 
 /**
  * 2º achado do Codex no PR #440 ("Resolve ownership for newly created
- * custom-number chats"): admin inicia conversa por Número Avulso com
- * número SEM cliente e SEM conversa existente. O `ensure` criava o
- * documento SEM `lastMessageTimestamp`; a assinatura da lista ordena
- * por esse campo e o Firestore exclui da query documentos sem o campo
- * ordenado — nenhuma fonte do resolver (lista mesclada completa, array
- * cru) recebia a conversa nova, a decisão fail-clausurava e o composer
- * ficava desabilitado para sempre (a primeira mensagem, que gravaria
- * o campo, nunca saía). Correção na RAIZ (backend): o ensure completa
- * o documento com o `lastMessageTimestamp` da criação quando o campo
- * está ausente (tests/unit/whatsapp-conversation-core.test.ts cobre a
- * emissão, com fail-first). Aqui, a cadeia do cliente com o documento
- * EXATAMENTE como a assinatura passa a entregá-lo: ele entra na lista
- * completa e a conversa aberta do criador decide SEM selo.
+ * custom-number chats"): o documento criado pelo ensure passou a nascer
+ * completo (backend grava o `lastMessageTimestamp` da criação —
+ * tests/unit/whatsapp-conversation-core.test.ts cobre a emissão). Sob o
+ * modelo de fontes atual, quem destrava o composer do criador é a fonte
+ * dedicada: o documento chega pela assinatura de documento único com o
+ * dono = quem criou (Número Avulso não tem cliente, então
+ * customerOwner || uid = uid do criador), sem depender de a conversa
+ * aparecer em lista alguma.
  */
 describe('conversa criada por Número Avulso (Codex PR #440, 2º achado)', () => {
-  const buildBase = {
-    orders: [] as Order[],
-    customers: [] as Customer[],
-    isFilterActive: false,
-  };
-
   function ensuredDoc(phone: string, userId: string): WhatsAppConversation {
-    // Documento como o ensure o grava após a correção e a assinatura o
-    // entrega: dono = quem criou (Número Avulso não tem cliente, então
-    // authorizeChat define customerOwner || uid = uid do criador) e
-    // lastMessageTimestamp = instante da criação.
     return {
       id: phone,
       phone,
@@ -388,60 +441,258 @@ describe('conversa criada por Número Avulso (Codex PR #440, 2º achado)', () =>
     } as unknown as WhatsAppConversation;
   }
 
-  it('admin cria por Número Avulso: o documento entra na lista completa e a conversa aberta NÃO é selada', () => {
-    const raw = [ensuredDoc('5511988887777', 'admin-1')];
+  it('admin cria por Número Avulso: o documento entra na lista completa sem selo e a fonte dedicada destrava a conversa aberta', () => {
+    const doc = ensuredDoc('5511988887777', 'admin-1');
     const complete = buildWhatsAppConversationList({
-      ...buildBase,
-      conversations: raw,
+      conversations: [doc],
+      customers: [] as Customer[],
+      orders: [] as Order[],
       isAdmin: true,
       currentUserId: 'admin-1',
+      isFilterActive: false,
     });
     expect(complete.find((c) => c.phone === '5511988887777')).toBeDefined();
     expect(complete[0].readOnly).toBe(false);
     const decision = resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
-      merged: complete,
-      raw,
+      chatDoc: doc,
+      customer: null,
     });
     expect(decision).toBe(false); // o criador envia a primeira mensagem
   });
 
-  it('espelho: documento de parceiro (criado via cliente dele) aberto pelo admin continua selado', () => {
-    const raw = [ensuredDoc('5511988887777', 'partner-a')];
-    const complete = buildWhatsAppConversationList({
-      ...buildBase,
-      conversations: raw,
-      isAdmin: true,
-      currentUserId: 'admin-1',
-    });
-    expect(complete[0].readOnly).toBe(true);
+  it('espelho: documento de parceiro aberto pelo admin continua selado', () => {
     const decision = resolveWhatsAppSelectedConversationReadOnly(admin, '5511988887777', {
-      merged: complete,
-      raw,
+      chatDoc: ensuredDoc('5511988887777', 'partner-a'),
+      customer: null,
     });
     expect(decision).toBe(true);
   });
 
   it('parceiro abre a própria conversa de Número Avulso: sem selo (no-op)', () => {
-    const raw = [ensuredDoc('5511988887777', 'partner-a')];
-    const complete = buildWhatsAppConversationList({
-      ...buildBase,
-      conversations: raw,
-      isAdmin: false,
-      currentUserId: 'partner-a',
-    });
-    expect(complete.find((c) => c.phone === '5511988887777')).toBeDefined();
     const decision = resolveWhatsAppSelectedConversationReadOnly(partner, '5511988887777', {
-      merged: complete,
-      raw,
+      chatDoc: ensuredDoc('5511988887777', 'partner-a'),
+      customer: null,
     });
     expect(decision).toBe(false);
   });
 
-  it('fail closed permanece: número que nenhuma fonte conhece segue selado para o admin', () => {
+  it('fail closed permanece: número que fonte nenhuma conhece (sem documento, sem cliente) segue selado para o admin', () => {
     const decision = resolveWhatsAppSelectedConversationReadOnly(admin, '5511000000000', {
-      merged: [],
-      raw: [],
+      chatDoc: null,
+      customer: null,
     });
     expect(decision).toBe(true);
+  });
+});
+
+/**
+ * Achado P2-1 da re-review do PR #440: a fiação da página convertia o
+ * ERRO terminal da assinatura dedicada em "documento ausente"
+ * (`chat: null`) para qualquer espectador — e o resolver, vendo o
+ * documento "resolvido como ausente", decidia pelo cliente casado.
+ * Célula fatal: admin × documento de PARCEIRO × erro terminal ×
+ * primeiro cliente casado = do ADMIN → o selo abria e o composer
+ * destravava pelo resto da seleção (o listener morre no erro e nada
+ * corrige o estado), prometendo um envio que o authorizeChat nega.
+ * O contrato do resolver sempre foi "undefined = assinatura a caminho
+ * OU erro terminal → fail closed, e o cliente NÃO destrava nesse
+ * estado"; quem violava o contrato era a fiação. Fundamento nas
+ * regras: o admin lê qualquer documento (inexistente chega como
+ * snapshot `exists=false`, SEM erro) — erro para o admin não prova
+ * ausência; o parceiro comum é quem recebe `permission-denied` ao ler
+ * documento inexistente ou alheio, e para ele a decisão é no-op.
+ *
+ * Os testes abaixo compõem helper + derivação chaveada + resolver,
+ * espelhando a fiação da página (o estado gravado no onError, a
+ * derivação `state.phone === selectedPhone ? state.chat : undefined`
+ * e a decisão) — o mesmo nível dos demais testes desta fase, já que
+ * montar a página inteira no Vitest é dívida registrada do harness.
+ */
+describe('erro terminal da assinatura dedicada (P2-1 da re-review do PR #440)', () => {
+  const PHONE = '5511988887777';
+
+  function decisionAfterSubscriptionError(
+    viewer: { uid: string; isAdmin: boolean },
+    phone: string,
+    customer: { userId: string } | null
+  ) {
+    const state = resolveWhatsAppChatDocStateOnSubscriptionError(viewer, phone);
+    const chatDoc = state && state.phone === phone ? state.chat : undefined;
+    return resolveWhatsAppSelectedConversationReadOnly(viewer, phone, { chatDoc, customer });
+  }
+
+  it('helper: admin NÃO converte erro em documento ausente (fonte fica não resolvida)', () => {
+    expect(resolveWhatsAppChatDocStateOnSubscriptionError(admin, PHONE)).toBeNull();
+  });
+
+  it('helper: parceiro converte erro em documento ausente (a leitura dele é negada pelas regras)', () => {
+    expect(resolveWhatsAppChatDocStateOnSubscriptionError(partner, PHONE)).toEqual({
+      phone: PHONE,
+      chat: null,
+    });
+  });
+
+  it('admin × erro × cliente PRÓPRIO casado: o selo PERMANECE FECHADO (a célula fatal)', () => {
+    // Antes da correção, a fiação gravava chat: null e esta decisão era
+    // `false` — o composer do admin destravava numa conversa cujo
+    // documento (que o erro escondeu) pode ser de outro parceiro.
+    expect(decisionAfterSubscriptionError(admin, PHONE, { userId: 'admin-1' })).toBe(true);
+  });
+
+  it('admin × erro × cliente de PARCEIRO casado: selo fechado (direção segura preservada)', () => {
+    expect(decisionAfterSubscriptionError(admin, PHONE, { userId: 'partner-a' })).toBe(true);
+  });
+
+  it('admin × erro × sem cliente casado: selo fechado', () => {
+    expect(decisionAfterSubscriptionError(admin, PHONE, null)).toBe(true);
+  });
+
+  it('parceiro × erro: no-op mantido (sem selo com cliente próprio ou alheio)', () => {
+    expect(decisionAfterSubscriptionError(partner, PHONE, { userId: 'partner-a' })).toBe(false);
+    expect(decisionAfterSubscriptionError(partner, PHONE, { userId: 'partner-b' })).toBe(false);
+    expect(decisionAfterSubscriptionError(partner, PHONE, null)).toBe(false);
+  });
+});
+
+/**
+ * Diálogos de exclusão × flip do selo (P3 da verificação final do
+ * PR #440) — a mesma classe "estado residual × flip de permissão" da
+ * seleção (P3-1): o efeito do flip limpava só o modo de seleção, e os
+ * DOIS diálogos de confirmação de exclusão sobreviviam abertos sobre a
+ * conversa selada.
+ *
+ * Os testes compõem os helpers que a página consome — a decisão do
+ * efeito do flip (`resolveWhatsAppSealFlipCleanup`) e a ordem das
+ * guardas do confirmar em lote (`resolveWhatsAppBulkDeleteConfirmAction`)
+ * — espelhando a fiação da página, no mesmo nível dos demais testes
+ * desta fase: montar a página `WhatsAppChat` inteira no Vitest é a
+ * dívida de harness já registrada, e os diálogos vivem na página.
+ * O que este nível prova: dada a virada do selo e o estado residual,
+ * a decisão de fechar/limpar é a correta em cada célula — inclusive a
+ * exceção declarada da exclusão em voo — e o confirmar em lote nunca
+ * fica inerte sem fechar, qualquer que seja o caminho que esvaziou a
+ * seleção com o diálogo aberto.
+ */
+describe('diálogos de exclusão × flip do selo (P3 da verificação final do PR #440)', () => {
+  const idle = {
+    messageToDeletePending: false,
+    bulkDeleteDialogOpen: false,
+    deletingMessage: false,
+    bulkDeleting: false,
+  };
+
+  it('selo desligado: nenhuma limpeza, mesmo com diálogos abertos', () => {
+    expect(
+      resolveWhatsAppSealFlipCleanup(false, {
+        ...idle,
+        messageToDeletePending: true,
+        bulkDeleteDialogOpen: true,
+      })
+    ).toEqual({
+      clearSelection: false,
+      closeMessageDeleteDialog: false,
+      closeBulkDeleteDialog: false,
+    });
+  });
+
+  it('célula A: selo liga com o diálogo de mensagem única aberto e ocioso → fecha o diálogo e limpa a seleção', () => {
+    expect(resolveWhatsAppSealFlipCleanup(true, { ...idle, messageToDeletePending: true })).toEqual({
+      clearSelection: true,
+      closeMessageDeleteDialog: true,
+      closeBulkDeleteDialog: false,
+    });
+  });
+
+  it('célula B: selo liga com o diálogo de lote aberto e ocioso → fecha o diálogo e limpa a seleção', () => {
+    expect(resolveWhatsAppSealFlipCleanup(true, { ...idle, bulkDeleteDialogOpen: true })).toEqual({
+      clearSelection: true,
+      closeMessageDeleteDialog: false,
+      closeBulkDeleteDialog: true,
+    });
+  });
+
+  it('selo liga com os dois diálogos abertos e ociosos → fecha os dois', () => {
+    expect(
+      resolveWhatsAppSealFlipCleanup(true, {
+        ...idle,
+        messageToDeletePending: true,
+        bulkDeleteDialogOpen: true,
+      })
+    ).toEqual({
+      clearSelection: true,
+      closeMessageDeleteDialog: true,
+      closeBulkDeleteDialog: true,
+    });
+  });
+
+  it('exclusão de mensagem EM VOO no flip: o diálogo dela NÃO fecha por baixo da operação; o de lote ocioso fecha', () => {
+    expect(
+      resolveWhatsAppSealFlipCleanup(true, {
+        ...idle,
+        messageToDeletePending: true,
+        deletingMessage: true,
+        bulkDeleteDialogOpen: true,
+      })
+    ).toEqual({
+      clearSelection: true,
+      closeMessageDeleteDialog: false,
+      closeBulkDeleteDialog: true,
+    });
+  });
+
+  it('exclusão em lote EM VOO no flip: o diálogo dela NÃO fecha por baixo da operação; o de mensagem ocioso fecha', () => {
+    expect(
+      resolveWhatsAppSealFlipCleanup(true, {
+        ...idle,
+        bulkDeleteDialogOpen: true,
+        bulkDeleting: true,
+        messageToDeletePending: true,
+      })
+    ).toEqual({
+      clearSelection: true,
+      closeMessageDeleteDialog: true,
+      closeBulkDeleteDialog: false,
+    });
+  });
+
+  it('selo ligado sem diálogos abertos: só limpa a seleção (nada a fechar)', () => {
+    expect(resolveWhatsAppSealFlipCleanup(true, idle)).toEqual({
+      clearSelection: true,
+      closeMessageDeleteDialog: false,
+      closeBulkDeleteDialog: false,
+    });
+  });
+});
+
+describe('confirmar exclusão em lote — ordem das guardas (célula B, qualquer caminho)', () => {
+  const base = { readOnly: false, bulkDeleting: false, selectedCount: 2, hasPhone: true };
+
+  it('selada × seleção esvaziada: o ramo do selo alcança e FECHA o diálogo (antes, o retorno por tamanho vencia e o confirmar ficava inerte)', () => {
+    expect(resolveWhatsAppBulkDeleteConfirmAction({ ...base, readOnly: true, selectedCount: 0 })).toBe(
+      'blocked-read-only'
+    );
+  });
+
+  it('selada × seleção presente: bloqueada pelo selo (fecha com o aviso)', () => {
+    expect(resolveWhatsAppBulkDeleteConfirmAction({ ...base, readOnly: true })).toBe('blocked-read-only');
+  });
+
+  it('sem selo × seleção esvaziada com o diálogo aberto: confirmar fecha o diálogo em vez de ficar inerte', () => {
+    expect(resolveWhatsAppBulkDeleteConfirmAction({ ...base, selectedCount: 0 })).toBe('close-empty');
+  });
+
+  it('sem selo × sem conversa selecionada: confirmar fecha o diálogo', () => {
+    expect(resolveWhatsAppBulkDeleteConfirmAction({ ...base, hasPhone: false })).toBe('close-empty');
+  });
+
+  it('exclusão em voo: confirmar é ignorado (o diálogo resolve pelo próprio handler), selada ou não', () => {
+    expect(resolveWhatsAppBulkDeleteConfirmAction({ ...base, bulkDeleting: true })).toBe('ignore');
+    expect(
+      resolveWhatsAppBulkDeleteConfirmAction({ ...base, bulkDeleting: true, readOnly: true, selectedCount: 0 })
+    ).toBe('ignore');
+  });
+
+  it('caminho normal: sem selo, com seleção e conversa → prossegue', () => {
+    expect(resolveWhatsAppBulkDeleteConfirmAction(base)).toBe('proceed');
   });
 });
