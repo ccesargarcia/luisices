@@ -40,6 +40,7 @@ import {
 } from '../utils/whatsapp';
 import { BannerCarousel, CatalogBannerItem } from '../components/catalog/BannerCarousel';
 import { CatalogFloatingWhatsApp } from '../components/catalog/CatalogFloatingWhatsApp';
+import { acquireCatalogScrollLock } from '../components/catalog/useCatalogDialogA11y';
 import type {
   InstitutionalPillarItem,
   InstitutionalStepItem,
@@ -845,15 +846,8 @@ export function PublicCatalog() {
   const isAnyModalOpen = Boolean(isCartOpen || selectedProductPreview || submittedOrderInfo || isBottomSheetOpen);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    if (isAnyModalOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
+    if (!isAnyModalOpen) return;
+    return acquireCatalogScrollLock();
   }, [isAnyModalOpen]);
 
   const lastUrlMatchedIdRef = useRef<string | null>(null);

@@ -106,7 +106,7 @@ export function NewFolderDialog({
           </div>
           <div className="space-y-2">
             <Label>Cor</Label>
-            <div className="grid grid-cols-6 gap-2">
+            <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
               {FOLDER_COLORS.map((fc) => (
                 <button
                   key={fc.value}
@@ -115,7 +115,7 @@ export function NewFolderDialog({
                   aria-label={fc.label}
                   aria-pressed={color === fc.value}
                   onClick={() => setColor(fc.value)}
-                  className="size-8 rounded-full transition-all hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  className="size-11 rounded-full transition-all hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   style={{
                     backgroundColor: fc.value,
                     boxShadow:
