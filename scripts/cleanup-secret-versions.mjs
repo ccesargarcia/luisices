@@ -2,11 +2,15 @@
 /**
  * Script de Auditoria e Limpeza de Versões Obsoletas do Google Secret Manager.
  *
- * Preserva sempre o conjunto {maior número geral} ∪ {maior ENABLED}:
+ * Preserva sempre o conjunto {maior número geral} ∪ {maior ENABLED, se existir}
+ * ∪ {maior DISABLED, quando não houver nenhuma ENABLED}:
  * - A versão de maior número (alvo do alias `latest`) nunca é destruída,
  *   qualquer que seja o estado dela, para evitar que `latest` passe a apontar
  *   para uma versão DESTROYED.
  * - A maior versão ENABLED também é preservada quando diferir da maior número.
+ * - Quando não houver nenhuma versão ENABLED e a maior número já não for
+ *   recuperável (ex.: DESTROYED), a maior DISABLED é preservada como fallback
+ *   para não apagar o único payload recuperável do secret.
  * - Todas as demais versões ENABLED/DISABLED são destruídas para reduzir o
  *   custo recorrente de $0.06/versão/mês.
  *
@@ -31,8 +35,10 @@ let projectId = projectArg ? projectArg.split('=')[1] : (process.env.GCLOUD_PROJ
 /**
  * Calcula o plano de limpeza para um secret.
  *
- * Regra: o conjunto preservado é {maior número geral} ∪ {maior ENABLED},
- * impedindo a destruição do alvo do alias `latest`.
+ * Regra: o conjunto preservado é
+ * {maior número geral} ∪ {maior ENABLED, se existir} ∪ {maior DISABLED, se não houver ENABLED},
+ * impedindo a destruição do alvo do alias `latest` e preservando um payload
+ * recuperável quando não existe nenhuma versão ENABLED.
  */
 export function planSecretVersionCleanup(versions) {
   const parsedVersions = versions.map((v) => {
@@ -61,6 +67,7 @@ export function planSecretVersionCleanup(versions) {
       alreadyDestroyed,
       highestVersion: parsedVersions[0] || null,
       highestEnabledVersion: null,
+      fallbackDisabledVersion: null,
       preservedVersions: [],
       preservedActiveVersions: [],
       obsoleteVersions: [],
@@ -70,11 +77,21 @@ export function planSecretVersionCleanup(versions) {
 
   const highestVersion = parsedVersions[0];
   const highestEnabledVersion = enabledVersions[0] || null;
+  const fallbackDisabledVersion = (
+    !highestEnabledVersion
+    && disabledVersions.length > 0
+    && disabledVersions[0].versionNumber !== highestVersion.versionNumber
+  )
+    ? disabledVersions[0]
+    : null;
 
   const preservedByNumber = new Map();
   preservedByNumber.set(highestVersion.versionNumber, highestVersion);
   if (highestEnabledVersion) {
     preservedByNumber.set(highestEnabledVersion.versionNumber, highestEnabledVersion);
+  }
+  if (fallbackDisabledVersion) {
+    preservedByNumber.set(fallbackDisabledVersion.versionNumber, fallbackDisabledVersion);
   }
 
   const preservedVersions = [...preservedByNumber.values()].sort(
@@ -97,6 +114,7 @@ export function planSecretVersionCleanup(versions) {
     alreadyDestroyed,
     highestVersion,
     highestEnabledVersion,
+    fallbackDisabledVersion,
     preservedVersions,
     preservedActiveVersions,
     obsoleteVersions,
@@ -219,6 +237,7 @@ async function main() {
       alreadyDestroyed,
       highestVersion,
       highestEnabledVersion,
+      fallbackDisabledVersion,
       preservedVersions,
       preservedActiveVersions,
       obsoleteVersions,
@@ -242,6 +261,12 @@ async function main() {
     if (latestDivergesFromEnabled) {
       console.warn(
         `   ⚠️  A maior versão geral (v${highestVersion.versionNumber}, ${highestVersion.state}) difere da maior ENABLED (v${highestEnabledVersion.versionNumber}). v${highestVersion.versionNumber} foi preservada para não quebrar o alias latest.`,
+      );
+    }
+
+    if (fallbackDisabledVersion) {
+      console.warn(
+        `   ⚠️  Não há versão ENABLED e a maior versão geral (v${highestVersion.versionNumber}, ${highestVersion.state}) não é recuperável. v${fallbackDisabledVersion.versionNumber} (DISABLED) foi preservada como fallback recuperável.`,
       );
     }
 

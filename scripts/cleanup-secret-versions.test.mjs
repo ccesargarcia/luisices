@@ -103,4 +103,51 @@ test('apenas versões DISABLED preserva a de maior número', () => {
     [4],
   );
   assert.equal(plan.latestDivergesFromEnabled, false);
+  assert.equal(plan.fallbackDisabledVersion, null);
+});
+
+test('maior número DESTROYED sem nenhuma ENABLED preserva a maior DISABLED recuperável (P1 PR #450)', () => {
+  const plan = planSecretVersionCleanup([
+    makeVersion(3, 'DESTROYED'),
+    makeVersion(2, 'DISABLED'),
+    makeVersion(1, 'DISABLED'),
+  ]);
+
+  assert.deepEqual(
+    plan.preservedVersions.map((v) => v.versionNumber),
+    [3, 2],
+  );
+  assert.deepEqual(
+    plan.preservedActiveVersions.map((v) => v.versionNumber),
+    [2],
+  );
+  assert.deepEqual(
+    plan.obsoleteVersions.map((v) => v.versionNumber),
+    [1],
+  );
+  assert.equal(plan.fallbackDisabledVersion?.versionNumber, 2);
+  assert.equal(plan.latestDivergesFromEnabled, false);
+});
+
+test('maior número DESTROYED com ENABLED presente não ativa fallback DISABLED', () => {
+  const plan = planSecretVersionCleanup([
+    makeVersion(3, 'DESTROYED'),
+    makeVersion(2, 'ENABLED'),
+    makeVersion(1, 'DISABLED'),
+  ]);
+
+  assert.deepEqual(
+    plan.preservedVersions.map((v) => v.versionNumber),
+    [3, 2],
+  );
+  assert.deepEqual(
+    plan.preservedActiveVersions.map((v) => v.versionNumber),
+    [2],
+  );
+  assert.deepEqual(
+    plan.obsoleteVersions.map((v) => v.versionNumber),
+    [1],
+  );
+  assert.equal(plan.fallbackDisabledVersion, null);
+  assert.equal(plan.latestDivergesFromEnabled, true);
 });
