@@ -25,6 +25,7 @@ interface SavedScrollStyles {
 
 const escapeStack: EscapeStackEntry[] = [];
 const dialogStack: DialogStackEntry[] = [];
+const activeScrollLocks = new Set<symbol>();
 let savedScrollStyles: SavedScrollStyles | null = null;
 
 const FOCUSABLE_SELECTOR = [
@@ -95,6 +96,31 @@ function unlockScroll() {
   html.style.overflow = savedScrollStyles.htmlOverflow;
   body.style.paddingRight = savedScrollStyles.bodyPaddingRight;
   savedScrollStyles = null;
+}
+
+/**
+ * Gerenciador único de scroll-lock compartilhado entre o efeito de janela de suspense
+ * do `PublicCatalog` e o `useCatalogDialogA11y`:
+ * - Salva os estilos originais e aplica o lock/compensação apenas na primeira aquisição (0 -> 1);
+ * - Restaura os estilos originais somente quando o último dono libera (1 -> 0),
+ *   independente da ordem de cleanup pai/filho;
+ * - Retorna uma função de liberação idempotente.
+ */
+export function acquireCatalogScrollLock(): () => void {
+  if (typeof document === 'undefined') return () => {};
+
+  const token = Symbol('catalog-scroll-lock');
+  if (activeScrollLocks.size === 0) {
+    lockScroll();
+  }
+  activeScrollLocks.add(token);
+
+  return () => {
+    if (!activeScrollLocks.delete(token)) return;
+    if (activeScrollLocks.size === 0) {
+      unlockScroll();
+    }
+  };
 }
 
 function handleGlobalTabKeyDown(event: KeyboardEvent) {
@@ -179,13 +205,13 @@ export function useCatalogDialogA11y({
   useEffect(() => {
     if (!open) return;
 
+    const releaseScrollLock = acquireCatalogScrollLock();
     const entry: DialogStackEntry = {
       id: Symbol('catalog-dialog-stack'),
       getContainer: () => dialogRef.current,
     };
 
     if (dialogStack.length === 0) {
-      lockScroll();
       document.addEventListener('keydown', handleGlobalTabKeyDown);
     }
     dialogStack.push(entry);
@@ -206,8 +232,8 @@ export function useCatalogDialogA11y({
       }
       if (dialogStack.length === 0) {
         document.removeEventListener('keydown', handleGlobalTabKeyDown);
-        unlockScroll();
       }
+      releaseScrollLock();
 
       const previous = previousFocusRef.current;
       previousFocusRef.current = null;
