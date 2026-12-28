@@ -121,22 +121,39 @@ async function syncWhatsAppChatMessagesCore({
       }, { merge: true });
 
       syncedCount++;
-      latestMessageText = text;
-      latestTimestamp = timestamp;
-      latestSender = fromMe ? 'me' : 'customer';
+      // Máximo por timestamp entre os itens com texto; em empate,
+      // vence o último da lista (preserva o comportamento em lotes
+      // crescentes sem regredir em lotes decrescentes da API).
+      if (!latestTimestamp || timestamp >= latestTimestamp) {
+        latestMessageText = text;
+        latestTimestamp = timestamp;
+        latestSender = fromMe ? 'me' : 'customer';
+      }
     }
 
     if (syncedCount > 0 && latestMessageText) {
-      await db.collection('whatsapp_chats').doc(cleanPhone).set({
-        id: cleanPhone,
-        phone: cleanPhone,
-        customerName,
-        customerId,
-        lastMessageText: latestMessageText,
-        lastMessageTimestamp: latestTimestamp,
-        lastMessageSender: latestSender,
-        updatedAt: serverTimestamp(),
-      }, { merge: true });
+      const chatRef = db.collection('whatsapp_chats').doc(cleanPhone);
+      // Guarda monotônica transacional: o fetch + escritas das mensagens
+      // pode levar segundos; se o webhook gravou uma mensagem mais nova
+      // nesse intervalo, o resumo não regride (as mensagens do lote
+      // continuam sincronizadas normalmente).
+      await db.runTransaction(async (transaction) => {
+        const chatSnap = await transaction.get(chatRef);
+        const existingTimestamp = chatSnap.exists ? chatSnap.data()?.lastMessageTimestamp : undefined;
+        if (typeof existingTimestamp === 'string' && existingTimestamp > latestTimestamp) {
+          return;
+        }
+        transaction.set(chatRef, {
+          id: cleanPhone,
+          phone: cleanPhone,
+          customerName,
+          customerId,
+          lastMessageText: latestMessageText,
+          lastMessageTimestamp: latestTimestamp,
+          lastMessageSender: latestSender,
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
+      });
     }
 
     return {

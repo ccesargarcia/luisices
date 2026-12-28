@@ -44,14 +44,6 @@ async function ensureWhatsAppConversationCore({ request, db, chatScope, normaliz
   }
   const chatOwner = await chatScope(request, cleanPhone, { customerId, create: true });
   const chatRef = db.collection('whatsapp_chats').doc(cleanPhone);
-  const chatData = {
-    userId: chatOwner,
-    id: cleanPhone,
-    phone: cleanPhone,
-    customerName: customerName || cleanPhone,
-    customerId: customerId || null,
-    updatedAt: serverTimestamp(),
-  };
   // A assinatura da lista (subscribeConversations) ordena por
   // lastMessageTimestamp, e o Firestore EXCLUI da query documentos sem
   // o campo ordenado: uma conversa criada aqui sem ele nascia invisível
@@ -63,11 +55,25 @@ async function ensureWhatsAppConversationCore({ request, db, chatScope, normaliz
   // escritores do campo) SOMENTE quando o campo está ausente: quem já
   // tem timestamp gravado (inclusive null, estado pós-exclusão) não é
   // tocado — reinicializar conversa existente não reordena a lista.
-  const existingChat = await chatRef.get();
-  if (!existingChat.exists || existingChat.data().lastMessageTimestamp === undefined) {
-    chatData.lastMessageTimestamp = new Date().toISOString();
-  }
-  await chatRef.set(chatData, { merge: true });
+  // Leitura-decisão-escrita dentro de transação (P2 do Codex na #447):
+  // se o webhook gravar mensagem real em paralelo, o retry relê o
+  // snapshot atual e monta um `chatData` limpo preservando o timestamp
+  // real.
+  await db.runTransaction(async (transaction) => {
+    const existingChat = await transaction.get(chatRef);
+    const chatData = {
+      userId: chatOwner,
+      id: cleanPhone,
+      phone: cleanPhone,
+      customerName: customerName || cleanPhone,
+      customerId: customerId || null,
+      updatedAt: serverTimestamp(),
+    };
+    if (!existingChat.exists || existingChat.data().lastMessageTimestamp === undefined) {
+      chatData.lastMessageTimestamp = new Date().toISOString();
+    }
+    transaction.set(chatRef, chatData, { merge: true });
+  });
   return { success: true };
 }
 

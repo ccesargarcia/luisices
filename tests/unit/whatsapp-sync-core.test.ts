@@ -9,15 +9,37 @@ const normalizePhone = (value: string) => {
 function createHarness({
   customerDocs = [{ id: 'customer-1', name: 'Ana', phone: '(11) 99999-8888' }],
   customerQueryError,
-}: { customerDocs?: Array<{ id: string; name: string; phone: string }>; customerQueryError?: Error } = {}) {
+  existingChat,
+}: {
+  customerDocs?: Array<{ id: string; name: string; phone: string }>;
+  customerQueryError?: Error;
+  existingChat?: Record<string, unknown>;
+} = {}) {
   const messageWrites: Array<{ id: string; data: Record<string, unknown>; options: unknown }> = [];
   const chatWrites: Array<{ id: string; data: Record<string, unknown>; options: unknown }> = [];
+  let chatState: Record<string, unknown> | undefined = existingChat ? { ...existingChat } : undefined;
   const serverTimestamp = vi.fn(() => 'server-time');
   const customerGet = vi.fn(async () => {
     if (customerQueryError) throw customerQueryError;
     return { docs: customerDocs.map((item) => ({ id: item.id, data: () => item })) };
   });
+  const setChat = async (id: string, data: Record<string, unknown>, options: unknown) => {
+    chatWrites.push({ id, data, options });
+    chatState = { ...(chatState ?? {}), ...data };
+  };
   const db = {
+    runTransaction: vi.fn(async (callback: (tx: any) => Promise<any>) => {
+      const tx = {
+        get: vi.fn(async () => ({
+          exists: chatState !== undefined,
+          data: () => (chatState ? { ...chatState } : undefined),
+        })),
+        set: vi.fn(async (ref: { id: string }, data: Record<string, unknown>, options: unknown) => {
+          await setChat(ref.id, data, options);
+        }),
+      };
+      return callback(tx);
+    }),
     collection: (name: string) => {
       if (name === 'customers') {
         return {
@@ -26,9 +48,13 @@ function createHarness({
       }
       return {
         doc: (id: string) => ({
+          id,
           set: vi.fn(async (data: Record<string, unknown>, options: unknown) => {
-            const writes = name === 'whatsapp_messages' ? messageWrites : chatWrites;
-            writes.push({ id, data, options });
+            if (name === 'whatsapp_messages') {
+              messageWrites.push({ id, data, options });
+            } else {
+              await setChat(id, data, options);
+            }
           }),
         }),
       };
@@ -47,7 +73,19 @@ function createHarness({
     serverTimestamp,
     fetchImpl,
   };
-  return { dependencies, chatScope, fetchImpl, customerGet, messageWrites, chatWrites, serverTimestamp };
+  return {
+    dependencies,
+    db,
+    chatScope,
+    fetchImpl,
+    customerGet,
+    messageWrites,
+    chatWrites,
+    serverTimestamp,
+    setExistingChat: (next: Record<string, unknown>) => {
+      chatState = { ...next };
+    },
+  };
 }
 
 describe('syncWhatsAppChatMessagesCore', () => {
@@ -187,5 +225,127 @@ describe('syncWhatsAppChatMessagesCore', () => {
       message: 'network down',
     });
     error.mockRestore();
+  });
+
+  it('lote decrescente grava o resumo da mensagem de MAIOR timestamp, não da última da lista', async () => {
+    const harness = createHarness();
+    const OLD_SEC = 1761000000;
+    const MID_SEC = 1761000100;
+    const MAX_SEC = 1761000200;
+    harness.fetchImpl.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        messages: {
+          records: [
+            { key: { id: 'newest', fromMe: false }, message: { conversation: 'Mais nova' }, messageTimestamp: MAX_SEC },
+            { key: { id: 'middle', fromMe: true }, message: { conversation: 'Do meio' }, messageTimestamp: MID_SEC },
+            { key: { id: 'oldest', fromMe: false }, message: { conversation: 'Mais velha' }, messageTimestamp: OLD_SEC },
+          ],
+        },
+      }),
+    });
+
+    await expect(syncWhatsAppChatMessagesCore(harness.dependencies)).resolves.toMatchObject({
+      success: true,
+      count: 3,
+    });
+
+    expect(harness.chatWrites).toHaveLength(1);
+    expect(harness.chatWrites[0].data).toMatchObject({
+      lastMessageText: 'Mais nova',
+      lastMessageTimestamp: new Date(MAX_SEC * 1000).toISOString(),
+      lastMessageSender: 'customer',
+    });
+  });
+
+  it('empate de timestamp: vence a última mensagem da lista', async () => {
+    const harness = createHarness();
+    const SAME_SEC = 1761000200;
+    harness.fetchImpl.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        messages: {
+          records: [
+            { key: { id: 'first', fromMe: false }, message: { conversation: 'Primeira' }, messageTimestamp: SAME_SEC },
+            { key: { id: 'second', fromMe: true }, message: { conversation: 'Segunda' }, messageTimestamp: SAME_SEC },
+          ],
+        },
+      }),
+    });
+
+    await expect(syncWhatsAppChatMessagesCore(harness.dependencies)).resolves.toMatchObject({
+      success: true,
+      count: 2,
+    });
+
+    expect(harness.chatWrites).toHaveLength(1);
+    expect(harness.chatWrites[0].data).toMatchObject({
+      lastMessageText: 'Segunda',
+      lastMessageTimestamp: new Date(SAME_SEC * 1000).toISOString(),
+      lastMessageSender: 'me',
+    });
+  });
+
+  it('não sobrescreve resumo quando mensagem mais nova foi commitada entre o fetch e a escrita', async () => {
+    const harness = createHarness();
+    const OLD_SEC = 1761000000;
+    const NEWER_TS = '2026-12-28T16:45:00.000Z';
+    harness.fetchImpl.mockImplementation(async () => {
+      // Simula o webhook gravando uma mensagem mais nova após o fetch iniciar.
+      harness.setExistingChat({
+        lastMessageText: 'Chegou do webhook',
+        lastMessageTimestamp: NEWER_TS,
+        lastMessageSender: 'customer',
+      });
+      return {
+        ok: true,
+        json: async () => ({
+          messages: {
+            records: [
+              { key: { id: 'old-1', fromMe: false }, message: { conversation: 'Lote velho' }, messageTimestamp: OLD_SEC },
+            ],
+          },
+        }),
+      };
+    });
+
+    await expect(syncWhatsAppChatMessagesCore(harness.dependencies)).resolves.toMatchObject({
+      success: true,
+      count: 1,
+    });
+
+    // A mensagem continua sincronizada, mas o resumo mais novo NÃO é regredido.
+    expect(harness.messageWrites).toHaveLength(1);
+    expect(harness.db.runTransaction).toHaveBeenCalledTimes(1);
+    expect(harness.chatWrites).toHaveLength(0);
+  });
+
+  it('grava resumo do lote quando lastMessageTimestamp existente é null (pós-exclusão)', async () => {
+    const harness = createHarness({
+      existingChat: { lastMessageText: '', lastMessageTimestamp: null },
+    });
+    const SEC = 1761000200;
+    harness.fetchImpl.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        messages: {
+          records: [
+            { key: { id: 'm1', fromMe: true }, message: { conversation: 'Restaurada' }, messageTimestamp: SEC },
+          ],
+        },
+      }),
+    });
+
+    await expect(syncWhatsAppChatMessagesCore(harness.dependencies)).resolves.toMatchObject({
+      success: true,
+      count: 1,
+    });
+
+    expect(harness.db.runTransaction).toHaveBeenCalledTimes(1);
+    expect(harness.chatWrites).toHaveLength(1);
+    expect(harness.chatWrites[0].data).toMatchObject({
+      lastMessageText: 'Restaurada',
+      lastMessageTimestamp: new Date(SEC * 1000).toISOString(),
+    });
   });
 });

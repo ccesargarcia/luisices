@@ -20,14 +20,22 @@ function database({ customerExists = true, customerPhone = '(11) 99999-8888', ch
     exists: chatExists,
     data: () => chatData,
   });
+  const runTransaction = vi.fn(async (callback: (tx: any) => Promise<any>) => {
+    const tx = {
+      get: (ref: any) => ref.get(),
+      set: (ref: any, data: any, opts?: any) => ref.set(data, opts),
+    };
+    return callback(tx);
+  });
   const db = {
+    runTransaction,
     collection: (name: string) => ({
       doc: (id: string) => name === 'customers'
         ? { get: customerGet }
         : { update, set, get: chatGet, id },
     }),
   };
-  return { db, update, set, customerGet, chatGet };
+  return { db, update, set, customerGet, chatGet, runTransaction };
 }
 
 describe('WhatsApp conversation callables core', () => {
@@ -214,5 +222,130 @@ describe('WhatsApp conversation callables core', () => {
     expect(customerGet).not.toHaveBeenCalled();
     expect(chatScope).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite a real message timestamp written between read and write (Codex PR #447)', async () => {
+    const WEBHOOK_TIMESTAMP = '2026-12-28T16:30:00.000Z';
+    let webhookCommitted = false;
+    let store: Record<string, any> = {
+      id: '5511999998888',
+      phone: '5511999998888',
+      userId: 'partner-a',
+    };
+    let attempts = 0;
+
+    const commitWebhookIfNeeded = () => {
+      if (webhookCommitted) return false;
+      webhookCommitted = true;
+      store = {
+        ...store,
+        lastMessageText: 'Oi, chegou!',
+        lastMessageTimestamp: WEBHOOK_TIMESTAMP,
+        lastMessageSender: 'customer',
+      };
+      return true;
+    };
+
+    const readSnapshot = () => {
+      const frozen = { ...store };
+      return { exists: true, data: () => frozen };
+    };
+
+    const chatRef = {
+      id: '5511999998888',
+      get: vi.fn(async () => {
+        const snap = readSnapshot();
+        // Simula o webhook gravando a mensagem real entre o get() e o set().
+        commitWebhookIfNeeded();
+        return snap;
+      }),
+      set: vi.fn(async (data: Record<string, any>) => {
+        store = { ...store, ...data };
+      }),
+    };
+
+    const runTransaction = vi.fn(async (callback: (tx: any) => Promise<any>) => {
+      while (true) {
+        attempts += 1;
+        let versionAtRead = webhookCommitted ? 1 : 0;
+        const bufferedWrites: Record<string, any>[] = [];
+        const tx = {
+          get: vi.fn(async () => {
+            const snap = readSnapshot();
+            versionAtRead = webhookCommitted ? 1 : 0;
+            // Simula o webhook commitando após a leitura da 1ª tentativa.
+            commitWebhookIfNeeded();
+            return snap;
+          }),
+          set: vi.fn((_ref: any, data: Record<string, any>) => {
+            bufferedWrites.push(data);
+          }),
+        };
+        const result = await callback(tx);
+        const currentVersion = webhookCommitted ? 1 : 0;
+        if (currentVersion !== versionAtRead) {
+          // Conflito otimista: o Firestore aborta os writes da tentativa e reexecuta.
+          continue;
+        }
+        for (const write of bufferedWrites) {
+          store = { ...store, ...write };
+        }
+        return result;
+      }
+    });
+
+    const db = {
+      runTransaction,
+      collection: (name: string) => ({
+        doc: (id: string) => name === 'customers'
+          ? { get: vi.fn().mockResolvedValue({ exists: true, data: () => ({ phone: '5511999998888' }) }) }
+          : chatRef,
+      }),
+    };
+
+    const chatScope = vi.fn().mockResolvedValue('partner-a');
+    await expect(ensureWhatsAppConversationCore({
+      request: { data: { phone: '5511999998888', customerName: 'Ana', customerId: 'customer-1' } },
+      db, chatScope, normalizePhone, serverTimestamp,
+    })).resolves.toEqual({ success: true });
+
+    // O timestamp real gravado pelo webhook vence; a transação reexecutou após conflito.
+    expect(store.lastMessageTimestamp).toBe(WEBHOOK_TIMESTAMP);
+    expect(runTransaction).toHaveBeenCalledTimes(1);
+    expect(attempts).toBe(2);
+    expect(chatRef.get).not.toHaveBeenCalled();
+    expect(chatRef.set).not.toHaveBeenCalled();
+  });
+
+  it('performs all reads before writes inside runTransaction', async () => {
+    const ops: string[] = [];
+    const { db } = database({
+      chatExists: true,
+      chatData: { id: '5511999998888', phone: '5511999998888', userId: 'partner-a' },
+    });
+    const trackedDb = {
+      ...db,
+      runTransaction: vi.fn(async (callback: (tx: any) => Promise<any>) => {
+        const tx = {
+          get: vi.fn(async (ref: any) => {
+            ops.push('get');
+            return ref.get();
+          }),
+          set: vi.fn((ref: any, data: any, opts?: any) => {
+            ops.push('set');
+            return ref.set(data, opts);
+          }),
+        };
+        return callback(tx);
+      }),
+    };
+    const chatScope = vi.fn().mockResolvedValue('partner-a');
+    await expect(ensureWhatsAppConversationCore({
+      request: { data: { phone: '5511999998888', customerName: 'Ana' } },
+      db: trackedDb, chatScope, normalizePhone, serverTimestamp,
+    })).resolves.toEqual({ success: true });
+
+    expect(trackedDb.runTransaction).toHaveBeenCalledTimes(1);
+    expect(ops).toEqual(['get', 'set']);
   });
 });
