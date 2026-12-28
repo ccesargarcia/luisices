@@ -117,6 +117,43 @@ export function resolveWhatsAppChatDocStateOnSubscriptionError(
   return { phone, chat: null };
 }
 
+/**
+ * Proveniência por PAPEL das resoluções da fonte dedicada dos
+ * documentos FALTANTES da lista (`useWhatsAppMissingChatDocs`).
+ *
+ * A semântica de uma resolução depende de QUEM perguntou: o erro
+ * terminal da assinatura vira "resolvido-ausente" para o parceiro e
+ * fica "não resolvido" para o admin (ver
+ * `resolveWhatsAppChatDocStateOnSubscriptionError`). Logo, toda
+ * resolução gravada — e a assinatura que a produziu — carrega a
+ * proveniência do papel vigente quando nasceu. Troca de papel ou
+ * de conta COM A SUPERFÍCIE MONTADA (promoção a admin ao vivo pelo
+ * AuthContext, que entrega sem desmontar; ProtectedRoute só
+ * desmonta em loading/sem perfil) invalida o conjunto inteiro:
+ * teardown de todas as assinaturas e limpeza das resoluções, com
+ * reconstrução sob o papel corrente. Sem a invalidação, os `null`
+ * de parceiro (resolvido-ausente) e as assinaturas mortas
+ * (tombstone do erro) sobrevivem à promoção e o merge sintetiza a
+ * linha com o dono do cliente pela sessão inteira — a célula do
+ * P2 do #447 renascendo por ciclo de vida. A fonte irmã da
+ * conversa aberta trata a mesma transição com teardown +
+ * reassina­tura a cada troca de papel; aqui a chave de proveniência
+ * é do CONJUNTO (não por assinatura): mudou o papel, cai tudo.
+ */
+export function getWhatsAppMissingDocResolutionViewerKey(
+  viewer: WhatsAppConversationViewer
+): string {
+  return `${viewer?.isAdmin ? 'admin' : 'partner'}:${viewer?.uid ?? ''}`;
+}
+
+export function shouldInvalidateWhatsAppMissingDocResolutions(
+  recordedViewerKey: string | null,
+  viewer: WhatsAppConversationViewer
+): boolean {
+  if (recordedViewerKey === null) return false;
+  return recordedViewerKey !== getWhatsAppMissingDocResolutionViewerKey(viewer);
+}
+
 export function resolveWhatsAppSelectedConversationReadOnly(
   viewer: WhatsAppConversationViewer,
   selectedPhone: string | null | undefined,

@@ -10,6 +10,7 @@ import {
   filterWhatsAppConversationsForDisplay,
 } from '../utils/whatsappConversationMerge';
 import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
+import { useWhatsAppMissingChatDocs } from '../hooks/useWhatsAppMissingChatDocs';
 import {
   resolveWhatsAppBulkDeleteConfirmAction,
   resolveWhatsAppChatDocStateOnSubscriptionError,
@@ -142,6 +143,17 @@ export function WhatsAppChat() {
     return () => unsubscribe();
   }, [user?.uid, isAdmin]);
 
+  // Fonte dedicada dos documentos FALTANTES da lista (achado P2 do
+  // Codex no PR de release #447): a reconciliação completa
+  // (telefones faltantes → assinaturas → mapa tri-estado que o merge
+  // consome) vive no hook `useWhatsAppMissingChatDocs` — ver o
+  // desenho e a proveniência por papel lá.
+  const resolvedChatDocs = useWhatsAppMissingChatDocs({
+    conversations,
+    customers,
+    viewer: { uid: user?.uid, isAdmin },
+  });
+
   // Lista mesclada COMPLETA, construída uma única vez, SEM os filtros de
   // apresentação da sidebar (busca/filterMode/ownerFilter). É ela — e
   // nunca a lista exibida — que alimenta a decisão do selo da conversa
@@ -157,8 +169,9 @@ export function WhatsAppChat() {
         isAdmin,
         currentUserId: user?.uid,
         isFilterActive,
+        resolvedChatDocs,
       }),
-    [conversations, customers, orders, isAdmin, user?.uid, isFilterActive]
+    [conversations, customers, orders, isAdmin, user?.uid, isFilterActive, resolvedChatDocs]
   );
 
   // Lista EXIBIDA na sidebar: derivada da completa aplicando os filtros
