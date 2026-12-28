@@ -10,6 +10,7 @@ import {
   CheckSquare,
   Clock,
   X,
+  Lock,
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Avatar, AvatarFallback } from '../ui/avatar';
@@ -54,6 +55,8 @@ interface ChatAreaProps {
   onSelectAll: () => void;
   onClearSelection: () => void;
   onBulkDelete: () => void;
+  /** Fase 2: admin em conversa de outro parceiro — tela somente leitura. */
+  readOnly?: boolean;
 }
 
 export function ChatArea({
@@ -84,6 +87,7 @@ export function ChatArea({
   onSelectAll,
   onClearSelection,
   onBulkDelete,
+  readOnly = false,
 }: ChatAreaProps) {
   if (!selectedPhone) {
     return (
@@ -113,6 +117,11 @@ export function ChatArea({
 
   const isAllSelected =
     displayedMessages.length > 0 && selectedMessageIds.size === displayedMessages.length;
+
+  // Selo manda no render: mesmo que a página ainda segure isSelectionMode
+  // residual no commit em que o selo liga, as bolhas nunca recebem modo
+  // de seleção operável em conversa somente leitura.
+  const bubbleSelectionMode = isSelectionMode && !readOnly;
 
   return (
     <>
@@ -153,6 +162,15 @@ export function ChatArea({
                   {activeCustomerOrders.length} ped.
                 </Badge>
               )}
+              {readOnly && (
+                <Badge
+                  variant="outline"
+                  className="text-[9px] sm:text-[10px] px-1.5 py-0 gap-1 font-semibold bg-amber-500/10 text-amber-600 border-amber-500/30 shrink-0"
+                >
+                  <Lock className="size-2.5 shrink-0" />
+                  <span>Somente leitura</span>
+                </Badge>
+              )}
             </div>
             <div className="flex items-center gap-1 text-[11px] sm:text-xs text-muted-foreground truncate leading-tight mt-0.5">
               <Phone className="size-2.5 sm:size-3 shrink-0 opacity-70" />
@@ -169,8 +187,8 @@ export function ChatArea({
             size="sm"
             className="size-8 p-0 sm:size-auto sm:h-8 sm:px-2.5 text-xs gap-1.5 cursor-pointer rounded-lg"
             onClick={onSyncMessages}
-            disabled={syncingMessages}
-            title="Sincronizar mensagens recentes do WhatsApp"
+            disabled={syncingMessages || readOnly}
+            title={readOnly ? 'Somente leitura — conversa de outro parceiro' : 'Sincronizar mensagens recentes do WhatsApp'}
           >
             <RefreshCw className={cn('size-3.5', syncingMessages && 'animate-spin')} />
             <span className="hidden md:inline">
@@ -184,13 +202,15 @@ export function ChatArea({
             size="sm"
             className="h-8 px-2.5 text-xs gap-1.5 cursor-pointer rounded-lg hidden sm:inline-flex"
             onClick={onOpenWhatsAppWeb}
-            title="Abrir no WhatsApp Web"
+            disabled={readOnly}
+            title={readOnly ? 'Somente leitura — conversa de outro parceiro' : 'Abrir no WhatsApp Web'}
           >
             <ExternalLink className="size-3.5" />
             <span className="hidden md:inline">WhatsApp Web</span>
           </Button>
 
-          {/* Botão Selecionar / Cancelar modo de seleção */}
+          {/* Botão Selecionar / Cancelar modo de seleção (some no modo somente leitura) */}
+          {!readOnly && (
           <Button
             variant={isSelectionMode ? 'default' : 'outline'}
             size="sm"
@@ -206,6 +226,7 @@ export function ChatArea({
             {isSelectionMode ? <X className="size-3.5" /> : <CheckSquare className="size-3.5" />}
             <span className="hidden sm:inline">{isSelectionMode ? 'Cancelar' : 'Selecionar'}</span>
           </Button>
+          )}
         </div>
       </div>
 
@@ -215,7 +236,7 @@ export function ChatArea({
         className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-4 space-y-3 bg-muted/10 relative custom-scrollbar"
       >
         {/* Barra Fixa de Ações no Modo de Seleção */}
-        {isSelectionMode && (
+        {isSelectionMode && !readOnly && (
           <div className="sticky top-0 z-20 px-4 py-2.5 luisices-glass border border-border/60 shadow-md mb-3 flex flex-wrap items-center rounded-xl gap-2 min-w-0 max-w-full backdrop-blur-md">
             <div className="flex items-center gap-2 min-w-0 flex-auto">
               <CheckSquare className="size-4 text-primary" />
@@ -289,7 +310,9 @@ export function ChatArea({
                 Início da conversa com {activeCustomer?.name || formatPhoneForDisplay(selectedPhone)}
               </p>
               <p className="text-xs text-muted-foreground">
-                Envie uma mensagem abaixo ou use um dos nossos modelos rápidos pré-formatados.
+                {readOnly
+                  ? 'Conversa de outro parceiro em modo somente leitura: o envio está desabilitado.'
+                  : 'Envie uma mensagem abaixo ou use um dos nossos modelos rápidos pré-formatados.'}
               </p>
             </div>
           </div>
@@ -301,9 +324,10 @@ export function ChatArea({
               isMe={msg.sender === 'me'}
               onDelete={onDeleteMessage}
               onRetry={onRetryMessage}
-              isSelectionMode={isSelectionMode}
+              isSelectionMode={bubbleSelectionMode}
               isSelected={selectedMessageIds.has(msg.id)}
               onToggleSelection={() => onToggleMessageSelection(msg.id)}
+              readOnly={readOnly}
               onEnterSelectionMode={() => {
                 if (!isSelectionMode) onToggleSelectionMode();
                 onToggleMessageSelection(msg.id);
@@ -322,6 +346,7 @@ export function ChatArea({
         onSend={onSendMessage}
         activeCustomerName={activeCustomer?.name}
         textareaRef={textareaRef}
+        readOnly={readOnly}
       />
     </>
   );

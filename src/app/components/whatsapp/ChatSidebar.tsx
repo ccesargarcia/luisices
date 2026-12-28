@@ -1,16 +1,19 @@
 import React from 'react';
-import { Search, Plus, MessageSquare, Loader2, AlertCircle, Package } from 'lucide-react';
+import { Search, Plus, MessageSquare, Loader2, AlertCircle, Package, Lock } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Avatar, AvatarFallback } from '../ui/avatar';
 import { Badge } from '../ui/badge';
 import { asDisplayText, formatPhoneForDisplay } from '../../utils/whatsapp';
+import { WhatsAppOwnerFilter } from '../../utils/whatsappConversationAccess';
 
 export interface MergedConversation {
   id: string;
   phone: string;
   customerName?: string;
   customerId?: string;
+  userId?: string | null;
+  readOnly?: boolean;
   lastMessageText?: string;
   lastMessageTimestamp?: string;
   lastMessageSender?: string;
@@ -30,6 +33,9 @@ interface ChatSidebarProps {
   selectedPhone: string | null;
   onSelectChat: (phone: string, name?: string, custId?: string) => void;
   onNewChat: () => void;
+  /** Filtro de dono da fase 2 — só é passado para o admin; sem ele, a fileira não renderiza. */
+  ownerFilter?: WhatsAppOwnerFilter;
+  onOwnerFilterChange?: (val: WhatsAppOwnerFilter) => void;
 }
 
 export function ChatSidebar({
@@ -43,6 +49,8 @@ export function ChatSidebar({
   selectedPhone,
   onSelectChat,
   onNewChat,
+  ownerFilter = 'all',
+  onOwnerFilterChange,
 }: ChatSidebarProps) {
   return (
     <div
@@ -107,6 +115,44 @@ export function ChatSidebar({
             Com Pedidos
           </button>
         </div>
+
+        {onOwnerFilterChange && (
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5" role="group" aria-label="Filtrar por dono da conversa">
+            <button
+              type="button"
+              onClick={() => onOwnerFilterChange('all')}
+              className={`text-[11px] px-2.5 py-1 rounded-full font-medium transition-colors ${
+                ownerFilter === 'all'
+                  ? 'bg-primary text-white'
+                  : 'bg-muted/60 text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Todas
+            </button>
+            <button
+              type="button"
+              onClick={() => onOwnerFilterChange('mine')}
+              className={`text-[11px] px-2.5 py-1 rounded-full font-medium transition-colors ${
+                ownerFilter === 'mine'
+                  ? 'bg-primary text-white'
+                  : 'bg-muted/60 text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Minhas
+            </button>
+            <button
+              type="button"
+              onClick={() => onOwnerFilterChange('partners')}
+              className={`text-[11px] px-2.5 py-1 rounded-full font-medium transition-colors ${
+                ownerFilter === 'partners'
+                  ? 'bg-primary text-white'
+                  : 'bg-muted/60 text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              De parceiros (somente leitura)
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/40 custom-scrollbar">
@@ -183,6 +229,18 @@ export function ChatSidebar({
                       </Badge>
                     )}
                   </div>
+
+                  {chat.readOnly && (
+                    <div className="mt-1">
+                      <Badge
+                        variant="outline"
+                        className="text-[9px] px-1.5 py-0 gap-1 font-semibold bg-amber-500/10 text-amber-600 border-amber-500/30"
+                      >
+                        <Lock className="size-2.5 shrink-0" />
+                        <span>Somente leitura</span>
+                      </Badge>
+                    </div>
+                  )}
 
                   {hasOrders && (
                     <div className="mt-1 flex items-center gap-1 text-[10px] text-primary dark:text-primary font-medium">

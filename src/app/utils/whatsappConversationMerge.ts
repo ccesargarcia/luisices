@@ -1,5 +1,10 @@
 import { Customer, Order, WhatsAppConversation } from '../types';
 import { asDisplayText, normalizePhoneForWhatsApp } from './whatsapp';
+import {
+  isWhatsAppConversationReadOnlyForViewer,
+  matchesWhatsAppOwnerFilter,
+  WhatsAppOwnerFilter,
+} from './whatsappConversationAccess';
 
 export interface MergeWhatsAppConversationsParams {
   conversations: WhatsAppConversation[];
@@ -10,24 +15,52 @@ export interface MergeWhatsAppConversationsParams {
   isAdmin: boolean;
   currentUserId?: string;
   isFilterActive: boolean;
+  /** Filtro de dono da fase 2 (Todas / Minhas / De parceiros). Compõe com filterMode e busca. */
+  ownerFilter?: WhatsAppOwnerFilter;
+}
+
+/** Parâmetros da etapa de CONSTRUÇÃO (sem nenhum filtro de apresentação). */
+export interface BuildWhatsAppConversationListParams {
+  conversations: WhatsAppConversation[];
+  customers: Customer[];
+  orders: Order[];
+  isAdmin: boolean;
+  currentUserId?: string;
+  isFilterActive: boolean;
+}
+
+/** Filtros de APRESENTAÇÃO da sidebar (busca, modo e dono). */
+export interface WhatsAppConversationPresentationFilters {
+  filterMode: 'all' | 'unread' | 'with_orders';
+  searchQuery: string;
+  /** Filtro de dono da fase 2 (Todas / Minhas / De parceiros). Compõe com filterMode e busca. */
+  ownerFilter?: WhatsAppOwnerFilter;
+  viewer: { uid?: string | null; isAdmin: boolean };
 }
 
 /**
- * Mescla conversas do WhatsApp com clientes e pedidos da tela /whatsapp:
- * a identidade de cada conversa é o telefone (chave do mapa = telefone cru
- * da conversa; clientes entram pela chave do telefone normalizado).
- * Função pura extraída da página para ser testável isoladamente.
+ * Etapa 1 — CONSTRUÇÃO da lista mesclada COMPLETA, sem filtro de
+ * apresentação (busca/filterMode/ownerFilter NÃO entram aqui):
+ * mescla documentos de conversa com clientes e pedidos, ordena e anota
+ * o selo `readOnly` de cada entrada. É a fonte que alimenta decisões de
+ * permissão (o selo da conversa aberta): decisão NUNCA lê a lista
+ * filtrada pela apresentação, porque o item aberto pode estar fora do
+ * recorte exibido e a permissão dele não muda com o filtro (achado do
+ * Codex no PR #440 — a sintetizada do próprio admin sumia da lista
+ * filtrada e a conversa aberta selava até limpar o filtro).
+ * O escopo de dados (`isFilterActive`/pertencimento) NÃO é filtro de
+ * apresentação: é o recorte de tenant/parceiro da própria assinatura e
+ * vale igual para a lista exibida e para a decisão.
  */
-export function mergeWhatsAppConversations({
+export function buildWhatsAppConversationList({
   conversations,
   customers,
   orders,
-  filterMode,
-  searchQuery,
   isAdmin,
   currentUserId,
   isFilterActive,
-}: MergeWhatsAppConversationsParams): WhatsAppConversation[] {
+}: BuildWhatsAppConversationListParams): WhatsAppConversation[] {
+  const viewer = { uid: currentUserId, isAdmin };
   const map = new Map<string, WhatsAppConversation>();
   const allowedPhones = new Set<string>();
   const allowedCustomerIds = new Set<string>();
@@ -116,6 +149,9 @@ export function mergeWhatsAppConversations({
         phone: cleanPhone,
         customerName: cust.name,
         customerId: cust.id,
+        // Entrada sintetizada de cliente (ainda sem conversa registrada):
+        // o dono, para selo e filtro, é o dono do cadastro do cliente.
+        userId: cust.userId,
         lastMessageText: '',
         lastMessageTimestamp: cust.createdAt || '',
         lastMessageSender: 'customer',
@@ -128,7 +164,7 @@ export function mergeWhatsAppConversations({
     }
   }
 
-  let list = Array.from(map.values());
+  const list = Array.from(map.values());
 
   list.sort((a, b) => {
     const timeA = a.lastMessageTimestamp ? new Date(a.lastMessageTimestamp).getTime() : 0;
@@ -137,15 +173,35 @@ export function mergeWhatsAppConversations({
     return asDisplayText(a.customerName).localeCompare(asDisplayText(b.customerName));
   });
 
+  // Fase 2: anota o selo de somente-leitura (label da lista) na lista
+  // COMPLETA — mesma decisão do helper, sem condicional duplicada.
+  return list.map((c) => ({
+    ...c,
+    readOnly: isWhatsAppConversationReadOnlyForViewer(viewer, c),
+  }));
+}
+
+/**
+ * Etapa 2 — APRESENTAÇÃO: aplica os filtros da sidebar (filterMode,
+ * busca e filtro de dono, nesta ordem) sobre a lista completa. Só a
+ * EXIBIÇÃO consome esta etapa; nenhuma decisão de permissão lê o
+ * resultado dela.
+ */
+export function filterWhatsAppConversationsForDisplay(
+  list: readonly WhatsAppConversation[],
+  { filterMode, searchQuery, ownerFilter = 'all', viewer }: WhatsAppConversationPresentationFilters
+): WhatsAppConversation[] {
+  let displayed = [...list];
+
   if (filterMode === 'unread') {
-    list = list.filter((c) => c.unreadCount > 0);
+    displayed = displayed.filter((c) => c.unreadCount > 0);
   } else if (filterMode === 'with_orders') {
-    list = list.filter((c) => (c.orderCount || 0) > 0);
+    displayed = displayed.filter((c) => (c.orderCount || 0) > 0);
   }
 
   if (searchQuery.trim()) {
     const q = searchQuery.toLowerCase().trim();
-    list = list.filter(
+    displayed = displayed.filter(
       (c) =>
         asDisplayText(c.customerName).toLowerCase().includes(q) ||
         asDisplayText(c.phone).includes(q) ||
@@ -153,5 +209,44 @@ export function mergeWhatsAppConversations({
     );
   }
 
-  return list;
+  if (ownerFilter !== 'all') {
+    displayed = displayed.filter((c) => matchesWhatsAppOwnerFilter(viewer, c, ownerFilter));
+  }
+
+  return displayed;
+}
+
+/**
+ * Mescla conversas do WhatsApp com clientes e pedidos da tela /whatsapp:
+ * a identidade de cada conversa é o telefone (chave do mapa = telefone cru
+ * da conversa; clientes entram pela chave do telefone normalizado).
+ * Função pura extraída da página para ser testável isoladamente.
+ * Composição das duas etapas: construção completa + filtros de
+ * apresentação — o resultado é a lista EXIBIDA.
+ */
+export function mergeWhatsAppConversations({
+  conversations,
+  customers,
+  orders,
+  filterMode,
+  searchQuery,
+  isAdmin,
+  currentUserId,
+  isFilterActive,
+  ownerFilter = 'all',
+}: MergeWhatsAppConversationsParams): WhatsAppConversation[] {
+  const complete = buildWhatsAppConversationList({
+    conversations,
+    customers,
+    orders,
+    isAdmin,
+    currentUserId,
+    isFilterActive,
+  });
+  return filterWhatsAppConversationsForDisplay(complete, {
+    filterMode,
+    searchQuery,
+    ownerFilter,
+    viewer: { uid: currentUserId, isAdmin },
+  });
 }

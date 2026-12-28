@@ -23,6 +23,16 @@ async function authorizeChat(request, phone, { db, assertActiveSession, customer
     const snapshot = await transaction.get(ref);
     if (snapshot.exists) {
       const owner = snapshot.data().userId;
+      // Fase 2: admin em conversa de OUTRO parceiro é somente leitura —
+      // nenhuma operação de escrita (envio, exclusão, sincronização,
+      // marcar como lida) passa por este portão. Dono registrado válido e
+      // diferente do solicitante é o gatilho; conversa legada sem dono
+      // (owner ausente/não-string) mantém o comportamento anterior de
+      // acesso do admin, e o envio com cliente vinculado já é rejeitado
+      // abaixo pelo desencontro customerOwner × owner.
+      if (admin && typeof owner === 'string' && owner && owner !== uid) {
+        throw new HttpsError('permission-denied', 'Somente leitura: conversa de outro parceiro.');
+      }
       if ((!admin && owner !== uid) || (customerOwner && customerOwner !== owner)) {
         throw new HttpsError('permission-denied', 'Conversa fora do parceiro ou sem vínculo confirmado.');
       }
