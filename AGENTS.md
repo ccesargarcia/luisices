@@ -58,3 +58,5 @@ Ao executar tarefas neste repositório, consulte e siga as skills dedicadas em `
    Não crie dependências cruzadas circulares entre domínios de Cloud Functions. Mantenha os entrypoints enxutos para garantir a modularidade dos deploys seletivos por domínio (`orders`, `users`, `whatsapp`, `email`, `alexa`, `mcp`, `superfrete`).
 5. **Documentação Sempre Revisada:**
    Em qualquer alteração ou nova funcionalidade, aplique `.agents/skills/luisices-documentation/SKILL.md`. Revise specs, guias do domínio, índices e referências cruzadas pertinentes; atualize os que ficaram desatualizados ou registre por que nenhuma edição documental é necessária.
+6. **Revisão Rígida Obrigatória:**
+   Qualquer agente (Muse, Codex, Gemini/Antigravity) que implemente ou revise mudança neste repositório segue `.agents/rules/revisor-rigido.md`: revisor independente com veto, testes fail-first, correção em passe único e re-review como varredura completa. Nenhum PR avança sem esse protocolo, e classes de defeito aprendidas entram naquele arquivo na mesma rodada.
