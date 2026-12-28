@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { CatalogCartDrawer } from '../../src/app/components/catalog/CatalogCartDrawer';
 import { CatalogOrderSuccessModal } from '../../src/app/components/catalog/CatalogOrderSuccessModal';
 import { CatalogProductPreviewModal } from '../../src/app/components/catalog/CatalogProductPreviewModal';
+import { CatalogFloatingWhatsApp } from '../../src/app/components/catalog/CatalogFloatingWhatsApp';
 
 const sampleCartItem = {
   id: 'cart-1',
@@ -453,5 +454,50 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     expect(successHtml).toContain('font-semibold text-stone-800 dark:text-stone-200');
     expect(successHtml).toContain('text-stone-400 hover:text-stone-600 dark:hover:text-stone-300');
     expect(successHtml).not.toContain('border-glass-border');
+  });
+
+  it('Rodada 7 (Codex P1 PR #442 + varredura exaustiva): tooltip WhatsApp, rings de PublicCatalog e fallback de StoreCustomization', () => {
+    const css = fs.readFileSync(path.resolve('src/styles/theme.css'), 'utf8');
+    const rootBlock = css.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const darkBlock = css.match(/\.dark,\s*\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+
+    expect(rootBlock).toContain('--catalog-card-solid: #1f191b;');
+    expect(darkBlock).not.toContain('--catalog-card-solid:');
+    expect(rootBlock).toContain('--catalog-dark-border-tint: #ebcdcd;');
+    expect(darkBlock).not.toContain('--catalog-dark-border-tint:');
+    expect(darkBlock).toContain('--primary: #f4b7b9;');
+    expect(darkBlock).toContain('--ring: #d8bfd1;');
+
+    // Achado 1 (P1): tooltip do botão flutuante de WhatsApp
+    const floatingHtml = renderToStaticMarkup(
+      <CatalogFloatingWhatsApp
+        businessInfo={{
+          showFloatingWhatsApp: true,
+          whatsapp: '11999990000',
+          name: 'Luisices',
+          floatingWhatsAppText: 'Fale conosco agora',
+        }}
+      />,
+    );
+    expect(floatingHtml).toContain(
+      'bg-white dark:bg-catalog-card-solid border border-stone-200/80 dark:border-catalog-dark-border-tint/20 shadow-lg text-xs font-semibold text-stone-800 dark:text-stone-200',
+    );
+    expect(floatingHtml).not.toContain('bg-card border border-glass-border');
+
+    // Achado 2 (P1): ring no dark em PublicCatalog (:1504 e :1793)
+    const catalogSrc = fs.readFileSync(path.resolve('src/app/pages/PublicCatalog.tsx'), 'utf8');
+    expect(catalogSrc).toContain('dark:focus:ring-primary/30');
+    expect(catalogSrc).toContain('dark:ring-primary/30');
+    expect(catalogSrc).not.toContain('dark:focus:ring-ring/30');
+    expect(catalogSrc).not.toContain('dark:ring-ring/30');
+
+    // Achado irmão da varredura exaustiva: StoreCustomization.tsx:2069
+    const customSrc = fs.readFileSync(path.resolve('src/app/pages/StoreCustomization.tsx'), 'utf8');
+    expect(customSrc).toContain(
+      '[background-image:var(--banner-fallback-gradient-light)] overflow-hidden flex items-center justify-center text-stone-400',
+    );
+    expect(customSrc).not.toContain(
+      '[background-image:var(--banner-fallback-gradient-light)] overflow-hidden flex items-center justify-center text-muted-foreground',
+    );
   });
 });

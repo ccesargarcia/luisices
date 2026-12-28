@@ -32,7 +32,7 @@ export function CatalogFloatingWhatsApp({ businessInfo, cartBarVisible = false }
       className={`fixed ${cartBarVisible ? 'bottom-[calc(7rem+env(safe-area-inset-bottom,0px))] sm:bottom-6' : 'bottom-6'} right-6 z-40 flex items-center gap-2 group`}
     >
       {businessInfo.floatingWhatsAppText && (
-        <div className="hidden sm:flex items-center px-3 py-1.5 rounded-full bg-card border border-glass-border shadow-lg text-xs font-semibold text-foreground backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
+        <div className="hidden sm:flex items-center px-3 py-1.5 rounded-full bg-white dark:bg-catalog-card-solid border border-stone-200/80 dark:border-catalog-dark-border-tint/20 shadow-lg text-xs font-semibold text-stone-800 dark:text-stone-200 backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
           <span>{businessInfo.floatingWhatsAppText}</span>
         </div>
       )}

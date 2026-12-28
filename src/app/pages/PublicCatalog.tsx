@@ -1501,7 +1501,7 @@ export function PublicCatalog() {
                 className={
                   isBetaStorefront
                     ? 'w-full min-h-[44px] pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-2xl bg-background/70 border border-glass-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all'
-                    : 'w-full pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-xl sm:rounded-2xl bg-stone-100/90 dark:bg-background/90 border border-stone-200/80 dark:border-stone-700 text-foreground placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--store-primary,#613d3e)]/30 dark:focus:ring-ring/30 transition-all shadow-inner'
+                    : 'w-full pl-10 pr-9 py-2.5 text-base sm:text-sm rounded-xl sm:rounded-2xl bg-stone-100/90 dark:bg-background/90 border border-stone-200/80 dark:border-stone-700 text-foreground placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--store-primary,#613d3e)]/30 dark:focus:ring-primary/30 transition-all shadow-inner'
                 }
               />
               {searchQuery && (
@@ -1790,7 +1790,7 @@ export function PublicCatalog() {
                         onClick={() => toggleCategory(cat)}
                         className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer shadow-xs ${
                           isActive
-                            ? 'bg-[var(--store-primary,#613d3e)] dark:bg-primary text-white dark:text-primary-foreground shadow-sm scale-102 ring-2 ring-[var(--store-primary,#613d3e)]/20 dark:ring-ring/30'
+                            ? 'bg-[var(--store-primary,#613d3e)] dark:bg-primary text-white dark:text-primary-foreground shadow-sm scale-102 ring-2 ring-[var(--store-primary,#613d3e)]/20 dark:ring-primary/30'
                             : 'bg-white/70 dark:bg-catalog-card-solid/80 border border-stone-200/70 dark:border-catalog-dark-border-tint/15 text-muted-foreground hover:bg-white dark:hover:bg-catalog-chip-bg'
                         }`}
                       >

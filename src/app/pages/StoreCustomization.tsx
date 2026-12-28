@@ -2066,7 +2066,7 @@ IMPORTANTE:
                 </div>
               ) : currentCatalogBanner ? (
                 <div className="m-2.5 rounded-xl overflow-hidden border border-white/60 shadow-2xs">
-                  <div className="relative w-full aspect-[3.5/1] [background-image:var(--banner-fallback-gradient-light)] overflow-hidden flex items-center justify-center text-muted-foreground">
+                  <div className="relative w-full aspect-[3.5/1] [background-image:var(--banner-fallback-gradient-light)] overflow-hidden flex items-center justify-center text-stone-400">
                     <img src={currentCatalogBanner} alt="Capa da Loja" className="w-full h-full object-cover" />
                   </div>
                 </div>
