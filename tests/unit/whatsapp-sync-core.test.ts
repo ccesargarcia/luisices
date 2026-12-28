@@ -348,4 +348,75 @@ describe('syncWhatsAppChatMessagesCore', () => {
       lastMessageTimestamp: new Date(SEC * 1000).toISOString(),
     });
   });
+
+  it('ensure → sync: placeholder com lastMessageTimestamp mais novo (sem lastMessageText) não bloqueia o resumo do lote (PR #449)', async () => {
+    const harness = createHarness({
+      existingChat: {
+        id: '5511999998888',
+        phone: '5511999998888',
+        userId: 'partner-1',
+        // Placeholder gravado pelo ensure: tem timestamp, mas NÃO tem lastMessageText.
+        lastMessageTimestamp: '2026-12-28T17:00:00.000Z',
+      },
+    });
+    const OLD_SEC = 1761000100;
+    const MAX_SEC = 1761000200;
+    harness.fetchImpl.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        messages: {
+          records: [
+            { key: { id: 'm1', fromMe: false }, message: { conversation: 'Antiga' }, messageTimestamp: OLD_SEC },
+            { key: { id: 'm2', fromMe: true }, message: { conversation: 'Mais nova do histórico' }, messageTimestamp: MAX_SEC },
+          ],
+        },
+      }),
+    });
+
+    await expect(syncWhatsAppChatMessagesCore(harness.dependencies)).resolves.toMatchObject({
+      success: true,
+      count: 2,
+    });
+
+    expect(harness.db.runTransaction).toHaveBeenCalledTimes(1);
+    expect(harness.chatWrites).toHaveLength(1);
+    expect(harness.chatWrites[0].data).toMatchObject({
+      lastMessageText: 'Mais nova do histórico',
+      lastMessageTimestamp: new Date(MAX_SEC * 1000).toISOString(),
+      lastMessageSender: 'me',
+    });
+  });
+
+  it('resumo real com lastMessageText vazio (mídia) mais novo continua segurando a guarda monotônica', async () => {
+    const harness = createHarness({
+      existingChat: {
+        id: '5511999998888',
+        phone: '5511999998888',
+        userId: 'partner-1',
+        lastMessageText: '',
+        lastMessageTimestamp: '2026-12-28T17:00:00.000Z',
+        lastMessageSender: 'customer',
+      },
+    });
+    const OLD_SEC = 1761000100;
+    harness.fetchImpl.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        messages: {
+          records: [
+            { key: { id: 'm1', fromMe: false }, message: { conversation: 'Antiga' }, messageTimestamp: OLD_SEC },
+          ],
+        },
+      }),
+    });
+
+    await expect(syncWhatsAppChatMessagesCore(harness.dependencies)).resolves.toMatchObject({
+      success: true,
+      count: 1,
+    });
+
+    expect(harness.db.runTransaction).toHaveBeenCalledTimes(1);
+    expect(harness.messageWrites).toHaveLength(1);
+    expect(harness.chatWrites).toHaveLength(0);
+  });
 });

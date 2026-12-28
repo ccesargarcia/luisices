@@ -134,13 +134,17 @@ async function syncWhatsAppChatMessagesCore({
     if (syncedCount > 0 && latestMessageText) {
       const chatRef = db.collection('whatsapp_chats').doc(cleanPhone);
       // Guarda monotônica transacional: o fetch + escritas das mensagens
-      // pode levar segundos; se o webhook gravou uma mensagem mais nova
+      // pode levar segundos; se o webhook gravou um resumo real mais novo
       // nesse intervalo, o resumo não regride (as mensagens do lote
-      // continuam sincronizadas normalmente).
+      // continuam sincronizadas normalmente). O placeholder de inicialização
+      // do ensure grava só `lastMessageTimestamp` (sem `lastMessageText`),
+      // então só seguramos quando há resumo real (`lastMessageText !== undefined`).
       await db.runTransaction(async (transaction) => {
         const chatSnap = await transaction.get(chatRef);
-        const existingTimestamp = chatSnap.exists ? chatSnap.data()?.lastMessageTimestamp : undefined;
-        if (typeof existingTimestamp === 'string' && existingTimestamp > latestTimestamp) {
+        const existingData = chatSnap.exists ? chatSnap.data() : undefined;
+        const hasRealSummary = existingData?.lastMessageText !== undefined;
+        const existingTimestamp = existingData?.lastMessageTimestamp;
+        if (hasRealSummary && typeof existingTimestamp === 'string' && existingTimestamp > latestTimestamp) {
           return;
         }
         transaction.set(chatRef, {
