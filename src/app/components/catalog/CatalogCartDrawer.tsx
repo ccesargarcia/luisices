@@ -287,7 +287,14 @@ export function CatalogCartDrawer({
 
       </div>
       <AlertDialog open={isClearConfirmationOpen} onOpenChange={setIsClearConfirmationOpen}>
-        <AlertDialogContent className="w-[95vw] sm:max-w-md bg-background">
+        <AlertDialogContent
+          className="w-[95vw] sm:max-w-md bg-background"
+          onEscapeKeyDown={(event) => {
+            // O DismissableLayer do Radix escuta keydown em capture e não chama stopPropagation().
+            // Impede que o Escape consumido pela confirmação vaze para listeners de window/document.
+            event.stopPropagation();
+          }}
+        >
           <AlertDialogHeader className="text-left">
             <AlertDialogTitle>Limpar toda a sacola?</AlertDialogTitle>
             <AlertDialogDescription>

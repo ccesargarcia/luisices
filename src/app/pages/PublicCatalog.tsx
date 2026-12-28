@@ -242,7 +242,7 @@ export function PublicCatalog() {
       }
     }
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         setIsCategoryDropdownOpen(false);
         setIsBottomSheetOpen(false);
       }
@@ -926,26 +926,21 @@ export function PublicCatalog() {
     };
   }, []);
 
-  // Fechar modal, gaveta ou sacola com a tecla Escape
+  // Fechar gaveta de categorias ou dropdown com a tecla Escape.
+  // Os diálogos (sacola, prévia e sucesso) têm pilha LIFO própria em useCatalogDialogA11y.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (submittedOrderInfo) {
-          setSubmittedOrderInfo(null);
-        } else if (selectedProductPreview) {
-          handleClosePreview();
-        } else if (isCartOpen) {
-          setIsCartOpen(false);
-        } else if (isBottomSheetOpen) {
-          setIsBottomSheetOpen(false);
-        } else if (isCategoryDropdownOpen) {
-          setIsCategoryDropdownOpen(false);
-        }
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (submittedOrderInfo || selectedProductPreview || isCartOpen) return;
+      if (isBottomSheetOpen) {
+        setIsBottomSheetOpen(false);
+      } else if (isCategoryDropdownOpen) {
+        setIsCategoryDropdownOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedProductPreview, handleClosePreview, isCartOpen, submittedOrderInfo, isBottomSheetOpen, isCategoryDropdownOpen]);
+  }, [selectedProductPreview, isCartOpen, submittedOrderInfo, isBottomSheetOpen, isCategoryDropdownOpen]);
 
   // Categorias dinâmicas derivadas dos produtos
   const categories = useMemo(() => {
