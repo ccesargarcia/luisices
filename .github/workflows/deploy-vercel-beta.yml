@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: 'SHA completo já publicado com sucesso em Vercel Dev e preview Worker Dev'
+        description: 'SHA completo em develop com os últimos runs ancestrais de Deploy Dev, Vercel Dev e preview Worker Dev bem-sucedidos'
         required: true
         type: string
       confirm_beta_environment:
@@ -64,25 +64,43 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dev_run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-storefront-worker-previews.yml/runs?branch=develop&event=push&per_page=100" \
-            --jq ".workflow_runs | map(select(.head_sha == \"$SOURCE_SHA\" and .conclusion == \"success\")) | .[0].id // empty")"
-          if [ -z "$dev_run_id" ]; then
-            echo 'Não existe deploy do Worker preview Dev com sucesso para esse SHA; Beta não será publicado.' >&2
-            exit 1
-          fi
-          vercel_dev_run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-vercel-dev.yml/runs?branch=develop&event=push&per_page=100" \
-            --jq ".workflow_runs | map(select(.head_sha == \"$SOURCE_SHA\" and .conclusion == \"success\")) | .[0].id // empty")"
-          if [ -z "$vercel_dev_run_id" ]; then
-            echo 'Não existe deploy Vercel Dev com sucesso para esse SHA; Beta não será publicado.' >&2
-            exit 1
-          fi
-          dev_infra_run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-dev.yml/runs?branch=develop&event=push&per_page=100" \
-            --jq ".workflow_runs | map(select(.head_sha == \"$SOURCE_SHA\" and .conclusion == \"success\")) | .[0].id // empty")"
-          if [ -z "$dev_infra_run_id" ]; then
-            echo 'Não existe workflow deploy-dev.yml concluído com sucesso para esse SHA; Beta não será publicado.' >&2
-            exit 1
-          fi
-          echo "Deploy Dev run $dev_infra_run_id, Vercel Dev run $vercel_dev_run_id e Worker preview Dev run $dev_run_id aprovados para o SHA solicitado."
+          check_latest_ancestor_run() {
+            local workflow_file="$1"
+            local label="$2"
+            local runs_output run_id run_sha run_status run_conclusion
+            local found_id="" found_sha="" found_status="" found_conclusion=""
+
+            runs_output="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow_file}/runs?branch=develop&event=push&per_page=100" \
+              --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.status) \(.conclusion // "null")"')"
+
+            while read -r run_id run_sha run_status run_conclusion; do
+              [ -n "$run_id" ] || continue
+              if ! git cat-file -e "${run_sha}^{commit}" 2>/dev/null; then
+                continue
+              fi
+              if git merge-base --is-ancestor "$run_sha" "$SOURCE_SHA" 2>/dev/null; then
+                found_id="$run_id"
+                found_sha="$run_sha"
+                found_status="$run_status"
+                found_conclusion="$run_conclusion"
+                break
+              fi
+            done <<< "$runs_output"
+
+            if [ -z "$found_id" ]; then
+              echo "Nenhum run ancestral de ${label} (${workflow_file}) encontrado em develop para ${SOURCE_SHA}; Beta não será publicado." >&2
+              exit 1
+            fi
+            if [ "$found_status" != 'completed' ] || [ "$found_conclusion" != 'success' ]; then
+              echo "Último run ancestral de ${label} (${workflow_file}) para ${SOURCE_SHA} não passou (run ${found_id}, head_sha ${found_sha}, status=${found_status}, conclusion=${found_conclusion}); Beta não será publicado." >&2
+              exit 1
+            fi
+            echo "${label} aprovado: run ${found_id} (head_sha ${found_sha})."
+          }
+
+          check_latest_ancestor_run 'deploy-storefront-worker-previews.yml' 'Worker preview Dev'
+          check_latest_ancestor_run 'deploy-vercel-dev.yml' 'Vercel Dev'
+          check_latest_ancestor_run 'deploy-dev.yml' 'Deploy Dev'
 
       - name: Confirmar que o commit pertence ao histórico atual de develop
         env:
