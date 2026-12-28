@@ -278,4 +278,225 @@ describe('useWhatsAppMissingChatDocs — integração com checkWhatsAppChatOwner
     // Resposta atrasada NÃO pode gravar `null` sob o papel de admin.
     expect(latestResolved.has(PHONE_A)).toBe(false);
   });
+
+  it('corrida P2 Codex: resposta velha "other" não sobrescreve snapshot fresco próprio após sair e voltar', async () => {
+    let resolveStale!: (val: Record<string, 'absent' | 'own' | 'other'>) => void;
+    checkChatOwnershipMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStale = resolve;
+      })
+    );
+
+    // 1. Telefone está faltando → assinatura #1 entra em erro e dispara check diferido.
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+    await act(async () => {
+      subRecords[0].onError(new Error('permission-denied'));
+    });
+    await flushAsync();
+    expect(checkChatOwnershipMock).toHaveBeenCalledTimes(1);
+
+    // 2. Telefone SAI do conjunto faltante (ex.: conversa entrou na lista).
+    await renderProbe({
+      conversations: [
+        {
+          id: PHONE_A,
+          phone: PHONE_A,
+          customerName: 'Da lista',
+          userId: 'partner-a',
+          lastMessageText: 'Oi',
+          lastMessageTimestamp: '2026-12-28T10:00:00.000Z',
+          lastMessageSender: 'customer',
+          unreadCount: 0,
+        } as WhatsAppConversation,
+      ],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+
+    // 3. Telefone VOLTA ao conjunto faltante → assinatura #2 entrega snapshot fresco PRÓPRIO.
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+    expect(subRecords).toHaveLength(2);
+    const freshOwnDoc: WhatsAppConversation = {
+      id: PHONE_A,
+      phone: PHONE_A,
+      customerName: 'Conversa Própria',
+      customerId: `cust-${PHONE_A}`,
+      userId: 'partner-a',
+      lastMessageText: 'Mensagem fresca',
+      lastMessageTimestamp: '2026-12-28T12:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 1,
+    };
+    await act(async () => {
+      subRecords[1].onChat(freshOwnDoc);
+    });
+    expect(latestResolved.get(PHONE_A)).toBe(freshOwnDoc);
+
+    // 4. Resposta velha "other" da assinatura #1 chega agora: DEVE ser descartada.
+    await act(async () => {
+      resolveStale({ [PHONE_A]: 'other' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(latestResolved.get(PHONE_A)).toBe(freshOwnDoc);
+    const list = buildWhatsAppConversationList({
+      conversations: [],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      orders: noOrders,
+      isAdmin: false,
+      currentUserId: 'partner-a',
+      isFilterActive: false,
+      resolvedChatDocs: latestResolved,
+    });
+    expect(list.find((c) => c.phone === PHONE_A)?.userId).toBe('partner-a');
+    expect(list.find((c) => c.phone === PHONE_A)?.lastMessageText).toBe('Mensagem fresca');
+  });
+
+  it('corrida P2 Codex (simétrico): resposta velha "absent" não apaga marcador "other" fresco da assinatura nova', async () => {
+    let resolveStale!: (val: Record<string, 'absent' | 'own' | 'other'>) => void;
+    checkChatOwnershipMock
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        })
+      )
+      .mockResolvedValueOnce({ [PHONE_A]: 'other' });
+
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+    await act(async () => {
+      subRecords[0].onError(new Error('permission-denied'));
+    });
+    await flushAsync();
+
+    // Sai do conjunto faltante.
+    await renderProbe({
+      conversations: [
+        {
+          id: PHONE_A,
+          phone: PHONE_A,
+          customerName: 'Temp',
+          userId: 'partner-a',
+          lastMessageText: '',
+          lastMessageTimestamp: '2026-12-28T10:00:00.000Z',
+          lastMessageSender: 'customer',
+          unreadCount: 0,
+        } as WhatsAppConversation,
+      ],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+
+    // Volta e assinatura #2 resolve posse como "other".
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+    await act(async () => {
+      subRecords[1].onError(new Error('permission-denied'));
+    });
+    await flushAsync();
+    const freshMarker = latestResolved.get(PHONE_A);
+    expect(freshMarker).toBeTruthy();
+
+    // Resposta velha "absent" chega agora: NÃO pode sobrescrever com null.
+    await act(async () => {
+      resolveStale({ [PHONE_A]: 'absent' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(latestResolved.get(PHONE_A)).toBe(freshMarker);
+    const list = buildWhatsAppConversationList({
+      conversations: [],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      orders: noOrders,
+      isAdmin: false,
+      currentUserId: 'partner-a',
+      isFilterActive: false,
+      resolvedChatDocs: latestResolved,
+    });
+    expect(list.find((c) => c.phone === PHONE_A)).toBeUndefined();
+  });
+
+  it('corrida P2 Codex (catch): rejeição velha não apaga snapshot fresco próprio da assinatura nova', async () => {
+    let rejectStale!: (err: Error) => void;
+    checkChatOwnershipMock.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectStale = reject;
+      })
+    );
+
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+    await act(async () => {
+      subRecords[0].onError(new Error('permission-denied'));
+    });
+    await flushAsync();
+
+    // Sai do conjunto faltante.
+    await renderProbe({
+      conversations: [
+        {
+          id: PHONE_A,
+          phone: PHONE_A,
+          customerName: 'Temp',
+          userId: 'partner-a',
+          lastMessageText: '',
+          lastMessageTimestamp: '2026-12-28T10:00:00.000Z',
+          lastMessageSender: 'customer',
+          unreadCount: 0,
+        } as WhatsAppConversation,
+      ],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+
+    // Volta e assinatura #2 entrega documento próprio fresco.
+    await renderProbe({
+      conversations: [],
+      customers: [customerOf(PHONE_A, 'partner-a')],
+      viewer: { uid: 'partner-a', isAdmin: false },
+    });
+    const freshOwnDoc: WhatsAppConversation = {
+      id: PHONE_A,
+      phone: PHONE_A,
+      customerName: 'Conversa Própria',
+      customerId: `cust-${PHONE_A}`,
+      userId: 'partner-a',
+      lastMessageText: 'Intacta',
+      lastMessageTimestamp: '2026-12-28T12:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    };
+    await act(async () => {
+      subRecords[1].onChat(freshOwnDoc);
+    });
+    expect(latestResolved.get(PHONE_A)).toBe(freshOwnDoc);
+
+    // Rejeição velha da assinatura #1 chega agora: NÃO pode apagar o snapshot fresco.
+    await act(async () => {
+      rejectStale(new Error('stale-network-failure'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(latestResolved.get(PHONE_A)).toBe(freshOwnDoc);
+  });
 });

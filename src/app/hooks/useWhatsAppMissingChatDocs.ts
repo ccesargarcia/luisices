@@ -68,9 +68,11 @@ export function useWhatsAppMissingChatDocs(params: {
   // ver `shouldInvalidateWhatsAppMissingDocResolutions`.
   const resolutionViewerKeyRef = useRef<string | null>(null);
   const ownershipGenerationRef = useRef(0);
-  const queuedOwnershipPhonesRef = useRef(new Set<string>());
+  const nextSubscriptionTokenRef = useRef(0);
+  const subscriptionTokensRef = useRef(new Map<string, number>());
+  const queuedOwnershipPhonesRef = useRef(new Map<string, number>());
   const flushScheduledRef = useRef(false);
-  const pendingOwnershipPhonesRef = useRef(new Set<string>());
+  const pendingOwnershipPhonesRef = useRef(new Map<string, number>());
 
   const missingCustomerPhones = useMemo(() => {
     const listed = new Set<string>();
@@ -101,6 +103,7 @@ export function useWhatsAppMissingChatDocs(params: {
     // linha com o dono do cliente pela sessão inteira.
     if (shouldInvalidateWhatsAppMissingDocResolutions(resolutionViewerKeyRef.current, viewer)) {
       ownershipGenerationRef.current += 1;
+      subscriptionTokensRef.current.clear();
       queuedOwnershipPhonesRef.current.clear();
       pendingOwnershipPhonesRef.current.clear();
       flushScheduledRef.current = false;
@@ -110,15 +113,16 @@ export function useWhatsAppMissingChatDocs(params: {
     }
     resolutionViewerKeyRef.current = getWhatsAppMissingDocResolutionViewerKey(viewer);
 
-    const scheduleOwnershipCheck = (phone: string) => {
+    const scheduleOwnershipCheck = (phone: string, subscriptionToken: number) => {
       if (isAdmin) return;
+      if (subscriptionTokensRef.current.get(phone) !== subscriptionToken) return;
       if (
-        queuedOwnershipPhonesRef.current.has(phone) ||
-        pendingOwnershipPhonesRef.current.has(phone)
+        queuedOwnershipPhonesRef.current.get(phone) === subscriptionToken ||
+        pendingOwnershipPhonesRef.current.get(phone) === subscriptionToken
       ) {
         return;
       }
-      queuedOwnershipPhonesRef.current.add(phone);
+      queuedOwnershipPhonesRef.current.set(phone, subscriptionToken);
       if (flushScheduledRef.current) return;
       flushScheduledRef.current = true;
       const gen = ownershipGenerationRef.current;
@@ -126,26 +130,38 @@ export function useWhatsAppMissingChatDocs(params: {
       queueMicrotask(() => {
         flushScheduledRef.current = false;
         if (ownershipGenerationRef.current !== gen) return;
-        const batchPhones = Array.from(queuedOwnershipPhonesRef.current);
+        const batchEntries = Array.from(queuedOwnershipPhonesRef.current.entries()).filter(
+          ([p, tok]) => subscriptionTokensRef.current.get(p) === tok && subscriptions.has(p)
+        );
         queuedOwnershipPhonesRef.current.clear();
-        if (batchPhones.length === 0) return;
+        if (batchEntries.length === 0) return;
 
-        for (let i = 0; i < batchPhones.length; i += OWNERSHIP_BATCH_LIMIT) {
-          const chunk = batchPhones.slice(i, i + OWNERSHIP_BATCH_LIMIT);
-          for (const p of chunk) pendingOwnershipPhonesRef.current.add(p);
+        for (let i = 0; i < batchEntries.length; i += OWNERSHIP_BATCH_LIMIT) {
+          const chunk = batchEntries.slice(i, i + OWNERSHIP_BATCH_LIMIT);
+          const chunkPhones = chunk.map(([p]) => p);
+          for (const [p, tok] of chunk) pendingOwnershipPhonesRef.current.set(p, tok);
 
-          void Promise.resolve(firebaseWhatsAppService.checkChatOwnership(chunk))
+          void Promise.resolve(firebaseWhatsAppService.checkChatOwnership(chunkPhones))
             .then((ownership) => {
               if (ownershipGenerationRef.current !== gen) return;
-              for (const p of chunk) pendingOwnershipPhonesRef.current.delete(p);
+              for (const [p, tok] of chunk) {
+                if (pendingOwnershipPhonesRef.current.get(p) === tok) {
+                  pendingOwnershipPhonesRef.current.delete(p);
+                }
+              }
               setResolvedChatDocs((prev) => {
                 let next: Map<string, WhatsAppConversation | null> | null = null;
                 const ensureNext = () => {
                   if (!next) next = new Map(prev);
                   return next;
                 };
-                for (const p of chunk) {
-                  if (!subscriptions.has(p)) continue;
+                for (const [p, tok] of chunk) {
+                  if (
+                    subscriptionTokensRef.current.get(p) !== tok ||
+                    !subscriptions.has(p)
+                  ) {
+                    continue;
+                  }
                   const status = ownership?.[p];
                   if (status === 'absent') {
                     if (prev.get(p) !== null) ensureNext().set(p, null);
@@ -166,13 +182,22 @@ export function useWhatsAppMissingChatDocs(params: {
             })
             .catch(() => {
               if (ownershipGenerationRef.current !== gen) return;
-              for (const p of chunk) pendingOwnershipPhonesRef.current.delete(p);
+              for (const [p, tok] of chunk) {
+                if (pendingOwnershipPhonesRef.current.get(p) === tok) {
+                  pendingOwnershipPhonesRef.current.delete(p);
+                }
+              }
               // Callable falhou/indisponível: mantém NÃO resolvido
               // (nunca presumir `absent` no erro).
               setResolvedChatDocs((prev) => {
                 let next: Map<string, WhatsAppConversation | null> | null = null;
-                for (const p of chunk) {
-                  if (!subscriptions.has(p)) continue;
+                for (const [p, tok] of chunk) {
+                  if (
+                    subscriptionTokensRef.current.get(p) !== tok ||
+                    !subscriptions.has(p)
+                  ) {
+                    continue;
+                  }
                   if (prev.has(p)) {
                     if (!next) next = new Map(prev);
                     next.delete(p);
@@ -196,6 +221,9 @@ export function useWhatsAppMissingChatDocs(params: {
       // erro terminal não passa por aqui: quem encerra a assinatura
       // nele é o tombstone abaixo, como na rodada 1.
       let active = true;
+      nextSubscriptionTokenRef.current += 1;
+      const subscriptionToken = nextSubscriptionTokenRef.current;
+      subscriptionTokensRef.current.set(phone, subscriptionToken);
       const rawUnsubscribe = firebaseWhatsAppService.subscribeConversation(
         phone,
         (chat) => {
@@ -225,7 +253,7 @@ export function useWhatsAppMissingChatDocs(params: {
             // Não-admin: permission-denied não distingue doc inexistente
             // de doc de outro parceiro — consulta o callable de posse
             // (em lote) antes de gravar `null` (absent) ou marcador `other`.
-            scheduleOwnershipCheck(phone);
+            scheduleOwnershipCheck(phone, subscriptionToken);
           } else {
             setResolvedChatDocs((prev) => {
               if (!prev.has(phone)) return prev;
@@ -253,6 +281,7 @@ export function useWhatsAppMissingChatDocs(params: {
       if (!missingCustomerPhones.has(phone)) {
         unsubscribe();
         subscriptions.delete(phone);
+        subscriptionTokensRef.current.delete(phone);
         queuedOwnershipPhonesRef.current.delete(phone);
         pendingOwnershipPhonesRef.current.delete(phone);
         setResolvedChatDocs((prev) => {
@@ -271,6 +300,7 @@ export function useWhatsAppMissingChatDocs(params: {
     const subscriptions = missingDocSubscriptionsRef.current;
     return () => {
       ownershipGenerationRef.current += 1;
+      subscriptionTokensRef.current.clear();
       queuedOwnershipPhonesRef.current.clear();
       pendingOwnershipPhonesRef.current.clear();
       flushScheduledRef.current = false;
