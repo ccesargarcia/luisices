@@ -121,22 +121,43 @@ async function syncWhatsAppChatMessagesCore({
       }, { merge: true });
 
       syncedCount++;
-      latestMessageText = text;
-      latestTimestamp = timestamp;
-      latestSender = fromMe ? 'me' : 'customer';
+      // Máximo por timestamp entre os itens com texto; em empate,
+      // vence o último da lista (preserva o comportamento em lotes
+      // crescentes sem regredir em lotes decrescentes da API).
+      if (!latestTimestamp || timestamp >= latestTimestamp) {
+        latestMessageText = text;
+        latestTimestamp = timestamp;
+        latestSender = fromMe ? 'me' : 'customer';
+      }
     }
 
     if (syncedCount > 0 && latestMessageText) {
-      await db.collection('whatsapp_chats').doc(cleanPhone).set({
-        id: cleanPhone,
-        phone: cleanPhone,
-        customerName,
-        customerId,
-        lastMessageText: latestMessageText,
-        lastMessageTimestamp: latestTimestamp,
-        lastMessageSender: latestSender,
-        updatedAt: serverTimestamp(),
-      }, { merge: true });
+      const chatRef = db.collection('whatsapp_chats').doc(cleanPhone);
+      // Guarda monotônica transacional: o fetch + escritas das mensagens
+      // pode levar segundos; se o webhook gravou um resumo real mais novo
+      // nesse intervalo, o resumo não regride (as mensagens do lote
+      // continuam sincronizadas normalmente). O placeholder de inicialização
+      // do ensure grava só `lastMessageTimestamp` (sem `lastMessageText`),
+      // então só seguramos quando há resumo real (`lastMessageText !== undefined`).
+      await db.runTransaction(async (transaction) => {
+        const chatSnap = await transaction.get(chatRef);
+        const existingData = chatSnap.exists ? chatSnap.data() : undefined;
+        const hasRealSummary = existingData?.lastMessageText !== undefined;
+        const existingTimestamp = existingData?.lastMessageTimestamp;
+        if (hasRealSummary && typeof existingTimestamp === 'string' && existingTimestamp > latestTimestamp) {
+          return;
+        }
+        transaction.set(chatRef, {
+          id: cleanPhone,
+          phone: cleanPhone,
+          customerName,
+          customerId,
+          lastMessageText: latestMessageText,
+          lastMessageTimestamp: latestTimestamp,
+          lastMessageSender: latestSender,
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
+      });
     }
 
     return {
