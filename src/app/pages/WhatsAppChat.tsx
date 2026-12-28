@@ -7,6 +7,10 @@ import { WhatsAppMessage, WhatsAppConversation, Customer } from '../types';
 import { normalizePhoneForWhatsApp, formatPhoneForDisplay } from '../utils/whatsapp';
 import { mergeWhatsAppConversations } from '../utils/whatsappConversationMerge';
 import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
+import {
+  resolveWhatsAppSelectedConversationReadOnly,
+  WhatsAppOwnerFilter,
+} from '../utils/whatsappConversationAccess';
 import { secureRandomId } from '../utils/random';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -52,6 +56,7 @@ export function WhatsAppChat() {
   const [sending, setSending] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'unread' | 'with_orders'>('all');
+  const [ownerFilter, setOwnerFilter] = useState<WhatsAppOwnerFilter>('all');
 
   const [newChatModalOpen, setNewChatModalOpen] = useState(false);
 
@@ -82,6 +87,7 @@ export function WhatsAppChat() {
     setSelectedMessageIds(new Set());
     setIsSelectionMode(false);
     setMessageToDelete(null);
+    setOwnerFilter('all');
   }, [partnerScopeKey, user?.uid]);
 
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
@@ -128,6 +134,38 @@ export function WhatsAppChat() {
     return () => unsubscribe();
   }, [user?.uid, isAdmin]);
 
+  const mergedConversations = useMemo(
+    () =>
+      mergeWhatsAppConversations({
+        conversations,
+        customers,
+        orders,
+        filterMode,
+        searchQuery,
+        isAdmin,
+        currentUserId: user?.uid,
+        isFilterActive,
+        ownerFilter,
+      }),
+    [conversations, customers, orders, filterMode, searchQuery, isAdmin, user?.uid, ownerFilter]
+  );
+
+  // Fase 2: selo da conversa aberta — MESMA fonte da lista (a entrada
+  // mesclada, que conhece as sintetizadas de cliente e o dono delas),
+  // com o array cru de documentos como fallback e fail closed só quando
+  // nenhuma fonte conhece a conversa (ver
+  // resolveWhatsAppSelectedConversationReadOnly). Declarado antes do
+  // efeito das mensagens, que o usa para não marcar conversa selada
+  // como lida.
+  const selectedReadOnly = useMemo(
+    () =>
+      resolveWhatsAppSelectedConversationReadOnly({ uid: user?.uid, isAdmin }, selectedPhone, {
+        merged: mergedConversations,
+        raw: conversations,
+      }),
+    [selectedPhone, mergedConversations, conversations, user?.uid, isAdmin]
+  );
+
   useEffect(() => {
     if (!selectedPhone) {
       setMessages([]);
@@ -153,10 +191,15 @@ export function WhatsAppChat() {
       isAdmin
     );
 
-    firebaseWhatsAppService.markChatAsRead(selectedPhone);
+    // Fase 2: conversa selada NÃO é marcada como lida pelo admin — o
+    // contador de não-lidas é do dono da conversa e o backend recusaria
+    // a escrita (a chamada viraria unhandled rejection a cada abertura).
+    if (!selectedReadOnly) {
+      firebaseWhatsAppService.markChatAsRead(selectedPhone);
+    }
 
     return () => { active = false; unsubscribe(); };
-  }, [selectedPhone, messageLimit, user?.uid, isAdmin]);
+  }, [selectedPhone, messageLimit, user?.uid, isAdmin, selectedReadOnly]);
 
   useEffect(() => {
     if (!selectedPhone) return;
@@ -187,21 +230,6 @@ export function WhatsAppChat() {
     });
   }, [selectedPhone, customers, conversations]);
 
-  const mergedConversations = useMemo(
-    () =>
-      mergeWhatsAppConversations({
-        conversations,
-        customers,
-        orders,
-        filterMode,
-        searchQuery,
-        isAdmin,
-        currentUserId: user?.uid,
-        isFilterActive,
-      }),
-    [conversations, customers, orders, filterMode, searchQuery, isAdmin, user?.uid]
-  );
-
   const displayedMessages = useMemo(() => {
     if (optimisticMessages.length === 0) return messages;
 
@@ -221,6 +249,10 @@ export function WhatsAppChat() {
   }, [messages, optimisticMessages]);
 
   const handleRetryFailedMessage = (failedMsg: WhatsAppMessage) => {
+    if (selectedReadOnly) {
+      toast.info('Somente leitura — conversa de outro parceiro. O reenvio está desabilitado.');
+      return;
+    }
     setInputText(failedMsg.text);
     setOptimisticMessages((prev) => prev.filter((m) => m.id !== failedMsg.id));
     if (textareaRef.current) {
@@ -230,6 +262,10 @@ export function WhatsAppChat() {
   };
 
   const handleSendMessage = async () => {
+    if (selectedReadOnly) {
+      toast.info('Somente leitura — conversa de outro parceiro. O envio está desabilitado.');
+      return;
+    }
     const text = inputText.trim();
     if (!text || !selectedPhone) return;
 
@@ -279,6 +315,11 @@ export function WhatsAppChat() {
 
   const handleDeleteMessage = async () => {
     if (!messageToDelete || !selectedPhone || deletingMessage) return;
+    if (selectedReadOnly) {
+      toast.info('Somente leitura — conversa de outro parceiro. Não é possível apagar mensagens.');
+      setMessageToDelete(null);
+      return;
+    }
     setDeletingMessage(true);
     try {
       const res = await firebaseWhatsAppService.deleteMessage(
@@ -297,6 +338,10 @@ export function WhatsAppChat() {
   };
 
   const handleSyncMessages = async () => {
+    if (selectedReadOnly) {
+      toast.info('Somente leitura — conversa de outro parceiro. Não é possível sincronizar mensagens.');
+      return;
+    }
     if (!selectedPhone || syncingMessages) return;
     setSyncingMessages(true);
     try {
@@ -353,6 +398,11 @@ export function WhatsAppChat() {
 
   const handleConfirmBulkDelete = async () => {
     if (selectedMessageIds.size === 0 || !selectedPhone || bulkDeleting) return;
+    if (selectedReadOnly) {
+      toast.info('Somente leitura — conversa de outro parceiro. Não é possível apagar mensagens.');
+      setBulkDeleteDialogOpen(false);
+      return;
+    }
     setBulkDeleting(true);
 
     const messagesToDelete = displayedMessages.filter((m) => selectedMessageIds.has(m.id));
@@ -385,6 +435,12 @@ export function WhatsAppChat() {
 
   const handleSelectChat = (phone: string, name?: string, custId?: string) => {
     const clean = normalizePhoneForWhatsApp(phone);
+    // Trocar de conversa encerra o modo de seleção: seleção/diálogo da
+    // conversa anterior nunca vazam para a próxima (em especial, para
+    // uma conversa selada em somente leitura).
+    setIsSelectionMode(false);
+    setSelectedMessageIds(new Set());
+    setMessageToDelete(null);
     setSelectedPhone(clean);
     if (name) {
       setActiveCustomer({
@@ -532,6 +588,8 @@ export function WhatsAppChat() {
           selectedPhone={selectedPhone}
           onSelectChat={handleSelectChat}
           onNewChat={() => setNewChatModalOpen(true)}
+          ownerFilter={isAdmin ? ownerFilter : undefined}
+          onOwnerFilterChange={isAdmin ? setOwnerFilter : undefined}
         />
 
         <div
@@ -570,6 +628,7 @@ export function WhatsAppChat() {
             onSelectAll={handleSelectAll}
             onClearSelection={handleClearSelection}
             onBulkDelete={handleOpenBulkDelete}
+            readOnly={selectedReadOnly}
           />
         </div>
       </div>

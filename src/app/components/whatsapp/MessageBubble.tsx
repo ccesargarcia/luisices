@@ -35,6 +35,8 @@ interface MessageBubbleProps {
   isSelected?: boolean;
   onToggleSelection?: () => void;
   onEnterSelectionMode?: () => void;
+  /** Fase 2: conversa selada (admin em conversa de outro parceiro) — sem apagar nem reenviar. */
+  readOnly?: boolean;
 }
 
 export function MessageBubble({
@@ -46,6 +48,7 @@ export function MessageBubble({
   isSelected,
   onToggleSelection,
   onEnterSelectionMode,
+  readOnly = false,
 }: MessageBubbleProps) {
   const handleCopy = (e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -71,11 +74,13 @@ export function MessageBubble({
         <Copy className="size-3.5 text-muted-foreground" />
         <span>Copiar texto</span>
       </ContextMenuItem>
-      <ContextMenuItem onClick={handleEnterSelect} className="gap-2 text-xs cursor-pointer">
-        <CheckSquare className="size-3.5 text-muted-foreground" />
-        <span>Selecionar várias</span>
-      </ContextMenuItem>
-      {msg.status !== 'pending' && (
+      {!readOnly && (
+        <ContextMenuItem onClick={handleEnterSelect} className="gap-2 text-xs cursor-pointer">
+          <CheckSquare className="size-3.5 text-muted-foreground" />
+          <span>Selecionar várias</span>
+        </ContextMenuItem>
+      )}
+      {!readOnly && msg.status !== 'pending' && (
         <ContextMenuItem
           onClick={handleDelete}
           className="gap-2 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 focus:text-destructive focus:bg-destructive/10 cursor-pointer"
@@ -93,11 +98,13 @@ export function MessageBubble({
         <Copy className="size-3.5 text-muted-foreground" />
         <span>Copiar texto</span>
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={handleEnterSelect} className="gap-2 text-xs cursor-pointer">
-        <CheckSquare className="size-3.5 text-muted-foreground" />
-        <span>Selecionar várias</span>
-      </DropdownMenuItem>
-      {msg.status !== 'pending' && (
+      {!readOnly && (
+        <DropdownMenuItem onClick={handleEnterSelect} className="gap-2 text-xs cursor-pointer">
+          <CheckSquare className="size-3.5 text-muted-foreground" />
+          <span>Selecionar várias</span>
+        </DropdownMenuItem>
+      )}
+      {!readOnly && msg.status !== 'pending' && (
         <DropdownMenuItem
           onClick={handleDelete}
           className="gap-2 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 focus:text-destructive focus:bg-destructive/10 cursor-pointer"
@@ -204,6 +211,11 @@ export function MessageBubble({
                     <span title="Entregue"><CheckCheck className="size-3 text-primary-foreground/80" /></span>
                   ) : msg.status === 'pending' ? (
                     <span title="Enviando para o WhatsApp..."><Clock className="size-3 text-primary-foreground/80 animate-pulse" /></span>
+                  ) : msg.status === 'failed' && readOnly ? (
+                    <span title="Falha ao enviar" className="text-red-200 flex items-center gap-1 bg-red-500/40 px-1 py-0.5 rounded text-[9px] font-semibold tracking-wide">
+                      <RotateCcw className="size-2.5" />
+                      <span>Falha</span>
+                    </span>
                   ) : msg.status === 'failed' ? (
                     <button
                       type="button"

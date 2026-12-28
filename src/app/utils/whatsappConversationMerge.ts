@@ -1,5 +1,10 @@
 import { Customer, Order, WhatsAppConversation } from '../types';
 import { asDisplayText, normalizePhoneForWhatsApp } from './whatsapp';
+import {
+  isWhatsAppConversationReadOnlyForViewer,
+  matchesWhatsAppOwnerFilter,
+  WhatsAppOwnerFilter,
+} from './whatsappConversationAccess';
 
 export interface MergeWhatsAppConversationsParams {
   conversations: WhatsAppConversation[];
@@ -10,6 +15,8 @@ export interface MergeWhatsAppConversationsParams {
   isAdmin: boolean;
   currentUserId?: string;
   isFilterActive: boolean;
+  /** Filtro de dono da fase 2 (Todas / Minhas / De parceiros). Compõe com filterMode e busca. */
+  ownerFilter?: WhatsAppOwnerFilter;
 }
 
 /**
@@ -27,7 +34,9 @@ export function mergeWhatsAppConversations({
   isAdmin,
   currentUserId,
   isFilterActive,
+  ownerFilter = 'all',
 }: MergeWhatsAppConversationsParams): WhatsAppConversation[] {
+  const viewer = { uid: currentUserId, isAdmin };
   const map = new Map<string, WhatsAppConversation>();
   const allowedPhones = new Set<string>();
   const allowedCustomerIds = new Set<string>();
@@ -116,6 +125,9 @@ export function mergeWhatsAppConversations({
         phone: cleanPhone,
         customerName: cust.name,
         customerId: cust.id,
+        // Entrada sintetizada de cliente (ainda sem conversa registrada):
+        // o dono, para selo e filtro, é o dono do cadastro do cliente.
+        userId: cust.userId,
         lastMessageText: '',
         lastMessageTimestamp: cust.createdAt || '',
         lastMessageSender: 'customer',
@@ -151,6 +163,17 @@ export function mergeWhatsAppConversations({
         asDisplayText(c.phone).includes(q) ||
         asDisplayText(c.lastMessageText).toLowerCase().includes(q)
     );
+  }
+
+  // Fase 2: anota o selo de somente-leitura (label da lista) e aplica o
+  // filtro de dono, compondo com filterMode e busca acima — mesma decisão
+  // do helper, sem condicional duplicada.
+  list = list.map((c) => ({
+    ...c,
+    readOnly: isWhatsAppConversationReadOnlyForViewer(viewer, c),
+  }));
+  if (ownerFilter !== 'all') {
+    list = list.filter((c) => matchesWhatsAppOwnerFilter(viewer, c, ownerFilter));
   }
 
   return list;
