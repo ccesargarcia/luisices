@@ -2,8 +2,13 @@
 /**
  * Script de Auditoria e Limpeza de Versões Obsoletas do Google Secret Manager.
  *
- * Preserva estritamente a versão mais recente em uso (latest) e destrói
- * as versões antigas para zerar o custo recorrente de $0.06/versão/mês.
+ * Preserva sempre o conjunto {maior número geral} ∪ {maior ENABLED}:
+ * - A versão de maior número (alvo do alias `latest`) nunca é destruída,
+ *   qualquer que seja o estado dela, para evitar que `latest` passe a apontar
+ *   para uma versão DESTROYED.
+ * - A maior versão ENABLED também é preservada quando diferir da maior número.
+ * - Todas as demais versões ENABLED/DISABLED são destruídas para reduzir o
+ *   custo recorrente de $0.06/versão/mês.
  *
  * Uso:
  *   node scripts/cleanup-secret-versions.mjs --project=luisices-dev --dry-run
@@ -22,6 +27,82 @@ const keyFileArg = args.find((a) => a.startsWith('--key-file='));
 const credentialsPath = keyFileArg ? keyFileArg.split('=')[1] : process.env.GOOGLE_APPLICATION_CREDENTIALS;
 
 let projectId = projectArg ? projectArg.split('=')[1] : (process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID);
+
+/**
+ * Calcula o plano de limpeza para um secret.
+ *
+ * Regra: o conjunto preservado é {maior número geral} ∪ {maior ENABLED},
+ * impedindo a destruição do alvo do alias `latest`.
+ */
+export function planSecretVersionCleanup(versions) {
+  const parsedVersions = versions.map((v) => {
+    const vNum = parseInt(v.name.split('/').pop(), 10);
+    return {
+      fullName: v.name,
+      versionNumber: vNum,
+      state: v.state, // ENABLED, DISABLED, DESTROYED
+      createTime: v.createTime,
+    };
+  });
+
+  // Ordenar por número da versão decrescente (mais recente primeiro)
+  parsedVersions.sort((a, b) => b.versionNumber - a.versionNumber);
+
+  const enabledVersions = parsedVersions.filter((v) => v.state === 'ENABLED');
+  const disabledVersions = parsedVersions.filter((v) => v.state === 'DISABLED');
+  const alreadyDestroyed = parsedVersions.filter((v) => v.state === 'DESTROYED');
+  const activeVersions = [...enabledVersions, ...disabledVersions];
+
+  if (activeVersions.length === 0) {
+    return {
+      parsedVersions,
+      enabledVersions,
+      disabledVersions,
+      alreadyDestroyed,
+      highestVersion: parsedVersions[0] || null,
+      highestEnabledVersion: null,
+      preservedVersions: [],
+      preservedActiveVersions: [],
+      obsoleteVersions: [],
+      latestDivergesFromEnabled: false,
+    };
+  }
+
+  const highestVersion = parsedVersions[0];
+  const highestEnabledVersion = enabledVersions[0] || null;
+
+  const preservedByNumber = new Map();
+  preservedByNumber.set(highestVersion.versionNumber, highestVersion);
+  if (highestEnabledVersion) {
+    preservedByNumber.set(highestEnabledVersion.versionNumber, highestEnabledVersion);
+  }
+
+  const preservedVersions = [...preservedByNumber.values()].sort(
+    (a, b) => b.versionNumber - a.versionNumber,
+  );
+  const preservedActiveVersions = preservedVersions.filter(
+    (v) => v.state === 'ENABLED' || v.state === 'DISABLED',
+  );
+  const obsoleteVersions = activeVersions.filter(
+    (v) => !preservedByNumber.has(v.versionNumber),
+  );
+  const latestDivergesFromEnabled = Boolean(
+    highestEnabledVersion && highestVersion.versionNumber !== highestEnabledVersion.versionNumber,
+  );
+
+  return {
+    parsedVersions,
+    enabledVersions,
+    disabledVersions,
+    alreadyDestroyed,
+    highestVersion,
+    highestEnabledVersion,
+    preservedVersions,
+    preservedActiveVersions,
+    obsoleteVersions,
+    latestDivergesFromEnabled,
+  };
+}
 
 async function main() {
   console.log('='.repeat(70));
@@ -132,23 +213,17 @@ async function main() {
       continue;
     }
 
-    // Parse versões e seus estados
-    const parsedVersions = versions.map((v) => {
-      const vNum = parseInt(v.name.split('/').pop(), 10);
-      return {
-        fullName: v.name,
-        versionNumber: vNum,
-        state: v.state, // ENABLED, DISABLED, DESTROYED
-        createTime: v.createTime,
-      };
-    });
-
-    // Ordenar por número da versão decrescente (mais recente primeiro)
-    parsedVersions.sort((a, b) => b.versionNumber - a.versionNumber);
-
-    const enabledVersions = parsedVersions.filter((v) => v.state === 'ENABLED');
-    const disabledVersions = parsedVersions.filter((v) => v.state === 'DISABLED');
-    const alreadyDestroyed = parsedVersions.filter((v) => v.state === 'DESTROYED');
+    const {
+      enabledVersions,
+      disabledVersions,
+      alreadyDestroyed,
+      highestVersion,
+      highestEnabledVersion,
+      preservedVersions,
+      preservedActiveVersions,
+      obsoleteVersions,
+      latestDivergesFromEnabled,
+    } = planSecretVersionCleanup(versions);
 
     totalActiveVersions += enabledVersions.length + disabledVersions.length;
     totalAlreadyDestroyed += alreadyDestroyed.length;
@@ -158,20 +233,17 @@ async function main() {
       continue;
     }
 
-    // Preserva a versão com maior número estritamente ENABLED.
-    // Se não houver nenhuma ENABLED (ex: todas desabilitadas intencionalmente), preserva a maior DISABLED por cautela.
-    const preservedVersion = enabledVersions.length > 0 ? enabledVersions[0] : disabledVersions[0];
-
-    // Todas as outras versões ENABLED ou DISABLED são obsoletas e devem ser destruídas para zerar custos
-    const obsoleteVersions = [...enabledVersions, ...disabledVersions].filter(
-      (v) => v.versionNumber !== preservedVersion.versionNumber
-    );
-
-    totalPreservedVersions += 1;
+    totalPreservedVersions += preservedActiveVersions.length;
 
     console.log(`\n🔑 Secret: ${secretId}`);
     console.log(`   Versões ativas: ${enabledVersions.length} (ENABLED) | Desabilitadas: ${disabledVersions.length} (DISABLED) | Já destruídas: ${alreadyDestroyed.length}`);
-    console.log(`   ✅ PRESERVANDO: Versão v${preservedVersion.versionNumber} (state: ${preservedVersion.state})`);
+    console.log(`   ✅ PRESERVANDO: ${preservedVersions.map((v) => `v${v.versionNumber} (${v.state})`).join(', ')}`);
+
+    if (latestDivergesFromEnabled) {
+      console.warn(
+        `   ⚠️  A maior versão geral (v${highestVersion.versionNumber}, ${highestVersion.state}) difere da maior ENABLED (v${highestEnabledVersion.versionNumber}). v${highestVersion.versionNumber} foi preservada para não quebrar o alias latest.`,
+      );
+    }
 
     if (obsoleteVersions.length === 0) {
       console.log('   ✨ Nenhuma versão obsoleta para destruir. Tudo limpo!');
@@ -232,7 +304,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('❌ Erro fatal:', err);
-  process.exit(1);
-});
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error('❌ Erro fatal:', err);
+    process.exit(1);
+  });
+}

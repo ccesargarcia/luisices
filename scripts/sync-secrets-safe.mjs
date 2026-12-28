@@ -4,6 +4,9 @@
  *
  * Evita a criação desnecessária de versões idênticas a cada deploy,
  * comparando o hash/valor com a versão ativa (latest) antes de criar nova versão.
+ * Quando a versão `latest` não está ENABLED (ex.: DESTROYED ou DISABLED),
+ * consulta os metadados da versão e adiciona uma nova versão ENABLED para
+ * auto-curar o alias `latest`.
  *
  * Uso:
  *   node scripts/sync-secrets-safe.mjs --project=luisices-dev
@@ -14,7 +17,6 @@ import { createRequire } from 'node:module';
 // Deploys de Functions instalam apenas functions/node_modules. Resolva a
 // dependência declarada nesse pacote, independentemente do diretório atual.
 const requireFunctions = createRequire(new URL('../functions/package.json', import.meta.url));
-const { GoogleAuth } = requireFunctions('google-auth-library');
 
 const args = process.argv.slice(2);
 const projectArg = args.find((a) => a.startsWith('--project='));
@@ -39,7 +41,73 @@ const SECRETS_TO_SYNC = [
   { name: 'ORDER_TRACKING_ENCRYPTION_KEY', value: process.env.ORDER_TRACKING_ENCRYPTION_KEY },
 ];
 
+/**
+ * Inspeciona a versão `latest` de um secret existente para decidir a ação do sync:
+ * - ENABLED com valor igual → `skip`
+ * - ENABLED com valor diferente → `add` (`changed`)
+ * - 404 (sem versões) → `add` (`missing`)
+ * - 400 no `:access` com metadata `DISABLED`/`DESTROYED` → `add` (`latest-unavailable`)
+ * - Qualquer outro erro (403, 5xx, metadata indisponível ou `ENABLED`) → `fail`
+ *
+ * Nunca inclui valores de secret nos dados retornados.
+ */
+export async function inspectLatestSecretVersion({
+  secretPath,
+  headers,
+  trimmedValue,
+  fetchImpl = fetch,
+}) {
+  const accessRes = await fetchImpl(
+    `https://secretmanager.googleapis.com/v1/${secretPath}/versions/latest:access`,
+    { headers },
+  );
+
+  if (accessRes.ok) {
+    const accessData = await accessRes.json();
+    const currentValBase64 = accessData?.payload?.data || '';
+    const currentValue = Buffer.from(currentValBase64, 'base64').toString('utf-8');
+
+    if (currentValue === trimmedValue) {
+      return { action: 'skip' };
+    }
+    return { action: 'add', reason: 'changed' };
+  }
+
+  if (accessRes.status === 404) {
+    return { action: 'add', reason: 'missing' };
+  }
+
+  const errText = await accessRes.text();
+
+  if (accessRes.status === 400) {
+    const metaRes = await fetchImpl(
+      `https://secretmanager.googleapis.com/v1/${secretPath}/versions/latest`,
+      { headers },
+    );
+
+    if (metaRes.ok) {
+      const meta = await metaRes.json();
+      const state = meta?.state;
+      if (state === 'DISABLED' || state === 'DESTROYED') {
+        return {
+          action: 'add',
+          reason: 'latest-unavailable',
+          state,
+          versionName: meta?.name?.split('/').pop() || 'latest',
+        };
+      }
+    }
+  }
+
+  return {
+    action: 'fail',
+    status: accessRes.status,
+    error: `Falha ao ler versão atual (${accessRes.status}): ${errText}`,
+  };
+}
+
 async function main() {
+  const { GoogleAuth } = requireFunctions('google-auth-library');
   console.log('='.repeat(70));
   console.log('🔒 SINCRONIZAÇÃO SEGURA DE SECRETS (ANTI-ACÚMULO DE VERSÕES)');
   console.log('='.repeat(70));
@@ -145,24 +213,30 @@ async function main() {
         continue;
       }
 
-      // 2. Secret já existe: verificar o valor da versão 'latest'
-      const accessRes = await fetch(`https://secretmanager.googleapis.com/v1/${secretPath}/versions/latest:access`, { headers });
+      // 2. Secret já existe: verificar o valor/estado da versão 'latest'
+      const latestCheck = await inspectLatestSecretVersion({
+        secretPath,
+        headers,
+        trimmedValue,
+      });
 
-      if (accessRes.ok) {
-        const accessData = await accessRes.json();
-        const currentValBase64 = accessData?.payload?.data || '';
-        const currentValue = Buffer.from(currentValBase64, 'base64').toString('utf-8');
-
-        if (currentValue === trimmedValue) {
-          console.log(`⏩ ${name}: Valor idêntico à versão atual. Nenhuma versão criada ($0 custo).`);
-          skippedCount++;
-          continue;
-        }
-      } else if (accessRes.status !== 404) {
-        const errText = await accessRes.text();
-        console.error(`❌ Falha ao ler a versão atual de ${name} (${accessRes.status}): ${errText}`);
-        failures.push({ name, error: `Falha ao ler versão atual (${accessRes.status}): ${errText}` });
+      if (latestCheck.action === 'skip') {
+        console.log(`⏩ ${name}: Valor idêntico à versão atual. Nenhuma versão criada ($0 custo).`);
+        skippedCount++;
         continue;
+      }
+
+      if (latestCheck.action === 'fail') {
+        console.error(`❌ Falha ao ler a versão atual de ${name} (${latestCheck.status}): ${latestCheck.error}`);
+        failures.push({ name, error: latestCheck.error });
+        continue;
+      }
+
+      if (latestCheck.reason === 'latest-unavailable') {
+        const versionLabel = latestCheck.versionName === 'latest'
+          ? 'latest'
+          : `v${latestCheck.versionName}`;
+        console.warn(`⚠️  ${name}: versão latest (${versionLabel}) está ${latestCheck.state}; gravando nova versão ENABLED para restaurar o latest.`);
       }
 
       // 3. O valor mudou ou não há versão ativa: adicionar nova versão
@@ -205,7 +279,9 @@ async function main() {
   console.log('='.repeat(70));
 }
 
-main().catch((err) => {
-  console.error('❌ Erro fatal na sincronização de secrets:', err);
-  process.exitCode = 1;
-});
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error('❌ Erro fatal na sincronização de secrets:', err);
+    process.exitCode = 1;
+  });
+}
