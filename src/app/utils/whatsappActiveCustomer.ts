@@ -9,7 +9,17 @@ export interface WhatsAppActiveCustomer {
 
 export interface ResolveWhatsAppActiveCustomerParams {
   selectedPhone: string;
-  conversation?: WhatsAppConversation | null;
+  /**
+   * Documento da conversa aberta, TRI-ESTADO, vindo da fonte dedicada
+   * (`subscribeConversation`, assinatura do documento
+   * `whatsapp_chats/<phone>` por ID — a mesma fonte do selo da fase 2):
+   * - objeto: o documento resolvido; o vínculo gravado nele decide.
+   * - `null`: a fonte resolveu e o documento NÃO existe (conversa
+   *   sintetizada a partir do cadastro do cliente).
+   * - `undefined`: a fonte ainda NÃO resolveu (assinatura a caminho ou
+   *   erro terminal) — nenhuma identidade de cliente é presumida.
+   */
+  chatDoc?: WhatsAppConversation | null;
   customers: Customer[];
 }
 
@@ -41,14 +51,37 @@ export interface ResolveWhatsAppActiveCustomerParams {
  * authorizeChat — sem perda de segurança. Sem match válido, mantém-se o
  * comportamento anterior (vínculo como estava gravado).
  *
+ * Fonte do documento (follow-up P2-2 do PR #440): a conversa NÃO vem
+ * mais da lista de conversas. A assinatura da lista tem `limit(100)` —
+ * o documento fora dos 100 mais recentes sumia da única fonte e o
+ * resolver caía no match por telefone, ligando a conversa ao cliente de
+ * outro dono com o mesmo número (o sintoma do #438 voltando pela fonte
+ * com teto). O documento agora vem da fonte dedicada por ID, no mesmo
+ * desenho tri-estado do selo (ver
+ * `resolveWhatsAppSelectedConversationReadOnly`): documento resolvido
+ * decide pelo vínculo; documento resolvido como inexistente
+ * (sintetizada) decide pelo cliente casado por telefone — o mesmo que
+ * o merge da lista sintetiza; e enquanto a fonte dedicada não resolve
+ * (`undefined`), NENHUM cliente é presumido por telefone: presumir era
+ * exatamente a célula do defeito, e um vínculo gravado ainda em voo
+ * poderia contradizer o palpite. Nesse estado vale a identidade crua
+ * do telefone, e a guarda da página preserva a identidade já resolvida
+ * para o mesmo telefone.
+ *
  * Função pura extraída da página para ser testável isoladamente
  * (precedente: whatsappConversationMerge.ts).
  */
 export function resolveWhatsAppActiveCustomer({
   selectedPhone,
-  conversation,
+  chatDoc,
   customers,
 }: ResolveWhatsAppActiveCustomerParams): WhatsAppActiveCustomer {
+  if (chatDoc === undefined) {
+    // Fonte dedicada ainda não resolveu: identidade crua do telefone,
+    // sem presumir cliente (ver o comentário da função).
+    return { name: selectedPhone, phone: selectedPhone, customerId: undefined };
+  }
+  const conversation = chatDoc;
   const chatName = asDisplayText(conversation?.customerName);
   const chatPhone = asDisplayText(conversation?.phone) || selectedPhone;
   const recordedId =
