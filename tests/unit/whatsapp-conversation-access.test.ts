@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getWhatsAppMissingDocResolutionViewerKey,
   isWhatsAppConversationReadOnlyForViewer,
   matchesWhatsAppOwnerFilter,
   resolveWhatsAppBulkDeleteConfirmAction,
   resolveWhatsAppChatDocStateOnSubscriptionError,
   resolveWhatsAppSealFlipCleanup,
   resolveWhatsAppSelectedConversationReadOnly,
+  shouldInvalidateWhatsAppMissingDocResolutions,
 } from '../../src/app/utils/whatsappConversationAccess';
 import {
   buildWhatsAppConversationList,
@@ -694,5 +696,45 @@ describe('confirmar exclusão em lote — ordem das guardas (célula B, qualquer
 
   it('caminho normal: sem selo, com seleção e conversa → prossegue', () => {
     expect(resolveWhatsAppBulkDeleteConfirmAction(base)).toBe('proceed');
+  });
+});
+
+describe('proveniência por papel das resoluções dos documentos faltantes (follow-up do P2 do #447)', () => {
+  // A chave de proveniência é papel + uid: é ela que decide se o
+  // conjunto de resoluções/assinaturas da fonte dos documentos
+  // faltantes nasceu sob o espectador corrente.
+  it('chave distingue papel e uid (e espectador sem uid)', () => {
+    expect(getWhatsAppMissingDocResolutionViewerKey({ uid: 'user-1', isAdmin: false })).toBe('partner:user-1');
+    expect(getWhatsAppMissingDocResolutionViewerKey({ uid: 'user-1', isAdmin: true })).toBe('admin:user-1');
+    expect(getWhatsAppMissingDocResolutionViewerKey({ uid: 'user-2', isAdmin: false })).toBe('partner:user-2');
+    expect(getWhatsAppMissingDocResolutionViewerKey({ uid: null, isAdmin: false })).toBe('partner:');
+    expect(getWhatsAppMissingDocResolutionViewerKey({ isAdmin: true })).toBe('admin:');
+  });
+
+  it('sem registro anterior (primeira montagem): nada a invalidar', () => {
+    expect(shouldInvalidateWhatsAppMissingDocResolutions(null, { uid: 'user-1', isAdmin: false })).toBe(false);
+    expect(shouldInvalidateWhatsAppMissingDocResolutions(null, { uid: 'user-1', isAdmin: true })).toBe(false);
+  });
+
+  it('mesmo papel e mesmo uid: o conjunto sobrevive (reconstrução idempotente não derruba nada)', () => {
+    const key = getWhatsAppMissingDocResolutionViewerKey({ uid: 'user-1', isAdmin: false });
+    expect(shouldInvalidateWhatsAppMissingDocResolutions(key, { uid: 'user-1', isAdmin: false })).toBe(false);
+  });
+
+  it('promoção parceiro → admin com o MESMO uid: invalida (a célula do achado)', () => {
+    const key = getWhatsAppMissingDocResolutionViewerKey({ uid: 'user-1', isAdmin: false });
+    expect(shouldInvalidateWhatsAppMissingDocResolutions(key, { uid: 'user-1', isAdmin: true })).toBe(true);
+  });
+
+  it('rebaixamento admin → parceiro e troca de uid: invalida nos dois sentidos', () => {
+    const adminKey = getWhatsAppMissingDocResolutionViewerKey({ uid: 'user-1', isAdmin: true });
+    expect(shouldInvalidateWhatsAppMissingDocResolutions(adminKey, { uid: 'user-1', isAdmin: false })).toBe(true);
+    const partnerKey = getWhatsAppMissingDocResolutionViewerKey({ uid: 'user-1', isAdmin: false });
+    expect(shouldInvalidateWhatsAppMissingDocResolutions(partnerKey, { uid: 'user-2', isAdmin: false })).toBe(true);
+  });
+
+  it('espectador que chega depois do loading (uid ausente → uid presente): invalida o que nasceu sem identidade', () => {
+    const loadingKey = getWhatsAppMissingDocResolutionViewerKey({ uid: undefined, isAdmin: false });
+    expect(shouldInvalidateWhatsAppMissingDocResolutions(loadingKey, { uid: 'user-1', isAdmin: false })).toBe(true);
   });
 });

@@ -17,6 +17,8 @@ export interface MergeWhatsAppConversationsParams {
   isFilterActive: boolean;
   /** Filtro de dono da fase 2 (Todas / Minhas / De parceiros). Compõe com filterMode e busca. */
   ownerFilter?: WhatsAppOwnerFilter;
+  /** Documentos resolvidos pela fonte dedicada — ver BuildWhatsAppConversationListParams. */
+  resolvedChatDocs?: ReadonlyMap<string, WhatsAppConversation | null>;
 }
 
 /** Parâmetros da etapa de CONSTRUÇÃO (sem nenhum filtro de apresentação). */
@@ -27,6 +29,23 @@ export interface BuildWhatsAppConversationListParams {
   isAdmin: boolean;
   currentUserId?: string;
   isFilterActive: boolean;
+  /**
+   * Documentos de conversa resolvidos pela FONTE DEDICADA
+   * (`subscribeConversation`, assinatura do documento
+   * `whatsapp_chats/<phone>` por ID — o padrão do #444), chaveados pelo
+   * telefone normalizado. Tri-estado por telefone:
+   * - objeto: o documento EXISTE (a conversa caiu fora do `limit(100)`
+   *   da assinatura da lista, mas está registrada) — a linha nasce do
+   *   documento, com o dono gravado nele;
+   * - `null`: resolvido, o documento NÃO existe — a linha é
+   *   sintetizada do cadastro do cliente, como sempre;
+   * - telefone FORA do mapa: NÃO resolvido (assinatura a caminho ou
+   *   erro de leitura) — a linha sintetizada NÃO presume dono
+   *   (fail-safe, ver a síntese no loop de clientes).
+   * Sem este parâmetro (chamador que não resolve documentos), vale o
+   * comportamento legado: toda ausência na lista sintetiza do cliente.
+   */
+  resolvedChatDocs?: ReadonlyMap<string, WhatsAppConversation | null>;
 }
 
 /** Filtros de APRESENTAÇÃO da sidebar (busca, modo e dono). */
@@ -59,6 +78,7 @@ export function buildWhatsAppConversationList({
   isAdmin,
   currentUserId,
   isFilterActive,
+  resolvedChatDocs,
 }: BuildWhatsAppConversationListParams): WhatsAppConversation[] {
   const viewer = { uid: currentUserId, isAdmin };
   const map = new Map<string, WhatsAppConversation>();
@@ -77,7 +97,11 @@ export function buildWhatsAppConversationList({
     if (ord.customerId) allowedCustomerIds.add(ord.customerId);
   }
 
-  for (const chat of conversations) {
+  // Consideração de UM documento de conversa (da lista ou da fonte
+  // dedicada): mesmas regras de telefone e de escopo para as duas
+  // origens — documento resolvido não é atalho em volta do recorte de
+  // tenant/parceiro.
+  const considerChat = (chat: WhatsAppConversation) => {
     // Contrato da tela: conversa e seleção são identificadas pelo telefone.
     // Sem telefone normalizável (campo ausente/não-string no documento, ou
     // texto sem dígitos), a conversa NÃO entra no merge — antes ela virava
@@ -85,14 +109,14 @@ export function buildWhatsAppConversationList({
     // entrada morta e inacessível.
     const chatPhone = normalizePhoneForWhatsApp(chat.phone);
     if (!chatPhone) {
-      continue;
+      return;
     }
     if (isFilterActive) {
       const isBelongingCustomer =
         (chat.customerId && allowedCustomerIds.has(chat.customerId)) ||
         allowedPhones.has(chatPhone);
       if (!isBelongingCustomer) {
-        continue;
+        return;
       }
     } else if (!isAdmin) {
       const isBelongingCustomer =
@@ -101,10 +125,35 @@ export function buildWhatsAppConversationList({
       const isSelfChat =
         (chat as any).userId === currentUserId || (chat as any).sentByUid === currentUserId;
       if (!isBelongingCustomer && !isSelfChat) {
-        continue;
+        return;
       }
     }
     map.set(chat.phone, { ...chat });
+  };
+
+  for (const chat of conversations) {
+    considerChat(chat);
+  }
+
+  // Documentos resolvidos pela fonte dedicada: EXISTIR fora da lista
+  // NÃO é ausência — é a conversa registrada que o `limit(100)` deixou
+  // de fora (achado P2 do Codex no PR de release #447). O documento
+  // entra pelo mesmo caminho das conversas da lista (a lista, quando
+  // também o traz, já o colocou no mapa e o resolvido não sobrescreve)
+  // e o dono/selo/filtro passam a sair do dono GRAVADO nele — nunca do
+  // dono do cliente casado pelo telefone, que pode ser de outro
+  // parceiro. Telefones com documento existente ficam marcados: mesmo
+  // quando o escopo exclui o documento, o loop de clientes NÃO
+  // sintetiza linha-fantasma para ele.
+  const resolvedExistingPhones = new Set<string>();
+  if (resolvedChatDocs) {
+    for (const [phone, doc] of resolvedChatDocs) {
+      if (!doc) continue;
+      resolvedExistingPhones.add(phone);
+      if (!map.has(phone)) {
+        considerChat(doc);
+      }
+    }
   }
 
   for (const cust of customers) {
@@ -143,15 +192,39 @@ export function buildWhatsAppConversationList({
           existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
         }
       }
+    } else if (resolvedExistingPhones.has(cleanPhone)) {
+      // O documento da conversa EXISTE (resolvido pela fonte dedicada)
+      // mas ficou fora do escopo desta lista: nenhuma linha nasce —
+      // sintetizar aqui criaria uma linha-fantasma rotulada pelo dono
+      // do cliente para uma conversa que é de outro recorte.
+      continue;
     } else {
+      // Síntese a partir do cadastro do cliente. O DONO da linha
+      // depende da resolução do documento (tri-estado):
+      // - fonte dedicada resolveu e o documento NÃO existe
+      //   (`resolvedChatDocs` tem o telefone com `null`): conversa
+      //   realmente nova — o dono é o dono do cadastro do cliente,
+      //   como sempre;
+      // - chamador sem fonte dedicada (`resolvedChatDocs` ausente):
+      //   comportamento legado, idêntico;
+      // - telefone NÃO resolvido (fora do mapa: assinatura a caminho
+      //   ou erro de leitura): o documento PODE existir fora do
+      //   `limit(100)` com dono diferente do cliente — presumir o dono
+      //   do cadastro era exatamente o defeito do #447. Fail-safe: a
+      //   linha nasce SEM dono (`userId` ausente), e a decisão atômica
+      //   do selo/filtro faz o resto — para o admin, selo ligado e a
+      //   linha fora de "Minhas" (nunca rotulada como dele); para o
+      //   parceiro comum, o selo é no-op e a base dele é escopada.
+      //   A identidade de exibição (nome/cliente) continua a do
+      //   cadastro; só o dono não é presumido.
+      const docResolvedAbsent =
+        resolvedChatDocs === undefined || resolvedChatDocs.get(cleanPhone) === null;
       map.set(cleanPhone, {
         id: cleanPhone,
         phone: cleanPhone,
         customerName: cust.name,
         customerId: cust.id,
-        // Entrada sintetizada de cliente (ainda sem conversa registrada):
-        // o dono, para selo e filtro, é o dono do cadastro do cliente.
-        userId: cust.userId,
+        userId: docResolvedAbsent ? cust.userId : undefined,
         lastMessageText: '',
         lastMessageTimestamp: cust.createdAt || '',
         lastMessageSender: 'customer',
@@ -234,6 +307,7 @@ export function mergeWhatsAppConversations({
   currentUserId,
   isFilterActive,
   ownerFilter = 'all',
+  resolvedChatDocs,
 }: MergeWhatsAppConversationsParams): WhatsAppConversation[] {
   const complete = buildWhatsAppConversationList({
     conversations,
@@ -242,6 +316,7 @@ export function mergeWhatsAppConversations({
     isAdmin,
     currentUserId,
     isFilterActive,
+    resolvedChatDocs,
   });
   return filterWhatsAppConversationsForDisplay(complete, {
     filterMode,
