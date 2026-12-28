@@ -320,11 +320,16 @@ export function WhatsAppChat() {
 
     // O vínculo gravado na conversa manda (ver whatsappActiveCustomer.ts):
     // casar o cliente só por telefone ligava a conversa ao cliente do
-    // parceiro errado e o envio morria no 403 do authorizeChat.
-    const matchedChat = conversations.find((c) => c.phone === selectedPhone);
+    // parceiro errado e o envio morria no 403 do authorizeChat. O
+    // documento vem da MESMA fonte dedicada do selo (assinatura do
+    // documento por ID, tri-estado em `selectedChatDoc`) — nunca da
+    // lista de conversas, cuja assinatura tem `limit(100)`: fora dos
+    // 100 mais recentes, o documento sumia da fonte e a resolução caía
+    // no match por telefone, revivendo o 403 com telefone duplicado
+    // entre donos (follow-up P2-2 do PR #440).
     const resolved = resolveWhatsAppActiveCustomer({
       selectedPhone,
-      conversation: matchedChat,
+      chatDoc: selectedChatDoc,
       customers,
     });
 
@@ -342,7 +347,7 @@ export function WhatsAppChat() {
       }
       return resolved;
     });
-  }, [selectedPhone, customers, conversations]);
+  }, [selectedPhone, customers, selectedChatDoc]);
 
   const displayedMessages = useMemo(() => {
     if (optimisticMessages.length === 0) return messages;
