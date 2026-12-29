@@ -151,6 +151,78 @@ describe('Auditoria importador — Achados 01, 02 e 04', () => {
       expect(createOrderSpy).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'ana-email-sem-fone' }));
     });
 
+    it('Achado R4-1: retém telefone novo de match por e-mail único para linha seguinte sem e-mail não duplicar cliente', async () => {
+      vi.spyOn(firebaseCustomerService, 'getCustomers').mockResolvedValue([
+        { id: 'ana-email-sem-fone', name: 'Ana', phone: '', email: 'ana@example.com', userId: 'owner' } as any,
+      ]);
+      const createCustomerSpy = vi.spyOn(firebaseCustomerService, 'createCustomer');
+      const createOrderSpy = vi.spyOn(firebaseOrderService, 'createOrder')
+        .mockResolvedValueOnce({ id: 'ord-r4-1a' } as any)
+        .mockResolvedValueOnce({ id: 'ord-r4-1b' } as any);
+
+      const res = await executeOrdersImport([
+        makeRow({ rowIndex: 2, customerPhone: '11999999999', customerEmail: 'ana@example.com' }),
+        makeRow({ rowIndex: 3, customerPhone: '(11) 99999-9999', customerEmail: undefined }),
+      ], 'owner');
+
+      expect(res.successCount).toBe(2);
+      expect(res.errorCount).toBe(0);
+      expect(createCustomerSpy).not.toHaveBeenCalled();
+      expect(createOrderSpy).toHaveBeenNthCalledWith(1, expect.objectContaining({ customerId: 'ana-email-sem-fone' }));
+      expect(createOrderSpy).toHaveBeenNthCalledWith(2, expect.objectContaining({ customerId: 'ana-email-sem-fone' }));
+    });
+
+    it('Achado R4-1: mantém disciplina de conflito se linha seguinte usa telefone retido com e-mail de outro cliente', async () => {
+      vi.spyOn(firebaseCustomerService, 'getCustomers').mockResolvedValue([
+        { id: 'ana-1', name: 'Ana', phone: '', email: 'ana1@example.com', userId: 'owner' } as any,
+        { id: 'ana-2', name: 'Ana', phone: '', email: 'ana2@example.com', userId: 'owner' } as any,
+      ]);
+      const createCustomerSpy = vi.spyOn(firebaseCustomerService, 'createCustomer');
+      const createOrderSpy = vi.spyOn(firebaseOrderService, 'createOrder').mockResolvedValue({ id: 'ord-r4-1c' } as any);
+
+      const res = await executeOrdersImport([
+        makeRow({ rowIndex: 2, customerPhone: '11988887777', customerEmail: 'ana1@example.com' }),
+        makeRow({ rowIndex: 3, customerPhone: '11988887777', customerEmail: 'ana2@example.com' }),
+      ], 'owner');
+
+      expect(res.successCount).toBe(1);
+      expect(res.errorCount).toBe(1);
+      expect(res.errors[0]).toMatchObject({ rowIndex: 3, stage: 'customer', code: 'ambiguous-customer' });
+      expect(createCustomerSpy).not.toHaveBeenCalled();
+      expect(createOrderSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('Achado R5-1: rejeita com ambiguous-customer quando retenção encontra identificador reivindicado por outro cliente', async () => {
+      vi.spyOn(firebaseCustomerService, 'getCustomers').mockResolvedValue([
+        { id: 'cust-x', name: 'Ana', phone: '11911111111', email: '', userId: 'owner' } as any,
+        { id: 'cust-z', name: 'Bia', phone: '', email: 'bia@example.com', userId: 'owner' } as any,
+      ]);
+      const createCustomerSpy = vi.spyOn(firebaseCustomerService, 'createCustomer');
+      const createOrderSpy = vi.spyOn(firebaseOrderService, 'createOrder');
+
+      // Match por telefone com cust-x, mas e-mail da linha é reivindicado por cust-z
+      const resEmailConflict = await executeOrdersImport([
+        makeRow({ rowIndex: 2, customerPhone: '11911111111', customerEmail: 'bia@example.com' }),
+      ], 'owner');
+
+      expect(resEmailConflict.successCount).toBe(0);
+      expect(resEmailConflict.errorCount).toBe(1);
+      expect(resEmailConflict.errors[0]).toMatchObject({ rowIndex: 2, stage: 'customer', code: 'ambiguous-customer' });
+      expect(createCustomerSpy).not.toHaveBeenCalled();
+      expect(createOrderSpy).not.toHaveBeenCalled();
+
+      // Sentido inverso: match por e-mail com cust-z, mas telefone da linha é reivindicado por cust-x
+      const resPhoneConflict = await executeOrdersImport([
+        makeRow({ rowIndex: 3, customerName: 'Bia', customerPhone: '11911111111', customerEmail: 'bia@example.com' }),
+      ], 'owner');
+
+      expect(resPhoneConflict.successCount).toBe(0);
+      expect(resPhoneConflict.errorCount).toBe(1);
+      expect(resPhoneConflict.errors[0]).toMatchObject({ rowIndex: 3, stage: 'customer', code: 'ambiguous-customer' });
+      expect(createCustomerSpy).not.toHaveBeenCalled();
+      expect(createOrderSpy).not.toHaveBeenCalled();
+    });
+
     it('normaliza formatos diferentes de telefone para vincular ao cliente correto', async () => {
       vi.spyOn(firebaseCustomerService, 'getCustomers').mockResolvedValue([
         { id: 'ana-phone', name: 'Ana', phone: '+55 (11) 98888-7777', userId: 'owner' } as any,
@@ -247,6 +319,16 @@ describe('Auditoria importador — Achados 01, 02 e 04', () => {
       ['Pendente', 0, 100, 'pending'],
       ['Parcialmente pago', 30, 100, 'partial'],
       ['Pago parcialmente', 30, 100, 'partial'],
+      ['Pago parcelado', 100, 100, 'paid'],
+      ['parcela paga', 50, 100, 'partial'],
+      ['parcela paga', 100, 100, 'paid'],
+      ['pagou 1 parcela', 30, 90, 'partial'],
+      ['pagou uma parcela', 30, 90, 'partial'],
+      ['2 parcelas pagas', 60, 100, 'partial'],
+      ['2 parcelas pagas', 100, 100, 'paid'],
+      ['parcial', 100, 100, 'partial'],
+      ['parcela pendente', 0, 100, 'pending'],
+      ['parcela em aberto', 0, 100, 'pending'],
       ['ENTRADA', 30, 100, 'partial'],
       ['Sinal', 30, 100, 'partial'],
       ['', 100, 100, 'paid'],
@@ -297,6 +379,21 @@ describe('Auditoria importador — Achados 01, 02 e 04', () => {
         expect(row.paymentStatus).toBe('');
         expect(row.errors.join(' ')).toMatch(/não reconhecido|divergente/i);
       }
+    });
+
+    it('Achado R4-2: importa "Pago parcelado" quitado como paid na prévia XLSX', async () => {
+      const XLSX = await import('xlsx');
+      const ws = XLSX.utils.json_to_sheet([
+        { Cliente: 'Ana', Produto: 'Agenda', 'Valor Total': 100, 'Valor Pago': 100, 'Status do Pagamento': 'Pago parcelado' },
+      ]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Pedidos');
+      const data = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+      const parsed = await parseOrdersExcelFile(new File([data], 'pago-parcelado.xlsx'));
+
+      expect(parsed.validRows).toHaveLength(1);
+      expect(parsed.invalidRows).toHaveLength(0);
+      expect(parsed.validRows[0].paymentStatus).toBe('paid');
     });
 
     it('rejeita textos desconhecidos, negativos e divergências em XLSX, XLS e CSV', async () => {

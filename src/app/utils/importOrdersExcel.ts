@@ -319,7 +319,7 @@ function normalizePaymentStatusText(raw: unknown): string {
     .replace(/\s+/g, ' ');
 }
 
-function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'invalid' | null {
+function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'parcela-payment' | 'invalid' | null {
   if (raw === null || raw === undefined) return null;
   const clean = normalizePaymentStatusText(raw);
   if (!clean) return null;
@@ -342,8 +342,7 @@ function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'invalid' | null
     clean.includes('parcial')
     || clean.includes('entrada')
     || clean.includes('sinal')
-    || clean.includes('adiantamento')
-    || clean.includes('parcela');
+    || clean.includes('adiantamento');
 
   // Remove a expressão negada ("nao pago" / "nao foi pago") antes de checar sinais
   // positivos de pagamento: assim "nao pago" isolado fica pending, enquanto
@@ -354,6 +353,13 @@ function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'invalid' | null
     || clean.includes('quit')
     || clean.includes('liquid');
 
+  // R5-2: distingue plano ("parcelado"/"parcelada") de pagamento de parcela ("parcela paga",
+  // "pagou 1 parcela", "2 parcelas pagas"). Esse sinal cede a "paid" quando paidAmount >= totalAmount.
+  const hasParcelaPayment =
+    /\bparcelas?\b/.test(clean)
+    && !/\bparcelad[oa]s?\b/.test(clean)
+    && /\b(?:paga|pago|pagou|pagas|pagos|recebid[oa]s?)\b/.test(withoutNegatedPaid);
+
   const hasFullPaidSignal =
     clean.includes('quit')
     || clean.includes('liquid')
@@ -362,7 +368,7 @@ function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'invalid' | null
 
   // Textos contraditórios (ex.: "não pago, quitado" ou "parcial, quitado")
   // vão para revisão sem escolher status em silêncio.
-  if (hasPendingSignal && (hasPartialSignal || hasPaidSignal)) {
+  if (hasPendingSignal && (hasPartialSignal || hasPaidSignal || hasParcelaPayment)) {
     return 'invalid';
   }
   if (hasPartialSignal && hasFullPaidSignal) {
@@ -374,6 +380,9 @@ function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'invalid' | null
   if (hasPendingSignal) {
     return 'pending';
   }
+  if (hasParcelaPayment) {
+    return 'parcela-payment';
+  }
   if (hasPaidSignal) {
     return 'paid';
   }
@@ -382,6 +391,12 @@ function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'invalid' | null
 
 export function parsePaymentStatusValue(raw: any, paidAmount: number, totalAmount: number): PaymentStatus | null {
   const token = parsePaymentStatusToken(raw);
+  if (token === 'parcela-payment') {
+    if (Number.isFinite(paidAmount) && Number.isFinite(totalAmount) && paidAmount >= totalAmount && totalAmount > 0) {
+      return 'paid';
+    }
+    return 'partial';
+  }
   if (token === 'paid' || token === 'partial' || token === 'pending') {
     return token;
   }
@@ -914,6 +929,27 @@ export async function executeOrdersImport(
       }
 
       if (matchedCustomer) {
+        // R4-1 / R5-1: retém identificadores novos aceitos na linha para as linhas seguintes.
+        // Se um identificador da linha já for reivindicado por outro cliente -> conflito (revisão).
+        const isSameCustomer = (c: any) => (c.id && matchedCustomer.id ? c.id === matchedCustomer.id : c === matchedCustomer);
+        const existingPhoneList = cleanPhone ? (phoneToCustomersMap.get(cleanPhone) ?? []) : [];
+        if (cleanPhone && !existingPhoneList.every(isSameCustomer)) {
+          throw createAmbiguousError(
+            `O telefone ${row.customerPhone} desta linha já está associado a outro cliente. Revise manualmente antes de importar.`
+          );
+        }
+        const existingEmailList = cleanEmail ? (emailToCustomersMap.get(cleanEmail) ?? []) : [];
+        if (cleanEmail && !existingEmailList.every(isSameCustomer)) {
+          throw createAmbiguousError(
+            `O e-mail ${row.customerEmail} desta linha já está associado a outro cliente. Revise manualmente antes de importar.`
+          );
+        }
+        if (cleanPhone) {
+          pushUniqueCustomer(phoneToCustomersMap, cleanPhone, matchedCustomer);
+        }
+        if (cleanEmail) {
+          pushUniqueCustomer(emailToCustomersMap, cleanEmail, matchedCustomer);
+        }
         customerId = matchedCustomer.id;
       } else if (autoCreateCustomer && row.customerName) {
         try {
