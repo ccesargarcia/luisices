@@ -1,8 +1,9 @@
-async function recomputeWhatsAppChatSummary({ db, cleanNumber, serverTimestamp }) {
-  const chatRef = db.collection('whatsapp_chats').doc(cleanNumber);
+async function recomputeWhatsAppChatSummary({ db, cleanNumber, chatId = cleanNumber, serverTimestamp }) {
+  const targetChatId = chatId || cleanNumber;
+  const chatRef = db.collection('whatsapp_chats').doc(targetChatId);
   const lastMsgQuery = db
     .collection('whatsapp_messages')
-    .where('chatId', '==', cleanNumber)
+    .where('chatId', '==', targetChatId)
     .orderBy('timestamp', 'desc')
     .limit(1);
 

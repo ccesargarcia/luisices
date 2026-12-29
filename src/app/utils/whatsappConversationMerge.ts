@@ -6,6 +6,21 @@ import {
   WhatsAppOwnerFilter,
 } from './whatsappConversationAccess';
 
+/**
+ * Prefixo de namespace exclusivo para linhas sintetizadas a partir do
+ * cadastro de cliente (antes de existir documento em `whatsapp_chats`).
+ * Usa `:` — caractere ausente tanto em telefones normalizados quanto em
+ * UIDs do Firebase — garantindo que uma chave sintética NUNCA colida com
+ * um ID real de documento (`<phone>` ou `<phone>__<uid>`).
+ */
+export const SYNTHETIC_CONVERSATION_ID_PREFIX = 'synth:';
+
+export function isSyntheticWhatsAppConversationId(
+  chatId: string | null | undefined
+): boolean {
+  return typeof chatId === 'string' && chatId.startsWith(SYNTHETIC_CONVERSATION_ID_PREFIX);
+}
+
 export interface MergeWhatsAppConversationsParams {
   conversations: WhatsAppConversation[];
   customers: Customer[];
@@ -82,6 +97,8 @@ export function buildWhatsAppConversationList({
 }: BuildWhatsAppConversationListParams): WhatsAppConversation[] {
   const viewer = { uid: currentUserId, isAdmin };
   const map = new Map<string, WhatsAppConversation>();
+  const phonesWithDoc = new Set<string>();
+  const entriesByPhone = new Map<string, WhatsAppConversation[]>();
   const allowedPhones = new Set<string>();
   const allowedCustomerIds = new Set<string>();
 
@@ -145,7 +162,21 @@ export function buildWhatsAppConversationList({
         return;
       }
     }
-    map.set(chat.phone, { ...chat });
+    const mapKey =
+      typeof chat.id === 'string' && chat.id.includes('__')
+        ? chat.id
+        : chat.phone;
+    const entry: WhatsAppConversation = { ...chat };
+    phonesWithDoc.add(chatPhone);
+    map.set(mapKey, entry);
+    const prevEntries = entriesByPhone.get(chatPhone);
+    if (prevEntries) {
+      const idx = prevEntries.findIndex((e) => (e.id || e.phone) === mapKey);
+      if (idx >= 0) prevEntries[idx] = entry;
+      else prevEntries.push(entry);
+    } else {
+      entriesByPhone.set(chatPhone, [entry]);
+    }
   };
 
   for (const chat of conversations) {
@@ -166,10 +197,18 @@ export function buildWhatsAppConversationList({
     for (const [phone, doc] of resolvedChatDocs) {
       if (!doc) continue;
       resolvedExistingPhones.add(phone);
-      if (!map.has(phone)) {
+      const docKey = typeof doc.id === 'string' && doc.id.includes('__') ? doc.id : phone;
+      if (!map.has(docKey)) {
         considerChat(doc);
       }
     }
+  }
+
+  const customerCountByPhone = new Map<string, number>();
+  for (const cust of customers) {
+    const cleanPhone = normalizePhoneForWhatsApp(cust.phone);
+    if (!cleanPhone) continue;
+    customerCountByPhone.set(cleanPhone, (customerCountByPhone.get(cleanPhone) || 0) + 1);
   }
 
   for (const cust of customers) {
@@ -181,34 +220,93 @@ export function buildWhatsAppConversationList({
       return oPhone === cleanPhone || (cust.id && o.customerId === cust.id);
     });
 
-    if (map.has(cleanPhone)) {
-      const existing = map.get(cleanPhone)!;
-      // O vínculo gravado na conversa manda: com customerId gravado, a
-      // identidade (nome/id) e os pedidos exibidos são os do cliente
-      // vinculado — nunca os do cliente casado por telefone, que pode ser
-      // de outro parceiro (o envio confere o vínculo no servidor).
-      const recordedId =
-        typeof existing.customerId === 'string' && existing.customerId
-          ? existing.customerId
-          : null;
-      if (recordedId) {
-        const linkedOrders = orders.filter((o) => {
+    const hasRealDocForPhone = phonesWithDoc.has(cleanPhone);
+    const existingEntries = hasRealDocForPhone ? entriesByPhone.get(cleanPhone) : undefined;
+    if (existingEntries && existingEntries.length > 0) {
+      // Enriquece cada fio registrado para o telefone sem cruzar entre donos:
+      // - Fio com `customerId` gravado só recebe pedidos daquele vínculo
+      //   (ou, quando não há colisão de fios no mesmo telefone, do telefone).
+      // - Fio sem `customerId` gravado nunca recebe identidade/pedidos de
+      //   cliente cujo dono conhecido difere do dono do fio (independente de
+      //   quantos fios vieram na janela carregada).
+      const hasMultipleEntries = existingEntries.length > 1;
+      for (const existing of existingEntries) {
+        const matchesOrderForThread = (
+          o: Order,
+          threadCustomerId: string | null | undefined,
+          requireOwnerConsistency = false
+        ): boolean => {
+          const orderCustomerId =
+            typeof o.customerId === 'string' && o.customerId ? o.customerId : null;
+          const ownersConflict = Boolean(
+            o.userId && existing.userId && o.userId !== existing.userId
+          );
+          if (threadCustomerId && orderCustomerId === threadCustomerId) {
+            if (requireOwnerConsistency && ownersConflict) {
+              return false;
+            }
+            return true;
+          }
           const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
-          return o.customerId === recordedId || oPhone === cleanPhone;
-        });
-        existing.orderCount = linkedOrders.length;
-        if (linkedOrders.length > 0) {
-          existing.lastOrderSummary = `${linkedOrders[0].productName} (${linkedOrders[0].quantity} un)`;
-        }
-      } else {
-        existing.customerName = cust.name || existing.customerName;
-        existing.customerId = cust.id;
-        existing.orderCount = custOrders.length;
-        if (custOrders.length > 0) {
-          existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
+          if (oPhone !== cleanPhone) {
+            return false;
+          }
+          // Dono conhecido e diferente nunca casa por telefone,
+          // independentemente de quantos fios vieram na janela carregada.
+          if (ownersConflict) {
+            return false;
+          }
+          // Vínculo explícito com OUTRO cliente vence o telefone (mesmo com dono casado).
+          if (orderCustomerId && threadCustomerId && orderCustomerId !== threadCustomerId) {
+            return false;
+          }
+          if (!hasMultipleEntries) {
+            return true;
+          }
+          if (orderCustomerId) {
+            return false;
+          }
+          // Em colisão, match só-por-telefone exige dono provado igual nos dois lados.
+          return Boolean(o.userId && existing.userId && o.userId === existing.userId);
+        };
+        const recordedId =
+          typeof existing.customerId === 'string' && existing.customerId
+            ? existing.customerId
+            : null;
+        if (recordedId) {
+          if (hasMultipleEntries && recordedId !== cust.id && existing.userId !== cust.userId) {
+            continue;
+          }
+          const linkedOrders = orders.filter((o) => matchesOrderForThread(o, recordedId));
+          existing.orderCount = linkedOrders.length;
+          if (linkedOrders.length > 0) {
+            existing.lastOrderSummary = `${linkedOrders[0].productName} (${linkedOrders[0].quantity} un)`;
+          } else {
+            existing.lastOrderSummary = undefined;
+          }
+        } else {
+          // Dono conhecido e diferente nunca atribui identidade nem pedidos,
+          // independentemente de quantos fios vieram na janela carregada.
+          if (existing.userId && cust.userId && existing.userId !== cust.userId) {
+            continue;
+          }
+          // Em colisão carregada, exige dono provado igual (fail-closed quando
+          // um dos lados não tem userId).
+          if (hasMultipleEntries && !(existing.userId && cust.userId)) {
+            continue;
+          }
+          const scopedOrders = orders.filter((o) => matchesOrderForThread(o, cust.id, true));
+          existing.customerName = cust.name || existing.customerName;
+          existing.customerId = cust.id;
+          existing.orderCount = scopedOrders.length;
+          if (scopedOrders.length > 0) {
+            existing.lastOrderSummary = `${scopedOrders[0].productName} (${scopedOrders[0].quantity} un)`;
+          } else {
+            existing.lastOrderSummary = undefined;
+          }
         }
       }
-    } else if (resolvedExistingPhones.has(cleanPhone)) {
+    } else if (phonesWithDoc.has(cleanPhone) || resolvedExistingPhones.has(cleanPhone)) {
       // O documento da conversa EXISTE (resolvido pela fonte dedicada)
       // mas ficou fora do escopo desta lista: nenhuma linha nasce —
       // sintetizar aqui criaria uma linha-fantasma rotulada pelo dono
@@ -242,21 +340,54 @@ export function buildWhatsAppConversationList({
       }
       const docResolvedAbsent =
         resolvedChatDocs === undefined || resolvedChatDocs.get(cleanPhone) === null;
-      map.set(cleanPhone, {
-        id: cleanPhone,
+      const hasMultipleCustomers = (customerCountByPhone.get(cleanPhone) || 0) > 1;
+      const preferredSuffix = cust.id || cust.userId || 'row';
+      let synthKey = `${SYNTHETIC_CONVERSATION_ID_PREFIX}${cleanPhone}:${preferredSuffix}`;
+      if (map.has(synthKey) && cust.userId) {
+        synthKey = `${SYNTHETIC_CONVERSATION_ID_PREFIX}${cleanPhone}:${preferredSuffix}:${cust.userId}`;
+      }
+      let dedupe = 2;
+      while (map.has(synthKey)) {
+        synthKey = `${SYNTHETIC_CONVERSATION_ID_PREFIX}${cleanPhone}:${preferredSuffix}:${dedupe}`;
+        dedupe += 1;
+      }
+      const synthOwner = docResolvedAbsent ? cust.userId : undefined;
+      const synthOrders = hasMultipleCustomers
+        ? orders.filter((o) => {
+            const orderCustomerId =
+              typeof o.customerId === 'string' && o.customerId ? o.customerId : null;
+            if (cust.id && orderCustomerId === cust.id) {
+              return !(o.userId && synthOwner && o.userId !== synthOwner);
+            }
+            const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
+            if (oPhone !== cleanPhone || orderCustomerId) {
+              return false;
+            }
+            return Boolean(o.userId && synthOwner && o.userId === synthOwner);
+          })
+        : custOrders;
+      const synthEntry: WhatsAppConversation = {
+        id: synthKey,
         phone: cleanPhone,
         customerName: cust.name,
         customerId: cust.id,
-        userId: docResolvedAbsent ? cust.userId : undefined,
+        userId: synthOwner,
         lastMessageText: '',
         lastMessageTimestamp: cust.createdAt || '',
         lastMessageSender: 'customer',
         unreadCount: 0,
-        orderCount: custOrders.length,
-        lastOrderSummary: custOrders[0]
-          ? `${custOrders[0].productName} (${custOrders[0].quantity} un)`
+        orderCount: synthOrders.length,
+        lastOrderSummary: synthOrders[0]
+          ? `${synthOrders[0].productName} (${synthOrders[0].quantity} un)`
           : undefined,
-      });
+      };
+      map.set(synthKey, synthEntry);
+      const prevEntries = entriesByPhone.get(cleanPhone);
+      if (prevEntries) {
+        prevEntries.push(synthEntry);
+      } else {
+        entriesByPhone.set(cleanPhone, [synthEntry]);
+      }
     }
   }
 

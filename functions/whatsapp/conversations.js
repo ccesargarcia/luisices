@@ -6,12 +6,12 @@ const { withFirstInvocationSpan } = require('../common/sentry');
 const { onCall: onCallWithTelemetry } = require('../common/sentryFunctions');
 const { normalizeWhatsAppNumber, assertActiveSession } = require('../common/helpers');
 const { isAuthorizedForWhatsApp } = require('./authorization');
-const { authorizeChat } = require('./chatScope');
+const { resolveAuthorizedChat } = require('./chatScope');
 const { markWhatsAppChatReadCore, ensureWhatsAppConversationCore } = require('./conversationCore');
 const { checkWhatsAppChatOwnershipCore } = require('./ownershipCore');
 
 let moduleInitializationMs = null;
-const chatScope = (request, phone, options = {}) => authorizeChat(request, phone, {
+const chatScope = (request, phone, options = {}) => resolveAuthorizedChat(request, phone, {
   db: getFirestore(), assertActiveSession, ...options,
 });
 

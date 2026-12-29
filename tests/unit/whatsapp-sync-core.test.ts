@@ -27,15 +27,25 @@ function createHarness({
     chatWrites.push({ id, data, options });
     chatState = { ...(chatState ?? {}), ...data };
   };
+  const messageDocs = new Map<string, Record<string, unknown>>();
+  const chatQueryGet = vi.fn(async () => ({ empty: true, docs: [] }));
+  const makeQuery = () => ({
+    where: vi.fn(() => makeQuery()),
+    limit: vi.fn(() => makeQuery()),
+    get: chatQueryGet,
+  });
   const db = {
     runTransaction: vi.fn(async (callback: (tx: any) => Promise<any>) => {
       const tx = {
-        get: vi.fn(async () => ({
-          exists: chatState !== undefined,
-          data: () => (chatState ? { ...chatState } : undefined),
-        })),
-        set: vi.fn(async (ref: { id: string }, data: Record<string, unknown>, options: unknown) => {
-          await setChat(ref.id, data, options);
+        get: vi.fn(async (target: any) => target.get()),
+        set: vi.fn(async (ref: { id: string; col?: string }, data: Record<string, unknown>, options: unknown) => {
+          if (ref.col === 'whatsapp_messages') {
+            messageWrites.push({ id: ref.id, data, options });
+            const existing = messageDocs.get(ref.id);
+            messageDocs.set(ref.id, options && (options as any).merge && existing ? { ...existing, ...data } : { ...data });
+          } else {
+            await setChat(ref.id, data, options);
+          }
         }),
       };
       return callback(tx);
@@ -47,11 +57,22 @@ function createHarness({
         };
       }
       return {
+        where: vi.fn(() => makeQuery()),
         doc: (id: string) => ({
           id,
+          col: name,
+          get: vi.fn(async () => {
+            if (name === 'whatsapp_messages') {
+              const existing = messageDocs.get(id);
+              return { exists: existing !== undefined, data: () => (existing ? { ...existing } : undefined) };
+            }
+            return { exists: chatState !== undefined, data: () => (chatState ? { ...chatState } : undefined) };
+          }),
           set: vi.fn(async (data: Record<string, unknown>, options: unknown) => {
             if (name === 'whatsapp_messages') {
               messageWrites.push({ id, data, options });
+              const existing = messageDocs.get(id);
+              messageDocs.set(id, options && (options as any).merge && existing ? { ...existing, ...data } : { ...data });
             } else {
               await setChat(id, data, options);
             }

@@ -31,7 +31,8 @@ interface ChatSidebarProps {
   conversationError: string | null;
   mergedConversations: MergedConversation[];
   selectedPhone: string | null;
-  onSelectChat: (phone: string, name?: string, custId?: string) => void;
+  selectedChatId?: string | null;
+  onSelectChat: (phone: string, name?: string, custId?: string, chatId?: string) => void;
   onNewChat: () => void;
   /** Filtro de dono da fase 2 — só é passado para o admin; sem ele, a fileira não renderiza. */
   ownerFilter?: WhatsAppOwnerFilter;
@@ -47,6 +48,7 @@ export function ChatSidebar({
   conversationError,
   mergedConversations,
   selectedPhone,
+  selectedChatId,
   onSelectChat,
   onNewChat,
   ownerFilter = 'all',
@@ -185,15 +187,16 @@ export function ChatSidebar({
           </div>
         ) : (
           mergedConversations.map((chat) => {
-            const isSelected = selectedPhone === chat.phone;
+            const chatDocId = chat.id || chat.phone;
+            const isSelected = selectedChatId ? selectedChatId === chatDocId : selectedPhone === chat.phone;
             const formattedNumber = formatPhoneForDisplay(chat.phone);
             const hasOrders = (chat.orderCount || 0) > 0;
 
             return (
               <button
-                key={chat.phone}
+                key={chatDocId}
                 type="button"
-                onClick={() => onSelectChat(chat.phone, chat.customerName, chat.customerId)}
+                onClick={() => onSelectChat(chat.phone, chat.customerName, chat.customerId, chat.id)}
                 className={`w-full text-left p-3 transition-colors flex items-start gap-3 hover:bg-muted/40 ${
                   isSelected ? 'bg-primary/10 border-l-4 border-l-primary' : ''
                 }`}

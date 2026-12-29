@@ -207,4 +207,103 @@ describe('checkWhatsAppChatOwnershipCore — posse somente-leitura sem vazamento
 
     expect(getAll).not.toHaveBeenCalled();
   });
+
+  it('fio composto do próprio chamador: resolve own / absent / other (fail-closed se dono divergir)', async () => {
+    const OWN_EXISTING = '5511975526876__partner-a';
+    const OWN_ABSENT = '5511975529999__partner-a';
+    const OWN_MISMATCH = '5511975528888__partner-a';
+    const { db, set, update } = createDb({
+      [OWN_EXISTING]: { userId: 'partner-a', customerName: 'Cliente Avulso' },
+      [OWN_MISMATCH]: { userId: 'partner-b', customerName: 'Outro Dono' },
+    });
+
+    const result = await checkWhatsAppChatOwnershipCore({
+      request: {
+        data: {
+          phones: [OWN_EXISTING, OWN_ABSENT, OWN_MISMATCH],
+        },
+      },
+      db,
+      assertActiveSession: sessionOf('partner-a', 'user', true),
+      normalizePhone,
+    });
+
+    expect(result).toEqual({
+      ownership: {
+        [OWN_EXISTING]: 'own',
+        [OWN_ABSENT]: 'absent',
+        [OWN_MISMATCH]: 'other',
+      },
+    });
+    expect(set).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('fio composto de terceiro: nunca lê o Firestore nem expõe existência ou campos', async () => {
+    const THIRD_EXISTS = '5511975526876__partner-b';
+    const THIRD_ABSENT = '5511975521111__partner-b';
+    const { db, getAll, docGet } = createDb({
+      [THIRD_EXISTS]: { userId: 'partner-b', customerName: 'Segredo de B' },
+    });
+
+    const result = await checkWhatsAppChatOwnershipCore({
+      request: {
+        data: {
+          phones: [THIRD_EXISTS, THIRD_ABSENT],
+        },
+      },
+      db,
+      assertActiveSession: sessionOf('partner-a', 'user', true),
+      normalizePhone,
+    });
+
+    expect(result).toEqual({
+      ownership: {
+        [THIRD_EXISTS]: 'other',
+        [THIRD_ABSENT]: 'other',
+      },
+    });
+    expect(getAll).not.toHaveBeenCalled();
+    expect(docGet).not.toHaveBeenCalled();
+  });
+
+  it('lote misto: telefone puro + composto próprio + composto de terceiro preserva contrato', async () => {
+    const PURE_OWN = '5511999990001';
+    const PURE_OTHER = '5511999990002';
+    const COMP_OWN = '5511999990002__partner-a';
+    const COMP_THIRD = '5511999990001__partner-b';
+    const { db, getAll } = createDb({
+      [PURE_OWN]: { userId: 'partner-a' },
+      [PURE_OTHER]: { userId: 'partner-b' },
+      [COMP_OWN]: { userId: 'partner-a' },
+      [COMP_THIRD]: { userId: 'partner-b' },
+    });
+
+    const result = await checkWhatsAppChatOwnershipCore({
+      request: {
+        data: {
+          phones: [PURE_OWN, PURE_OTHER, COMP_OWN, COMP_THIRD, `${PURE_OTHER}__`],
+        },
+      },
+      db,
+      assertActiveSession: sessionOf('partner-a', 'user', true),
+      normalizePhone,
+    });
+
+    expect(result).toEqual({
+      ownership: {
+        [PURE_OWN]: 'own',
+        [PURE_OTHER]: 'other',
+        [COMP_OWN]: 'own',
+        [COMP_THIRD]: 'other',
+      },
+    });
+    // Apenas PURE_OWN, PURE_OTHER e COMP_OWN são lidos — COMP_THIRD não é consultado.
+    expect(getAll).toHaveBeenCalledTimes(1);
+    expect(getAll.mock.calls[0].map((ref: any) => ref.id)).toEqual([
+      PURE_OWN,
+      PURE_OTHER,
+      COMP_OWN,
+    ]);
+  });
 });

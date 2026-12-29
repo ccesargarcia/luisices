@@ -1,7 +1,8 @@
 const { HttpsError } = require('../common/runtimeCompat');
+const { normalizeScopeResult } = require('./chatScope');
 
 async function markWhatsAppChatReadCore({ request, db, chatScope, normalizePhone, serverTimestamp }) {
-  const { phone } = request.data || {};
+  const { phone, chatId } = request.data || {};
   if (typeof phone !== 'string' || !phone.trim()) {
     throw new HttpsError('invalid-argument', 'Telefone do chat é obrigatório.');
   }
@@ -9,8 +10,11 @@ async function markWhatsAppChatReadCore({ request, db, chatScope, normalizePhone
   if (!/^55\d{10,11}$/.test(cleanPhone)) {
     throw new HttpsError('invalid-argument', 'Número de WhatsApp inválido.');
   }
-  await chatScope(request, cleanPhone);
-  await db.collection('whatsapp_chats').doc(cleanPhone).update({
+  const scope = chatId != null && chatId !== ''
+    ? await chatScope(request, cleanPhone, { chatId })
+    : await chatScope(request, cleanPhone);
+  const { chatId: targetChatId } = normalizeScopeResult(scope, cleanPhone);
+  await db.collection('whatsapp_chats').doc(targetChatId).update({
     unreadCount: 0,
     updatedAt: serverTimestamp(),
   });
@@ -18,7 +22,7 @@ async function markWhatsAppChatReadCore({ request, db, chatScope, normalizePhone
 }
 
 async function ensureWhatsAppConversationCore({ request, db, chatScope, normalizePhone, serverTimestamp }) {
-  const { phone, customerName, customerId } = request.data || {};
+  const { phone, customerName, customerId, chatId } = request.data || {};
   if (typeof phone !== 'string' || !phone.trim()) {
     throw new HttpsError('invalid-argument', 'Telefone do chat é obrigatório.');
   }
@@ -42,8 +46,12 @@ async function ensureWhatsAppConversationCore({ request, db, chatScope, normaliz
       throw new HttpsError('invalid-argument', 'Cliente não corresponde ao telefone informado.');
     }
   }
-  const chatOwner = await chatScope(request, cleanPhone, { customerId, create: true });
-  const chatRef = db.collection('whatsapp_chats').doc(cleanPhone);
+  const scopeOptions = chatId != null && chatId !== ''
+    ? { customerId, chatId, create: true }
+    : { customerId, create: true };
+  const scope = await chatScope(request, cleanPhone, scopeOptions);
+  const { owner: chatOwner, chatId: targetChatId } = normalizeScopeResult(scope, cleanPhone);
+  const chatRef = db.collection('whatsapp_chats').doc(targetChatId);
   // A assinatura da lista (subscribeConversations) ordena por
   // lastMessageTimestamp, e o Firestore EXCLUI da query documentos sem
   // o campo ordenado: uma conversa criada aqui sem ele nascia invisível
@@ -63,7 +71,7 @@ async function ensureWhatsAppConversationCore({ request, db, chatScope, normaliz
     const existingChat = await transaction.get(chatRef);
     const chatData = {
       userId: chatOwner,
-      id: cleanPhone,
+      id: targetChatId,
       phone: cleanPhone,
       customerName: customerName || cleanPhone,
       customerId: customerId || null,
@@ -74,7 +82,9 @@ async function ensureWhatsAppConversationCore({ request, db, chatScope, normaliz
     }
     transaction.set(chatRef, chatData, { merge: true });
   });
-  return { success: true };
+  return scope && typeof scope === 'object'
+    ? { success: true, chatId: targetChatId }
+    : { success: true };
 }
 
 module.exports = { markWhatsAppChatReadCore, ensureWhatsAppConversationCore };

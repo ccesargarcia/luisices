@@ -5,7 +5,7 @@ const { onRequest } = require('../common/sentryFunctions');
 const { EVOLUTION_API_KEY, ORIGIN_SECRET } = require('../common/secrets');
 const { validateOriginSecret } = require('../originProtection');
 const { withFirstInvocationSpan } = require('../common/sentry');
-const { persistIncomingMessage } = require('./persistMessage');
+const { processWebhookUpsertMessage } = require('./webhookCore');
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 let moduleInitializationMs = null;
@@ -71,38 +71,22 @@ const evolutionWhatsAppWebhook = onRequest(
             }
             const nowIso = new Date().toISOString();
 
-            const scopedChat = await getFirestore().collection('whatsapp_chats').doc(cleanPhone).get();
-            const chatData = scopedChat.exists ? scopedChat.data() : {};
-            const chatOwner = chatData.userId || null;
-            // Instância compartilhada: contatos sem vínculo permanecem administrativos.
-            const customerName = chatData.customerName || cleanPhone;
-            const customerId = chatData.customerId || null;
-
-            const msgDocId = key?.id ? `wa_${key.id}` : null;
-            if (msgDocId) {
-              const msgRef = getFirestore().collection('whatsapp_messages').doc(msgDocId);
-              await persistIncomingMessage({
-                db: getFirestore(),
-                messageRef: msgRef,
-                chatRef: getFirestore().collection('whatsapp_chats').doc(cleanPhone),
-                message: {
-                  userId: chatOwner,
-                  chatId: cleanPhone,
-                  phone: cleanPhone,
-                  customerName,
-                  customerId,
-                  sender: fromMe ? 'me' : 'customer',
-                  text: messageText,
-                  status: fromMe ? 'sent' : 'received',
-                  timestamp: nowIso,
-                  evolutionMessageId: key.id,
-                },
-                increment: FieldValue.increment,
-                serverTimestamp: FieldValue.serverTimestamp,
-              });
-            } else {
+            const outcome = await processWebhookUpsertMessage({
+              db: getFirestore(),
+              cleanPhone,
+              fromMe,
+              messageText,
+              evolutionMessageId: key?.id,
+              nowIso,
+              increment: FieldValue.increment,
+              serverTimestamp: FieldValue.serverTimestamp,
+            });
+            if (outcome.ignored === 'missing_message_id') {
               console.warn('[evolutionWhatsAppWebhook] Evento sem message key.id ignorado.');
               return res.status(200).json({ received: true, ignored: 'missing_message_id' });
+            }
+            if (outcome.ignored === 'uncorrelated_from_me_with_composite_chat') {
+              return res.status(200).json({ received: true, ignored: outcome.ignored });
             }
           }
         }

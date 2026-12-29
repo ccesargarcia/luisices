@@ -11,12 +11,12 @@ const {
   assertActiveSession,
 } = require('../common/helpers');
 const { withFirstInvocationSpan } = require('../common/sentry');
-const { authorizeChat } = require('./chatScope');
+const { resolveAuthorizedChat } = require('./chatScope');
 const { isAuthorizedForWhatsApp } = require('./authorization');
 const { syncWhatsAppChatMessagesCore } = require('./syncCore');
 
 let moduleInitializationMs = null;
-const chatScope = (request, phone, options = {}) => authorizeChat(request, phone, {
+const chatScope = (request, phone, options = {}) => resolveAuthorizedChat(request, phone, {
   db: getFirestore(), assertActiveSession, ...options,
 });
 
