@@ -109,13 +109,19 @@ describe('P2 recuperação de fio composto fora do limit(100)', () => {
     container.remove();
   });
 
-  function mountHook(customers: Customer[], uid: string) {
+  function mountHook(
+    customers: Customer[],
+    uid: string,
+    options?: { conversations?: WhatsAppConversation[]; isAdmin?: boolean }
+  ) {
     let latest: ReadonlyMap<string, WhatsAppConversation | null> = new Map();
+    const conversations = options?.conversations ?? [];
+    const isAdmin = options?.isAdmin ?? false;
     function Harness() {
       latest = useWhatsAppMissingChatDocs({
-        conversations: [],
+        conversations,
         customers,
-        viewer: { uid, isAdmin: false },
+        viewer: { uid, isAdmin },
       });
       return null;
     }
@@ -252,5 +258,142 @@ describe('P2 recuperação de fio composto fora do limit(100)', () => {
       deferredState.active = false;
       deferredState.updaters.length = 0;
     }
+  });
+
+  it('correção 14 (admin): legado na janela + composto de parceiro fora dela + cliente carregado recupera o composto com selo somente-leitura', async () => {
+    const subscribedDocIds: string[] = [];
+    subscribeConversationMock.mockImplementation((docId: string, onUpdate: any) => {
+      subscribedDocIds.push(docId);
+      queueMicrotask(() => {
+        if (docId === SCOPED_B) onUpdate(compositeDocB);
+        else onUpdate(null);
+      });
+      return () => {};
+    });
+
+    const customers = [makeCustomer('cust-a', OWNER_A), makeCustomer('cust-b', OWNER_B)];
+    const hook = mountHook(customers, 'admin-1', {
+      conversations: [legacyDocA],
+      isAdmin: true,
+    });
+    await hook.render();
+    await act(async () => {
+      await flushMicrotasks(10);
+    });
+
+    expect(subscribedDocIds).toContain(SCOPED_B);
+    expect(hook.getResolved().get(SCOPED_B)).toEqual(compositeDocB);
+
+    const list = buildWhatsAppConversationList({
+      conversations: [legacyDocA],
+      customers,
+      orders: [],
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+      resolvedChatDocs: hook.getResolved(),
+    });
+    expect(list.map((c) => c.id)).toEqual([PHONE, SCOPED_B]);
+    const compositeRow = list.find((c) => c.id === SCOPED_B);
+    expect(compositeRow).toBeDefined();
+    expect(compositeRow!.userId).toBe(OWNER_B);
+    expect(compositeRow!.readOnly).toBe(true);
+    expect(compositeRow!.lastMessageText).toBe('Oi da B');
+  });
+
+  it('correção 14 (não-admin): mesmo cenário nunca assina composto alheio', async () => {
+    const subscribedDocIds: string[] = [];
+    subscribeConversationMock.mockImplementation((docId: string, _onUpdate: any, onError: any) => {
+      subscribedDocIds.push(docId);
+      queueMicrotask(() => onError(new Error('permission-denied')));
+      return () => {};
+    });
+    checkChatOwnershipMock.mockResolvedValue({ [PHONE]: 'other' });
+
+    const customers = [makeCustomer('cust-b', OWNER_B)];
+    const hook = mountHook(customers, OWNER_A, {
+      conversations: [legacyDocA],
+      isAdmin: false,
+    });
+    await hook.render();
+    await act(async () => {
+      await flushMicrotasks(10);
+    });
+
+    expect(subscribedDocIds).not.toContain(SCOPED_B);
+    expect(hook.getResolved().has(SCOPED_B)).toBe(false);
+  });
+
+  it('correção 14 (admin): sem cliente carregado para o telefone ou composto já listado, não assina composto', async () => {
+    const subscribedDocIds: string[] = [];
+    subscribeConversationMock.mockImplementation((docId: string, onUpdate: any) => {
+      subscribedDocIds.push(docId);
+      queueMicrotask(() => onUpdate(null));
+      return () => {};
+    });
+
+    const hookNoCustomer = mountHook([], 'admin-1', {
+      conversations: [legacyDocA],
+      isAdmin: true,
+    });
+    await hookNoCustomer.render();
+    await act(async () => {
+      await flushMicrotasks(5);
+    });
+    expect(subscribedDocIds).toEqual([]);
+
+    const hookAlreadyListed = mountHook([makeCustomer('cust-b', OWNER_B)], 'admin-1', {
+      conversations: [legacyDocA, compositeDocB],
+      isAdmin: true,
+    });
+    await hookAlreadyListed.render();
+    await act(async () => {
+      await flushMicrotasks(5);
+    });
+    expect(subscribedDocIds).not.toContain(SCOPED_B);
+  });
+
+  it('correção 15 (admin): legado na janela com userId = dono do cliente não impede recuperação do composto desse mesmo dono', async () => {
+    const legacyDocB: WhatsAppConversation = {
+      ...legacyDocA,
+      id: PHONE,
+      userId: OWNER_B,
+      customerId: 'cust-b-legacy',
+      customerName: 'Legado da B',
+      lastMessageText: 'Legado da B',
+    };
+    const subscribedDocIds: string[] = [];
+    subscribeConversationMock.mockImplementation((docId: string, onUpdate: any) => {
+      subscribedDocIds.push(docId);
+      queueMicrotask(() => {
+        if (docId === SCOPED_B) onUpdate(compositeDocB);
+        else onUpdate(null);
+      });
+      return () => {};
+    });
+
+    const customers = [makeCustomer('cust-b', OWNER_B)];
+    const hook = mountHook(customers, 'admin-1', {
+      conversations: [legacyDocB],
+      isAdmin: true,
+    });
+    await hook.render();
+    await act(async () => {
+      await flushMicrotasks(10);
+    });
+
+    expect(subscribedDocIds).toContain(SCOPED_B);
+    expect(hook.getResolved().get(SCOPED_B)).toEqual(compositeDocB);
+
+    const list = buildWhatsAppConversationList({
+      conversations: [legacyDocB],
+      customers,
+      orders: [],
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+      resolvedChatDocs: hook.getResolved(),
+    });
+    expect(list.map((c) => c.id)).toEqual([PHONE, SCOPED_B]);
   });
 });

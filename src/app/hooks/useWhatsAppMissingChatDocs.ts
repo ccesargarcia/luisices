@@ -88,6 +88,48 @@ export function useWhatsAppMissingChatDocs(params: {
     return missing;
   }, [conversations, customers]);
 
+  // Somente admin: quando o telefone já está representado na janela de 100
+  // por outro documento (ex.: o fio legado), recupera também os fios
+  // compostos `<phone>__<customer.userId>` de parceiros que ficaram fora
+  // da janela (follow-up P2 do #459). Não-admin NUNCA adiciona compostos
+  // de terceiros aqui (fronteira de isolamento).
+  const missingAdminCompositeDocIds = useMemo(() => {
+    if (!isAdmin) return new Set<string>();
+    const listedPhones = new Set<string>();
+    const listedIds = new Set<string>();
+    for (const chat of conversations) {
+      if (typeof chat.id === 'string' && chat.id) {
+        listedIds.add(chat.id);
+      }
+      const phone = normalizePhoneForWhatsApp(chat.phone);
+      if (phone) {
+        listedPhones.add(phone);
+      }
+    }
+    const missing = new Set<string>();
+    for (const cust of customers) {
+      const phone = normalizePhoneForWhatsApp(cust.phone);
+      const ownerUid = typeof cust.userId === 'string' && cust.userId ? cust.userId : null;
+      if (!phone || !ownerUid || !listedPhones.has(phone)) continue;
+      const compositeId = `${phone}__${ownerUid}`;
+      if (!listedIds.has(compositeId)) {
+        missing.add(compositeId);
+      }
+    }
+    return missing;
+  }, [isAdmin, conversations, customers]);
+
+  const missingDocIds = useMemo(() => {
+    if (!isAdmin || missingAdminCompositeDocIds.size === 0) {
+      return missingCustomerPhones;
+    }
+    const ids = new Set<string>(missingCustomerPhones);
+    for (const compositeId of missingAdminCompositeDocIds) {
+      ids.add(compositeId);
+    }
+    return ids;
+  }, [missingCustomerPhones, missingAdminCompositeDocIds, isAdmin]);
+
   useEffect(() => {
     const subscriptions = missingDocSubscriptionsRef.current;
     // TROCA DE PAPEL/CONTA com a tela montada (promoção a admin ao
@@ -274,8 +316,8 @@ export function useWhatsAppMissingChatDocs(params: {
         }
       });
     };
-    // Assina os telefones faltantes ainda sem assinatura.
-    for (const phone of missingCustomerPhones) {
+    // Assina os documentos faltantes ainda sem assinatura.
+    for (const phone of missingDocIds) {
       if (subscriptions.has(phone)) continue;
       // Guarda de geração da assinatura: derrubada POR NÓS (troca
       // de papel, saída do conjunto faltante, desmontagem), ela não
@@ -339,11 +381,11 @@ export function useWhatsAppMissingChatDocs(params: {
         rawUnsubscribe();
       });
     }
-    // Derruba a assinatura dos telefones que não faltam mais (a
+    // Derruba a assinatura dos documentos que não faltam mais (a
     // conversa entrou na lista ou o cliente saiu da base) e limpa a
     // resolução deles: quem manda volta a ser a lista.
     for (const [phone, unsubscribe] of Array.from(subscriptions.entries())) {
-      if (!missingCustomerPhones.has(phone)) {
+      if (!missingDocIds.has(phone)) {
         unsubscribe();
         subscriptions.delete(phone);
         subscriptionTokensRef.current.delete(phone);
@@ -357,7 +399,7 @@ export function useWhatsAppMissingChatDocs(params: {
         });
       }
     }
-  }, [missingCustomerPhones, isAdmin, viewerUid]);
+  }, [missingDocIds, isAdmin, viewerUid]);
 
   // Ao desmontar a tela, nenhuma assinatura de documento faltante
   // sobrevive.
