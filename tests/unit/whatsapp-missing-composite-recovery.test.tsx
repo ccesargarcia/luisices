@@ -6,10 +6,33 @@ import type { Customer, WhatsAppConversation } from '../../src/app/types';
 import { FOREIGN_CHAT_OWNER_SENTINEL } from '../../src/app/utils/whatsappConversationAccess';
 import { buildWhatsAppConversationList } from '../../src/app/utils/whatsappConversationMerge';
 
-const { subscribeConversationMock, checkChatOwnershipMock } = vi.hoisted(() => ({
+const { subscribeConversationMock, checkChatOwnershipMock, deferredState } = vi.hoisted(() => ({
   subscribeConversationMock: vi.fn(),
   checkChatOwnershipMock: vi.fn(),
+  deferredState: {
+    active: false,
+    updaters: [] as Array<(prev: any) => any>,
+  },
 }));
+
+vi.mock('react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react')>();
+  return {
+    ...actual,
+    useState: (initial: any) => {
+      const [state, realSetter] = actual.useState(initial);
+      if (!deferredState.active) return [state, realSetter];
+      const deferredSetter = (update: any) => {
+        if (typeof update === 'function') {
+          deferredState.updaters.push(update);
+        } else {
+          realSetter(update);
+        }
+      };
+      return [state, deferredSetter];
+    },
+  };
+});
 
 vi.mock('../../src/services/firebaseWhatsAppService', () => ({
   firebaseWhatsAppService: {
@@ -196,5 +219,38 @@ describe('P2 recuperação de fio composto fora do limit(100)', () => {
       resolvedChatDocs: hook.getResolved(),
     });
     expect(list).toEqual([]);
+  });
+
+  it('updater adiado (batching do React): assinatura do fio composto começa mesmo sem executar setState sincronamente', async () => {
+    deferredState.active = true;
+    deferredState.updaters.length = 0;
+
+    try {
+      const subscribedDocIds: string[] = [];
+      subscribeConversationMock.mockImplementation((docId: string, onUpdate: any, onError: any) => {
+        subscribedDocIds.push(docId);
+        queueMicrotask(() => {
+          if (docId === PHONE) onError(new Error('permission-denied'));
+          else if (docId === SCOPED_B) onUpdate(compositeDocB);
+          else onError(new Error('permission-denied'));
+        });
+        return () => {};
+      });
+      checkChatOwnershipMock.mockResolvedValue({ [PHONE]: 'other' });
+
+      const customers = [makeCustomer('cust-b', OWNER_B)];
+      const hook = mountHook(customers, OWNER_B);
+      await hook.render();
+      await act(async () => {
+        await flushMicrotasks(10);
+      });
+
+      // Nenhum updater foi executado ainda, mas a assinatura do composto já deve ter começado!
+      expect(deferredState.updaters.length).toBeGreaterThan(0);
+      expect(subscribedDocIds).toContain(SCOPED_B);
+    } finally {
+      deferredState.active = false;
+      deferredState.updaters.length = 0;
+    }
   });
 });

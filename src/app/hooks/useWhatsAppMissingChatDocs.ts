@@ -149,7 +149,17 @@ export function useWhatsAppMissingChatDocs(params: {
                   pendingOwnershipPhonesRef.current.delete(p);
                 }
               }
-              const otherPhonesForCompositeCheck: Array<[string, number]> = [];
+              // Calcula os alvos de checagem de fio composto FORA do updater
+              // de estado (o React pode adiar o updater para a fase de render):
+              // assim o loop abaixo nunca depende de efeito colateral do updater.
+              const otherPhonesForCompositeCheck: Array<[string, number]> = viewerUid
+                ? chunk.filter(
+                    ([p, tok]) =>
+                      subscriptionTokensRef.current.get(p) === tok &&
+                      subscriptions.has(p) &&
+                      ownership?.[p] === 'other'
+                  )
+                : [];
               setResolvedChatDocs((prev) => {
                 let next: Map<string, WhatsAppConversation | null> | null = null;
                 const ensureNext = () => {
@@ -168,9 +178,6 @@ export function useWhatsAppMissingChatDocs(params: {
                     if (prev.get(p) !== null) ensureNext().set(p, null);
                   } else if (status === 'other') {
                     ensureNext().set(p, createForeignChatOwnershipMarker(p));
-                    if (viewerUid) {
-                      otherPhonesForCompositeCheck.push([p, tok]);
-                    }
                   } else if (status === 'own') {
                     // Documento é do próprio parceiro (Rules permitem a
                     // leitura): não sintetizar por cima; remove eventual
