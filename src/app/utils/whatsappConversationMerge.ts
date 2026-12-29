@@ -83,6 +83,7 @@ export function buildWhatsAppConversationList({
   const viewer = { uid: currentUserId, isAdmin };
   const map = new Map<string, WhatsAppConversation>();
   const phonesWithDoc = new Set<string>();
+  const entriesByPhone = new Map<string, WhatsAppConversation[]>();
   const allowedPhones = new Set<string>();
   const allowedCustomerIds = new Set<string>();
 
@@ -150,8 +151,17 @@ export function buildWhatsAppConversationList({
       typeof chat.id === 'string' && chat.id.includes('__')
         ? chat.id
         : chat.phone;
+    const entry: WhatsAppConversation = { ...chat };
     phonesWithDoc.add(chatPhone);
-    map.set(mapKey, { ...chat });
+    map.set(mapKey, entry);
+    const prevEntries = entriesByPhone.get(chatPhone);
+    if (prevEntries) {
+      const idx = prevEntries.findIndex((e) => (e.id || e.phone) === mapKey);
+      if (idx >= 0) prevEntries[idx] = entry;
+      else prevEntries.push(entry);
+    } else {
+      entriesByPhone.set(chatPhone, [entry]);
+    }
   };
 
   for (const chat of conversations) {
@@ -188,31 +198,46 @@ export function buildWhatsAppConversationList({
       return oPhone === cleanPhone || (cust.id && o.customerId === cust.id);
     });
 
-    if (map.has(cleanPhone)) {
-      const existing = map.get(cleanPhone)!;
-      // O vínculo gravado na conversa manda: com customerId gravado, a
-      // identidade (nome/id) e os pedidos exibidos são os do cliente
-      // vinculado — nunca os do cliente casado por telefone, que pode ser
-      // de outro parceiro (o envio confere o vínculo no servidor).
-      const recordedId =
-        typeof existing.customerId === 'string' && existing.customerId
-          ? existing.customerId
-          : null;
-      if (recordedId) {
-        const linkedOrders = orders.filter((o) => {
-          const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
-          return o.customerId === recordedId || oPhone === cleanPhone;
-        });
-        existing.orderCount = linkedOrders.length;
-        if (linkedOrders.length > 0) {
-          existing.lastOrderSummary = `${linkedOrders[0].productName} (${linkedOrders[0].quantity} un)`;
-        }
-      } else {
-        existing.customerName = cust.name || existing.customerName;
-        existing.customerId = cust.id;
-        existing.orderCount = custOrders.length;
-        if (custOrders.length > 0) {
-          existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
+    const existingEntries = entriesByPhone.get(cleanPhone);
+    if (existingEntries && existingEntries.length > 0) {
+      // Enriquece cada fio registrado para o telefone sem cruzar entre donos:
+      // - Fio com `customerId` gravado só recebe pedidos daquele vínculo
+      //   (ou, quando não há colisão de fios no mesmo telefone, do telefone).
+      // - Fio sem `customerId` gravado só recebe identidade/pedidos do cliente
+      //   quando não pertence a outro dono distinto do cliente.
+      const hasMultipleEntries = existingEntries.length > 1;
+      for (const existing of existingEntries) {
+        const recordedId =
+          typeof existing.customerId === 'string' && existing.customerId
+            ? existing.customerId
+            : null;
+        if (recordedId) {
+          if (hasMultipleEntries && recordedId !== cust.id && existing.userId !== cust.userId) {
+            continue;
+          }
+          const linkedOrders = orders.filter((o) => {
+            const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
+            return o.customerId === recordedId || (!hasMultipleEntries && oPhone === cleanPhone);
+          });
+          existing.orderCount = linkedOrders.length;
+          if (linkedOrders.length > 0) {
+            existing.lastOrderSummary = `${linkedOrders[0].productName} (${linkedOrders[0].quantity} un)`;
+          }
+        } else {
+          if (
+            hasMultipleEntries &&
+            existing.userId &&
+            cust.userId &&
+            existing.userId !== cust.userId
+          ) {
+            continue;
+          }
+          existing.customerName = cust.name || existing.customerName;
+          existing.customerId = cust.id;
+          existing.orderCount = custOrders.length;
+          if (custOrders.length > 0) {
+            existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
+          }
         }
       }
     } else if (phonesWithDoc.has(cleanPhone) || resolvedExistingPhones.has(cleanPhone)) {

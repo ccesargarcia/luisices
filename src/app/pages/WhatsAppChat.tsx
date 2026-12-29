@@ -407,7 +407,7 @@ export function WhatsAppChat() {
     const tempId = `opt_${Date.now()}_${secureRandomId()}`;
     const tempMsg: WhatsAppMessage = {
       id: tempId,
-      chatId: selectedPhone,
+      chatId: activeChatDocKey || selectedPhone,
       phone: selectedPhone,
       customerName: activeCustomer?.name,
       customerId: activeCustomer?.customerId,

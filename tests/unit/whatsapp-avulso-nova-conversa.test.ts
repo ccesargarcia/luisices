@@ -258,15 +258,15 @@ describe('Número avulso abre conversa NOVA do próprio parceiro (sem cruzar dad
     expect(db.read('whatsapp_chats', PHONE)?.unreadCount).toBe(5);
   });
 
-  it('5. syncWhatsAppChatMessagesCore grava no fio composto com messageDocId isolado sem sobrescrever msg da parceira A', async () => {
+  it('5. P1 (fail-closed): sync em fio composto NÃO consulta Evolution nem importa histórico da instância compartilhada', async () => {
     const scopedId = `${PHONE}__${OWNER_B}`;
     const db = createInMemoryDb({
       whatsapp_chats: {
         [PHONE]: { id: PHONE, phone: PHONE, userId: OWNER_A, lastMessageText: 'Original A' },
-        [scopedId]: { id: scopedId, phone: PHONE, userId: OWNER_B, lastMessageText: '' },
+        [scopedId]: { id: scopedId, phone: PHONE, userId: OWNER_B, lastMessageText: 'Msg própria B' },
       },
       whatsapp_messages: {
-        wa_EVO1: { chatId: PHONE, phone: PHONE, userId: OWNER_A, text: 'Msg original da A' },
+        wa_EVO1: { chatId: PHONE, phone: PHONE, userId: OWNER_A, text: 'Segredo da parceira A' },
       },
     });
 
@@ -274,9 +274,14 @@ describe('Número avulso abre conversa NOVA do próprio parceiro (sem cruzar dad
       ok: true,
       json: async () => [
         {
-          key: { id: 'EVO1', fromMe: true },
-          message: { conversation: 'Texto sincronizado' },
+          key: { id: 'EVO_LEAK', fromMe: true },
+          message: { conversation: 'Histórico secreto da parceira A na Evolution' },
           messageTimestamp: 1735390000,
+        },
+        {
+          key: { id: 'EVO1', fromMe: false },
+          message: { conversation: 'Resposta recebida na conversa da A' },
+          messageTimestamp: 1735390100,
         },
       ],
     });
@@ -298,24 +303,64 @@ describe('Número avulso abre conversa NOVA do próprio parceiro (sem cruzar dad
       fetchImpl: fetchMock,
     });
 
-    expect(res.success).toBe(true);
-    // Mensagem original da parceira A intacta.
+    expect(res).toMatchObject({ success: false, count: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Nenhuma mensagem da instância compartilhada entrou no fio de B.
+    expect(db.listIds('whatsapp_messages')).toEqual(['wa_EVO1']);
     expect(db.read('whatsapp_messages', 'wa_EVO1')).toMatchObject({
       chatId: PHONE,
       userId: OWNER_A,
-      text: 'Msg original da A',
+      text: 'Segredo da parceira A',
     });
-    // Mensagem do parceiro B isolada em outro docId e chatId.
-    const scopedMsgId = `wa_${scopedId}_EVO1`;
-    expect(db.read('whatsapp_messages', scopedMsgId)).toMatchObject({
-      chatId: scopedId,
-      phone: PHONE,
-      userId: OWNER_B,
-      text: 'Texto sincronizado',
-    });
-    // Resumo da A intacto; resumo da B atualizado.
+    // Resumos de A e B permanecem intactos.
     expect(db.read('whatsapp_chats', PHONE)?.lastMessageText).toBe('Original A');
-    expect(db.read('whatsapp_chats', scopedId)?.lastMessageText).toBe('Texto sincronizado');
+    expect(db.read('whatsapp_chats', scopedId)?.lastMessageText).toBe('Msg própria B');
+  });
+
+  it('5b. P1 regressão: fio legado (sem colisão) continua sincronizando normalmente', async () => {
+    const db = createInMemoryDb({
+      whatsapp_chats: {
+        [PHONE]: { id: PHONE, phone: PHONE, userId: OWNER_A, lastMessageText: '' },
+      },
+    });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          key: { id: 'EVO_LEGACY', fromMe: true },
+          message: { conversation: 'Histórico legado da A' },
+          messageTimestamp: 1735390000,
+        },
+      ],
+    });
+
+    const res = await syncWhatsAppChatMessagesCore({
+      request: { data: { phone: PHONE } },
+      db,
+      chatScope: (request: any, phone: string, opts: any = {}) =>
+        chatScopeModule.resolveAuthorizedChat(request, phone, {
+          db,
+          assertActiveSession: sessionFor(OWNER_A),
+          ...opts,
+        }),
+      normalizePhone,
+      apiKey: 'secret',
+      apiUrl: 'https://example.invalid',
+      instance: 'inst',
+      serverTimestamp,
+      fetchImpl: fetchMock,
+    });
+
+    expect(res).toMatchObject({ success: true, count: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(db.read('whatsapp_messages', 'wa_EVO_LEGACY')).toMatchObject({
+      chatId: PHONE,
+      phone: PHONE,
+      userId: OWNER_A,
+      text: 'Histórico legado da A',
+    });
+    expect(db.read('whatsapp_chats', PHONE)?.lastMessageText).toBe('Histórico legado da A');
   });
 
   it('6. recomputeWhatsAppChatSummary recalcula apenas o chatId informado sem cruzar com o outro fio', async () => {
@@ -410,5 +455,86 @@ describe('Número avulso abre conversa NOVA do próprio parceiro (sem cruzar dad
     });
     expect(partnerBList.map((c) => c.id)).toEqual([scopedId]);
     expect(partnerBList[0].readOnly).toBe(false);
+  });
+
+  it('9. P2: fio composto herda enriquecimento de pedidos do cliente do viewer e aparece no filtro with_orders', async () => {
+    const { mergeWhatsAppConversations } = await import('../../src/app/utils/whatsappConversationMerge');
+    const scopedId = `${PHONE}__${OWNER_B}`;
+    const conversations: WhatsAppConversation[] = [
+      {
+        id: PHONE,
+        phone: PHONE,
+        customerName: 'Cliente da A',
+        customerId: 'cust-a',
+        userId: OWNER_A,
+        lastMessageText: 'Oi da A',
+        lastMessageTimestamp: '2026-12-28T10:00:00.000Z',
+        lastMessageSender: 'me',
+        unreadCount: 0,
+      },
+      {
+        id: scopedId,
+        phone: PHONE,
+        customerName: 'Cliente da B',
+        customerId: 'cust-b',
+        userId: OWNER_B,
+        lastMessageText: 'Oi da B',
+        lastMessageTimestamp: '2026-12-28T11:00:00.000Z',
+        lastMessageSender: 'me',
+        unreadCount: 0,
+      },
+    ];
+    const customers = [
+      {
+        id: 'cust-b',
+        name: 'Cliente da B',
+        phone: PHONE,
+        userId: OWNER_B,
+        createdAt: '2026-12-01T00:00:00.000Z',
+      },
+    ] as any[];
+    const orders = [
+      {
+        id: 'ord-b-1',
+        customerId: 'cust-b',
+        customerPhone: PHONE,
+        productName: 'Topo de bolo',
+        quantity: 2,
+      },
+    ] as any[];
+
+    const partnerBWithOrders = mergeWhatsAppConversations({
+      conversations,
+      customers,
+      orders,
+      filterMode: 'with_orders',
+      searchQuery: '',
+      isAdmin: false,
+      currentUserId: OWNER_B,
+      isFilterActive: false,
+    });
+
+    expect(partnerBWithOrders).toHaveLength(1);
+    expect(partnerBWithOrders[0]).toMatchObject({
+      id: scopedId,
+      phone: PHONE,
+      orderCount: 1,
+      lastOrderSummary: 'Topo de bolo (2 un)',
+      readOnly: false,
+    });
+
+    // No admin, o cliente/pedido de B enriquece o fio de B sem cruzar para o fio legado de A.
+    const adminList = buildWhatsAppConversationList({
+      conversations,
+      customers,
+      orders,
+      isAdmin: true,
+      currentUserId: ADMIN_UID,
+      isFilterActive: false,
+    });
+    const adminRowB = adminList.find((c) => c.id === scopedId);
+    const adminRowA = adminList.find((c) => c.id === PHONE);
+    expect(adminRowB).toMatchObject({ orderCount: 1, lastOrderSummary: 'Topo de bolo (2 un)' });
+    expect(adminRowA?.orderCount).toBeUndefined();
   });
 });

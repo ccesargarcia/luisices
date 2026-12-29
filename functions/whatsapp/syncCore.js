@@ -29,6 +29,19 @@ async function syncWhatsAppChatMessagesCore({
     ? await chatScope(request, cleanPhone, { chatId })
     : await chatScope(request, cleanPhone);
   const { owner: chatOwner, chatId: targetChatId } = normalizeScopeResult(scope, cleanPhone);
+  // P1 (fail-closed): fios compostos (<phone>__<uid>) existem porque o
+  // mesmo telefone já pertence a outro parceiro na instância compartilhada
+  // do Evolution. Como /chat/findMessages consulta apenas por remoteJid sem
+  // autoria de parceiro, NÃO há prova verificável de quais mensagens
+  // pertencem ao solicitante — portanto nunca importamos histórico
+  // compartilhado para um fio composto.
+  if (targetChatId !== cleanPhone) {
+    return {
+      success: false,
+      count: 0,
+      message: 'Sincronização de histórico indisponível neste fio separado para proteger a privacidade entre parceiros.',
+    };
+  }
   const remoteJid = cleanPhone.includes('@') ? cleanPhone : `${cleanPhone}@s.whatsapp.net`;
 
   try {
