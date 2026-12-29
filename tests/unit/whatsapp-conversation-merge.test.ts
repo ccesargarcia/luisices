@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { mergeWhatsAppConversations } from '../../src/app/utils/whatsappConversationMerge';
+import {
+  isSyntheticWhatsAppConversationId,
+  mergeWhatsAppConversations,
+  SYNTHETIC_CONVERSATION_ID_PREFIX,
+} from '../../src/app/utils/whatsappConversationMerge';
 import { Customer, Order, WhatsAppConversation } from '../../src/app/types';
 
 /**
@@ -681,5 +685,238 @@ describe('mergeWhatsAppConversations — conversa sem telefone fora do merge (bl
     const entryValid = validTwo.find((c) => c.id === PHONE);
     expect(entryValid!.orderCount).toBe(2);
     expect(entryValid!.lastOrderSummary).toBe('Vínculo Sem Dono (2 un)');
+  });
+
+  it('N1 rodada 9: só composto de B carregado (janela limit(100)) + cliente de A com donos conhecidos e diferentes não atribui A ao fio de B', () => {
+    const PHONE = '5511975526876';
+    const onlyChatB = {
+      id: `${PHONE}__partner-b`,
+      phone: PHONE,
+      userId: 'partner-b',
+      customerName: 'Conversa B',
+      customerId: undefined,
+      lastMessageText: 'Oi B',
+      lastMessageTimestamp: '2026-12-11T10:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const custA = {
+      id: 'cust-a',
+      userId: 'partner-a',
+      name: 'Cliente A',
+      phone: PHONE,
+    } as unknown as Customer;
+    const custB = {
+      id: 'cust-b',
+      userId: 'partner-b',
+      name: 'Cliente B',
+      phone: PHONE,
+    } as unknown as Customer;
+    const orderA = {
+      customerId: 'cust-a',
+      userId: 'partner-a',
+      customerPhone: PHONE,
+      productName: 'Produto A',
+      quantity: 2,
+    } as unknown as Order;
+    const orderB = {
+      customerId: 'cust-b',
+      userId: 'partner-b',
+      customerPhone: PHONE,
+      productName: 'Produto B',
+      quantity: 3,
+    } as unknown as Order;
+
+    const list = mergeWhatsAppConversations({
+      conversations: [onlyChatB],
+      customers: [custA, custB],
+      orders: [orderA, orderB],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe(`${PHONE}__partner-b`);
+    expect(list[0].customerId).toBe('cust-b');
+    expect(list[0].customerName).toBe('Cliente B');
+    expect(list[0].orderCount).toBe(1);
+    expect(list[0].lastOrderSummary).toBe('Produto B (3 un)');
+
+    // Sem custB na lista: o fio de B NÃO recebe identidade nem pedido de A.
+    const listOnlyCustA = mergeWhatsAppConversations({
+      conversations: [onlyChatB],
+      customers: [custA],
+      orders: [orderA],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+    expect(listOnlyCustA).toHaveLength(1);
+    expect(listOnlyCustA[0].customerId).toBeUndefined();
+    expect(listOnlyCustA[0].customerName).toBe('Conversa B');
+    expect(listOnlyCustA[0].orderCount || 0).toBe(0);
+    expect(listOnlyCustA[0].lastOrderSummary).toBeUndefined();
+  });
+
+  it('N2 rodada 9: dois clientes no mesmo telefone sem documento no escopo geram duas linhas sintetizadas distintas com donos e selos corretos', () => {
+    const PHONE = '5511975526876';
+    const custA = {
+      id: 'cust-a',
+      userId: 'partner-a',
+      name: 'Cliente A',
+      phone: PHONE,
+      createdAt: '2026-12-01T10:00:00.000Z',
+    } as unknown as Customer;
+    const custB = {
+      id: 'cust-b',
+      userId: 'partner-b',
+      name: 'Cliente B',
+      phone: PHONE,
+      createdAt: '2026-12-02T10:00:00.000Z',
+    } as unknown as Customer;
+    const orderA = {
+      customerId: 'cust-a',
+      userId: 'partner-a',
+      customerPhone: PHONE,
+      productName: 'Produto A',
+      quantity: 2,
+    } as unknown as Order;
+    const orderB = {
+      customerId: 'cust-b',
+      userId: 'partner-b',
+      customerPhone: PHONE,
+      productName: 'Produto B',
+      quantity: 5,
+    } as unknown as Order;
+
+    const list = mergeWhatsAppConversations({
+      conversations: [],
+      customers: [custA, custB],
+      orders: [orderA, orderB],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'partner-a',
+      isFilterActive: false,
+    });
+
+    expect(list).toHaveLength(2);
+    const rowA = list.find((c) => c.customerId === 'cust-a');
+    const rowB = list.find((c) => c.customerId === 'cust-b');
+    expect(rowA).toBeDefined();
+    expect(rowB).toBeDefined();
+    expect(rowA!.id).not.toBe(rowB!.id);
+    // Correção 13: IDs sintetizados vivem no namespace `synth:`, nunca no formato real <phone> ou <phone>__<uid>.
+    expect(rowA!.id.startsWith(SYNTHETIC_CONVERSATION_ID_PREFIX)).toBe(true);
+    expect(rowB!.id.startsWith(SYNTHETIC_CONVERSATION_ID_PREFIX)).toBe(true);
+    expect(isSyntheticWhatsAppConversationId(rowA!.id)).toBe(true);
+    expect(isSyntheticWhatsAppConversationId(rowB!.id)).toBe(true);
+    expect(rowA!.id).not.toContain('__');
+    expect(rowB!.id).not.toContain('__');
+    expect(rowA!.id).not.toBe(PHONE);
+    expect(rowB!.id).not.toBe(PHONE);
+    expect(rowA!.userId).toBe('partner-a');
+    expect(rowB!.userId).toBe('partner-b');
+    // viewer = partner-a (admin): linha própria editável, linha de partner-b somente-leitura.
+    expect(rowA!.readOnly).toBe(false);
+    expect(rowB!.readOnly).toBe(true);
+    expect(rowA!.orderCount).toBe(1);
+    expect(rowA!.lastOrderSummary).toBe('Produto A (2 un)');
+    expect(rowB!.orderCount).toBe(1);
+    expect(rowB!.lastOrderSummary).toBe('Produto B (5 un)');
+  });
+
+  it('correção 13: cliente único sintetizando usa namespace synth: (fora de <phone> e <phone>__<uid>) mantendo dados visíveis', () => {
+    const PHONE = '5511975526876';
+    const cust = {
+      id: 'cust-only',
+      userId: 'partner-a',
+      name: 'Cliente Único',
+      phone: PHONE,
+      createdAt: '2026-12-01T10:00:00.000Z',
+    } as unknown as Customer;
+    const ord = {
+      customerId: 'cust-only',
+      userId: 'partner-a',
+      customerPhone: PHONE,
+      productName: 'Bolo',
+      quantity: 1,
+    } as unknown as Order;
+
+    const list = mergeWhatsAppConversations({
+      conversations: [],
+      customers: [cust],
+      orders: [ord],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'partner-a',
+      isFilterActive: false,
+    });
+
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe(`${SYNTHETIC_CONVERSATION_ID_PREFIX}${PHONE}:cust-only`);
+    expect(isSyntheticWhatsAppConversationId(list[0].id)).toBe(true);
+    expect(isSyntheticWhatsAppConversationId(PHONE)).toBe(false);
+    expect(isSyntheticWhatsAppConversationId(`${PHONE}__partner-a`)).toBe(false);
+    expect(list[0].phone).toBe(PHONE);
+    expect(list[0].customerId).toBe('cust-only');
+    expect(list[0].customerName).toBe('Cliente Único');
+    expect(list[0].userId).toBe('partner-a');
+    expect(list[0].orderCount).toBe(1);
+    expect(list[0].lastOrderSummary).toBe('Bolo (1 un)');
+  });
+
+  it('correção 13: documento composto real carregado nunca é sobrescrito por síntese do mesmo telefone/dono', () => {
+    const PHONE = '5511975526876';
+    const realComposite = {
+      id: `${PHONE}__partner-b`,
+      phone: PHONE,
+      userId: 'partner-b',
+      customerId: 'cust-b',
+      customerName: 'Real B',
+      lastMessageText: 'Mensagem real B',
+      lastMessageTimestamp: '2026-12-11T10:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 2,
+    } as unknown as WhatsAppConversation;
+    const custA = {
+      id: 'cust-a',
+      userId: 'partner-a',
+      name: 'Cliente A',
+      phone: PHONE,
+      createdAt: '2026-12-01T10:00:00.000Z',
+    } as unknown as Customer;
+    const custB = {
+      id: 'cust-b',
+      userId: 'partner-b',
+      name: 'Cliente B',
+      phone: PHONE,
+      createdAt: '2026-12-02T10:00:00.000Z',
+    } as unknown as Customer;
+
+    const list = mergeWhatsAppConversations({
+      conversations: [realComposite],
+      customers: [custA, custB],
+      orders: [],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+
+    const realRow = list.find((c) => c.id === `${PHONE}__partner-b`);
+    expect(realRow).toBeDefined();
+    expect(realRow!.lastMessageText).toBe('Mensagem real B');
+    expect(realRow!.unreadCount).toBe(2);
+    expect(realRow!.userId).toBe('partner-b');
+    expect(realRow!.customerId).toBe('cust-b');
+    expect(isSyntheticWhatsAppConversationId(realRow!.id)).toBe(false);
   });
 });

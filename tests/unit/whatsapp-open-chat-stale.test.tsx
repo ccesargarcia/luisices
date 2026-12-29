@@ -275,4 +275,35 @@ describe('P2: WhatsAppChat descarta resultado tardio de abertura cancelada ou su
     expect(mocks.chatAreaProps.selectedPhone).toBe('5511888887777');
     expect(mocks.chatSidebarProps.selectedChatId).toBe('5511888887777');
   });
+
+  it('selecionar linha sintetizada (synth:) resolve via ensureConversation e nunca usa o ID sintético como documento', async () => {
+    const req = deferred<{ success: boolean; chatId: string }>();
+    mocks.ensureConversation.mockReturnValueOnce(req.promise);
+
+    await renderChat();
+
+    const synthId = 'synth:5511999990002:cust-2';
+    await act(async () => {
+      mocks.chatSidebarProps.onSelectChat('5511999990002', 'Cliente Dois', 'cust-2', synthId);
+    });
+
+    // Resolve pelo telefone + cliente (nunca passa synthId para ensureConversation).
+    expect(mocks.ensureConversation).toHaveBeenCalledTimes(1);
+    expect(mocks.ensureConversation).toHaveBeenCalledWith('5511999990002', 'Cliente Dois', 'cust-2');
+    // Enquanto pendente, não seleciona synthId nem assina mensagens com synthId.
+    expect(mocks.chatSidebarProps.selectedChatId).toBeNull();
+    expect(mocks.subscribeMessages).not.toHaveBeenCalled();
+
+    await act(async () => {
+      req.resolve({ success: true, chatId: '5511999990002__partner-b' });
+      await req.promise;
+    });
+
+    expect(mocks.chatAreaProps.selectedPhone).toBe('5511999990002');
+    expect(mocks.chatSidebarProps.selectedChatId).toBe('5511999990002__partner-b');
+    expect(mocks.subscribeMessages).toHaveBeenCalled();
+    const lastSubArgs = mocks.subscribeMessages.mock.calls.at(-1);
+    expect(lastSubArgs?.[5]).toBe('5511999990002__partner-b');
+    expect(mocks.subscribeMessages.mock.calls.some((call) => String(call[5] || '').startsWith('synth:'))).toBe(false);
+  });
 });

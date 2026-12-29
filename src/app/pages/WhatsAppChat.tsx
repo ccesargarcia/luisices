@@ -8,6 +8,7 @@ import { normalizePhoneForWhatsApp, formatPhoneForDisplay } from '../utils/whats
 import {
   buildWhatsAppConversationList,
   filterWhatsAppConversationsForDisplay,
+  isSyntheticWhatsAppConversationId,
 } from '../utils/whatsappConversationMerge';
 import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
 import { useWhatsAppMissingChatDocs } from '../hooks/useWhatsAppMissingChatDocs';
@@ -214,7 +215,10 @@ export function WhatsAppChat() {
 
   const selectedChatDocRetryRef = useRef<(() => void) | null>(null);
 
-  const activeChatDocKey = selectedChatId || selectedPhone;
+  const activeChatDocKey =
+    selectedChatId && !isSyntheticWhatsAppConversationId(selectedChatId)
+      ? selectedChatId
+      : selectedPhone;
 
   useEffect(() => {
     if (!activeChatDocKey) {
@@ -594,14 +598,40 @@ export function WhatsAppChat() {
   };
 
   const handleSelectChat = (phone: string, name?: string, custId?: string, chatId?: string) => {
-    openChatRequestIdRef.current += 1;
+    const requestId = ++openChatRequestIdRef.current;
     const clean = normalizePhoneForWhatsApp(phone);
+    if (!clean) return;
     // Trocar de conversa encerra o modo de seleção: seleção/diálogo da
     // conversa anterior nunca vazam para a próxima (em especial, para
     // uma conversa selada em somente leitura).
     setIsSelectionMode(false);
     setSelectedMessageIds(new Set());
     setMessageToDelete(null);
+
+    if (isSyntheticWhatsAppConversationId(chatId)) {
+      // Linha sintetizada: nunca usar o ID sintético como ID de documento.
+      // Resolve pelo telefone + cliente via ensureConversation, que decide
+      // o fio real no servidor (<phone> ou <phone>__<uid>).
+      const resolvedName = name || formatPhoneForDisplay(clean);
+      void firebaseWhatsAppService
+        .ensureConversation(clean, resolvedName, custId)
+        .then((res) => {
+          if (openChatRequestIdRef.current !== requestId) return;
+          setSelectedPhone(clean);
+          setSelectedChatId(res?.chatId || clean);
+          setActiveCustomer({
+            name: resolvedName,
+            phone: clean,
+            customerId: custId,
+          });
+        })
+        .catch((err: any) => {
+          if (openChatRequestIdRef.current !== requestId) return;
+          toast.error(err?.message || 'Não foi possível iniciar a conversa.');
+        });
+      return;
+    }
+
     setSelectedPhone(clean);
     setSelectedChatId(chatId || clean);
     if (name) {
