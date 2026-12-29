@@ -8,6 +8,7 @@ import { normalizePhoneForWhatsApp, formatPhoneForDisplay } from '../utils/whats
 import {
   buildWhatsAppConversationList,
   filterWhatsAppConversationsForDisplay,
+  isSyntheticWhatsAppConversationId,
 } from '../utils/whatsappConversationMerge';
 import { resolveWhatsAppActiveCustomer } from '../utils/whatsappActiveCustomer';
 import { useWhatsAppMissingChatDocs } from '../hooks/useWhatsAppMissingChatDocs';
@@ -49,6 +50,7 @@ export function WhatsAppChat() {
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [conversationError, setConversationError] = useState<string | null>(null);
   const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [activeCustomer, setActiveCustomer] = useState<{
     name: string;
     phone: string;
@@ -86,10 +88,17 @@ export function WhatsAppChat() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const openChatRequestIdRef = useRef(0);
+
+  useEffect(() => () => {
+    openChatRequestIdRef.current += 1;
+  }, []);
 
   React.useLayoutEffect(() => {
+    openChatRequestIdRef.current += 1;
     if (inputText.trim()) toast.warning('O texto não enviado foi descartado ao trocar de parceiro ou conta.');
     setSelectedPhone(null);
+    setSelectedChatId(null);
     setActiveCustomer(null);
     setMessages([]);
     setOptimisticMessages([]);
@@ -206,13 +215,18 @@ export function WhatsAppChat() {
 
   const selectedChatDocRetryRef = useRef<(() => void) | null>(null);
 
+  const activeChatDocKey =
+    selectedChatId && !isSyntheticWhatsAppConversationId(selectedChatId)
+      ? selectedChatId
+      : selectedPhone;
+
   useEffect(() => {
-    if (!selectedPhone) {
+    if (!activeChatDocKey) {
       selectedChatDocRetryRef.current = null;
       return;
     }
     const handle = subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
-      phone: selectedPhone,
+      phone: activeChatDocKey,
       viewer: { uid: user?.uid, isAdmin },
       subscribeConversation: firebaseWhatsAppService.subscribeConversation,
       checkChatOwnership: firebaseWhatsAppService.checkChatOwnership,
@@ -224,15 +238,15 @@ export function WhatsAppChat() {
       selectedChatDocRetryRef.current = null;
       handle.unsubscribe();
     };
-  }, [selectedPhone, isAdmin, user?.uid]);
+  }, [activeChatDocKey, isAdmin, user?.uid]);
 
   const selectedChatDoc =
-    selectedChatDocState && selectedChatDocState.phone === selectedPhone
+    selectedChatDocState && selectedChatDocState.phone === activeChatDocKey
       ? selectedChatDocState.chat
       : undefined;
 
   const selectedOwnershipUnresolvedAfterError =
-    selectedChatDocState && selectedChatDocState.phone === selectedPhone
+    selectedChatDocState && selectedChatDocState.phone === activeChatDocKey
       ? Boolean(selectedChatDocState.ownershipUnresolvedAfterError)
       : false;
 
@@ -313,18 +327,19 @@ export function WhatsAppChat() {
       },
       undefined,
       messageLimit,
-      isAdmin
+      isAdmin,
+      activeChatDocKey || undefined
     );
 
     // Fase 2: conversa selada NÃO é marcada como lida pelo admin — o
     // contador de não-lidas é do dono da conversa e o backend recusaria
     // a escrita (a chamada viraria unhandled rejection a cada abertura).
     if (!selectedReadOnly) {
-      firebaseWhatsAppService.markChatAsRead(selectedPhone);
+      firebaseWhatsAppService.markChatAsRead(selectedPhone, activeChatDocKey || undefined);
     }
 
     return () => { active = false; unsubscribe(); };
-  }, [selectedPhone, messageLimit, user?.uid, isAdmin, selectedReadOnly]);
+  }, [selectedPhone, activeChatDocKey, messageLimit, user?.uid, isAdmin, selectedReadOnly]);
 
   useEffect(() => {
     if (!selectedPhone) return;
@@ -402,7 +417,7 @@ export function WhatsAppChat() {
     const tempId = `opt_${Date.now()}_${secureRandomId()}`;
     const tempMsg: WhatsAppMessage = {
       id: tempId,
-      chatId: selectedPhone,
+      chatId: activeChatDocKey || selectedPhone,
       phone: selectedPhone,
       customerName: activeCustomer?.name,
       customerId: activeCustomer?.customerId,
@@ -426,7 +441,8 @@ export function WhatsAppChat() {
         selectedPhone,
         text,
         activeCustomer?.name,
-        activeCustomer?.customerId
+        activeCustomer?.customerId,
+        activeChatDocKey || undefined
       );
       setTimeout(() => {
         setOptimisticMessages((prev) => prev.filter((m) => m.id !== tempId));
@@ -455,7 +471,8 @@ export function WhatsAppChat() {
       const res = await firebaseWhatsAppService.deleteMessage(
         selectedPhone,
         messageToDelete.id,
-        messageToDelete.evolutionMessageId
+        messageToDelete.evolutionMessageId,
+        activeChatDocKey || undefined
       );
       toast.success(res.message || 'Mensagem apagada com sucesso!');
       setMessageToDelete(null);
@@ -475,7 +492,7 @@ export function WhatsAppChat() {
     if (!selectedPhone || syncingMessages) return;
     setSyncingMessages(true);
     try {
-      const res = await firebaseWhatsAppService.syncMessages(selectedPhone);
+      const res = await firebaseWhatsAppService.syncMessages(selectedPhone, activeChatDocKey || undefined);
       if (res.success) {
         toast.success(res.message || `${res.count || 0} mensagem(ns) sincronizada(s)!`);
       } else {
@@ -552,7 +569,12 @@ export function WhatsAppChat() {
     try {
       const results = await Promise.allSettled(
         messagesToDelete.map((msg) =>
-          firebaseWhatsAppService.deleteMessage(selectedPhone, msg.id, msg.evolutionMessageId)
+          firebaseWhatsAppService.deleteMessage(
+            selectedPhone,
+            msg.id,
+            msg.evolutionMessageId,
+            activeChatDocKey || undefined
+          )
         )
       );
 
@@ -575,15 +597,43 @@ export function WhatsAppChat() {
     }
   };
 
-  const handleSelectChat = (phone: string, name?: string, custId?: string) => {
+  const handleSelectChat = (phone: string, name?: string, custId?: string, chatId?: string) => {
+    const requestId = ++openChatRequestIdRef.current;
     const clean = normalizePhoneForWhatsApp(phone);
+    if (!clean) return;
     // Trocar de conversa encerra o modo de seleção: seleção/diálogo da
     // conversa anterior nunca vazam para a próxima (em especial, para
     // uma conversa selada em somente leitura).
     setIsSelectionMode(false);
     setSelectedMessageIds(new Set());
     setMessageToDelete(null);
+
+    if (isSyntheticWhatsAppConversationId(chatId)) {
+      // Linha sintetizada: nunca usar o ID sintético como ID de documento.
+      // Resolve pelo telefone + cliente via ensureConversation, que decide
+      // o fio real no servidor (<phone> ou <phone>__<uid>).
+      const resolvedName = name || formatPhoneForDisplay(clean);
+      void firebaseWhatsAppService
+        .ensureConversation(clean, resolvedName, custId)
+        .then((res) => {
+          if (openChatRequestIdRef.current !== requestId) return;
+          setSelectedPhone(clean);
+          setSelectedChatId(res?.chatId || clean);
+          setActiveCustomer({
+            name: resolvedName,
+            phone: clean,
+            customerId: custId,
+          });
+        })
+        .catch((err: any) => {
+          if (openChatRequestIdRef.current !== requestId) return;
+          toast.error(err?.message || 'Não foi possível iniciar a conversa.');
+        });
+      return;
+    }
+
     setSelectedPhone(clean);
+    setSelectedChatId(chatId || clean);
     if (name) {
       setActiveCustomer({
         name,
@@ -593,26 +643,59 @@ export function WhatsAppChat() {
     }
   };
 
-  const handleStartNewChatWithCustomer = (c: Customer) => {
+  const handleNewChatModalOpenChange = (open: boolean) => {
+    if (!open) {
+      openChatRequestIdRef.current += 1;
+    }
+    setNewChatModalOpen(open);
+  };
+
+  const handleStartNewChatWithCustomer = async (c: Customer) => {
     const clean = normalizePhoneForWhatsApp(c.phone);
     if (!clean) {
       toast.error('Cliente não possui telefone válido.');
       return;
     }
-    firebaseWhatsAppService.ensureConversation(clean, c.name, c.id);
-    handleSelectChat(clean, c.name, c.id);
+    if (!isAdmin) {
+      const requestId = ++openChatRequestIdRef.current;
+      try {
+        const res = await firebaseWhatsAppService.ensureConversation(clean, c.name, c.id);
+        if (openChatRequestIdRef.current !== requestId) return;
+        handleSelectChat(clean, c.name, c.id, res?.chatId || clean);
+        setNewChatModalOpen(false);
+      } catch (err: any) {
+        if (openChatRequestIdRef.current !== requestId) return;
+        toast.error(err?.message || 'Não foi possível iniciar a conversa.');
+      }
+      return;
+    }
+    void firebaseWhatsAppService.ensureConversation(clean, c.name, c.id).catch(() => {});
+    handleSelectChat(clean, c.name, c.id, clean);
     setNewChatModalOpen(false);
   };
 
-  const handleStartCustomChat = (customPhone: string, customName: string) => {
+  const handleStartCustomChat = async (customPhone: string, customName: string) => {
     const clean = normalizePhoneForWhatsApp(customPhone);
     if (!clean || clean.length < 10) {
       toast.error('Por favor, informe um número de telefone com DDD válido.');
       return;
     }
     const name = customName.trim() || formatPhoneForDisplay(clean);
-    firebaseWhatsAppService.ensureConversation(clean, name);
-    handleSelectChat(clean, name);
+    if (!isAdmin) {
+      const requestId = ++openChatRequestIdRef.current;
+      try {
+        const res = await firebaseWhatsAppService.ensureConversation(clean, name);
+        if (openChatRequestIdRef.current !== requestId) return;
+        handleSelectChat(clean, name, undefined, res?.chatId || clean);
+        setNewChatModalOpen(false);
+      } catch (err: any) {
+        if (openChatRequestIdRef.current !== requestId) return;
+        toast.error(err?.message || 'Não foi possível iniciar a conversa.');
+      }
+      return;
+    }
+    void firebaseWhatsAppService.ensureConversation(clean, name).catch(() => {});
+    handleSelectChat(clean, name, undefined, clean);
     setNewChatModalOpen(false);
   };
 
@@ -728,6 +811,7 @@ export function WhatsAppChat() {
           conversationError={conversationError}
           mergedConversations={mergedConversations as any}
           selectedPhone={selectedPhone}
+          selectedChatId={selectedChatId}
           onSelectChat={handleSelectChat}
           onNewChat={() => setNewChatModalOpen(true)}
           ownerFilter={isAdmin ? ownerFilter : undefined}
@@ -750,7 +834,11 @@ export function WhatsAppChat() {
             syncingMessages={syncingMessages}
             inputText={inputText}
             sending={sending}
-            onClearSelectedPhone={() => setSelectedPhone(null)}
+            onClearSelectedPhone={() => {
+              openChatRequestIdRef.current += 1;
+              setSelectedPhone(null);
+              setSelectedChatId(null);
+            }}
             onSyncMessages={handleSyncMessages}
             onOpenWhatsAppWeb={handleOpenWhatsAppWeb}
             onDeleteMessage={setMessageToDelete}
@@ -783,7 +871,7 @@ export function WhatsAppChat() {
 
       <NewChatModal
         open={newChatModalOpen}
-        onOpenChange={setNewChatModalOpen}
+        onOpenChange={handleNewChatModalOpenChange}
         customers={customers}
         customersLoading={customersLoading}
         onStartCustomerChat={handleStartNewChatWithCustomer}
