@@ -14,6 +14,7 @@ const {
 const { whatsappMessageLimiter } = require('../common/rateLimiters');
 const { withFirstInvocationSpan } = require('../common/sentry');
 const { resolveAuthorizedChat } = require('./chatScope');
+const { buildEvolutionMessageDocId } = require('./webhookCore');
 const { isAuthorizedForWhatsApp } = require('./authorization');
 
 let moduleInitializationMs = null;
@@ -176,7 +177,7 @@ const sendWhatsAppDirectMessage = onCall(
       const messageId = resData?.key?.id || `msg_${Date.now()}`;
       const nowIso = new Date().toISOString();
 
-      await getFirestore().collection('whatsapp_messages').add({
+      const messagePayload = {
         chatId: targetChatId,
         phone: cleanNumber,
         customerName: verifiedCustomerName,
@@ -189,7 +190,16 @@ const sendWhatsAppDirectMessage = onCall(
         sentByUid: request.auth.uid,
         userId: chatOwner,
         createdAt: FieldValue.serverTimestamp(),
-      });
+      };
+      const deterministicDocId = buildEvolutionMessageDocId(resData?.key?.id);
+      if (deterministicDocId) {
+        await getFirestore()
+          .collection('whatsapp_messages')
+          .doc(deterministicDocId)
+          .set(messagePayload, { merge: true });
+      } else {
+        await getFirestore().collection('whatsapp_messages').add(messagePayload);
+      }
 
       await getFirestore().collection('whatsapp_chats').doc(targetChatId).set({
         id: targetChatId,
