@@ -226,13 +226,20 @@ export function buildWhatsAppConversationList({
       // - telefone NÃO resolvido (fora do mapa: assinatura a caminho
       //   ou erro de leitura): o documento PODE existir fora do
       //   `limit(100)` com dono diferente do cliente — presumir o dono
-      //   do cadastro era exatamente o defeito do #447. Fail-safe: a
-      //   linha nasce SEM dono (`userId` ausente), e a decisão atômica
-      //   do selo/filtro faz o resto — para o admin, selo ligado e a
-      //   linha fora de "Minhas" (nunca rotulada como dele); para o
-      //   parceiro comum, o selo é no-op e a base dele é escopada.
-      //   A identidade de exibição (nome/cliente) continua a do
-      //   cadastro; só o dono não é presumido.
+      //   do cadastro era exatamente o defeito do #447.
+      //   - PARCEIRO (não-admin): com `resolvedChatDocs` presente,
+      //     a linha sintetizada fica SEGURADA (`continue`) até a
+      //     posse resolver — evita a piscada ("Todos (1)" → "Todos (0)")
+      //     e mantém fail-closed em erro de resolução. `absent`
+      //     (`null`) e documentos reais do próprio viewer continuam
+      //     renderizando normalmente.
+      //   - ADMIN: inalterado — a linha nasce SEM dono (`userId`
+      //     ausente), com selo ligado e fora de "Minhas".
+      const isUnresolved =
+        resolvedChatDocs !== undefined && resolvedChatDocs.get(cleanPhone) === undefined;
+      if (!isAdmin && isUnresolved) {
+        continue;
+      }
       const docResolvedAbsent =
         resolvedChatDocs === undefined || resolvedChatDocs.get(cleanPhone) === null;
       map.set(cleanPhone, {
