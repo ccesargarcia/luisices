@@ -217,7 +217,7 @@ describe('isolamento total WhatsApp — matriz dono do documento × espectador (
     expect(isWhatsAppConversationReadOnlyForViewer({ uid: null, isAdmin: false }, chatDocOf('partner-a'))).toBe(true);
   });
 
-  it('tri-estado: telefone NÃO resolvido (fora do mapa) não exclui por palpite e mantém comportamento sem selo para parceiro', () => {
+  it('tri-estado: telefone NÃO resolvido (fora do mapa) é SEGURADO na lista para não-admin (fim da piscada) e mantém selo da conversa aberta inalterado', () => {
     const list = buildWhatsAppConversationList({
       conversations: [],
       customers: [customerOf('partner-a')],
@@ -228,10 +228,8 @@ describe('isolamento total WhatsApp — matriz dono do documento × espectador (
       resolvedChatDocs: new Map<string, WhatsAppConversation | null>(),
     });
 
-    const item = list.find((c) => c.phone === PHONE);
-    expect(item).toBeDefined();
-    expect(item!.userId).toBeUndefined();
-    expect(item!.readOnly).toBe(false);
+    expect(list.find((c) => c.phone === PHONE)).toBeUndefined();
+    expect(list).toHaveLength(0);
 
     expect(
       resolveWhatsAppSelectedConversationReadOnly(partnerA, PHONE, {
