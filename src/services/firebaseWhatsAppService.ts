@@ -282,7 +282,25 @@ export const firebaseWhatsAppService = {
     phones: string[]
   ): Promise<Record<string, WhatsAppChatOwnershipStatus>> {
     const cleanPhones = Array.from(
-      new Set(phones.map((p) => normalizePhoneForWhatsApp(p)).filter(Boolean))
+      new Set(
+        phones
+          .map((raw) => {
+            if (typeof raw !== 'string') return '';
+            const trimmed = raw.trim();
+            if (!trimmed) return '';
+            const sepIdx = trimmed.indexOf('__');
+            if (sepIdx !== -1) {
+              const phonePart = normalizePhoneForWhatsApp(trimmed.slice(0, sepIdx));
+              const uidPart = trimmed.slice(sepIdx + 2);
+              if (!phonePart || !uidPart || uidPart.includes('/') || uidPart.includes('__')) {
+                return '';
+              }
+              return `${phonePart}__${uidPart}`;
+            }
+            return normalizePhoneForWhatsApp(trimmed);
+          })
+          .filter(Boolean)
+      )
     );
     if (cleanPhones.length === 0) return {};
 

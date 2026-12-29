@@ -308,4 +308,134 @@ describe('subscribeSelectedWhatsAppChatDoc — reinício único em `own` (P2C Co
     expect(h.checkChatOwnership).toHaveBeenCalledTimes(3);
     expect(h.isReadOnly()).toBe(true);
   });
+
+  it('P2 rodada 6: fio composto próprio resolve own, reinicia listener 1x e libera edição sem retry manual', async () => {
+    const COMPOSITE_ID = `${PHONE}__partner-a`;
+    const subs: SubRecord[] = [];
+    const subscribeConversation = vi.fn(
+      (
+        docId: string,
+        onChat: (chat: WhatsAppConversation | null) => void,
+        onError: (err: unknown) => void
+      ) => {
+        const rec: SubRecord = { phone: docId, onChat, onError, unsubscribe: vi.fn() };
+        subs.push(rec);
+        return rec.unsubscribe;
+      }
+    );
+    const checkChatOwnership = vi.fn(async (phones: string[]) => ({
+      [phones[0]]: 'own' as WhatsAppChatOwnershipStatus,
+    }));
+    let state: {
+      phone: string;
+      chat: WhatsAppConversation | null | undefined;
+      ownershipUnresolvedAfterError?: boolean;
+    } | null = null;
+
+    const handle = subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
+      phone: COMPOSITE_ID,
+      viewer: partnerA,
+      subscribeConversation,
+      checkChatOwnership,
+      createForeignMarker: createForeignChatOwnershipMarker,
+      onStateChange: (next) => {
+        state = next;
+      },
+    });
+
+    const isReadOnly = () =>
+      resolveWhatsAppSelectedConversationReadOnly(partnerA, PHONE, {
+        chatDoc: state && state.phone === COMPOSITE_ID ? state.chat : undefined,
+        customer: ownCustomer,
+        ownershipUnresolvedAfterError:
+          state && state.phone === COMPOSITE_ID ? Boolean(state.ownershipUnresolvedAfterError) : false,
+      });
+
+    subs[0].onError(new Error('permission-denied'));
+    expect(isReadOnly()).toBe(true);
+
+    await flush();
+    expect(checkChatOwnership).toHaveBeenCalledWith([COMPOSITE_ID]);
+    expect(subs[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(subs).toHaveLength(2);
+    expect(subs[1].phone).toBe(COMPOSITE_ID);
+
+    const compositeDoc: WhatsAppConversation = {
+      ...ownDoc('Conversa avulsa composta'),
+      id: COMPOSITE_ID,
+    };
+    subs[1].onChat(compositeDoc);
+    expect(state?.ownershipUnresolvedAfterError).toBe(false);
+    expect(state?.chat).toBe(compositeDoc);
+    expect(isReadOnly()).toBe(false);
+
+    handle.unsubscribe();
+  });
+
+  it('P2 rodada 6: retry manual (#455) funciona sobre fio composto próprio após erro transiente', async () => {
+    const COMPOSITE_ID = `${PHONE}__partner-a`;
+    const subs: SubRecord[] = [];
+    const subscribeConversation = vi.fn(
+      (
+        docId: string,
+        onChat: (chat: WhatsAppConversation | null) => void,
+        onError: (err: unknown) => void
+      ) => {
+        const rec: SubRecord = { phone: docId, onChat, onError, unsubscribe: vi.fn() };
+        subs.push(rec);
+        return rec.unsubscribe;
+      }
+    );
+    const checkChatOwnership = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('transient-error'))
+      .mockResolvedValueOnce({ [COMPOSITE_ID]: 'own' });
+    let state: {
+      phone: string;
+      chat: WhatsAppConversation | null | undefined;
+      ownershipUnresolvedAfterError?: boolean;
+    } | null = null;
+
+    const handle = subscribeSelectedWhatsAppChatDoc<WhatsAppConversation>({
+      phone: COMPOSITE_ID,
+      viewer: partnerA,
+      subscribeConversation,
+      checkChatOwnership,
+      createForeignMarker: createForeignChatOwnershipMarker,
+      onStateChange: (next) => {
+        state = next;
+      },
+    });
+
+    const isReadOnly = () =>
+      resolveWhatsAppSelectedConversationReadOnly(partnerA, PHONE, {
+        chatDoc: state && state.phone === COMPOSITE_ID ? state.chat : undefined,
+        customer: ownCustomer,
+        ownershipUnresolvedAfterError:
+          state && state.phone === COMPOSITE_ID ? Boolean(state.ownershipUnresolvedAfterError) : false,
+      });
+
+    subs[0].onError(new Error('permission-denied'));
+    await flush();
+    expect(isReadOnly()).toBe(true);
+    expect(state?.ownershipUnresolvedAfterError).toBe(true);
+
+    handle.retry();
+    expect(subs).toHaveLength(2);
+    subs[1].onError(new Error('permission-denied'));
+    await flush();
+    expect(checkChatOwnership).toHaveBeenCalledTimes(2);
+    expect(checkChatOwnership).toHaveBeenLastCalledWith([COMPOSITE_ID]);
+    expect(subs).toHaveLength(3);
+
+    const compositeDoc: WhatsAppConversation = {
+      ...ownDoc('Composto recuperado no retry'),
+      id: COMPOSITE_ID,
+    };
+    subs[2].onChat(compositeDoc);
+    expect(state?.ownershipUnresolvedAfterError).toBe(false);
+    expect(isReadOnly()).toBe(false);
+
+    handle.unsubscribe();
+  });
 });
