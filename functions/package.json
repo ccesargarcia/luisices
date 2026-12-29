@@ -24,5 +24,10 @@
     "rate-limiter-flexible": "^9.1.1",
     "resend": "^6.9.3"
   },
+  "overrides": {
+    "node-forge": ">=1.6.0",
+    "@fastify/busboy": ">=3.2.7",
+    "semver": ">=7.8.6"
+  },
   "private": true
 }
