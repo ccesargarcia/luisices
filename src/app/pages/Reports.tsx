@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { formatCurrency } from '../utils/currency';
 import { calculatePaymentBalance } from '../utils/financialMath';
-import { parseLocalDate } from '../utils/date';
+import { getBusinessDateKey, parseLocalDate } from '../utils/date';
 import { getReportDateRange } from '../utils/reportDateRange';
 import { Tag } from '../types';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
@@ -108,6 +108,19 @@ function toSafeDate(val: any): Date {
   }
   const d = new Date(val);
   return isNaN(d.getTime()) ? new Date() : d;
+}
+
+function matchesSelectedTags(sale: any, selTags: string[]): boolean {
+  if (selTags.length === 0) return true;
+  const t = sale.tags?.map((x: any) => (typeof x === 'string' ? x : x?.name)).filter(Boolean) ?? [];
+  return selTags.every(sel => t.includes(sel));
+}
+
+function getSaleBusinessDateKey(rawDate: any): string {
+  if (typeof rawDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDate.trim())) {
+    return rawDate.trim();
+  }
+  return getBusinessDateKey(toSafeDate(rawDate));
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -247,11 +260,7 @@ export function Reports() {
     sourceSales.filter(s => {
       const d = toSafeDate(s.date || s.createdAt);
       if (d < curStart || d > curEnd) return false;
-      if (selTags.length > 0) {
-        const t = s.tags?.map((x: any) => (typeof x === 'string' ? x : x?.name)).filter(Boolean) ?? [];
-        return selTags.every(sel => t.includes(sel));
-      }
-      return true;
+      return matchesSelectedTags(s, selTags);
     }),
     [sourceSales, curStart, curEnd, selTags],
   );
@@ -260,9 +269,10 @@ export function Reports() {
     if (period === 'all' || period === 'custom') return [];
     return sourceSales.filter(s => {
       const d = toSafeDate(s.date || s.createdAt);
-      return d >= prevStart && d <= prevEnd;
+      if (d < prevStart || d > prevEnd) return false;
+      return matchesSelectedTags(s, selTags);
     });
-  }, [sourceSales, prevStart, prevEnd, period]);
+  }, [sourceSales, prevStart, prevEnd, period, selTags]);
 
   const allTags = useMemo(() => {
     const map = new Map<string, Tag>();
@@ -276,6 +286,16 @@ export function Reports() {
       }));
     return Array.from(map.values());
   }, [sourceSales, curStart, curEnd]);
+
+  const visibleTags = useMemo(() => {
+    const map = new Map<string, Tag>(allTags.map(tag => [tag.name, tag]));
+    selTags.forEach(name => {
+      if (!map.has(name)) {
+        map.set(name, { name, color: 'var(--primary)' });
+      }
+    });
+    return Array.from(map.values());
+  }, [allTags, selTags]);
 
   const stats = useMemo(() => {
     const total     = curSales.length;
@@ -313,7 +333,7 @@ export function Reports() {
     const dailyMap = new Map<string, number>();
     curSales.forEach(o => {
       if (o.status === 'completed') {
-        const key = toSafeDate(o.date || o.createdAt).toISOString().split('T')[0];
+        const key = getSaleBusinessDateKey(o.date || o.createdAt);
         dailyMap.set(key, (dailyMap.get(key) ?? 0) + (o.amount || 0));
       }
     });
@@ -577,10 +597,10 @@ export function Reports() {
       )}
 
       {/* Tag filter */}
-      {allTags.length > 0 && (
+      {visibleTags.length > 0 && (
         <div className="flex flex-wrap gap-2 items-center">
           <span className="text-sm text-muted-foreground">Tags:</span>
-          {allTags.map(tag => (
+          {visibleTags.map(tag => (
             <Badge
               key={tag.name}
               className={cn(

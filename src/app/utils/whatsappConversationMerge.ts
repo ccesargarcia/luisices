@@ -194,10 +194,19 @@ export function buildWhatsAppConversationList({
   // quando o escopo exclui o documento, o loop de clientes NÃO
   // sintetiza linha-fantasma para ele.
   if (resolvedChatDocs) {
-    for (const [phone, doc] of resolvedChatDocs) {
+    for (const [key, doc] of resolvedChatDocs) {
       if (!doc) continue;
-      resolvedExistingPhones.add(phone);
-      const docKey = typeof doc.id === 'string' && doc.id.includes('__') ? doc.id : phone;
+      const docPhone = normalizePhoneForWhatsApp(doc.phone);
+      if (!key.includes('__')) {
+        resolvedExistingPhones.add(key);
+      }
+      if (docPhone) {
+        resolvedExistingPhones.add(docPhone);
+      }
+      const docKey =
+        typeof doc.id === 'string' && doc.id.includes('__')
+          ? doc.id
+          : docPhone || key;
       if (!map.has(docKey)) {
         considerChat(doc);
       }
