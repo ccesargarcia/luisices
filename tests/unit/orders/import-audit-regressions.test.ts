@@ -23,6 +23,7 @@ import {
   parsePaymentStatusValue,
   ParsedOrderRow,
 } from '../../../src/app/utils/importOrdersExcel';
+import { updateReviewedImportRow } from '../../../src/app/utils/importOrdersReview';
 import { firebaseCustomerService } from '../../../src/services/firebaseCustomerService';
 import { firebaseOrderService } from '../../../src/services/firebaseOrderService';
 
@@ -223,6 +224,31 @@ describe('Auditoria importador — Achados 01, 02 e 04', () => {
       expect(createOrderSpy).not.toHaveBeenCalled();
     });
 
+    it('Achado R6B: trata e-mail retido na divergência das linhas seguintes (não vincula segundo e-mail em silêncio)', async () => {
+      vi.spyOn(firebaseCustomerService, 'getCustomers').mockResolvedValue([
+        { id: 'cust-tel', name: 'Ana', phone: '11911111111', email: '', userId: 'owner' } as any,
+      ]);
+      const createCustomerSpy = vi.spyOn(firebaseCustomerService, 'createCustomer').mockResolvedValue('cust-new-email2');
+      const createOrderSpy = vi.spyOn(firebaseOrderService, 'createOrder')
+        .mockResolvedValueOnce({ id: 'ord-r6b-1' } as any)
+        .mockResolvedValueOnce({ id: 'ord-r6b-2' } as any);
+
+      const res = await executeOrdersImport([
+        makeRow({ rowIndex: 2, customerName: 'Ana', customerPhone: '11911111111', customerEmail: 'email1@example.com' }),
+        makeRow({ rowIndex: 3, customerName: 'Ana', customerPhone: '11911111111', customerEmail: 'email2@example.com' }),
+        makeRow({ rowIndex: 4, customerName: 'Outra Pessoa', customerPhone: '', customerEmail: 'email2@example.com' }),
+      ], 'owner');
+
+      // Linha 2 vincula a cust-tel; linha 3 diverge do e-mail retido (ambiguous-customer);
+      // linha 4 só com email2 e nome diferente NÃO vincula em silêncio a cust-tel.
+      expect(res.successCount).toBe(2);
+      expect(res.errorCount).toBe(1);
+      expect(res.errors[0]).toMatchObject({ rowIndex: 3, stage: 'customer', code: 'ambiguous-customer' });
+      expect(createCustomerSpy).toHaveBeenCalledTimes(1);
+      expect(createOrderSpy).toHaveBeenNthCalledWith(1, expect.objectContaining({ customerId: 'cust-tel' }));
+      expect(createOrderSpy).toHaveBeenNthCalledWith(2, expect.objectContaining({ customerId: 'cust-new-email2' }));
+    });
+
     it('normaliza formatos diferentes de telefone para vincular ao cliente correto', async () => {
       vi.spyOn(firebaseCustomerService, 'getCustomers').mockResolvedValue([
         { id: 'ana-phone', name: 'Ana', phone: '+55 (11) 98888-7777', userId: 'owner' } as any,
@@ -310,11 +336,27 @@ describe('Auditoria importador — Achados 01, 02 e 04', () => {
   describe('Achado 04 — Interpretação de status de pagamento', () => {
     it.each([
       ['Pago', 100, 100, 'paid'],
+      ['pago, não parcial', 100, 100, 'paid'],
+      ['pago, não parcialmente', 100, 100, 'paid'],
+      ['quitado, não parcial', 100, 100, 'paid'],
+      ['não parcial', 0, 100, 'pending'],
+      ['não parcial', 100, 100, 'paid'],
       ['  quitado ', 100, 100, 'paid'],
       ['Liquidado', 100, 100, 'paid'],
       ['Não pago', 0, 100, 'pending'],
       ['Nao pago', 0, 100, 'pending'],
       ['NÃO   PAGO', 0, 100, 'pending'],
+      ['Não quitado', 0, 100, 'pending'],
+      ['Nao quitado', 0, 100, 'pending'],
+      ['Não foi quitado', 0, 100, 'pending'],
+      ['Não liquidado', 0, 100, 'pending'],
+      ['Nao liquidado', 0, 100, 'pending'],
+      ['Nunca pago', 0, 100, 'pending'],
+      ['Jamais quitado', 0, 100, 'pending'],
+      ['Sem entrada', 0, 100, 'pending'],
+      ['Sem sinal', 0, 100, 'pending'],
+      ['Sem adiantamento', 0, 100, 'pending'],
+      ['Sem pagamento', 0, 100, 'pending'],
       ['Em aberto', 0, 100, 'pending'],
       ['Pendente', 0, 100, 'pending'],
       ['Parcialmente pago', 30, 100, 'partial'],
@@ -343,14 +385,24 @@ describe('Auditoria importador — Achados 01, 02 e 04', () => {
     it.each([
       ['não parcialmente pago', 30, 100],
       ['nao parcialmente pago', 0, 100],
+      ['não parcial, pago', 100, 100],
+      ['sem parcial, pago', 100, 100],
+      ['não parcial pago', 100, 100],
+      ['sem parcial pago', 100, 100],
       ['parcialmente não pago', 30, 100],
       ['parcial nao pago', 30, 100],
       ['parcial sem pagamento', 30, 100],
       ['parcial nunca pago', 30, 100],
+      ['não pago, parcial', 30, 100],
+      ['não parcial', 50, 100],
       ['não pago, quitado', 100, 100],
       ['nao pago, pago', 100, 100],
+      ['não quitado, pago', 100, 100],
+      ['sem entrada, pago', 100, 100],
+      ['nunca pago, quitado', 100, 100],
       ['pendente, quitado', 100, 100],
       ['parcial, quitado', 100, 100],
+      ['nao sei', 0, 100],
       ['Talvez', 100, 100],
       ['Estornado', 30, 100],
     ])('Achado 04-A/04-B: não infere status para texto divergente ou desconhecido (%j)', (raw, paid, total) => {
@@ -394,6 +446,45 @@ describe('Auditoria importador — Achados 01, 02 e 04', () => {
       expect(parsed.validRows).toHaveLength(1);
       expect(parsed.invalidRows).toHaveLength(0);
       expect(parsed.validRows[0].paymentStatus).toBe('paid');
+    });
+
+    it('Achado R6: prévia e revalidação classificam Não quitado, Não liquidado, Nunca pago e Sem entrada como pendente (e rejeitam contradição com valores)', async () => {
+      const XLSX = await import('xlsx');
+      const rows = [
+        { Cliente: 'Ana', Produto: 'Agenda', 'Valor Total': 100, 'Valor Pago': 0, 'Status do Pagamento': 'Não quitado' },
+        { Cliente: 'Ana', Produto: 'Agenda', 'Valor Total': 100, 'Valor Pago': 0, 'Status do Pagamento': 'Não liquidado' },
+        { Cliente: 'Ana', Produto: 'Agenda', 'Valor Total': 100, 'Valor Pago': 0, 'Status do Pagamento': 'Nunca pago' },
+        { Cliente: 'Ana', Produto: 'Agenda', 'Valor Total': 100, 'Valor Pago': 0, 'Status do Pagamento': 'Sem entrada' },
+        { Cliente: 'Ana', Produto: 'Agenda', 'Valor Total': 100, 'Valor Pago': 50, 'Status do Pagamento': 'Não quitado' },
+        { Cliente: 'Ana', Produto: 'Agenda', 'Valor Total': 100, 'Valor Pago': 0, 'Status do Pagamento': 'Quitado' },
+      ];
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Pedidos');
+      const data = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+      const parsed = await parseOrdersExcelFile(new File([data], 'rodada6.xlsx'));
+
+      expect(parsed.validRows).toHaveLength(4);
+      expect(parsed.invalidRows).toHaveLength(2);
+      for (const row of parsed.validRows) {
+        expect(row.paymentStatus).toBe('pending');
+        expect(row.paidAmount).toBe(0);
+        // Revalidação via updateReviewedImportRow deve manter o mesmo veredito
+        const revalidated = updateReviewedImportRow(row, {});
+        expect(revalidated.isValid).toBe(true);
+        expect(revalidated.paymentStatus).toBe('pending');
+        // Edição contraditória (paidAmount > 0 com pending) deve invalidar
+        const contradicted = updateReviewedImportRow(row, { paidAmount: 50 });
+        expect(contradicted.isValid).toBe(false);
+      }
+      // Linhas contraditórias (negação com pago=50, quitação com pago=0) devem ficar inválidas
+      for (const row of parsed.invalidRows) {
+        expect(row.isValid).toBe(false);
+      }
+      // Correção manual na prévia deve tornar a linha válida novamente
+      const fixed = updateReviewedImportRow(parsed.invalidRows[0], { paidAmount: 0 });
+      expect(fixed.isValid).toBe(true);
+      expect(fixed.paymentStatus).toBe('pending');
     });
 
     it('rejeita textos desconhecidos, negativos e divergências em XLSX, XLS e CSV', async () => {

@@ -319,55 +319,79 @@ function normalizePaymentStatusText(raw: unknown): string {
     .replace(/\s+/g, ' ');
 }
 
-function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'parcela-payment' | 'invalid' | null {
+function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'parcela-payment' | 'not-partial' | 'invalid' | null {
   if (raw === null || raw === undefined) return null;
   const clean = normalizePaymentStatusText(raw);
   if (!clean) return null;
 
-  // Coocorrência de negação (nao/sem/nunca) com parcial em qualquer ordem é divergência:
-  // nunca classifica como partial nem como paid.
-  if (/\b(?:nao|sem|nunca)\b/.test(clean) && clean.includes('parcial')) {
+  // 1a. Extrai negação cujo alvo é APENAS a parcialidade ("nao parcial", "nao parcialmente"
+  //     sem negar pago/quitado/liquidado). Assim:
+  //     - "pago, nao parcial" / "quitado, nao parcial" -> paid
+  //     - "nao parcial" sozinho -> resolve pelos valores com coerência (50/100 -> invalid)
+  //     - "nao parcialmente pago" / "parcialmente nao pago" -> invalid (contrato R2/R3).
+  const negPartialOnlyPattern =
+    /\b(?:nao|sem|nunca|jamais)\s+(?:e\s+)?parcial(?:mente)?\b(?!.*\b(?:pag[oa]s?|quitad[oa]s?|liquidad[oa]s?)\b)/g;
+  const hasNegatedPartialOnly = negPartialOnlyPattern.test(clean);
+  negPartialOnlyPattern.lastIndex = 0;
+  const withoutNegatedPartialOnly = clean.replace(negPartialOnlyPattern, ' ');
+
+  // 1b. Qualquer outra coocorrência de negação (nao/sem/nunca/jamais) com "parcial" em qualquer
+  //     ordem é ambígua: nunca classifica como partial nem como paid.
+  if (/\b(?:nao|sem|nunca|jamais)\b/.test(withoutNegatedPartialOnly) && /\bparcial\w*\b/.test(withoutNegatedPartialOnly)) {
     return 'invalid';
   }
 
+  // 2. Extração e remoção GERAL de cláusulas negadas em todas as famílias de sinal
+  //    antes de avaliar qualquer sinal positivo (evita "nao quitado" -> paid,
+  //    "nunca pago" -> paid, "sem entrada" -> partial, etc.).
+  const negPattern =
+    /\b(?:nao|nunca|jamais)(?:\s+foi|\s+esta|\s+ha)?\s+(?:pag[oa]s?|quitad[oa]s?|quitar|quitacao|liquidad[oa]s?|liquidar|liquidacao|entrada|sinal|adiantamento|pagamento)\b|\bsem\s+(?:pagamento|pag[oa]s?|quitad[oa]s?|liquidad[oa]s?|entrada|sinal|adiantamento)\b/g;
+  const hasNegatedClause = negPattern.test(withoutNegatedPartialOnly);
+  negPattern.lastIndex = 0;
+  const affirmativeText = withoutNegatedPartialOnly.replace(negPattern, ' ');
+
+  // 3. Sinais pendentes (incluindo cláusulas negadas acima).
   const hasPendingSignal =
-    /\bnao\s+(?:foi\s+)?pago\b/.test(clean)
-    || clean.includes('sem pagamento')
-    || clean.includes('a pagar')
-    || clean.includes('em aberto')
-    || clean.includes('pend')
-    || clean.includes('aguardando');
+    hasNegatedClause
+    || /\ba pagar\b/.test(withoutNegatedPartialOnly)
+    || /\bem aberto\b/.test(withoutNegatedPartialOnly)
+    || /\bpend\w*\b/.test(withoutNegatedPartialOnly)
+    || /\baguardando\b/.test(withoutNegatedPartialOnly);
 
+  // 4. Sinais parciais explícitos apenas no texto AFIRMATIVO.
   const hasPartialSignal =
-    clean.includes('parcial')
-    || clean.includes('entrada')
-    || clean.includes('sinal')
-    || clean.includes('adiantamento');
+    /\bparcial\w*\b/.test(affirmativeText)
+    || /\bentrada\b/.test(affirmativeText)
+    || /\bsinal\b/.test(affirmativeText)
+    || /\badiantamento\b/.test(affirmativeText);
 
-  // Remove a expressão negada ("nao pago" / "nao foi pago") antes de checar sinais
-  // positivos de pagamento: assim "nao pago" isolado fica pending, enquanto
-  // "nao pago, quitado" ou "nao pago, pago" expõem contradição.
-  const withoutNegatedPaid = clean.replace(/\bnao\s+(?:foi\s+)?pago\b/g, ' ');
-  const hasPaidSignal =
-    /\bpago\b/.test(withoutNegatedPaid)
-    || clean.includes('quit')
-    || clean.includes('liquid');
-
-  // R5-2: distingue plano ("parcelado"/"parcelada") de pagamento de parcela ("parcela paga",
-  // "pagou 1 parcela", "2 parcelas pagas"). Esse sinal cede a "paid" quando paidAmount >= totalAmount.
-  const hasParcelaPayment =
-    /\bparcelas?\b/.test(clean)
-    && !/\bparcelad[oa]s?\b/.test(clean)
-    && /\b(?:paga|pago|pagou|pagas|pagos|recebid[oa]s?)\b/.test(withoutNegatedPaid);
-
+  // 5. Sinais positivos de pagamento/quitação apenas no texto AFIRMATIVO,
+  //    com fronteira de palavra (sem substring ambígua "quit"/"liquid" soltos).
   const hasFullPaidSignal =
-    clean.includes('quit')
-    || clean.includes('liquid')
-    || clean.includes('totalmente pago')
-    || clean.includes('pago total');
+    /\bquitad[oa]s?\b/.test(affirmativeText)
+    || /\bliquidad[oa]s?\b/.test(affirmativeText)
+    || /\btotalmente\s+pago\b/.test(affirmativeText)
+    || /\bpago\s+total\b/.test(affirmativeText);
 
-  // Textos contraditórios (ex.: "não pago, quitado" ou "parcial, quitado")
-  // vão para revisão sem escolher status em silêncio.
+  const hasPaidSignal =
+    /\bpago\b/.test(affirmativeText)
+    || hasFullPaidSignal;
+
+  // 6. R5-2: distingue plano ("parcelado"/"parcelada") de pagamento de parcela ("parcela paga",
+  //    "pagou 1 parcela", "2 parcelas pagas") no texto AFIRMATIVO. Esse sinal cede a "paid"
+  //    quando paidAmount >= totalAmount > 0.
+  const hasParcelaPayment =
+    /\bparcelas?\b/.test(affirmativeText)
+    && !/\bparcelad[oa]s?\b/.test(affirmativeText)
+    && /\b(?:paga|pago|pagou|pagas|pagos|recebid[oa]s?)\b/.test(affirmativeText);
+
+  // 7. Qualquer negação residual não resolvida -> revisão manual (invalid).
+  if (/\b(?:nao|nunca|jamais|sem)\b/.test(affirmativeText)) {
+    return 'invalid';
+  }
+
+  // 8. Textos contraditórios (ex.: "não pago, quitado", "sem entrada, pago", "parcial, quitado")
+  //    vão para revisão sem escolher status em silêncio.
   if (hasPendingSignal && (hasPartialSignal || hasPaidSignal || hasParcelaPayment)) {
     return 'invalid';
   }
@@ -386,11 +410,21 @@ function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'parcela-payment
   if (hasPaidSignal) {
     return 'paid';
   }
+  if (hasNegatedPartialOnly) {
+    return 'not-partial';
+  }
   return 'invalid';
 }
 
 export function parsePaymentStatusValue(raw: any, paidAmount: number, totalAmount: number): PaymentStatus | null {
   const token = parsePaymentStatusToken(raw);
+  if (token === 'not-partial') {
+    if (Number.isFinite(paidAmount) && Number.isFinite(totalAmount) && paidAmount >= 0 && totalAmount >= 0) {
+      if (paidAmount === 0) return 'pending';
+      if (paidAmount >= totalAmount && totalAmount > 0) return 'paid';
+    }
+    return null;
+  }
   if (token === 'parcela-payment') {
     if (Number.isFinite(paidAmount) && Number.isFinite(totalAmount) && paidAmount >= totalAmount && totalAmount > 0) {
       return 'paid';
@@ -622,7 +656,7 @@ export async function parseOrdersExcelFile(file: File | ArrayBuffer): Promise<Ex
       warnings,
       rawData: row,
     }, {});
-    if (paymentStatusToken === 'invalid') {
+    if (paymentStatusToken === 'invalid' || (paymentStatusToken === 'not-partial' && parsedPaymentStatus === null)) {
       reviewed.paymentStatus = '' as PaymentStatus;
       reviewed.errors.push(`Status do pagamento não reconhecido ou divergente ("${String(mapped.paymentStatus).trim()}"). Use Pendente, Parcial ou Pago.`);
     }
@@ -833,11 +867,26 @@ export async function executeOrdersImport(
   const phoneToCustomersMap = new Map<string, any[]>();
   const emailToCustomersMap = new Map<string, any[]>();
   const nameToCustomersMap = new Map<string, any[]>();
+  // R6B: identificadores conhecidos por cliente (persistidos + retidos durante o lote)
+  const knownPhonesByCustomer = new Map<any, Set<string>>();
+  const knownEmailsByCustomer = new Map<any, Set<string>>();
+  const getCustomerKey = (customer: any) => customer?.id || customer;
+  const registerKnownIdentifier = (map: Map<any, Set<string>>, customer: any, value: string) => {
+    if (!value) return;
+    const key = getCustomerKey(customer);
+    const set = map.get(key) ?? new Set<string>();
+    set.add(value);
+    map.set(key, set);
+  };
 
   existingCustomers.forEach(c => {
-    pushUniqueCustomer(phoneToCustomersMap, normalizePhoneDigits(c.phone), c);
-    pushUniqueCustomer(emailToCustomersMap, normalizeEmailKey(c.email), c);
+    const phoneDigits = normalizePhoneDigits(c.phone);
+    const emailKey = normalizeEmailKey(c.email);
+    pushUniqueCustomer(phoneToCustomersMap, phoneDigits, c);
+    pushUniqueCustomer(emailToCustomersMap, emailKey, c);
     pushUniqueCustomer(nameToCustomersMap, normalizeNameKey(c.name), c);
+    registerKnownIdentifier(knownPhonesByCustomer, c, phoneDigits);
+    registerKnownIdentifier(knownEmailsByCustomer, c, emailKey);
   });
 
   const total = rowsToImport.length;
@@ -888,21 +937,21 @@ export async function executeOrdersImport(
 
       let matchedCustomer: any = null;
       if (phoneMatch) {
-        const matchedEmail = normalizeEmailKey(phoneMatch.email);
-        if (cleanEmail && matchedEmail && matchedEmail !== cleanEmail) {
+        const knownEmails = knownEmailsByCustomer.get(getCustomerKey(phoneMatch));
+        if (cleanEmail && knownEmails && knownEmails.size > 0 && !knownEmails.has(cleanEmail)) {
           throw createAmbiguousError(
-            'O telefone corresponde a um cliente existente, mas o e-mail diverge do cadastro. Revise manualmente antes de importar.'
+            'O telefone corresponde a um cliente existente, mas o e-mail diverge do cadastro ou de linha anterior. Revise manualmente antes de importar.'
           );
         }
         matchedCustomer = phoneMatch;
       } else if (emailMatch) {
-        // Regra 01-A: match por e-mail só vale quando o e-mail é único no escopo do usuário.
-        // Se a linha traz telefone e o cadastro já tem telefone diferente -> conflito (revisão).
-        // Se o cadastro não tem telefone cadastrado -> aceita o e-mail único como evidência forte.
-        const matchedPhone = normalizePhoneDigits(emailMatch.phone);
-        if (cleanPhone && matchedPhone && matchedPhone !== cleanPhone) {
+        // Regra 01-A / R6B: match por e-mail só vale quando o e-mail é único no escopo do usuário.
+        // Se a linha traz telefone e o cadastro (ou linha anterior retida) tem telefone diferente -> conflito.
+        // Se o cliente não tem telefone conhecido -> aceita o e-mail único como evidência forte.
+        const knownPhones = knownPhonesByCustomer.get(getCustomerKey(emailMatch));
+        if (cleanPhone && knownPhones && knownPhones.size > 0 && !knownPhones.has(cleanPhone)) {
           throw createAmbiguousError(
-            'O e-mail corresponde a um cliente existente, mas o telefone diverge do cadastro. Revise manualmente antes de importar.'
+            'O e-mail corresponde a um cliente existente, mas o telefone diverge do cadastro ou de linha anterior. Revise manualmente antes de importar.'
           );
         }
         matchedCustomer = emailMatch;
@@ -946,9 +995,11 @@ export async function executeOrdersImport(
         }
         if (cleanPhone) {
           pushUniqueCustomer(phoneToCustomersMap, cleanPhone, matchedCustomer);
+          registerKnownIdentifier(knownPhonesByCustomer, matchedCustomer, cleanPhone);
         }
         if (cleanEmail) {
           pushUniqueCustomer(emailToCustomersMap, cleanEmail, matchedCustomer);
+          registerKnownIdentifier(knownEmailsByCustomer, matchedCustomer, cleanEmail);
         }
         customerId = matchedCustomer.id;
       } else if (autoCreateCustomer && row.customerName) {
@@ -974,6 +1025,8 @@ export async function executeOrdersImport(
           pushUniqueCustomer(phoneToCustomersMap, cleanPhone, dummyCustomer);
           pushUniqueCustomer(emailToCustomersMap, cleanEmail, dummyCustomer);
           pushUniqueCustomer(nameToCustomersMap, lowerName, dummyCustomer);
+          registerKnownIdentifier(knownPhonesByCustomer, dummyCustomer, cleanPhone);
+          registerKnownIdentifier(knownEmailsByCustomer, dummyCustomer, cleanEmail);
         } catch (createCustErr: any) {
           throw createCustErr;
         }
