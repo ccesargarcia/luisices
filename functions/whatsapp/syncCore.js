@@ -42,6 +42,22 @@ async function syncWhatsAppChatMessagesCore({
       message: 'Sincronização de histórico indisponível neste fio separado para proteger a privacidade entre parceiros.',
     };
   }
+  // P1 espelho (fail-closed nos dois sentidos): mesmo quando o dono do fio
+  // legado sincroniza, se existir qualquer fio composto (<phone>__<uid>)
+  // para este telefone na instância compartilhada, /chat/findMessages
+  // devolve também os envios do outro parceiro sem autoria verificável.
+  const chatsCol = db.collection('whatsapp_chats');
+  if (typeof chatsCol.where === 'function') {
+    const phoneChatsSnap = await chatsCol.where('phone', '==', cleanPhone).limit(5).get();
+    const hasCompositeChat = phoneChatsSnap.docs.some((d) => d.id !== cleanPhone);
+    if (hasCompositeChat) {
+      return {
+        success: false,
+        count: 0,
+        message: 'Sincronização de histórico indisponível neste telefone porque existem conversas separadas entre parceiros.',
+      };
+    }
+  }
   const remoteJid = cleanPhone.includes('@') ? cleanPhone : `${cleanPhone}@s.whatsapp.net`;
 
   try {
@@ -125,7 +141,8 @@ async function syncWhatsAppChatMessagesCore({
       const messageDocId = targetChatId === cleanPhone
         ? `wa_${key.id}`
         : `wa_${targetChatId}_${key.id}`;
-      await db.collection('whatsapp_messages').doc(messageDocId).set({
+      const messageRef = db.collection('whatsapp_messages').doc(messageDocId);
+      const messagePayload = {
         userId: chatOwner,
         chatId: targetChatId,
         phone: cleanPhone,
@@ -137,7 +154,31 @@ async function syncWhatsAppChatMessagesCore({
         timestamp,
         evolutionMessageId: key.id,
         createdAt: serverTimestamp(),
-      }, { merge: true });
+      };
+      // Defesa em profundidade: posse existente vence sempre — o sync
+      // nunca sobrescreve nem reivindica mensagem já pertencente a outro
+      // fio ou dono.
+      if (typeof messageRef.get === 'function') {
+        const written = await db.runTransaction(async (transaction) => {
+          const existingSnap = await transaction.get(messageRef);
+          if (existingSnap.exists) {
+            const existingData = existingSnap.data() || {};
+            const existingChatId = existingData.chatId;
+            const existingOwner = existingData.userId;
+            if (
+              (existingChatId && existingChatId !== targetChatId) ||
+              (existingOwner !== undefined && (existingOwner || null) !== (chatOwner || null))
+            ) {
+              return false;
+            }
+          }
+          transaction.set(messageRef, messagePayload, { merge: true });
+          return true;
+        });
+        if (!written) continue;
+      } else {
+        await messageRef.set(messagePayload, { merge: true });
+      }
 
       syncedCount++;
       // Máximo por timestamp entre os itens com texto; em empate,

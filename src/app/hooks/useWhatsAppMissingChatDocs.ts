@@ -149,6 +149,7 @@ export function useWhatsAppMissingChatDocs(params: {
                   pendingOwnershipPhonesRef.current.delete(p);
                 }
               }
+              const otherPhonesForCompositeCheck: Array<[string, number]> = [];
               setResolvedChatDocs((prev) => {
                 let next: Map<string, WhatsAppConversation | null> | null = null;
                 const ensureNext = () => {
@@ -167,6 +168,9 @@ export function useWhatsAppMissingChatDocs(params: {
                     if (prev.get(p) !== null) ensureNext().set(p, null);
                   } else if (status === 'other') {
                     ensureNext().set(p, createForeignChatOwnershipMarker(p));
+                    if (viewerUid) {
+                      otherPhonesForCompositeCheck.push([p, tok]);
+                    }
                   } else if (status === 'own') {
                     // Documento é do próprio parceiro (Rules permitem a
                     // leitura): não sintetizar por cima; remove eventual
@@ -179,6 +183,60 @@ export function useWhatsAppMissingChatDocs(params: {
                 }
                 return next ?? prev;
               });
+
+              // P2 recuperação de fio composto fora do limit(100):
+              // feito fora do updater de estado para manter o updater puro.
+              for (const [p, tok] of otherPhonesForCompositeCheck) {
+                if (
+                  ownershipGenerationRef.current !== gen ||
+                  subscriptionTokensRef.current.get(p) !== tok ||
+                  !subscriptions.has(p)
+                ) {
+                  continue;
+                }
+                const scopedDocId = `${p}__${viewerUid}`;
+                const prevUnsub = subscriptions.get(p);
+                let compositeActive = true;
+                const isCompositeCurrent = () =>
+                  compositeActive &&
+                  ownershipGenerationRef.current === gen &&
+                  subscriptionTokensRef.current.get(p) === tok &&
+                  subscriptions.has(p);
+                const setForeignFallback = () => {
+                  setResolvedChatDocs((curr) => {
+                    const marker = createForeignChatOwnershipMarker(p);
+                    if (curr.get(p)?.userId === marker.userId) return curr;
+                    const updated = new Map(curr);
+                    updated.set(p, marker);
+                    return updated;
+                  });
+                };
+                const compositeUnsub = firebaseWhatsAppService.subscribeConversation(
+                  scopedDocId,
+                  (compositeChat) => {
+                    if (!isCompositeCurrent()) return;
+                    if (compositeChat) {
+                      setResolvedChatDocs((curr) => {
+                        if (curr.get(p) === compositeChat) return curr;
+                        const updated = new Map(curr);
+                        updated.set(p, compositeChat);
+                        return updated;
+                      });
+                    } else {
+                      setForeignFallback();
+                    }
+                  },
+                  () => {
+                    if (!isCompositeCurrent()) return;
+                    setForeignFallback();
+                  }
+                );
+                subscriptions.set(p, () => {
+                  compositeActive = false;
+                  compositeUnsub();
+                  prevUnsub?.();
+                });
+              }
             })
             .catch(() => {
               if (ownershipGenerationRef.current !== gen) return;
