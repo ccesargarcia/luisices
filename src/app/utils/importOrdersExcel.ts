@@ -310,26 +310,143 @@ export function parseOrderStatusValue(raw: any): OrderStatus {
   return 'pending';
 }
 
-export function parsePaymentStatusValue(raw: any, paidAmount: number, totalAmount: number): PaymentStatus {
-  if (raw) {
-    const clean = String(raw).trim().toLowerCase();
-    if (clean.includes('pago') || clean.includes('quit') || clean.includes('liquid')) {
-      return 'paid';
-    }
-    if (clean.includes('parcial') || clean.includes('entrada') || clean.includes('sinal')) {
-      return 'partial';
-    }
-    if (clean.includes('pend') || clean.includes('aberto')) {
-      return 'pending';
-    }
+function normalizePaymentStatusText(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function parsePaymentStatusToken(raw: unknown): PaymentStatus | 'parcela-payment' | 'not-partial' | 'invalid' | null {
+  if (raw === null || raw === undefined) return null;
+  const clean = normalizePaymentStatusText(raw);
+  if (!clean) return null;
+
+  // 1a. Extrai negação cujo alvo é APENAS a parcialidade ("nao parcial", "nao parcialmente"
+  //     sem negar pago/quitado/liquidado). Assim:
+  //     - "pago, nao parcial" / "quitado, nao parcial" -> paid
+  //     - "nao parcial" sozinho -> resolve pelos valores com coerência (50/100 -> invalid)
+  //     - "nao parcialmente pago" / "parcialmente nao pago" -> invalid (contrato R2/R3).
+  const negPartialOnlyPattern =
+    /\b(?:nao|sem|nunca|jamais)\s+(?:e\s+)?parcial(?:mente)?\b(?!.*\b(?:pag[oa]s?|quitad[oa]s?|liquidad[oa]s?)\b)/g;
+  const hasNegatedPartialOnly = negPartialOnlyPattern.test(clean);
+  negPartialOnlyPattern.lastIndex = 0;
+  const withoutNegatedPartialOnly = clean.replace(negPartialOnlyPattern, ' ');
+
+  // 1b. Qualquer outra coocorrência de negação (nao/sem/nunca/jamais) com "parcial" em qualquer
+  //     ordem é ambígua: nunca classifica como partial nem como paid.
+  if (/\b(?:nao|sem|nunca|jamais)\b/.test(withoutNegatedPartialOnly) && /\bparcial\w*\b/.test(withoutNegatedPartialOnly)) {
+    return 'invalid';
   }
 
-  // Dedução inteligente a partir dos valores
-  if (paidAmount >= totalAmount && totalAmount > 0) {
+  // 2. Extração e remoção GERAL de cláusulas negadas em todas as famílias de sinal
+  //    antes de avaliar qualquer sinal positivo (evita "nao quitado" -> paid,
+  //    "nunca pago" -> paid, "sem entrada" -> partial, etc.).
+  const negPattern =
+    /\b(?:nao|nunca|jamais)(?:\s+foi|\s+esta|\s+ha)?\s+(?:pag[oa]s?|quitad[oa]s?|quitar|quitacao|liquidad[oa]s?|liquidar|liquidacao|entrada|sinal|adiantamento|pagamento)\b|\bsem\s+(?:pagamento|pag[oa]s?|quitad[oa]s?|liquidad[oa]s?|entrada|sinal|adiantamento)\b/g;
+  const hasNegatedClause = negPattern.test(withoutNegatedPartialOnly);
+  negPattern.lastIndex = 0;
+  const affirmativeText = withoutNegatedPartialOnly.replace(negPattern, ' ');
+
+  // 3. Sinais pendentes (incluindo cláusulas negadas acima).
+  const hasPendingSignal =
+    hasNegatedClause
+    || /\ba pagar\b/.test(withoutNegatedPartialOnly)
+    || /\bem aberto\b/.test(withoutNegatedPartialOnly)
+    || /\bpend\w*\b/.test(withoutNegatedPartialOnly)
+    || /\baguardando\b/.test(withoutNegatedPartialOnly);
+
+  // 4. Sinais parciais explícitos apenas no texto AFIRMATIVO.
+  const hasPartialSignal =
+    /\bparcial\w*\b/.test(affirmativeText)
+    || /\bentrada\b/.test(affirmativeText)
+    || /\bsinal\b/.test(affirmativeText)
+    || /\badiantamento\b/.test(affirmativeText);
+
+  // 5. Sinais positivos de pagamento/quitação apenas no texto AFIRMATIVO,
+  //    com fronteira de palavra (sem substring ambígua "quit"/"liquid" soltos).
+  const hasFullPaidSignal =
+    /\bquitad[oa]s?\b/.test(affirmativeText)
+    || /\bliquidad[oa]s?\b/.test(affirmativeText)
+    || /\btotalmente\s+pago\b/.test(affirmativeText)
+    || /\bpago\s+total\b/.test(affirmativeText);
+
+  const hasPaidSignal =
+    /\bpago\b/.test(affirmativeText)
+    || hasFullPaidSignal;
+
+  // 6. R5-2: distingue plano ("parcelado"/"parcelada") de pagamento de parcela ("parcela paga",
+  //    "pagou 1 parcela", "2 parcelas pagas") no texto AFIRMATIVO. Esse sinal cede a "paid"
+  //    quando paidAmount >= totalAmount > 0.
+  const hasParcelaPayment =
+    /\bparcelas?\b/.test(affirmativeText)
+    && !/\bparcelad[oa]s?\b/.test(affirmativeText)
+    && /\b(?:paga|pago|pagou|pagas|pagos|recebid[oa]s?)\b/.test(affirmativeText);
+
+  // 7. Qualquer negação residual não resolvida -> revisão manual (invalid).
+  if (/\b(?:nao|nunca|jamais|sem)\b/.test(affirmativeText)) {
+    return 'invalid';
+  }
+
+  // 8. Textos contraditórios (ex.: "não pago, quitado", "sem entrada, pago", "parcial, quitado")
+  //    vão para revisão sem escolher status em silêncio.
+  if (hasPendingSignal && (hasPartialSignal || hasPaidSignal || hasParcelaPayment)) {
+    return 'invalid';
+  }
+  if (hasPartialSignal && hasFullPaidSignal) {
+    return 'invalid';
+  }
+  if (hasPartialSignal) {
+    return 'partial';
+  }
+  if (hasPendingSignal) {
+    return 'pending';
+  }
+  if (hasParcelaPayment) {
+    return 'parcela-payment';
+  }
+  if (hasPaidSignal) {
     return 'paid';
   }
-  if (paidAmount > 0 && paidAmount < totalAmount) {
+  if (hasNegatedPartialOnly) {
+    return 'not-partial';
+  }
+  return 'invalid';
+}
+
+export function parsePaymentStatusValue(raw: any, paidAmount: number, totalAmount: number): PaymentStatus | null {
+  const token = parsePaymentStatusToken(raw);
+  if (token === 'not-partial') {
+    if (Number.isFinite(paidAmount) && Number.isFinite(totalAmount) && paidAmount >= 0 && totalAmount >= 0) {
+      if (paidAmount === 0) return 'pending';
+      if (paidAmount >= totalAmount && totalAmount > 0) return 'paid';
+    }
+    return null;
+  }
+  if (token === 'parcela-payment') {
+    if (Number.isFinite(paidAmount) && Number.isFinite(totalAmount) && paidAmount >= totalAmount && totalAmount > 0) {
+      return 'paid';
+    }
     return 'partial';
+  }
+  if (token === 'paid' || token === 'partial' || token === 'pending') {
+    return token;
+  }
+  // Texto não vazio inválido/contraditório: nunca infere status pelos valores.
+  if (token === 'invalid') {
+    return null;
+  }
+
+  // Dedução inteligente apenas para célula vazia com valores finitos e não negativos
+  if (Number.isFinite(paidAmount) && Number.isFinite(totalAmount) && paidAmount >= 0 && totalAmount >= 0) {
+    if (paidAmount >= totalAmount && totalAmount > 0) {
+      return 'paid';
+    }
+    if (paidAmount > 0 && paidAmount < totalAmount) {
+      return 'partial';
+    }
   }
   return 'pending';
 }
@@ -487,7 +604,9 @@ export async function parseOrdersExcelFile(file: File | ArrayBuffer): Promise<Ex
     const { dateStr: deliveryDate, isFallback: isDateFallback } = parseDateValue(mapped.deliveryDate);
     const status = parseOrderStatusValue(mapped.status);
     const paidAmount = parseImportedMoney(mapped.paidAmount);
-    const paymentStatus = parsePaymentStatusValue(mapped.paymentStatus, paidAmount, price);
+    const paymentStatusToken = parsePaymentStatusToken(mapped.paymentStatus);
+    const parsedPaymentStatus = parsePaymentStatusValue(mapped.paymentStatus, paidAmount, price);
+    const paymentStatus = (parsedPaymentStatus ?? '') as PaymentStatus;
     const paymentMethod = parsePaymentMethodValue(mapped.paymentMethod);
     const notes = mapped.notes ? String(mapped.notes).trim() : undefined;
     const tags = parseTagsValue(mapped.tags);
@@ -537,6 +656,10 @@ export async function parseOrdersExcelFile(file: File | ArrayBuffer): Promise<Ex
       warnings,
       rawData: row,
     }, {});
+    if (paymentStatusToken === 'invalid' || (paymentStatusToken === 'not-partial' && parsedPaymentStatus === null)) {
+      reviewed.paymentStatus = '' as PaymentStatus;
+      reviewed.errors.push(`Status do pagamento não reconhecido ou divergente ("${String(mapped.paymentStatus).trim()}"). Use Pendente, Parcial ou Pago.`);
+    }
     if (mapped.quantity !== undefined && mapped.quantity !== null && mapped.quantity !== '') {
       const suppliedQuantity = String(mapped.quantity).trim();
       if (!/^\d+\s*(unidades?|un|x)?$/i.test(suppliedQuantity) || !(quantity > 0 && Number(suppliedQuantity.replace(/[^0-9]/g, '')) > 0)) reviewed.errors.push('Quantidade informada na planilha é inválida. Use um número inteiro maior que zero.');
@@ -707,26 +830,63 @@ export async function executeOrdersImport(
     errors: [],
   };
 
-  // 1. Carrega clientes existentes para correspondência rápida em memória
-  let existingCustomers: any[] = [];
+  // 1. Carrega clientes existentes para correspondência segura em memória.
+  // Se a consulta falhar, interrompe antes de gravar para evitar duplicações.
+  let existingCustomers: any[];
   try {
-    existingCustomers = await firebaseCustomerService.getCustomers(userId);
-  } catch (err) {
-    console.warn('[executeOrdersImport] Erro ao carregar clientes existentes para cache:', err);
+    const loadedCustomers = await firebaseCustomerService.getCustomers(userId);
+    if (!Array.isArray(loadedCustomers)) {
+      throw new Error('Resposta inválida ao consultar clientes existentes.');
+    }
+    existingCustomers = loadedCustomers.filter(c => !c?.userId || c.userId === userId);
+  } catch (err: any) {
+    const code = typeof err?.code === 'string' ? err.code : undefined;
+    const message =
+      code === 'permission-denied' || code === 'firestore/permission-denied'
+        ? 'Não foi possível verificar clientes existentes por falta de permissão. Revise as permissões da conta e tente novamente.'
+        : code === 'unavailable' || code === 'firestore/unavailable'
+          ? 'Serviço indisponível ao verificar clientes existentes. Nenhuma gravação foi iniciada; verifique a conexão e tente novamente.'
+          : 'Não foi possível verificar clientes existentes. Nenhuma gravação foi iniciada; tente novamente em instantes.';
+    throw Object.assign(new Error(message), { code, cause: err });
   }
 
-  // Mapas por telefone limpo e por nome minúsculo
-  const phoneToCustomerMap = new Map<string, any>();
-  const nameToCustomerMap = new Map<string, any>();
+  const normalizePhoneDigits = (value?: string) => (value ? String(value).replace(/\D/g, '') : '');
+  const normalizeEmailKey = (value?: string) => (value ? String(value).trim().toLowerCase() : '');
+  const normalizeNameKey = (value?: string) => (value ? String(value).trim().toLowerCase() : '');
+
+  const pushUniqueCustomer = (map: Map<string, any[]>, key: string, customer: any) => {
+    if (!key) return;
+    const list = map.get(key) ?? [];
+    if (!list.some(item => (item.id && customer.id ? item.id === customer.id : item === customer))) {
+      list.push(customer);
+      map.set(key, list);
+    }
+  };
+
+  // Índices em lista (independentes da ordem retornada pelo Firestore)
+  const phoneToCustomersMap = new Map<string, any[]>();
+  const emailToCustomersMap = new Map<string, any[]>();
+  const nameToCustomersMap = new Map<string, any[]>();
+  // R6B: identificadores conhecidos por cliente (persistidos + retidos durante o lote)
+  const knownPhonesByCustomer = new Map<any, Set<string>>();
+  const knownEmailsByCustomer = new Map<any, Set<string>>();
+  const getCustomerKey = (customer: any) => customer?.id || customer;
+  const registerKnownIdentifier = (map: Map<any, Set<string>>, customer: any, value: string) => {
+    if (!value) return;
+    const key = getCustomerKey(customer);
+    const set = map.get(key) ?? new Set<string>();
+    set.add(value);
+    map.set(key, set);
+  };
 
   existingCustomers.forEach(c => {
-    if (c.phone) {
-      const cleanPhone = c.phone.replace(/\D/g, '');
-      if (cleanPhone) phoneToCustomerMap.set(cleanPhone, c);
-    }
-    if (c.name) {
-      nameToCustomerMap.set(c.name.trim().toLowerCase(), c);
-    }
+    const phoneDigits = normalizePhoneDigits(c.phone);
+    const emailKey = normalizeEmailKey(c.email);
+    pushUniqueCustomer(phoneToCustomersMap, phoneDigits, c);
+    pushUniqueCustomer(emailToCustomersMap, emailKey, c);
+    pushUniqueCustomer(nameToCustomersMap, normalizeNameKey(c.name), c);
+    registerKnownIdentifier(knownPhonesByCustomer, c, phoneDigits);
+    registerKnownIdentifier(knownEmailsByCustomer, c, emailKey);
   });
 
   const total = rowsToImport.length;
@@ -744,18 +904,103 @@ export async function executeOrdersImport(
     let stage: 'customer' | 'order' = 'customer';
     try {
       let customerId: string | undefined = undefined;
-      const cleanPhone = row.customerPhone ? row.customerPhone.replace(/\D/g, '') : '';
-      const lowerName = row.customerName.trim().toLowerCase();
+      const cleanPhone = normalizePhoneDigits(row.customerPhone);
+      const cleanEmail = normalizeEmailKey(row.customerEmail);
+      const lowerName = normalizeNameKey(row.customerName);
 
-      // Procura cliente existente
-      let matchedCustomer = null;
-      if (cleanPhone && phoneToCustomerMap.has(cleanPhone)) {
-        matchedCustomer = phoneToCustomerMap.get(cleanPhone);
-      } else if (!cleanPhone && nameToCustomerMap.has(lowerName)) {
-        matchedCustomer = nameToCustomerMap.get(lowerName);
+      const phoneMatches = cleanPhone ? (phoneToCustomersMap.get(cleanPhone) ?? []) : [];
+      const emailMatches = cleanEmail ? (emailToCustomersMap.get(cleanEmail) ?? []) : [];
+      const nameMatches = lowerName ? (nameToCustomersMap.get(lowerName) ?? []) : [];
+
+      const createAmbiguousError = (detail: string) =>
+        Object.assign(new Error(detail), { code: 'ambiguous-customer' });
+
+      if (phoneMatches.length > 1) {
+        throw createAmbiguousError(
+          `Mais de um cliente cadastrado possui o telefone ${row.customerPhone}. Revise manualmente antes de importar.`
+        );
+      }
+      if (emailMatches.length > 1) {
+        throw createAmbiguousError(
+          `Mais de um cliente cadastrado possui o e-mail ${row.customerEmail}. Revise manualmente antes de importar.`
+        );
+      }
+
+      const phoneMatch = phoneMatches[0] ?? null;
+      const emailMatch = emailMatches[0] ?? null;
+
+      if (phoneMatch && emailMatch && phoneMatch.id !== emailMatch.id) {
+        throw createAmbiguousError(
+          'Telefone e e-mail desta linha correspondem a clientes diferentes. Revise manualmente antes de importar.'
+        );
+      }
+
+      let matchedCustomer: any = null;
+      if (phoneMatch) {
+        const knownEmails = knownEmailsByCustomer.get(getCustomerKey(phoneMatch));
+        if (cleanEmail && knownEmails && knownEmails.size > 0 && !knownEmails.has(cleanEmail)) {
+          throw createAmbiguousError(
+            'O telefone corresponde a um cliente existente, mas o e-mail diverge do cadastro ou de linha anterior. Revise manualmente antes de importar.'
+          );
+        }
+        matchedCustomer = phoneMatch;
+      } else if (emailMatch) {
+        // Regra 01-A / R6B: match por e-mail só vale quando o e-mail é único no escopo do usuário.
+        // Se a linha traz telefone e o cadastro (ou linha anterior retida) tem telefone diferente -> conflito.
+        // Se o cliente não tem telefone conhecido -> aceita o e-mail único como evidência forte.
+        const knownPhones = knownPhonesByCustomer.get(getCustomerKey(emailMatch));
+        if (cleanPhone && knownPhones && knownPhones.size > 0 && !knownPhones.has(cleanPhone)) {
+          throw createAmbiguousError(
+            'O e-mail corresponde a um cliente existente, mas o telefone diverge do cadastro ou de linha anterior. Revise manualmente antes de importar.'
+          );
+        }
+        matchedCustomer = emailMatch;
+      } else if (!cleanPhone && !cleanEmail) {
+        if (nameMatches.length > 1) {
+          throw createAmbiguousError(
+            `Existem ${nameMatches.length} clientes com o nome "${row.customerName}". Informe telefone ou e-mail para vincular com segurança.`
+          );
+        }
+        if (nameMatches.length === 1) {
+          matchedCustomer = nameMatches[0];
+        }
+      } else if (!cleanPhone && cleanEmail && nameMatches.length > 0) {
+        // Sem telefone e com e-mail não encontrado: se houver homônimo sem e-mail/telefone,
+        // não é possível descartar que seja a mesma pessoa; encaminha para revisão.
+        const unresolvedHomonym = nameMatches.some(
+          c => !normalizeEmailKey(c.email) && !normalizePhoneDigits(c.phone)
+        );
+        if (unresolvedHomonym) {
+          throw createAmbiguousError(
+            `Há cliente homônimo "${row.customerName}" sem telefone ou e-mail cadastrado. Revise manualmente antes de importar.`
+          );
+        }
       }
 
       if (matchedCustomer) {
+        // R4-1 / R5-1: retém identificadores novos aceitos na linha para as linhas seguintes.
+        // Se um identificador da linha já for reivindicado por outro cliente -> conflito (revisão).
+        const isSameCustomer = (c: any) => (c.id && matchedCustomer.id ? c.id === matchedCustomer.id : c === matchedCustomer);
+        const existingPhoneList = cleanPhone ? (phoneToCustomersMap.get(cleanPhone) ?? []) : [];
+        if (cleanPhone && !existingPhoneList.every(isSameCustomer)) {
+          throw createAmbiguousError(
+            `O telefone ${row.customerPhone} desta linha já está associado a outro cliente. Revise manualmente antes de importar.`
+          );
+        }
+        const existingEmailList = cleanEmail ? (emailToCustomersMap.get(cleanEmail) ?? []) : [];
+        if (cleanEmail && !existingEmailList.every(isSameCustomer)) {
+          throw createAmbiguousError(
+            `O e-mail ${row.customerEmail} desta linha já está associado a outro cliente. Revise manualmente antes de importar.`
+          );
+        }
+        if (cleanPhone) {
+          pushUniqueCustomer(phoneToCustomersMap, cleanPhone, matchedCustomer);
+          registerKnownIdentifier(knownPhonesByCustomer, matchedCustomer, cleanPhone);
+        }
+        if (cleanEmail) {
+          pushUniqueCustomer(emailToCustomersMap, cleanEmail, matchedCustomer);
+          registerKnownIdentifier(knownEmailsByCustomer, matchedCustomer, cleanEmail);
+        }
         customerId = matchedCustomer.id;
       } else if (autoCreateCustomer && row.customerName) {
         try {
@@ -770,9 +1015,18 @@ export async function executeOrdersImport(
           result.createdCustomerIds.push(newCustomerId);
 
           // Atualiza mapas em memória para evitar duplicatas em linhas subsequentes
-          const dummyCustomer = { id: newCustomerId, name: row.customerName, phone: row.customerPhone };
-          if (cleanPhone) phoneToCustomerMap.set(cleanPhone, dummyCustomer);
-          nameToCustomerMap.set(lowerName, dummyCustomer);
+          const dummyCustomer = {
+            id: newCustomerId,
+            userId,
+            name: row.customerName,
+            phone: row.customerPhone || '',
+            email: row.customerEmail || undefined,
+          };
+          pushUniqueCustomer(phoneToCustomersMap, cleanPhone, dummyCustomer);
+          pushUniqueCustomer(emailToCustomersMap, cleanEmail, dummyCustomer);
+          pushUniqueCustomer(nameToCustomersMap, lowerName, dummyCustomer);
+          registerKnownIdentifier(knownPhonesByCustomer, dummyCustomer, cleanPhone);
+          registerKnownIdentifier(knownEmailsByCustomer, dummyCustomer, cleanEmail);
         } catch (createCustErr: any) {
           throw createCustErr;
         }
