@@ -147,7 +147,7 @@ describe('P1 espelho: sync do legado nunca sobrescreve mensagem do fio composto'
     expect(db.read('whatsapp_chats', PHONE)?.lastMessageText).toBe('Resumo A');
   });
 
-  it('(a2) defesa em profundidade: mesmo sem query de composto, sync nunca sobrescreve wa_<id> de outro dono/fio', async () => {
+  it('(a2) defesa em profundidade: mesmo sem doc composto, sync nunca sobrescreve wa_<id> de outro dono/fio', async () => {
     const db = createInMemoryDb({
       whatsapp_chats: {
         [PHONE]: { id: PHONE, phone: PHONE, userId: OWNER_A, lastMessageText: 'Resumo A' },
@@ -163,15 +163,6 @@ describe('P1 espelho: sync do legado nunca sobrescreve mensagem do fio composto'
         },
       },
     });
-    // Simula ausência da detecção prévia de fio composto (força a guarda por mensagem).
-    const origCollection = db.collection.bind(db);
-    db.collection = (name: string) => {
-      const col = origCollection(name);
-      if (name === 'whatsapp_chats') {
-        return { doc: col.doc } as any;
-      }
-      return col;
-    };
 
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -286,5 +277,306 @@ describe('P1 espelho: sync do legado nunca sobrescreve mensagem do fio composto'
       userId: OWNER_A,
       text: 'Histórico único da A',
     });
+  });
+
+  it('(d) corrida TOCTOU: composto de B criado durante fetch em voo aborta importação sem gravar msg nem resumo', async () => {
+    const db = createInMemoryDb({
+      whatsapp_chats: {
+        [PHONE]: { id: PHONE, phone: PHONE, userId: OWNER_A, lastMessageText: 'Resumo A' },
+      },
+    });
+
+    let resolveFetch!: (value: any) => void;
+    const fetchPromise = new Promise((resolve) => {
+      resolveFetch = resolve;
+    });
+    const fetchMock = vi.fn(() => fetchPromise);
+
+    const syncPromise = syncWhatsAppChatMessagesCore({
+      request: { data: { phone: PHONE } },
+      db,
+      chatScope: (request: any, phone: string, opts: any = {}) =>
+        resolveAuthorizedChat(request, phone, {
+          db,
+          assertActiveSession: sessionFor(OWNER_A),
+          ...opts,
+        }),
+      normalizePhone,
+      apiKey: 'secret',
+      apiUrl: 'https://example.invalid',
+      instance: 'inst',
+      serverTimestamp,
+      fetchImpl: fetchMock,
+    });
+
+    // Aguarda o fetch iniciar (checagem pré-fetch já passou).
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Enquanto o fetch de A está em voo, B cria o fio composto e "envia"
+    // uma mensagem que ainda NÃO existe em whatsapp_messages.
+    await db.collection('whatsapp_chats').doc(SCOPED_B).set({
+      id: SCOPED_B,
+      phone: PHONE,
+      userId: OWNER_B,
+      lastMessageText: 'Envio B em corrida',
+    });
+
+    resolveFetch({
+      ok: true,
+      json: async () => [
+        {
+          key: { id: 'B_RACE_1', fromMe: true },
+          message: { conversation: 'Mensagem privada de B em corrida' },
+          messageTimestamp: 1735390200,
+        },
+      ],
+    });
+
+    const res = await syncPromise;
+
+    expect(res).toMatchObject({ success: false, count: 0 });
+    expect(db.listIds('whatsapp_messages')).toEqual([]);
+    expect(db.read('whatsapp_messages', 'wa_B_RACE_1')).toBeUndefined();
+    expect(db.read('whatsapp_chats', PHONE)?.lastMessageText).toBe('Resumo A');
+    expect(db.read('whatsapp_chats', SCOPED_B)?.lastMessageText).toBe('Envio B em corrida');
+  });
+
+  it('(e) corrida TOCTOU no commit: composto criado entre leitura da query e commit força retry e aborta sem gravar', async () => {
+    const db = createInMemoryDb({
+      whatsapp_chats: {
+        [PHONE]: { id: PHONE, phone: PHONE, userId: OWNER_A, lastMessageText: 'Resumo A' },
+      },
+    });
+    const origRunTransaction = db.runTransaction.bind(db);
+    let injected = false;
+    let attempts = 0;
+
+    // Simula a semântica serializável do Firestore: se o documento composto
+    // surgir depois de transaction.get(query) e antes do commit, a tentativa
+    // é descartada e reexecutada do zero.
+    db.runTransaction = async (cb: (tx: any) => Promise<any>) => {
+      while (true) {
+        attempts += 1;
+        const bufferedWrites: Array<{ ref: any; data: Record<string, any>; opts?: { merge?: boolean } }> = [];
+        let queriedComposite = false;
+        const tx = {
+          get: async (target: any) => {
+            if (typeof target.where === 'function') {
+              queriedComposite = true;
+            }
+            return target.get();
+          },
+          set: (ref: any, data: Record<string, any>, opts?: { merge?: boolean }) => {
+            bufferedWrites.push({ ref, data, opts });
+          },
+        };
+        const result = await cb(tx);
+        if (queriedComposite && !injected) {
+          injected = true;
+          await db.collection('whatsapp_chats').doc(SCOPED_B).set({
+            id: SCOPED_B,
+            phone: PHONE,
+            userId: OWNER_B,
+            lastMessageText: 'Envio B concorrente',
+          });
+          // Conflito de range detectado pelo Firestore -> descarta writes e faz retry.
+          continue;
+        }
+        await origRunTransaction(async (realTx) => {
+          for (const w of bufferedWrites) {
+            realTx.set(w.ref, w.data, w.opts);
+          }
+        });
+        return result;
+      }
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          key: { id: 'B_COMMIT_RACE', fromMe: true },
+          message: { conversation: 'Não pode vazar para A' },
+          messageTimestamp: 1735390300,
+        },
+      ],
+    });
+
+    const res = await syncWhatsAppChatMessagesCore({
+      request: { data: { phone: PHONE } },
+      db,
+      chatScope: vi.fn().mockResolvedValue({ owner: OWNER_A, chatId: PHONE }),
+      normalizePhone,
+      apiKey: 'secret',
+      apiUrl: 'https://example.invalid',
+      instance: 'inst',
+      serverTimestamp,
+      fetchImpl: fetchMock,
+    });
+
+    expect(injected).toBe(true);
+    expect(attempts).toBe(2);
+    expect(res).toMatchObject({ success: false, count: 0 });
+    expect(db.listIds('whatsapp_messages')).toEqual([]);
+    expect(db.read('whatsapp_chats', PHONE)?.lastMessageText).toBe('Resumo A');
+  });
+
+  it('(f) fallback sem chatsCol.where com candidatas falha fechado (zero gravações)', async () => {
+    const db = createInMemoryDb({
+      whatsapp_chats: {
+        [PHONE]: { id: PHONE, phone: PHONE, userId: OWNER_A, lastMessageText: 'Resumo A' },
+      },
+    });
+    const origCollection = db.collection.bind(db);
+    db.collection = (name: string) => {
+      const col = origCollection(name);
+      if (name === 'whatsapp_chats') {
+        return { doc: col.doc } as any;
+      }
+      return col;
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          key: { id: 'MSG_NO_WHERE_1', fromMe: true },
+          message: { conversation: 'Não pode gravar sem revalidação' },
+          messageTimestamp: 1735390400,
+        },
+      ],
+    });
+
+    const res = await syncWhatsAppChatMessagesCore({
+      request: { data: { phone: PHONE } },
+      db,
+      chatScope: vi.fn().mockResolvedValue({ owner: OWNER_A, chatId: PHONE }),
+      normalizePhone,
+      apiKey: 'secret',
+      apiUrl: 'https://example.invalid',
+      instance: 'inst',
+      serverTimestamp,
+      fetchImpl: fetchMock,
+    });
+
+    expect(res).toMatchObject({ success: false, count: 0 });
+    expect(db.listIds('whatsapp_messages')).toEqual([]);
+    expect(db.read('whatsapp_chats', PHONE)?.lastMessageText).toBe('Resumo A');
+  });
+
+  it('(g) sync com mais de 500 candidatas importa em lotes transacionais de <= 400 escritas (sem estourar 500)', async () => {
+    const db = createInMemoryDb({
+      whatsapp_chats: {
+        [PHONE]: { id: PHONE, phone: PHONE, userId: OWNER_A, lastMessageText: '' },
+      },
+    });
+    const origRunTransaction = db.runTransaction.bind(db);
+    const writesPerTx: number[] = [];
+    db.runTransaction = async (cb: (tx: any) => Promise<any>) => {
+      let writeCount = 0;
+      const result = await origRunTransaction(async (realTx) => {
+        const countingTx = {
+          get: (target: any) => realTx.get(target),
+          set: (ref: any, data: Record<string, any>, opts?: { merge?: boolean }) => {
+            writeCount += 1;
+            if (writeCount > 500) {
+              throw new Error('Too many writes in transaction (>500)');
+            }
+            return realTx.set(ref, data, opts);
+          },
+        };
+        return cb(countingTx);
+      });
+      writesPerTx.push(writeCount);
+      return result;
+    };
+
+    const TOTAL = 550;
+    const records = Array.from({ length: TOTAL }, (_, i) => ({
+      key: { id: `BULK_${i}`, fromMe: i % 2 === 0 },
+      message: { conversation: `Msg ${i}` },
+      messageTimestamp: 1735390000 + i,
+    }));
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => records,
+    });
+
+    const res = await syncWhatsAppChatMessagesCore({
+      request: { data: { phone: PHONE } },
+      db,
+      chatScope: vi.fn().mockResolvedValue({ owner: OWNER_A, chatId: PHONE }),
+      normalizePhone,
+      apiKey: 'secret',
+      apiUrl: 'https://example.invalid',
+      instance: 'inst',
+      serverTimestamp,
+      fetchImpl: fetchMock,
+    });
+
+    expect(res).toMatchObject({ success: true, count: TOTAL });
+    expect(writesPerTx.length).toBeGreaterThanOrEqual(2);
+    for (const count of writesPerTx) {
+      expect(count).toBeLessThanOrEqual(401);
+    }
+    expect(db.listIds('whatsapp_messages')).toHaveLength(TOTAL);
+    expect(db.read('whatsapp_chats', PHONE)?.lastMessageText).toBe(`Msg ${TOTAL - 1}`);
+  });
+
+  it('(h) composto criado entre lote 1 e lote 2 aborta lote 2 e não grava mensagens posteriores', async () => {
+    const db = createInMemoryDb({
+      whatsapp_chats: {
+        [PHONE]: { id: PHONE, phone: PHONE, userId: OWNER_A, lastMessageText: '' },
+      },
+    });
+    const origRunTransaction = db.runTransaction.bind(db);
+    let txCalls = 0;
+    db.runTransaction = async (cb: (tx: any) => Promise<any>) => {
+      txCalls += 1;
+      const result = await origRunTransaction(cb);
+      if (txCalls === 1) {
+        // B cria fio composto entre o commit do lote 1 e o início do lote 2.
+        await db.collection('whatsapp_chats').doc(SCOPED_B).set({
+          id: SCOPED_B,
+          phone: PHONE,
+          userId: OWNER_B,
+          lastMessageText: 'Envio B entre lotes',
+        });
+      }
+      return result;
+    };
+
+    const TOTAL = 450;
+    const records = Array.from({ length: TOTAL }, (_, i) => ({
+      key: { id: `RACE_BATCH_${i}`, fromMe: true },
+      message: { conversation: `Msg ${i}` },
+      messageTimestamp: 1735390000 + i,
+    }));
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => records,
+    });
+
+    const res = await syncWhatsAppChatMessagesCore({
+      request: { data: { phone: PHONE } },
+      db,
+      chatScope: vi.fn().mockResolvedValue({ owner: OWNER_A, chatId: PHONE }),
+      normalizePhone,
+      apiKey: 'secret',
+      apiUrl: 'https://example.invalid',
+      instance: 'inst',
+      serverTimestamp,
+      fetchImpl: fetchMock,
+    });
+
+    expect(txCalls).toBe(2);
+    expect(res).toMatchObject({ success: false, count: 400 });
+    expect(db.listIds('whatsapp_messages')).toHaveLength(400);
+    expect(db.read('whatsapp_messages', 'wa_RACE_BATCH_399')).toBeDefined();
+    expect(db.read('whatsapp_messages', 'wa_RACE_BATCH_400')).toBeUndefined();
+    expect(db.read('whatsapp_messages', 'wa_RACE_BATCH_449')).toBeUndefined();
+    expect(db.read('whatsapp_chats', PHONE)?.lastMessageText).toBe('Msg 399');
   });
 });

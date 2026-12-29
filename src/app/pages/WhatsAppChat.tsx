@@ -87,8 +87,14 @@ export function WhatsAppChat() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const openChatRequestIdRef = useRef(0);
+
+  useEffect(() => () => {
+    openChatRequestIdRef.current += 1;
+  }, []);
 
   React.useLayoutEffect(() => {
+    openChatRequestIdRef.current += 1;
     if (inputText.trim()) toast.warning('O texto não enviado foi descartado ao trocar de parceiro ou conta.');
     setSelectedPhone(null);
     setSelectedChatId(null);
@@ -588,6 +594,7 @@ export function WhatsAppChat() {
   };
 
   const handleSelectChat = (phone: string, name?: string, custId?: string, chatId?: string) => {
+    openChatRequestIdRef.current += 1;
     const clean = normalizePhoneForWhatsApp(phone);
     // Trocar de conversa encerra o modo de seleção: seleção/diálogo da
     // conversa anterior nunca vazam para a próxima (em especial, para
@@ -606,6 +613,13 @@ export function WhatsAppChat() {
     }
   };
 
+  const handleNewChatModalOpenChange = (open: boolean) => {
+    if (!open) {
+      openChatRequestIdRef.current += 1;
+    }
+    setNewChatModalOpen(open);
+  };
+
   const handleStartNewChatWithCustomer = async (c: Customer) => {
     const clean = normalizePhoneForWhatsApp(c.phone);
     if (!clean) {
@@ -613,11 +627,14 @@ export function WhatsAppChat() {
       return;
     }
     if (!isAdmin) {
+      const requestId = ++openChatRequestIdRef.current;
       try {
         const res = await firebaseWhatsAppService.ensureConversation(clean, c.name, c.id);
+        if (openChatRequestIdRef.current !== requestId) return;
         handleSelectChat(clean, c.name, c.id, res?.chatId || clean);
         setNewChatModalOpen(false);
       } catch (err: any) {
+        if (openChatRequestIdRef.current !== requestId) return;
         toast.error(err?.message || 'Não foi possível iniciar a conversa.');
       }
       return;
@@ -635,11 +652,14 @@ export function WhatsAppChat() {
     }
     const name = customName.trim() || formatPhoneForDisplay(clean);
     if (!isAdmin) {
+      const requestId = ++openChatRequestIdRef.current;
       try {
         const res = await firebaseWhatsAppService.ensureConversation(clean, name);
+        if (openChatRequestIdRef.current !== requestId) return;
         handleSelectChat(clean, name, undefined, res?.chatId || clean);
         setNewChatModalOpen(false);
       } catch (err: any) {
+        if (openChatRequestIdRef.current !== requestId) return;
         toast.error(err?.message || 'Não foi possível iniciar a conversa.');
       }
       return;
@@ -785,6 +805,7 @@ export function WhatsAppChat() {
             inputText={inputText}
             sending={sending}
             onClearSelectedPhone={() => {
+              openChatRequestIdRef.current += 1;
               setSelectedPhone(null);
               setSelectedChatId(null);
             }}
@@ -820,7 +841,7 @@ export function WhatsAppChat() {
 
       <NewChatModal
         open={newChatModalOpen}
-        onOpenChange={setNewChatModalOpen}
+        onOpenChange={handleNewChatModalOpenChange}
         customers={customers}
         customersLoading={customersLoading}
         onStartCustomerChat={handleStartNewChatWithCustomer}

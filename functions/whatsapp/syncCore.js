@@ -1,6 +1,10 @@
 const { HttpsError } = require('../common/runtimeCompat');
 const { normalizeScopeResult } = require('./chatScope');
 
+const COMPOSITE_SYNC_BLOCKED_MESSAGE =
+  'Sincronização de histórico indisponível neste telefone porque existem conversas separadas entre parceiros.';
+const SYNC_BATCH_MAX_WRITES = 400;
+
 async function syncWhatsAppChatMessagesCore({
   request,
   db,
@@ -47,14 +51,17 @@ async function syncWhatsAppChatMessagesCore({
   // para este telefone na instância compartilhada, /chat/findMessages
   // devolve também os envios do outro parceiro sem autoria verificável.
   const chatsCol = db.collection('whatsapp_chats');
-  if (typeof chatsCol.where === 'function') {
-    const phoneChatsSnap = await chatsCol.where('phone', '==', cleanPhone).limit(5).get();
+  const phoneChatsQuery = typeof chatsCol.where === 'function'
+    ? chatsCol.where('phone', '==', cleanPhone).limit(5)
+    : null;
+  if (phoneChatsQuery) {
+    const phoneChatsSnap = await phoneChatsQuery.get();
     const hasCompositeChat = phoneChatsSnap.docs.some((d) => d.id !== cleanPhone);
     if (hasCompositeChat) {
       return {
         success: false,
         count: 0,
-        message: 'Sincronização de histórico indisponível neste telefone porque existem conversas separadas entre parceiros.',
+        message: COMPOSITE_SYNC_BLOCKED_MESSAGE,
       };
     }
   }
@@ -114,11 +121,7 @@ async function syncWhatsAppChatMessagesCore({
       console.warn('[syncWhatsAppChatMessages] Erro ao buscar cliente:', error);
     }
 
-    let syncedCount = 0;
-    let latestMessageText = '';
-    let latestTimestamp = '';
-    let latestSender = 'me';
-
+    const candidates = [];
     for (const item of messagesList) {
       const key = item?.key;
       const message = item?.message;
@@ -155,69 +158,134 @@ async function syncWhatsAppChatMessagesCore({
         evolutionMessageId: key.id,
         createdAt: serverTimestamp(),
       };
-      // Defesa em profundidade: posse existente vence sempre — o sync
-      // nunca sobrescreve nem reivindica mensagem já pertencente a outro
-      // fio ou dono.
-      if (typeof messageRef.get === 'function') {
-        const written = await db.runTransaction(async (transaction) => {
-          const existingSnap = await transaction.get(messageRef);
-          if (existingSnap.exists) {
-            const existingData = existingSnap.data() || {};
-            const existingChatId = existingData.chatId;
-            const existingOwner = existingData.userId;
-            if (
-              (existingChatId && existingChatId !== targetChatId) ||
-              (existingOwner !== undefined && (existingOwner || null) !== (chatOwner || null))
-            ) {
-              return false;
-            }
-          }
-          transaction.set(messageRef, messagePayload, { merge: true });
-          return true;
-        });
-        if (!written) continue;
-      } else {
-        await messageRef.set(messagePayload, { merge: true });
-      }
-
-      syncedCount++;
-      // Máximo por timestamp entre os itens com texto; em empate,
-      // vence o último da lista (preserva o comportamento em lotes
-      // crescentes sem regredir em lotes decrescentes da API).
-      if (!latestTimestamp || timestamp >= latestTimestamp) {
-        latestMessageText = text;
-        latestTimestamp = timestamp;
-        latestSender = fromMe ? 'me' : 'customer';
-      }
+      candidates.push({
+        messageDocId,
+        messageRef,
+        messagePayload,
+        text,
+        timestamp,
+        sender: fromMe ? 'me' : 'customer',
+      });
     }
 
-    if (syncedCount > 0 && latestMessageText) {
+    const canWriteMessage = (existingData) => {
+      if (!existingData) return true;
+      const existingChatId = existingData.chatId;
+      const existingOwner = existingData.userId;
+      return !(
+        (existingChatId && existingChatId !== targetChatId) ||
+        (existingOwner !== undefined && (existingOwner || null) !== (chatOwner || null))
+      );
+    };
+
+    let syncedCount = 0;
+
+    if (candidates.length > 0) {
+      // Fail-closed: nunca importamos sem a query transacional de fio composto.
+      if (!phoneChatsQuery || typeof db.runTransaction !== 'function') {
+        return {
+          success: false,
+          count: 0,
+          message: COMPOSITE_SYNC_BLOCKED_MESSAGE,
+        };
+      }
+
+      // Fechamento real da janela TOCTOU (P1 rodada 5/6): importamos em lotes
+      // transacionais de no máximo SYNC_BATCH_MAX_WRITES (400 mensagens + 1
+      // resumo <= 401 escritas, abaixo do limite de 500 do Firestore). Em cada
+      // lote, a query de existência de fio composto (<phone>__<uid>), a leitura
+      // de posse das mensagens candidatas e a leitura do chat acontecem ANTES
+      // de qualquer escrita dentro da mesma transação serializável. Se um
+      // composto já existir após o fetch, surgir entre a leitura e o commit
+      // (retry automático do Firestore) ou aparecer entre lotes, o lote atual
+      // e todos os restantes abortam sem gravar nenhuma mensagem nova.
       const chatRef = db.collection('whatsapp_chats').doc(targetChatId);
-      // Guarda monotônica transacional: o fetch + escritas das mensagens
-      // pode levar segundos; se o webhook gravou um resumo real mais novo
-      // nesse intervalo, o resumo não regride (as mensagens do lote
-      // continuam sincronizadas normalmente). O placeholder de inicialização
-      // do ensure grava só `lastMessageTimestamp` (sem `lastMessageText`),
-      // então só seguramos quando há resumo real (`lastMessageText !== undefined`).
-      await db.runTransaction(async (transaction) => {
-        const chatSnap = await transaction.get(chatRef);
-        const existingData = chatSnap.exists ? chatSnap.data() : undefined;
-        const hasRealSummary = existingData?.lastMessageText !== undefined;
-        const existingTimestamp = existingData?.lastMessageTimestamp;
-        if (hasRealSummary && typeof existingTimestamp === 'string' && existingTimestamp > latestTimestamp) {
-          return;
+
+      for (let offset = 0; offset < candidates.length; offset += SYNC_BATCH_MAX_WRITES) {
+        const batch = candidates.slice(offset, offset + SYNC_BATCH_MAX_WRITES);
+        const uniqueMessageRefs = new Map();
+        for (const candidate of batch) {
+          if (!uniqueMessageRefs.has(candidate.messageDocId)) {
+            uniqueMessageRefs.set(candidate.messageDocId, candidate.messageRef);
+          }
         }
-        transaction.set(chatRef, {
-          id: targetChatId,
-          phone: cleanPhone,
-          customerName,
-          customerId,
-          lastMessageText: latestMessageText,
-          lastMessageTimestamp: latestTimestamp,
-          lastMessageSender: latestSender,
-          updatedAt: serverTimestamp(),
-        }, { merge: true });
-      });
+        const txResult = await db.runTransaction(async (transaction) => {
+          const currentPhoneChatsSnap = await transaction.get(phoneChatsQuery);
+          if (currentPhoneChatsSnap.docs.some((d) => d.id !== cleanPhone)) {
+            return { aborted: true, count: 0 };
+          }
+
+          const existingMessages = new Map();
+          const messageEntries = Array.from(uniqueMessageRefs.entries());
+          const messageSnaps = await Promise.all(
+            messageEntries.map(([, ref]) => transaction.get(ref))
+          );
+          for (let i = 0; i < messageEntries.length; i++) {
+            const [docId] = messageEntries[i];
+            const snap = messageSnaps[i];
+            existingMessages.set(docId, snap.exists ? (snap.data() || {}) : null);
+          }
+
+          const chatSnap = await transaction.get(chatRef);
+
+          const writableCandidates = [];
+          let latestMessageText = '';
+          let latestTimestamp = '';
+          let latestSender = 'me';
+
+          for (const candidate of batch) {
+            const existingData = existingMessages.get(candidate.messageDocId);
+            if (!canWriteMessage(existingData)) continue;
+            writableCandidates.push(candidate);
+            existingMessages.set(candidate.messageDocId, candidate.messagePayload);
+            // Máximo por timestamp entre os itens com texto; em empate,
+            // vence o último da lista.
+            if (!latestTimestamp || candidate.timestamp >= latestTimestamp) {
+              latestMessageText = candidate.text;
+              latestTimestamp = candidate.timestamp;
+              latestSender = candidate.sender;
+            }
+          }
+
+          for (const candidate of writableCandidates) {
+            transaction.set(candidate.messageRef, candidate.messagePayload, { merge: true });
+          }
+
+          if (writableCandidates.length > 0 && latestMessageText) {
+            // Guarda monotônica transacional: se o webhook ou um lote anterior
+            // já gravou um resumo real mais novo, o resumo não regride. O
+            // placeholder de inicialização do ensure grava só
+            // `lastMessageTimestamp` (sem `lastMessageText`), então só
+            // seguramos quando há resumo real (`lastMessageText !== undefined`).
+            const existingChatData = chatSnap.exists ? chatSnap.data() : undefined;
+            const hasRealSummary = existingChatData?.lastMessageText !== undefined;
+            const existingTimestamp = existingChatData?.lastMessageTimestamp;
+            if (!(hasRealSummary && typeof existingTimestamp === 'string' && existingTimestamp > latestTimestamp)) {
+              transaction.set(chatRef, {
+                id: targetChatId,
+                phone: cleanPhone,
+                customerName,
+                customerId,
+                lastMessageText: latestMessageText,
+                lastMessageTimestamp: latestTimestamp,
+                lastMessageSender: latestSender,
+                updatedAt: serverTimestamp(),
+              }, { merge: true });
+            }
+          }
+
+          return { aborted: false, count: writableCandidates.length };
+        });
+
+        if (txResult.aborted) {
+          return {
+            success: false,
+            count: syncedCount,
+            message: COMPOSITE_SYNC_BLOCKED_MESSAGE,
+          };
+        }
+        syncedCount += txResult.count;
+      }
     }
 
     return {
