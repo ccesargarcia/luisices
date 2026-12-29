@@ -12,12 +12,12 @@ const {
   assertActiveSession,
 } = require('../common/helpers');
 const { withFirstInvocationSpan } = require('../common/sentry');
-const { authorizeChat } = require('./chatScope');
+const { resolveAuthorizedChat } = require('./chatScope');
 const { isAuthorizedForWhatsApp } = require('./authorization');
 const { recomputeWhatsAppChatSummary } = require('./deleteCore');
 
 let moduleInitializationMs = null;
-const chatScope = (request, phone, options = {}) => authorizeChat(request, phone, {
+const chatScope = (request, phone, options = {}) => resolveAuthorizedChat(request, phone, {
   db: getFirestore(), assertActiveSession, ...options,
 });
 
@@ -31,7 +31,7 @@ const deleteWhatsAppMessage = onCall(
       throw new HttpsError('permission-denied', 'Sem permissão para utilizar o módulo de Atendimento (WhatsApp).');
     }
 
-    const { messageDocId, phone, evolutionMessageId } = request.data || {};
+    const { messageDocId, phone, evolutionMessageId, chatId } = request.data || {};
     if ((!messageDocId && !evolutionMessageId) || typeof phone !== 'string' || !phone.trim()) {
       throw new HttpsError('invalid-argument', 'Identificador da mensagem é obrigatório.');
     }
@@ -42,10 +42,10 @@ const deleteWhatsAppMessage = onCall(
       throw new HttpsError('invalid-argument', 'Número de WhatsApp inválido.');
     }
 
-    const chatOwner = await chatScope(request, cleanNumber);
+    const { owner: chatOwner, chatId: targetChatId } = await chatScope(request, cleanNumber, { chatId });
     if (messageDocId) {
       const target = await getFirestore().collection('whatsapp_messages').doc(String(messageDocId)).get();
-      if (!target.exists || target.data().chatId !== cleanNumber || (target.data().userId || null) !== chatOwner) {
+      if (!target.exists || target.data().chatId !== targetChatId || (target.data().userId || null) !== chatOwner) {
         throw new HttpsError('permission-denied', 'A mensagem não pertence a este chat.');
       }
       if (evolutionMessageId && target.data().evolutionMessageId !== evolutionMessageId) {
@@ -56,7 +56,7 @@ const deleteWhatsAppMessage = onCall(
         .where('evolutionMessageId', '==', String(evolutionMessageId))
         .limit(1)
         .get();
-      if (target.empty || target.docs[0].data().chatId !== cleanNumber || (target.docs[0].data().userId || null) !== chatOwner) {
+      if (target.empty || target.docs[0].data().chatId !== targetChatId || (target.docs[0].data().userId || null) !== chatOwner) {
         throw new HttpsError('not-found', 'Mensagem não encontrada neste chat.');
       }
     }
@@ -109,7 +109,7 @@ const deleteWhatsAppMessage = onCall(
           .where('evolutionMessageId', '==', evolutionMessageId)
           .get();
         for (const d of snap.docs) {
-          if (d.data().chatId === cleanNumber) await d.ref.delete();
+          if (d.data().chatId === targetChatId) await d.ref.delete();
         }
       }
     } catch (err) {
@@ -122,6 +122,7 @@ const deleteWhatsAppMessage = onCall(
         await recomputeWhatsAppChatSummary({
           db: getFirestore(),
           cleanNumber,
+          chatId: targetChatId,
           serverTimestamp: () => FieldValue.serverTimestamp(),
         });
       } catch (err) {

@@ -82,6 +82,7 @@ export function buildWhatsAppConversationList({
 }: BuildWhatsAppConversationListParams): WhatsAppConversation[] {
   const viewer = { uid: currentUserId, isAdmin };
   const map = new Map<string, WhatsAppConversation>();
+  const phonesWithDoc = new Set<string>();
   const allowedPhones = new Set<string>();
   const allowedCustomerIds = new Set<string>();
 
@@ -145,7 +146,12 @@ export function buildWhatsAppConversationList({
         return;
       }
     }
-    map.set(chat.phone, { ...chat });
+    const mapKey =
+      typeof chat.id === 'string' && chat.id.includes('__')
+        ? chat.id
+        : chat.phone;
+    phonesWithDoc.add(chatPhone);
+    map.set(mapKey, { ...chat });
   };
 
   for (const chat of conversations) {
@@ -166,7 +172,8 @@ export function buildWhatsAppConversationList({
     for (const [phone, doc] of resolvedChatDocs) {
       if (!doc) continue;
       resolvedExistingPhones.add(phone);
-      if (!map.has(phone)) {
+      const docKey = typeof doc.id === 'string' && doc.id.includes('__') ? doc.id : phone;
+      if (!map.has(docKey)) {
         considerChat(doc);
       }
     }
@@ -208,7 +215,7 @@ export function buildWhatsAppConversationList({
           existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
         }
       }
-    } else if (resolvedExistingPhones.has(cleanPhone)) {
+    } else if (phonesWithDoc.has(cleanPhone) || resolvedExistingPhones.has(cleanPhone)) {
       // O documento da conversa EXISTE (resolvido pela fonte dedicada)
       // mas ficou fora do escopo desta lista: nenhuma linha nasce —
       // sintetizar aqui criaria uma linha-fantasma rotulada pelo dono

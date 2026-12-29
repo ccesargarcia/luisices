@@ -1,4 +1,5 @@
 const { HttpsError } = require('../common/runtimeCompat');
+const { normalizeScopeResult } = require('./chatScope');
 
 async function syncWhatsAppChatMessagesCore({
   request,
@@ -11,7 +12,7 @@ async function syncWhatsAppChatMessagesCore({
   serverTimestamp,
   fetchImpl = fetch,
 }) {
-  const { phone } = request.data || {};
+  const { phone, chatId } = request.data || {};
   if (!phone || typeof phone !== 'string' || !phone.trim()) {
     throw new HttpsError('invalid-argument', 'Telefone do contato é obrigatório.');
   }
@@ -24,7 +25,10 @@ async function syncWhatsAppChatMessagesCore({
   if (!/^55\d{10,11}$/.test(cleanPhone)) {
     throw new HttpsError('invalid-argument', 'Número de WhatsApp inválido.');
   }
-  const chatOwner = await chatScope(request, cleanPhone);
+  const scope = chatId != null && chatId !== ''
+    ? await chatScope(request, cleanPhone, { chatId })
+    : await chatScope(request, cleanPhone);
+  const { owner: chatOwner, chatId: targetChatId } = normalizeScopeResult(scope, cleanPhone);
   const remoteJid = cleanPhone.includes('@') ? cleanPhone : `${cleanPhone}@s.whatsapp.net`;
 
   try {
@@ -105,10 +109,12 @@ async function syncWhatsAppChatMessagesCore({
       const epochSec = item.messageTimestamp || key.messageTimestamp;
       const timestamp = epochSec ? new Date(Number(epochSec) * 1000).toISOString() : new Date().toISOString();
 
-      const messageDocId = `wa_${key.id}`;
+      const messageDocId = targetChatId === cleanPhone
+        ? `wa_${key.id}`
+        : `wa_${targetChatId}_${key.id}`;
       await db.collection('whatsapp_messages').doc(messageDocId).set({
         userId: chatOwner,
-        chatId: cleanPhone,
+        chatId: targetChatId,
         phone: cleanPhone,
         customerName,
         customerId,
@@ -132,7 +138,7 @@ async function syncWhatsAppChatMessagesCore({
     }
 
     if (syncedCount > 0 && latestMessageText) {
-      const chatRef = db.collection('whatsapp_chats').doc(cleanPhone);
+      const chatRef = db.collection('whatsapp_chats').doc(targetChatId);
       // Guarda monotônica transacional: o fetch + escritas das mensagens
       // pode levar segundos; se o webhook gravou um resumo real mais novo
       // nesse intervalo, o resumo não regride (as mensagens do lote
@@ -148,7 +154,7 @@ async function syncWhatsAppChatMessagesCore({
           return;
         }
         transaction.set(chatRef, {
-          id: cleanPhone,
+          id: targetChatId,
           phone: cleanPhone,
           customerName,
           customerId,

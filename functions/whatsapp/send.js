@@ -13,11 +13,11 @@ const {
 } = require('../common/helpers');
 const { whatsappMessageLimiter } = require('../common/rateLimiters');
 const { withFirstInvocationSpan } = require('../common/sentry');
-const { authorizeChat } = require('./chatScope');
+const { resolveAuthorizedChat } = require('./chatScope');
 const { isAuthorizedForWhatsApp } = require('./authorization');
 
 let moduleInitializationMs = null;
-const chatScope = (request, phone, options = {}) => authorizeChat(request, phone, {
+const chatScope = (request, phone, options = {}) => resolveAuthorizedChat(request, phone, {
   db: getFirestore(), assertActiveSession, ...options,
 });
 
@@ -39,7 +39,7 @@ const sendWhatsAppDirectMessage = onCall(
       throw new HttpsError('resource-exhausted', 'Limite de mensagens do WhatsApp atingido. Tente novamente mais tarde.');
     }
 
-    const { phone, text, customerName, customerId, requestId } = request.data || {};
+    const { phone, text, customerName, customerId, requestId, chatId } = request.data || {};
     if (!phone || typeof phone !== 'string' || !phone.trim()) {
       throw new HttpsError('invalid-argument', 'Telefone do destinatário é obrigatório.');
     }
@@ -80,7 +80,11 @@ const sendWhatsAppDirectMessage = onCall(
         verifiedCustomerName = customer.data().name || null;
         verifiedCustomerId = customerId;
       }
-      const chatOwner = await chatScope(request, cleanNumber, { customerId, create: true });
+      const { owner: chatOwner, chatId: targetChatId } = await chatScope(request, cleanNumber, {
+        customerId,
+        chatId,
+        create: true,
+      });
       requestRef = getFirestore().collection('whatsappSendRequests')
         .doc(`${request.auth.uid}_${requestId}`);
       let existingRequest = null;
@@ -173,7 +177,7 @@ const sendWhatsAppDirectMessage = onCall(
       const nowIso = new Date().toISOString();
 
       await getFirestore().collection('whatsapp_messages').add({
-        chatId: cleanNumber,
+        chatId: targetChatId,
         phone: cleanNumber,
         customerName: verifiedCustomerName,
         customerId: verifiedCustomerId,
@@ -187,8 +191,8 @@ const sendWhatsAppDirectMessage = onCall(
         createdAt: FieldValue.serverTimestamp(),
       });
 
-      await getFirestore().collection('whatsapp_chats').doc(cleanNumber).set({
-        id: cleanNumber,
+      await getFirestore().collection('whatsapp_chats').doc(targetChatId).set({
+        id: targetChatId,
         phone: cleanNumber,
         customerName: verifiedCustomerName || cleanNumber,
         customerId: verifiedCustomerId,
@@ -203,6 +207,7 @@ const sendWhatsAppDirectMessage = onCall(
         success: true,
         message: 'Mensagem enviada com sucesso para o WhatsApp!',
         emailId: messageId,
+        chatId: targetChatId,
         data: resData,
       };
       await requestRef.set({

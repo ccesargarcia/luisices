@@ -51,8 +51,9 @@ export const firebaseWhatsAppService = {
     phone: string,
     text: string,
     customerName?: string,
-    customerId?: string
-  ): Promise<{ success: boolean; message?: string }> {
+    customerId?: string,
+    chatId?: string
+  ): Promise<{ success: boolean; message?: string; chatId?: string }> {
     const cleanPhone = normalizePhoneForWhatsApp(phone);
     if (!cleanPhone) throw new Error('Número de WhatsApp inválido.');
     if (!text.trim()) throw new Error('Mensagem não pode estar vazia.');
@@ -65,16 +66,17 @@ export const firebaseWhatsAppService = {
       text: text.trim(),
       customerName: customerName || undefined,
       customerId: customerId || undefined,
+      chatId: chatId || undefined,
       requestId,
     };
 
     const data = await executeWithGcpFallback(
       'communicationsAdmin',
-      () => callBetaWhatsAppApi<{ success: boolean; message: string; data: any }>('sendWhatsAppDirectMessage', payload),
+      () => callBetaWhatsAppApi<{ success: boolean; message: string; chatId?: string; data: any }>('sendWhatsAppDirectMessage', payload),
       async () => {
         const sendCallable = httpsCallable<
           typeof payload,
-          { success: boolean; message: string; data: any }
+          { success: boolean; message: string; chatId?: string; data: any }
         >(functions, 'sendWhatsAppDirectMessage');
         const result = await sendCallable(payload);
         return result.data;
@@ -84,6 +86,7 @@ export const firebaseWhatsAppService = {
     return {
       success: data.success,
       message: data.message || 'Mensagem enviada com sucesso!',
+      chatId: data.chatId,
     };
   },
 
@@ -93,7 +96,8 @@ export const firebaseWhatsAppService = {
   async deleteMessage(
     phone: string,
     messageDocId?: string,
-    evolutionMessageId?: string
+    evolutionMessageId?: string,
+    chatId?: string
   ): Promise<{ success: boolean; message?: string }> {
     const cleanPhone = normalizePhoneForWhatsApp(phone);
     if (!cleanPhone) throw new Error('Número de WhatsApp inválido.');
@@ -103,6 +107,7 @@ export const firebaseWhatsAppService = {
       phone: cleanPhone,
       messageDocId,
       evolutionMessageId,
+      chatId: chatId || undefined,
     };
     const data = await executeWithGcpFallback(
       'communicationsAdmin',
@@ -126,19 +131,20 @@ export const firebaseWhatsAppService = {
   /**
    * Sincroniza o histórico recente de mensagens de um contato.
    */
-  async syncMessages(phone: string): Promise<{ success: boolean; count?: number; message?: string }> {
+  async syncMessages(phone: string, chatId?: string): Promise<{ success: boolean; count?: number; message?: string }> {
     const cleanPhone = normalizePhoneForWhatsApp(phone);
     if (!cleanPhone) throw new Error('Número de WhatsApp inválido.');
 
+    const payload = { phone: cleanPhone, chatId: chatId || undefined };
     const data = await executeWithGcpFallback(
       'communicationsAdmin',
-      () => callBetaWhatsAppApi<{ success: boolean; count: number; message: string }>('syncWhatsAppChatMessages', { phone: cleanPhone }),
+      () => callBetaWhatsAppApi<{ success: boolean; count: number; message: string }>('syncWhatsAppChatMessages', payload),
       async () => {
         const syncCallable = httpsCallable<
-          { phone: string },
+          typeof payload,
           { success: boolean; count: number; message: string }
         >(functions, 'syncWhatsAppChatMessages');
-        const result = await syncCallable({ phone: cleanPhone });
+        const result = await syncCallable(payload);
         return result.data;
       },
     );
@@ -158,10 +164,12 @@ export const firebaseWhatsAppService = {
     onUpdate: (messages: WhatsAppMessage[]) => void,
     onError?: (err: any) => void,
     msgLimit: number = 50,
-    adminScope: boolean = false
+    adminScope: boolean = false,
+    chatId?: string
   ) {
     const cleanPhone = normalizePhoneForWhatsApp(phone);
-    if (!cleanPhone) {
+    const targetChatId = chatId && chatId.includes('__') ? chatId : cleanPhone;
+    if (!targetChatId) {
       onUpdate([]);
       return () => {};
     }
@@ -169,7 +177,7 @@ export const firebaseWhatsAppService = {
     const messagesRef = collection(db, 'whatsapp_messages');
     const q = query(
       messagesRef,
-      where('chatId', '==', cleanPhone),
+      where('chatId', '==', targetChatId),
       ...(!adminScope ? [where('userId', '==', auth.currentUser?.uid || '__unauthenticated__')] : []),
       orderBy('timestamp', 'desc'),
       limit(msgLimit)
@@ -238,13 +246,16 @@ export const firebaseWhatsAppService = {
     onUpdate: (chat: WhatsAppConversation | null) => void,
     onError?: (err: any) => void
   ) {
-    const cleanPhone = normalizePhoneForWhatsApp(phone);
-    if (!cleanPhone) {
+    const docId =
+      typeof phone === 'string' && phone.includes('__')
+        ? phone.trim()
+        : normalizePhoneForWhatsApp(phone);
+    if (!docId || docId.includes('/')) {
       onUpdate(null);
       return () => {};
     }
 
-    const chatRef = doc(db, 'whatsapp_chats', cleanPhone);
+    const chatRef = doc(db, 'whatsapp_chats', docId);
     return onSnapshot(
       chatRef,
       (snapshot) => {
@@ -300,43 +311,56 @@ export const firebaseWhatsAppService = {
   /**
    * Marca uma conversa como lida.
    */
-  async markChatAsRead(phone: string): Promise<void> {
+  async markChatAsRead(phone: string, chatId?: string): Promise<void> {
     const cleanPhone = normalizePhoneForWhatsApp(phone);
     if (!cleanPhone) return;
 
+    const payload = { phone: cleanPhone, chatId: chatId || undefined };
     await executeWithGcpFallback<void>(
       'communicationsAdmin',
       async () => {
-        await callBetaWhatsAppApi('markWhatsAppChatRead', { phone: cleanPhone });
+        await callBetaWhatsAppApi('markWhatsAppChatRead', payload);
       },
       async () => {
-        const callable = httpsCallable<{ phone: string }, { success: boolean }>(functions, 'markWhatsAppChatRead');
-        await callable({ phone: cleanPhone });
+        const callable = httpsCallable<typeof payload, { success: boolean }>(functions, 'markWhatsAppChatRead');
+        await callable(payload);
       },
     );
   },
 
   /**
    * Inicializa ou atualiza o contato na listagem de conversas.
+   * Retorna `chatId` (legado `<phone>` ou composto `<phone>__<uid>` quando
+   * o telefone já possui conversa registrada de outro parceiro).
    */
-  async ensureConversation(phone: string, customerName: string, customerId?: string): Promise<void> {
+  async ensureConversation(
+    phone: string,
+    customerName: string,
+    customerId?: string,
+    chatId?: string
+  ): Promise<{ chatId?: string }> {
     const cleanPhone = normalizePhoneForWhatsApp(phone);
-    if (!cleanPhone) return;
+    if (!cleanPhone) return {};
 
-    const payload = { phone: cleanPhone, customerName: customerName || cleanPhone, customerId };
-    await executeWithGcpFallback<void>(
+    const payload = {
+      phone: cleanPhone,
+      customerName: customerName || cleanPhone,
+      customerId,
+      chatId: chatId || undefined,
+    };
+    const data = await executeWithGcpFallback<{ success?: boolean; chatId?: string }>(
       'communicationsAdmin',
-      async () => {
-        await callBetaWhatsAppApi('ensureWhatsAppConversation', payload);
-      },
+      () => callBetaWhatsAppApi<{ success?: boolean; chatId?: string }>('ensureWhatsAppConversation', payload),
       async () => {
         const callable = httpsCallable<
           typeof payload,
-          { success: boolean }
+          { success: boolean; chatId?: string }
         >(functions, 'ensureWhatsAppConversation');
-        await callable(payload);
+        const result = await callable(payload);
+        return result.data;
       },
     );
+    return { chatId: data?.chatId };
   },
 
   /**
