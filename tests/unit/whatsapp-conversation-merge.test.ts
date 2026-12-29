@@ -473,4 +473,213 @@ describe('mergeWhatsAppConversations — conversa sem telefone fora do merge (bl
     expect(entryB!.orderCount).toBe(1);
     expect(entryB!.lastOrderSummary).toBe('Produto B Real (4 un)');
   });
+
+  it('P2 rodada 8 (correção 10): em colisão, pedido só-por-telefone com userId casado conta no fio do dono (ambos ramos)', () => {
+    const PHONE = '5511975526876';
+    const chatA = {
+      id: PHONE,
+      phone: PHONE,
+      userId: 'partner-a',
+      customerName: 'Cliente A',
+      customerId: 'cust-a',
+      lastMessageText: 'Oi A',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const chatB = {
+      id: `${PHONE}__partner-b`,
+      phone: PHONE,
+      userId: 'partner-b',
+      customerName: 'Cliente B',
+      customerId: undefined,
+      lastMessageText: 'Oi B',
+      lastMessageTimestamp: '2026-12-11T10:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const custA = { id: 'cust-a', userId: 'partner-a', name: 'Cliente A', phone: PHONE } as unknown as Customer;
+    const custB = { id: 'cust-b', userId: 'partner-b', name: 'Cliente B', phone: PHONE } as unknown as Customer;
+
+    const phoneOnlyOrderA = {
+      customerId: undefined,
+      userId: 'partner-a',
+      customerPhone: PHONE,
+      productName: 'Pedido Tel A',
+      quantity: 2,
+    } as unknown as Order;
+    const phoneOnlyOrderB = {
+      customerId: undefined,
+      userId: 'partner-b',
+      customerPhone: PHONE,
+      productName: 'Pedido Tel B',
+      quantity: 3,
+    } as unknown as Order;
+
+    const list = mergeWhatsAppConversations({
+      conversations: [chatA, chatB],
+      customers: [custA, custB],
+      orders: [phoneOnlyOrderA, phoneOnlyOrderB],
+      filterMode: 'with_orders',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+
+    const entryA = list.find((c) => c.id === PHONE);
+    const entryB = list.find((c) => c.id === `${PHONE}__partner-b`);
+    expect(entryA).toBeDefined();
+    expect(entryA!.orderCount).toBe(1);
+    expect(entryA!.lastOrderSummary).toBe('Pedido Tel A (2 un)');
+    expect(entryB).toBeDefined();
+    expect(entryB!.orderCount).toBe(1);
+    expect(entryB!.lastOrderSummary).toBe('Pedido Tel B (3 un)');
+  });
+
+  it('P2 rodada 8 (correção 10): em colisão, pedido só-por-telefone sem userId não conta em nenhum fio; pedido com customerId de outro cliente não entra mesmo com userId casado', () => {
+    const PHONE = '5511975526876';
+    const chatA = {
+      id: PHONE,
+      phone: PHONE,
+      userId: 'partner-a',
+      customerName: 'Cliente A',
+      customerId: 'cust-a',
+      lastMessageText: 'Oi A',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const chatB = {
+      id: `${PHONE}__partner-b`,
+      phone: PHONE,
+      userId: 'partner-b',
+      customerName: 'Cliente B',
+      customerId: undefined,
+      lastMessageText: 'Oi B',
+      lastMessageTimestamp: '2026-12-11T10:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const custA = { id: 'cust-a', userId: 'partner-a', name: 'Cliente A', phone: PHONE } as unknown as Customer;
+    const custB = { id: 'cust-b', userId: 'partner-b', name: 'Cliente B', phone: PHONE } as unknown as Customer;
+
+    const ownerlessPhoneOrder = {
+      customerId: undefined,
+      userId: undefined,
+      customerPhone: PHONE,
+      productName: 'Sem Dono',
+      quantity: 1,
+    } as unknown as Order;
+    const otherCustomerSameOwnerA = {
+      customerId: 'cust-a-other',
+      userId: 'partner-a',
+      customerPhone: PHONE,
+      productName: 'Outro Cliente de A',
+      quantity: 4,
+    } as unknown as Order;
+    const otherCustomerSameOwnerB = {
+      customerId: 'cust-b-other',
+      userId: 'partner-b',
+      customerPhone: PHONE,
+      productName: 'Outro Cliente de B',
+      quantity: 5,
+    } as unknown as Order;
+
+    const list = mergeWhatsAppConversations({
+      conversations: [chatA, chatB],
+      customers: [custA, custB],
+      orders: [ownerlessPhoneOrder, otherCustomerSameOwnerA, otherCustomerSameOwnerB],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+
+    const entryA = list.find((c) => c.id === PHONE);
+    const entryB = list.find((c) => c.id === `${PHONE}__partner-b`);
+    expect(entryA!.orderCount || 0).toBe(0);
+    expect(entryA!.lastOrderSummary).toBeUndefined();
+    expect(entryB!.orderCount || 0).toBe(0);
+    expect(entryB!.lastOrderSummary).toBeUndefined();
+  });
+
+  it('P2 rodada 8 (correção 11): em colisão no ramo sem customerId gravado, vínculo explícito não entra se o pedido contradisser o dono do fio', () => {
+    const PHONE = '5511975526876';
+    const chatA = {
+      id: PHONE,
+      phone: PHONE,
+      userId: 'partner-a',
+      customerName: 'Cliente A',
+      customerId: undefined,
+      lastMessageText: 'Oi A',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const chatB = {
+      id: `${PHONE}__partner-b`,
+      phone: PHONE,
+      userId: 'partner-b',
+      customerName: 'Cliente B',
+      customerId: 'cust-b',
+      lastMessageText: 'Oi B',
+      lastMessageTimestamp: '2026-12-11T10:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const custA = { id: 'cust-a', userId: 'partner-a', name: 'Cliente A', phone: PHONE } as unknown as Customer;
+    const custB = { id: 'cust-b', userId: 'partner-b', name: 'Cliente B', phone: PHONE } as unknown as Customer;
+
+    const conflictingOwnerOrder = {
+      customerId: 'cust-a',
+      userId: 'partner-b',
+      customerPhone: PHONE,
+      productName: 'Dono Contraditório',
+      quantity: 1,
+    } as unknown as Order;
+    const ownerlessExplicitOrder = {
+      customerId: 'cust-a',
+      userId: undefined,
+      customerPhone: PHONE,
+      productName: 'Vínculo Sem Dono',
+      quantity: 2,
+    } as unknown as Order;
+    const matchingOwnerExplicitOrder = {
+      customerId: 'cust-a',
+      userId: 'partner-a',
+      customerPhone: PHONE,
+      productName: 'Vínculo Dono Certo',
+      quantity: 3,
+    } as unknown as Order;
+
+    const onlyConflict = mergeWhatsAppConversations({
+      conversations: [chatA, chatB],
+      customers: [custA, custB],
+      orders: [conflictingOwnerOrder],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+    const entryConflict = onlyConflict.find((c) => c.id === PHONE);
+    expect(entryConflict!.orderCount || 0).toBe(0);
+    expect(entryConflict!.lastOrderSummary).toBeUndefined();
+
+    const validTwo = mergeWhatsAppConversations({
+      conversations: [chatA, chatB],
+      customers: [custA, custB],
+      orders: [conflictingOwnerOrder, ownerlessExplicitOrder, matchingOwnerExplicitOrder],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+    const entryValid = validTwo.find((c) => c.id === PHONE);
+    expect(entryValid!.orderCount).toBe(2);
+    expect(entryValid!.lastOrderSummary).toBe('Vínculo Sem Dono (2 un)');
+  });
 });

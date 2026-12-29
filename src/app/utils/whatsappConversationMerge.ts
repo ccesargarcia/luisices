@@ -207,6 +207,42 @@ export function buildWhatsAppConversationList({
       //   quando não pertence a outro dono distinto do cliente.
       const hasMultipleEntries = existingEntries.length > 1;
       for (const existing of existingEntries) {
+        const matchesOrderForThread = (
+          o: Order,
+          threadCustomerId: string | null | undefined,
+          requireOwnerConsistency = false
+        ): boolean => {
+          const orderCustomerId =
+            typeof o.customerId === 'string' && o.customerId ? o.customerId : null;
+          if (threadCustomerId && orderCustomerId === threadCustomerId) {
+            if (
+              hasMultipleEntries &&
+              requireOwnerConsistency &&
+              o.userId &&
+              existing.userId &&
+              o.userId !== existing.userId
+            ) {
+              return false;
+            }
+            return true;
+          }
+          const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
+          if (oPhone !== cleanPhone) {
+            return false;
+          }
+          // Vínculo explícito com OUTRO cliente vence o telefone (mesmo com dono casado).
+          if (orderCustomerId && threadCustomerId && orderCustomerId !== threadCustomerId) {
+            return false;
+          }
+          if (!hasMultipleEntries) {
+            return true;
+          }
+          if (orderCustomerId) {
+            return false;
+          }
+          // Em colisão, match só-por-telefone exige dono provado igual nos dois lados.
+          return Boolean(o.userId && existing.userId && o.userId === existing.userId);
+        };
         const recordedId =
           typeof existing.customerId === 'string' && existing.customerId
             ? existing.customerId
@@ -215,13 +251,12 @@ export function buildWhatsAppConversationList({
           if (hasMultipleEntries && recordedId !== cust.id && existing.userId !== cust.userId) {
             continue;
           }
-          const linkedOrders = orders.filter((o) => {
-            const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
-            return o.customerId === recordedId || (!hasMultipleEntries && oPhone === cleanPhone);
-          });
+          const linkedOrders = orders.filter((o) => matchesOrderForThread(o, recordedId));
           existing.orderCount = linkedOrders.length;
           if (linkedOrders.length > 0) {
             existing.lastOrderSummary = `${linkedOrders[0].productName} (${linkedOrders[0].quantity} un)`;
+          } else {
+            existing.lastOrderSummary = undefined;
           }
         } else {
           if (
@@ -230,13 +265,7 @@ export function buildWhatsAppConversationList({
           ) {
             continue;
           }
-          const scopedOrders = orders.filter((o) => {
-            const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
-            return (
-              (Boolean(cust.id) && o.customerId === cust.id) ||
-              (!hasMultipleEntries && oPhone === cleanPhone)
-            );
-          });
+          const scopedOrders = orders.filter((o) => matchesOrderForThread(o, cust.id, true));
           existing.customerName = cust.name || existing.customerName;
           existing.customerId = cust.id;
           existing.orderCount = scopedOrders.length;
