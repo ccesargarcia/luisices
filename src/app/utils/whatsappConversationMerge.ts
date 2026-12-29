@@ -226,17 +226,24 @@ export function buildWhatsAppConversationList({
         } else {
           if (
             hasMultipleEntries &&
-            existing.userId &&
-            cust.userId &&
-            existing.userId !== cust.userId
+            !(existing.userId && cust.userId && existing.userId === cust.userId)
           ) {
             continue;
           }
+          const scopedOrders = orders.filter((o) => {
+            const oPhone = normalizePhoneForWhatsApp(o.customerPhone);
+            return (
+              (Boolean(cust.id) && o.customerId === cust.id) ||
+              (!hasMultipleEntries && oPhone === cleanPhone)
+            );
+          });
           existing.customerName = cust.name || existing.customerName;
           existing.customerId = cust.id;
-          existing.orderCount = custOrders.length;
-          if (custOrders.length > 0) {
-            existing.lastOrderSummary = `${custOrders[0].productName} (${custOrders[0].quantity} un)`;
+          existing.orderCount = scopedOrders.length;
+          if (scopedOrders.length > 0) {
+            existing.lastOrderSummary = `${scopedOrders[0].productName} (${scopedOrders[0].quantity} un)`;
+          } else {
+            existing.lastOrderSummary = undefined;
           }
         }
       }

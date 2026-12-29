@@ -252,4 +252,225 @@ describe('mergeWhatsAppConversations — conversa sem telefone fora do merge (bl
     expect(list[0].phone).toBe('5511999998888');
     expect(list[0].orderCount).toBe(0);
   });
+
+  it('P2 rodada 7: fio composto SEM customerId com colisão não herda pedidos de outro cliente do mesmo telefone (nem sem customerId)', () => {
+    const PHONE = '5511975526876';
+    const chatA = {
+      id: PHONE,
+      phone: PHONE,
+      userId: 'partner-a',
+      customerName: 'Cliente A',
+      customerId: 'cust-a',
+      lastMessageText: 'Oi A',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const chatB = {
+      id: `${PHONE}__partner-b`,
+      phone: PHONE,
+      userId: 'partner-b',
+      customerName: 'Cliente B',
+      customerId: undefined,
+      lastMessageText: 'Oi B',
+      lastMessageTimestamp: '2026-12-11T10:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const custA = {
+      id: 'cust-a',
+      userId: 'partner-a',
+      name: 'Cliente A',
+      phone: PHONE,
+    } as unknown as Customer;
+    const custB = {
+      id: 'cust-b',
+      userId: 'partner-b',
+      name: 'Cliente B',
+      phone: PHONE,
+    } as unknown as Customer;
+    const orderA = {
+      customerId: 'cust-a',
+      customerPhone: PHONE,
+      productName: 'Produto Secreto A',
+      quantity: 3,
+    } as unknown as Order;
+    const orderWithoutCustomerId = {
+      customerId: undefined,
+      customerPhone: PHONE,
+      productName: 'Pedido Sem Vínculo',
+      quantity: 1,
+    } as unknown as Order;
+
+    const all = mergeWhatsAppConversations({
+      conversations: [chatA, chatB],
+      customers: [custA, custB],
+      orders: [orderA, orderWithoutCustomerId],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+    const entryB = all.find((c) => c.id === `${PHONE}__partner-b`);
+    expect(entryB).toBeDefined();
+    expect(entryB!.orderCount || 0).toBe(0);
+    expect(entryB!.lastOrderSummary).toBeUndefined();
+
+    const withOrders = mergeWhatsAppConversations({
+      conversations: [chatA, chatB],
+      customers: [custA, custB],
+      orders: [orderA, orderWithoutCustomerId],
+      filterMode: 'with_orders',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+    expect(withOrders.some((c) => c.id === `${PHONE}__partner-b`)).toBe(false);
+    expect(withOrders.some((c) => c.id === PHONE)).toBe(true);
+  });
+
+  it('P2 rodada 7: fio composto SEM customerId com pedidos de A e B conta só o de B; fio único sem colisão segue casando por telefone', () => {
+    const PHONE = '5511975526876';
+    const chatA = {
+      id: PHONE,
+      phone: PHONE,
+      userId: 'partner-a',
+      customerName: 'Cliente A',
+      customerId: 'cust-a',
+      lastMessageText: 'Oi A',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const chatB = {
+      id: `${PHONE}__partner-b`,
+      phone: PHONE,
+      userId: 'partner-b',
+      customerName: 'Cliente B',
+      customerId: undefined,
+      lastMessageText: 'Oi B',
+      lastMessageTimestamp: '2026-12-11T10:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const custA = { id: 'cust-a', userId: 'partner-a', name: 'Cliente A', phone: PHONE } as unknown as Customer;
+    const custB = { id: 'cust-b', userId: 'partner-b', name: 'Cliente B', phone: PHONE } as unknown as Customer;
+    const orderA = { customerId: 'cust-a', customerPhone: PHONE, productName: 'Produto A', quantity: 2 } as unknown as Order;
+    const orderB = { customerId: 'cust-b', customerPhone: PHONE, productName: 'Produto B', quantity: 5 } as unknown as Order;
+
+    const collided = mergeWhatsAppConversations({
+      conversations: [chatA, chatB],
+      customers: [custA, custB],
+      orders: [orderA, orderB],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+    const entryB = collided.find((c) => c.id === `${PHONE}__partner-b`);
+    expect(entryB!.orderCount).toBe(1);
+    expect(entryB!.lastOrderSummary).toBe('Produto B (5 un)');
+
+    // Fio único sem colisão: pedido casado só por telefone continua entrando.
+    const singleChat = {
+      id: '5511999998888',
+      phone: '5511999998888',
+      customerName: '5511999998888',
+      customerId: undefined,
+      lastMessageText: 'Oi',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const phoneOnlyOrder = {
+      customerId: undefined,
+      customerPhone: '(11) 99999-8888',
+      productName: 'Produto Único',
+      quantity: 1,
+    } as unknown as Order;
+    const single = mergeWhatsAppConversations({
+      conversations: [singleChat],
+      customers: [customer],
+      orders: [phoneOnlyOrder],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+    expect(single[0].orderCount).toBe(1);
+    expect(single[0].lastOrderSummary).toBe('Produto Único (1 un)');
+  });
+
+  it('P2 rodada 8 (micro): colisão sem userId em um dos lados não atribui identidade nem pedidos ao fio de outro parceiro', () => {
+    const PHONE = '5511975526876';
+    const chatA = {
+      id: PHONE,
+      phone: PHONE,
+      userId: 'partner-a',
+      customerName: 'Cliente A',
+      customerId: 'cust-a',
+      lastMessageText: 'Oi A',
+      lastMessageTimestamp: '2026-12-10T10:00:00.000Z',
+      lastMessageSender: 'customer',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    const chatB = {
+      id: `${PHONE}__partner-b`,
+      phone: PHONE,
+      userId: 'partner-b',
+      customerName: 'Nome Original B',
+      customerId: undefined,
+      lastMessageText: 'Oi B',
+      lastMessageTimestamp: '2026-12-11T10:00:00.000Z',
+      lastMessageSender: 'me',
+      unreadCount: 0,
+    } as unknown as WhatsAppConversation;
+    // Cliente A legado sem userId definido, vindo ANTES de B no array.
+    const legacyCustA = {
+      id: 'cust-a-legacy',
+      userId: undefined,
+      name: 'Cliente A Legado',
+      phone: PHONE,
+    } as unknown as Customer;
+    const custB = {
+      id: 'cust-b',
+      userId: 'partner-b',
+      name: 'Cliente B Real',
+      phone: PHONE,
+    } as unknown as Customer;
+    const orderA = {
+      customerId: 'cust-a-legacy',
+      customerPhone: PHONE,
+      productName: 'Produto A Legado',
+      quantity: 2,
+    } as unknown as Order;
+    const orderB = {
+      customerId: 'cust-b',
+      customerPhone: PHONE,
+      productName: 'Produto B Real',
+      quantity: 4,
+    } as unknown as Order;
+
+    const list = mergeWhatsAppConversations({
+      conversations: [chatA, chatB],
+      customers: [legacyCustA, custB],
+      orders: [orderA, orderB],
+      filterMode: 'all',
+      searchQuery: '',
+      isAdmin: true,
+      currentUserId: 'admin-1',
+      isFilterActive: false,
+    });
+
+    const entryB = list.find((c) => c.id === `${PHONE}__partner-b`);
+    expect(entryB).toBeDefined();
+    expect(entryB!.customerId).toBe('cust-b');
+    expect(entryB!.customerName).toBe('Cliente B Real');
+    expect(entryB!.orderCount).toBe(1);
+    expect(entryB!.lastOrderSummary).toBe('Produto B Real (4 un)');
+  });
 });
