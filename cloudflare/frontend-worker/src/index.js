@@ -281,32 +281,19 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
 
 export function buildDynamicSitemapXml(products) {
   const staticUrls = [
-    { loc: 'https://luisices.com.br/loja', changefreq: 'daily', priority: '1.0' },
-    { loc: 'https://luisices.com.br/catalogo', changefreq: 'daily', priority: '0.8' },
-    { loc: 'https://luisices.com.br/login', changefreq: 'monthly', priority: '0.3' },
-    { loc: 'https://luisices.com.br/registrar', changefreq: 'monthly', priority: '0.3' },
-    { loc: 'https://luisices.com.br/recuperar-senha', changefreq: 'monthly', priority: '0.2' },
+    { loc: CANONICAL_STORE_URL },
   ];
 
   const productUrls = (Array.isArray(products) ? products : [])
-    .filter((p) => p && p.id && p.status !== 'paused')
+    .filter((p) => p && p.id && p.status === 'active')
     .map((p) => {
       const slug = buildProductSlug(p.id, p.name);
-      return slug
-        ? {
-            loc: `${CANONICAL_STORE_URL}/${slug}`,
-            changefreq: 'weekly',
-            priority: '0.9',
-          }
-        : null;
+      return slug ? { loc: `${CANONICAL_STORE_URL}/${slug}` } : null;
     })
     .filter(Boolean);
 
   const entries = [...staticUrls, ...productUrls]
-    .map(
-      (entry) =>
-        `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`,
-    )
+    .map((entry) => `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>\n  </url>`)
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>\n`;
@@ -451,14 +438,57 @@ export default {
       const products = Array.isArray(catalog) ? catalog : catalog?.products;
       if (Array.isArray(products)) {
         const xml = buildDynamicSitemapXml(products);
+        const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+        if (edgeCache && config.apiUrl) {
+          const cacheKey = new Request(
+            `https://luisices.com.br/__edge-cache/dynamic-sitemap-v1?api=${encodeURIComponent(config.apiUrl)}`,
+            { method: 'GET' },
+          );
+          const cacheResponse = new Response(xml, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/xml; charset=utf-8',
+              'Cache-Control': 'public, max-age=86400',
+            },
+          });
+          const putPromise = edgeCache.put(cacheKey, cacheResponse).catch(() => {});
+          if (ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(putPromise);
+          } else {
+            await putPromise;
+          }
+        }
         const response = new Response(request.method === 'HEAD' ? null : xml, {
           status: 200,
           headers: {
             'Content-Type': 'application/xml; charset=utf-8',
-            'Cache-Control': 'public, max-age=300',
+            'Cache-Control': 'public, max-age=60',
           },
         });
         return applyPreviewRobotsHeader(response, config.isPreview);
+      }
+
+      const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+      if (edgeCache && config.apiUrl) {
+        const cacheKey = new Request(
+          `https://luisices.com.br/__edge-cache/dynamic-sitemap-v1?api=${encodeURIComponent(config.apiUrl)}`,
+          { method: 'GET' },
+        );
+        try {
+          const cachedSitemap = await edgeCache.match(cacheKey);
+          if (cachedSitemap?.ok) {
+            const response = new Response(request.method === 'HEAD' ? null : await cachedSitemap.text(), {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/xml; charset=utf-8',
+                'Cache-Control': 'public, max-age=60',
+              },
+            });
+            return applyPreviewRobotsHeader(response, config.isPreview);
+          }
+        } catch {
+          // Continue to the static emergency fallback if the last-known-good cache is unavailable.
+        }
       }
       return applyPreviewRobotsHeader(await env.ASSETS.fetch(request), config.isPreview);
     }

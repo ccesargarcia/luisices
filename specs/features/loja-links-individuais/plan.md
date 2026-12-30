@@ -4,7 +4,7 @@
 2. Atualizar `src/app/routes.tsx` (`/loja/:productSlug`, `/catalogo/:productSlug`), `src/app/pages/PublicCatalog.tsx` (deep-link, sincronização de URL e ações de copiar/compartilhar no card e preview) e `src/app/utils/storeSeo.ts` (SEO por produto).
 3. Atualizar `cloudflare/frontend-worker/src/index.js` para:
    - Preview Open Graph / canonical em `/loja/:productSlug` e `/catalogo/:productSlug`;
-   - `GET /sitemap.xml` dinâmico com produtos ativos + fallback estático.
+   - `GET /sitemap.xml` dinâmico com `/loja` e os produtos `active` recebidos do catálogo público; `public/sitemap.xml` fica como fallback mínimo de `/loja`, não como fonte para novos produtos.
 4. Criar/atualizar testes unitários (`tests/unit/product-slug.test.ts`, `tests/unit/store-seo.test.ts`, `tests/unit/cloudflare-frontend-worker.test.ts`), rodar `npm run typecheck` e validar em Produção após merge.
 
 ## Riscos e cuidados

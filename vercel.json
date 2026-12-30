@@ -9,6 +9,46 @@
   "headers": [
     {
       "source": "/(.*)",
+      "has": [{ "type": "host", "value": "dev.luisices.com.br" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "host", "value": "loja.dev.luisices.com.br" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "host", "value": "catalogo.dev.luisices.com.br" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "host", "value": "lojinha.dev.luisices.com.br" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "host", "value": "luisices-dev.vercel.app" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "host", "value": "beta.luisices.com.br" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "host", "value": "loja.beta.luisices.com.br" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "host", "value": "luisices.vercel.app" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/(.*)",
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "X-Frame-Options", "value": "DENY" },
