@@ -174,7 +174,7 @@ describe('uploadStoreProductPhoto: formatos nativos e limites', () => {
     });
     expect(storageMocks.uploadBytes).toHaveBeenCalledTimes(1);
     expect(storageMocks.uploadBytes.mock.calls[0][1].type).toBe('image/webp');
-    expect(url).toContain('store/products/store_product_store-product-1_');
+    expect(decodeURIComponent(url)).toContain('store/products/store_product_store-product-1_');
   });
 
   it('rejeita imagem de origem acima de 8 MiB antes de converter ou enviar', async () => {
