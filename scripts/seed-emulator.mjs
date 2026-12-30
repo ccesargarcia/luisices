@@ -132,6 +132,24 @@ async function seed() {
     });
     console.log('✅ Produto determinístico para checkout E2E criado no Firestore Emulator');
 
+    // Fixture da prévia da lojinha, compartilhada com o E2E que monta
+    // PublicCatalog real durante o workflow Playwright do Emulator.
+    await db.doc('storeProducts/preview-route-product').set({
+      name: 'Caderno de teste da rota',
+      category: 'Papelaria artesanal',
+      price: 84.5,
+      description: 'Produto real renderizado por PublicCatalog.',
+      imageUrl: 'https://example.com/caderno.jpg',
+      status: 'active',
+      active: true,
+      isPublic: true,
+      isCustomizable: true,
+      leadTimeDays: 5,
+      userId: uid,
+      createdAt: new Date().toISOString(),
+    });
+    console.log('✅ Produto determinístico da prévia da lojinha criado no Firestore Emulator');
+
     console.log('🎉 Emulator populado com sucesso e pronto para testes!');
     process.exit(0);
   } catch (err) {

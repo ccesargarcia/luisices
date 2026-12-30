@@ -273,7 +273,10 @@ test('paisagem estreita conserva rolagem, safe-area no CTA e caminho de falha do
   expect(closeBox!.x).toBeGreaterThanOrEqual(0);
   expect(closeBox!.y).toBeGreaterThanOrEqual(0);
   expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(667);
-  expect(closeBox!.y + closeBox!.height).toBeLessThanOrEqual(375);
+  await expect.poll(async () => {
+    const box = await dialog.getByRole('button', { name: 'Fechar prévia' }).boundingBox();
+    return box ? box.y + box.height : Number.POSITIVE_INFINITY;
+  }).toBeLessThanOrEqual(375);
 
   const safeAreaPadding = await dialog.getByRole('button', { name: 'Adicionar à Sacola' })
     .evaluate((element) => element.parentElement?.className ?? '');
