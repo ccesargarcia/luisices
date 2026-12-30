@@ -10,6 +10,7 @@ import { useModalHistory } from "../../utils/modalHistory";
 
 type DialogRootProps = React.ComponentProps<typeof DialogPrimitive.Root> & {
   manageHistory?: boolean;
+  canClose?: () => boolean;
 };
 
 function Dialog({
@@ -17,6 +18,7 @@ function Dialog({
   defaultOpen,
   onOpenChange: controlledOnOpenChange,
   manageHistory = true,
+  canClose,
   ...props
 }: DialogRootProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
@@ -33,7 +35,7 @@ function Dialog({
     [isControlled, controlledOnOpenChange]
   );
 
-  useModalHistory(manageHistory && Boolean(open), () => handleOpenChange(false));
+  useModalHistory(manageHistory && Boolean(open), () => handleOpenChange(false), canClose);
 
   return (
     <DialogPrimitive.Root
