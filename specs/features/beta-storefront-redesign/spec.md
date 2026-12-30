@@ -19,7 +19,7 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 
 - Aplicar a estética **Boutique Liquid Glass** (Desktop e Mobile) na barra de busca/sacola, hero da loja, cards de produto e barra flutuante mobile da sacola, usando tokens semânticos de [theme.css](../../../src/styles/theme.css) (zero hex novo).
 - Garantir ergonomia mobile (`min-h-[44px]`, `safe-area-inset-bottom`) e sincronização com modo claro/escuro.
-- Manter 100% intactos `BannerCarousel`, `CatalogCartDrawer` (SuperFrete + checkout), `CatalogProductPreviewModal`, `CatalogOrderSuccessModal`, `CatalogFloatingWhatsApp` e `StoreCustomization`.
+- Preservar o conteúdo e os fluxos de `BannerCarousel`, `CatalogCartDrawer` (SuperFrete + checkout), `CatalogProductPreviewModal`, `CatalogOrderSuccessModal`, `CatalogFloatingWhatsApp` e `StoreCustomization`. A camada de abertura da prévia do produto pode adotar o `ResponsiveDialog` compartilhado para corrigir posicionamento e ergonomia mobile; essa correção funcional vale em Dev, Beta e Produção, sem ativar o redesign visual fora do Beta.
 
 ## Fora de escopo
 
@@ -39,6 +39,7 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 - **RF-2:** Atualizar barra de busca/ações, Hero da loja, cards da grade de produtos e barra flutuante mobile da sacola com tokens semânticos (`bg-card`, `border-glass-border`, `text-foreground`, `text-muted-foreground`, `bg-primary`, `shadow-[var(--glass-shadow)]`).
 - **RF-3:** Preservar `BannerCarousel`, personalização `--store-primary` quando configurada, busca, filtros de categorias, `CatalogCartDrawer`, WhatsApp e modais existentes.
 - **RF-4:** Nos previews isolados `workers.dev`, ativar a mesma apresentação da vitrine do ambiente correspondente (Dev ou Beta), para que a validação visual represente a versão que será promovida.
+- **RF-5:** A prévia do produto usa a primitiva `ResponsiveDialog` compartilhada, mantendo o painel dentro da viewport móvel dinâmica, respeitando safe areas e oferecendo um botão de fechar visível com alvo tátil mínimo de 44 px. Os controles de compartilhar/copiar permanecem dentro da imagem sem sobrepor o botão de fechar. A correção da camada aplica-se em Dev, Beta e Produção; o restante do redesign segue restrito ao Beta.
 
 ## Critérios de aceitação
 
@@ -46,13 +47,16 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 - **CA-2:** No Beta (`loja.beta.luisices.com.br` ou `/loja?betaRedesign=1` local), barra de ações, hero, cards e barra mobile da sacola exibem Liquid Glass semântico em modo claro e escuro, sem cores hex novas e com alvos táteis adequados.
 - **CA-3:** `npm run typecheck` e testes unitários passam sem regressões.
 - **CA-4:** Builds dos previews Dev e Beta ativam `isBetaDashboardRedesignEnabled()` quando `VITE_STOREFRONT_PREVIEW_ENV` está definido para aquele ambiente.
+- **CA-5:** Ao abrir a prévia em viewport móvel, a superfície e o X ficam totalmente visíveis e utilizáveis, sem deslocamento pelo scroll da vitrine nem sobreposição entre controles; o X mantém alvo de pelo menos 44 px. Desktop conserva o diálogo centralizado e os fluxos de produto, compartilhamento e sacola permanecem funcionais.
 
 ## Impacto na documentação
 
 - **Guias/specs revisados:** [specs/features/README.md](../README.md), [public-store-checkout](../public-store-checkout/spec.md), [luisices-design-system](../../../.agents/skills/luisices-design-system/SKILL.md).
-- **Copiloto (Gemini) e MCP/ChatGPT:** Não impactados (mudança exclusivamente visual na vitrine pública Beta).
+- **Copiloto (Gemini) e MCP/ChatGPT:** Não impactados (correção exclusivamente de apresentação e interação da prévia pública; sem APIs, contratos ou dados).
 
 ## Evidências de conclusão
+
+- Correção da prévia em andamento: camada migrada para `ResponsiveDialog` e X com alvo tátil de 44 px; validação automatizada ainda pendente.
 
 - Implementação local concluída em [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx) atrás de `isBetaDashboardRedesignEnabled()` (sem commit/deploy).
 - `npm run typecheck` -> exit code `0`.
