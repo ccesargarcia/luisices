@@ -113,9 +113,9 @@ export function CatalogProductPreviewModal({
           if (target?.isConnected) target.focus({ preventScroll: true });
         }}
         style={buttonStyle}
-        className="max-h-[min(90dvh,48rem)] p-0"
+        className="h-auto max-h-[90dvh] md:max-h-[85vh] md:flex md:flex-col md:overflow-hidden rounded-3xl bg-background backdrop-blur-none shadow-2xl p-0"
       >
-        <div className="flex w-full flex-col md:flex-row">
+        <div className="flex w-full flex-col md:flex-1 md:min-h-0 md:flex-row">
 
         {/* Coluna Esquerda (Desktop): Imagem */}
         <div className="relative h-40 md:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
@@ -172,8 +172,11 @@ export function CatalogProductPreviewModal({
         </div>
 
         {/* Coluna Direita (Desktop): Detalhes, Customização e Adição */}
-        <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:p-6">
-          <div className="space-y-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:p-6 md:min-h-0 md:justify-between md:gap-0 md:overflow-hidden">
+          <div
+            data-testid="catalog-preview-details"
+            className="space-y-3 md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 md:overscroll-contain"
+          >
             <div className="flex justify-between items-start gap-2">
               <div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20 mb-1">

@@ -157,10 +157,18 @@ test('desktop curto mantém detalhes longos e CTA alcançáveis por rolagem', as
   await expect(dialog.getByRole('heading', { name: /Caderno artesanal personalizado/ })).toBeVisible();
   await expect(dialog.getByLabel('Nome ou tema para personalização:')).toHaveValue('Nome inicial');
   await expect(dialog.getByRole('button', { name: 'Adicionar à Sacola' })).toBeVisible();
-  await expect.poll(() => dialog.evaluate((element) => getComputedStyle(element).overflowY)).toMatch(/auto|scroll/);
+  const details = dialog.getByTestId('catalog-preview-details');
+  await expect.poll(() => details.evaluate((element) => getComputedStyle(element).overflowY)).toBe('auto');
+  await expect.poll(() => details.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
 
-  const canScroll = await dialog.evaluate((element) => element.scrollHeight > element.clientHeight);
-  expect(canScroll).toBe(true);
+  // O CTA permanece visível; somente a coluna de detalhes precisa rolar.
+  const cta = dialog.getByRole('button', { name: 'Adicionar à Sacola' });
+  const ctaBox = await cta.boundingBox();
+  const dialogBox = await dialog.boundingBox();
+  expect(ctaBox).not.toBeNull();
+  expect(dialogBox).not.toBeNull();
+  expect(ctaBox!.y).toBeGreaterThanOrEqual(dialogBox!.y);
+  expect(ctaBox!.y + ctaBox!.height).toBeLessThanOrEqual(dialogBox!.y + dialogBox!.height);
   await dialog.getByRole('button', { name: 'Adicionar à Sacola' }).scrollIntoViewIfNeeded();
   await dialog.getByRole('button', { name: 'Adicionar à Sacola' }).click();
   await expect(page.getByTestId('fixture-state')).toContainText('added:preview-long-product:Nome inicial');
@@ -185,6 +193,37 @@ test('portal recebe tema da loja e atualiza variáveis quando a configuração m
     .toBe('rgb(124, 58, 237)');
   await expect.poll(() => addButton.evaluate((element) => getComputedStyle(element).borderTopLeftRadius))
     .toBe('8px');
+});
+
+test('desktop preserva o layout de produção: foto coberta, detalhes roláveis e CTA na mesma superfície', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 720 });
+  const dialog = await openPreview(page);
+  const productImage = dialog.getByRole('img', {
+    name: 'Caderno artesanal personalizado com descrição extensa',
+  });
+  const addButton = dialog.getByRole('button', { name: 'Adicionar à Sacola' });
+  const details = dialog.getByTestId('catalog-preview-details');
+
+  await expect.poll(() => productImage.evaluate((image) => getComputedStyle(image).objectFit)).toBe('cover');
+  await expect.poll(() => dialog.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return bounds.height <= window.innerHeight * 0.85 + 1;
+  })).toBe(true);
+  await expect.poll(() => details.evaluate((element) => getComputedStyle(element).overflowY)).toBe('auto');
+  await expect.poll(() => details.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  await expect.poll(() => addButton.evaluate((button) => {
+    const modalColor = getComputedStyle(button.closest('[role="dialog"]')!).backgroundColor;
+    const actionsColor = getComputedStyle(button.parentElement!).backgroundColor;
+    return actionsColor === modalColor;
+  })).toBe(true);
+
+  await dialog.getByRole('button', { name: 'Fechar prévia' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileDialog = await openPreview(page);
+  const mobileImage = mobileDialog.getByRole('img', {
+    name: 'Caderno artesanal personalizado com descrição extensa',
+  });
+  await expect.poll(() => mobileImage.evaluate((image) => getComputedStyle(image).objectFit)).toBe('cover');
 });
 
 test('mobile mantém X, compartilhamento, personalização e CTA utilizáveis com viewport reduzida', async ({ page }) => {
