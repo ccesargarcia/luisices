@@ -306,8 +306,8 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   }
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => {
-      if (saving && !nextOpen) {
+    <Dialog open={open} canClose={() => !saveLockRef.current} onOpenChange={(nextOpen) => {
+      if (saveLockRef.current && !nextOpen) {
         toast.warning('Aguarde o salvamento do produto terminar.');
         return;
       }
