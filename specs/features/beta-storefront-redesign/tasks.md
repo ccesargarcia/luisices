@@ -20,3 +20,7 @@
   - **Impacto de IA:** análise usa a imagem normalizada; falha de IA não bloqueia salvar. MCP/ChatGPT e contratos externos não mudam.
 - [x] **T11 — Fechamentos integrados e análise em voo:** provar restauração do foco por X/Escape/Back/backdrop na rota real em desktop/mobile; bloquear publicação em lote enquanto a análise por IA estiver em voo e demonstrar fail-first.
   - Fail-first da corrida: o teste falhou antes da guarda, mostrando que `createStoreProductWithPhoto` recebia o nome automático do arquivo antes de a resposta da IA atualizar os dados. Após a guarda, a bateria focada passou (64/64) e a revisão integrada passou no Chromium do sistema. Playwright usa um shim local inerte de `xlsx` apenas para carregar os módulos da interface; ele não cobre planilhas nem substitui o pacote oficial.
+- [x] **T12 — Restaurar o layout de produção no preview desktop:** limitar a altura, rolar os detalhes na coluna e manter o CTA na superfície opaca do diálogo sem alterar a composição mobile.
+  - Fail-first: Playwright reproduziu ausência de rolagem interna nos detalhes antes da correção; a regressão verifica máximo de 85vh, foto `cover`, detalhes roláveis, fundo do CTA igual ao modal e imagem `cover` no mobile.
+  - **Impacto de IA:** nenhum. O preview só altera apresentação de mídia e CSS; Copiloto Gemini, MCP/ChatGPT e contratos externos não mudam.
+  - Verificação após a revisão final: `npm run typecheck` passou e `npm run test:catalog-preview` passou **31/31** no Chromium do sistema no Termux; `git diff --check` passou.
