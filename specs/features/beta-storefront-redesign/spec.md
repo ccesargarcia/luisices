@@ -58,7 +58,8 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 
 - Correção da prévia em andamento: camada migrada para `ResponsiveDialog` e X com alvo tátil de 44 px; validação automatizada ainda pendente.
 
-- Implementação local concluída em [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx) atrás de `isBetaDashboardRedesignEnabled()` (sem commit/deploy).
+- Histórico do redesign: a implementação visual permanece em [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx), atrás de `isBetaDashboardRedesignEnabled()`; os resultados abaixo registram a validação desse trabalho anterior.
+- Correção do preview: implementada nesta branch em [CatalogProductPreviewModal.tsx](../../../src/app/components/catalog/CatalogProductPreviewModal.tsx) com `ResponsiveDialog`; typecheck e validação visual ainda pendentes.
 - `npm run typecheck` -> exit code `0`.
 - `./node_modules/.bin/vitest run tests/unit/beta-host.test.ts tests/unit/beta-dashboard-view.test.tsx --reporter=verbose` -> **2 arquivos, 5 testes passaram** (`5/5`).
 - Pendente: validação visual local em `/loja?betaRedesign=1` e posterior publicação/validação em `loja.beta.luisices.com.br`.
