@@ -9,7 +9,11 @@ import {
   generateProductInquiryWhatsAppMessage,
 } from '../../utils/whatsapp';
 import type { CatalogProduct } from '../../pages/PublicCatalog';
-import { useCatalogDialogA11y } from './useCatalogDialogA11y';
+import {
+  ResponsiveDialog,
+  ResponsiveDialogClose,
+  ResponsiveDialogContent,
+} from '../ui/responsive-dialog';
 
 export interface CatalogProductPreviewModalProps {
   product: CatalogProduct | null;
@@ -35,29 +39,20 @@ export function CatalogProductPreviewModal({
   onAddToCart,
 }: CatalogProductPreviewModalProps) {
   const titleId = useId();
-  const dialogRef = useCatalogDialogA11y({
-    open: Boolean(product),
-    onClose,
-  });
   if (!product) return null;
 
   return (
-    <div className="fixed inset-0 z-modal flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-      {/* Backdrop clicável para fechar no mobile e desktop */}
-      <div
-        className="absolute inset-0"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className="relative z-10 w-full sm:max-w-2xl md:max-w-3xl h-auto max-h-[90vh] sm:max-h-[85vh] flex flex-col md:flex-row rounded-t-3xl sm:rounded-3xl bg-background border border-glass-border shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 sm:slide-in-from-bottom-0 sm:zoom-in-95 focus:outline-none"
+    <ResponsiveDialog
+      open={Boolean(product)}
+      onOpenChange={(open) => { if (!open) onClose(); }}
+    >
+      <ResponsiveDialogContent
+        hideClose
+        noPadding
+        size="3xl"
+        className="max-h-[min(90dvh,48rem)] overflow-hidden p-0"
       >
+        <div className="flex w-full flex-col md:flex-row">
 
         {/* Coluna Esquerda (Desktop): Imagem */}
         <div className="relative h-40 sm:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
@@ -70,7 +65,7 @@ export function CatalogProductPreviewModal({
             className="w-full h-full object-cover"
             decoding="async"
           />
-          <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
+          <div className="absolute top-3 left-3 right-14 z-10 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={async () => {
@@ -101,13 +96,15 @@ export function CatalogProductPreviewModal({
               <span>WhatsApp</span>
             </a>
           </div>
-          <button
-            onClick={onClose}
-            className="absolute top-3 right-3 p-2 rounded-full bg-foreground/70 text-background hover:bg-foreground/90 backdrop-blur-xs transition-colors cursor-pointer z-10"
-            aria-label="Fechar prévia"
-          >
-            <X size={18} />
-          </button>
+          <ResponsiveDialogClose asChild>
+            <button
+              type="button"
+              className="absolute top-3 right-3 z-10 flex size-11 items-center justify-center rounded-full bg-foreground/70 text-background backdrop-blur-xs transition-colors hover:bg-foreground/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+              aria-label="Fechar prévia"
+            >
+              <X size={18} />
+            </button>
+          </ResponsiveDialogClose>
           {product.badge && (
             <span className="absolute bottom-3 left-3 px-3 py-1 rounded-md text-xs font-bold bg-primary/90 text-primary-foreground backdrop-blur-sm">
               {product.badge}
@@ -116,8 +113,8 @@ export function CatalogProductPreviewModal({
         </div>
 
         {/* Coluna Direita (Desktop): Detalhes, Customização e Adição */}
-        <div className="p-4 sm:p-6 flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
-          <div className="space-y-3 overflow-y-auto flex-1 min-h-0 pr-1 overscroll-contain">
+        <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:p-6">
+          <div className="space-y-3">
             <div className="flex justify-between items-start gap-2">
               <div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20 mb-1">
@@ -218,7 +215,8 @@ export function CatalogProductPreviewModal({
           </div>
         </div>
 
-      </div>
-    </div>
+        </div>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
   );
 }
