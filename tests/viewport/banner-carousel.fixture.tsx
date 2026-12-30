@@ -1,0 +1,19 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { BannerCarousel } from '../../src/app/components/catalog/BannerCarousel';
+import '../../src/styles/index.css';
+
+const params = new URLSearchParams(window.location.search);
+const count = Math.max(0, Math.min(8, Number(params.get('count') ?? 3)));
+const banners = Array.from({ length: count }, (_, index) => ({
+  id: `banner-${index + 1}`,
+  imageUrl: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300"><rect width="1200" height="300" fill="${index % 2 ? 'lavenderblush' : 'lightblue'}"/><text x="600" y="160" text-anchor="middle" font-size="48">Banner ${index + 1}</text></svg>`)}`,
+  title: `Banner ${index + 1}`,
+  linkUrl: `https://example.com/banner-${index + 1}`,
+}));
+
+createRoot(document.getElementById('root')!).render(
+  <main className="mx-auto max-w-7xl p-4">
+    <BannerCarousel banners={banners} autoPlay={false} showControls={params.get('controls') !== 'false'} storeName="Luisices" />
+  </main>,
+);

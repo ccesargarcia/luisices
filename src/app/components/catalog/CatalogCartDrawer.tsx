@@ -14,6 +14,7 @@ import {
 } from '../ui/alert-dialog';
 import { Button } from '../ui/button';
 import { useCatalogDialogA11y } from './useCatalogDialogA11y';
+import { useModalHistory } from '../../utils/modalHistory';
 
 export interface CatalogCartDrawerProps {
   isOpen: boolean;
@@ -57,6 +58,7 @@ export function CatalogCartDrawer({
     onClose,
     escapeEnabled: !isClearConfirmationOpen && !submittingOrder,
   });
+  useModalHistory(isOpen, onClose, () => !submittingOrder);
   if (!isOpen) return null;
 
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);

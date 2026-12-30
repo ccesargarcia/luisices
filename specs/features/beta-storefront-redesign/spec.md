@@ -3,7 +3,7 @@
 - **ID:** `beta-storefront-redesign`
 - **Status:** Em andamento
 - **Responsável:** Equipe Luisices / Antigravity
-- **Atualizado em:** `2026-12-01`
+- **Atualizado em:** `2026-12-30`
 - **Referências:**
   - Projeto Google Stitch: `Luisices Redesign` (`projects/5507668555602872362`)
     - Desktop (`c149b89e1a5348c0b8aa724c3e29283e` — `Luisices — Lojinha Boutique & Afeto Artesanal`)
@@ -37,7 +37,7 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 
 - **RF-1:** Ativar o visual Boutique Liquid Glass somente quando `isBetaDashboardRedesignEnabled()` retornar `true`.
 - **RF-2:** Atualizar barra de busca/ações, Hero da loja, cards da grade de produtos e barra flutuante mobile da sacola com tokens semânticos (`bg-card`, `border-glass-border`, `text-foreground`, `text-muted-foreground`, `bg-primary`, `shadow-[var(--glass-shadow)]`).
-- **RF-3:** Preservar `BannerCarousel`, personalização `--store-primary` quando configurada, busca, filtros de categorias, `CatalogCartDrawer`, WhatsApp e modais existentes.
+- **RF-3:** Preservar o conteúdo e as funções de `BannerCarousel`, personalização `--store-primary` quando configurada, busca, filtros de categorias, `CatalogCartDrawer`, WhatsApp e modais existentes. Os controles do carrossel devem permanecer fora da arte no mobile e acessíveis por toque, teclado e ponteiro.
 - **RF-4:** Nos previews isolados `workers.dev`, ativar a mesma apresentação da vitrine do ambiente correspondente (Dev ou Beta), para que a validação visual represente a versão que será promovida.
 - **RF-5:** A prévia do produto usa a primitiva `ResponsiveDialog` compartilhada, mantendo o painel dentro da viewport móvel dinâmica, respeitando safe areas e oferecendo um botão de fechar visível com alvo tátil mínimo de 44 px. Os controles de compartilhar/copiar permanecem dentro da imagem sem sobrepor o botão de fechar. Como a rota da loja controla a prévia, o diálogo não cria uma segunda entrada de histórico; fechar substitui a rota do produto pela rota da loja, e Voltar fecha a prévia sem reabri-la. A correção da camada aplica-se em Dev, Beta e Produção; o restante do redesign segue restrito ao Beta.
 
@@ -48,6 +48,7 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 - **CA-3:** `npm run typecheck` e testes unitários passam sem regressões.
 - **CA-4:** Builds dos previews Dev e Beta ativam `isBetaDashboardRedesignEnabled()` quando `VITE_STOREFRONT_PREVIEW_ENV` está definido para aquele ambiente.
 - **CA-5:** Ao abrir a prévia em viewport móvel, a superfície e o X ficam totalmente visíveis e utilizáveis, sem deslocamento pelo scroll da vitrine nem sobreposição entre controles; o X mantém alvo de pelo menos 44 px. Desktop conserva o diálogo centralizado e os fluxos de produto, compartilhamento e sacola permanecem funcionais. O histórico da rota abre e fecha a prévia sem entradas duplicadas nem reabertura ao voltar.
+- **CA-6:** Até 767 px, os controles do carrossel não cobrem a arte; indicadores ficam abaixo da imagem com alvos de 44 px e o gesto de deslizar na mídia continua funcional. Arrastar a faixa rolável de indicadores não troca o banner. Se muitos indicadores excederem a largura, só a faixa rola horizontalmente e a página não transborda. Em desktop, setas aparecem por hover/foco de teclado e os indicadores ficam abaixo da arte; carrossel unitário ou com controles desligados não renderiza navegação. Links dos banners continuam acionáveis.
 
 ## Impacto na documentação
 
