@@ -22,7 +22,10 @@ export default defineConfig({
     launchOptions: chromiumLaunchOptions,
   },
   webServer: {
-    command: 'npx vite --host 127.0.0.1 --port 4174',
+    // This suite stubs the public catalog HTTP API. CI's .env.local enables
+    // Firebase Emulator for the broader E2E suite, so override it for this Vite
+    // server to keep PublicCatalog on the deterministic stubbed API path.
+    command: 'VITE_USE_FIREBASE_EMULATOR=false npx vite --host 127.0.0.1 --port 4174',
     port: 4174,
     reuseExistingServer: !process.env.CI,
   },
