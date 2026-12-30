@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import frontendWorker from '../../cloudflare/frontend-worker/src/index.js';
+import frontendWorker, { SitemapDurableObject } from '../../cloudflare/frontend-worker/src/index.js';
 
 const SAMPLE_HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -12,10 +12,103 @@ const SAMPLE_HTML = `<!DOCTYPE html>
   <body><div id="root"></div></body>
 </html>`;
 
+function createSitemapEnvironment({ env = {}, assetsFetch, storage = null } = {}) {
+  const values = new Map();
+  const storageApi = storage || {
+    get: vi.fn(async (key) => values.get(key)),
+    put: vi.fn(async (key, value) => { values.set(key, structuredClone(value)); }),
+  };
+  let instance;
+  const namespace = {
+    idFromName: vi.fn((name) => name),
+    get: vi.fn(() => {
+      if (!instance) instance = new SitemapDurableObject({ storage: storageApi }, env);
+      return instance;
+    }),
+  };
+  const assetBinding = assetsFetch || vi.fn(async () => new Response('<urlset>static</urlset>', {
+    status: 200,
+    headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+  }));
+  return {
+    env: { ...env, SITEMAP_STORE: namespace, ASSETS: { fetch: assetBinding } },
+    namespace,
+    storage: storageApi,
+    values,
+    assetsFetch: assetBinding,
+    get instance() { return instance; },
+  };
+}
+
 describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('encaminha /sitemap.xml ao armazenamento global do ambiente sem consultar Cache API local', async () => {
+    const sitemapXml = '<?xml version="1.0"?><urlset><url><loc>https://luisices.com.br/loja</loc></url></urlset>';
+    const doResponse = new Response(sitemapXml, {
+      status: 200,
+      headers: {
+        'content-type': 'application/xml; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-sitemap-worker-version': 'durable-object-v1',
+      },
+    });
+    const doStub = { fetch: vi.fn(async () => doResponse.clone()) };
+    const get = vi.fn(() => doStub);
+    const idFromName = vi.fn(() => 'storefront-sitemap-id');
+    const localMatch = vi.fn(async () => undefined);
+    vi.stubGlobal('caches', { default: { match: localMatch } });
+    const assetsFetch = vi.fn(async () => new Response('<urlset>static</urlset>'));
+
+    const response = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/sitemap.xml'),
+      { SITEMAP_STORE: { idFromName, get }, ASSETS: { fetch: assetsFetch } },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(sitemapXml);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(idFromName).toHaveBeenCalledWith('storefront-sitemap-v1');
+    expect(get).toHaveBeenCalledWith('storefront-sitemap-id');
+    expect(doStub.fetch).toHaveBeenCalledOnce();
+    expect(localMatch).not.toHaveBeenCalled();
+    expect(assetsFetch).not.toHaveBeenCalled();
+  });
+
+  it('mantém o mesmo LKG global quando invocações simuladas em PoPs diferentes compartilham o Durable Object', async () => {
+    let offline = false;
+    vi.stubGlobal('fetch', vi.fn(async () => offline
+      ? new Response('catalog unavailable', { status: 503 })
+      : new Response(JSON.stringify({ products: [{ id: 'p-global', name: 'Planner', status: 'active' }] }), { status: 200 })));
+    const shared = createSitemapEnvironment();
+    const createEdgeInvocation = () => ({
+      SITEMAP_STORE: {
+        idFromName: vi.fn((name) => name),
+        get: vi.fn((id) => {
+          expect(id).toBe('storefront-sitemap-v1');
+          return shared.namespace.get('storefront-sitemap-v1');
+        }),
+      },
+      ASSETS: { fetch: shared.assetsFetch },
+    });
+
+    const firstPopResponse = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/sitemap.xml'),
+      createEdgeInvocation(),
+    );
+    expect(await firstPopResponse.text()).toContain('--p-global</loc>');
+
+    offline = true;
+    const secondPopResponse = await frontendWorker.fetch(
+      new Request('https://www.luisices.com.br/sitemap.xml'),
+      createEdgeInvocation(),
+    );
+    expect(secondPopResponse.status).toBe(200);
+    expect(await secondPopResponse.text()).toContain('--p-global</loc>');
+    expect(shared.assetsFetch).not.toHaveBeenCalled();
   });
 
   it('limita a espera da API de catálogo que prepara os metadados HTML', async () => {
@@ -337,14 +430,16 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
       status: 200,
       headers: { 'content-type': 'application/xml' },
     }));
+    const sitemapEnv = createSitemapEnvironment({ assetsFetch });
 
     const dynamicRes = await frontendWorker.fetch(
       new Request('https://luisices.com.br/sitemap.xml', { method: 'GET' }),
-      { ASSETS: { fetch: assetsFetch } },
+      sitemapEnv.env,
     );
     expect(dynamicRes.status).toBe(200);
     expect(dynamicRes.headers.get('Content-Type')).toContain('application/xml');
     const firstXml = await dynamicRes.text();
+    expect(sitemapEnv.storage.put).toHaveBeenCalledOnce();
     expect(firstXml).toContain('<loc>https://luisices.com.br/loja</loc>');
     expect(firstXml).toContain('<loc>https://luisices.com.br/loja/planner-floral--p1</loc>');
     expect(firstXml).not.toContain('catalogo');
@@ -359,7 +454,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
 
     const updatedRes = await frontendWorker.fetch(
       new Request('https://luisices.com.br/sitemap.xml', { method: 'GET' }),
-      { ASSETS: { fetch: assetsFetch } },
+      sitemapEnv.env,
     );
     const updatedXml = await updatedRes.text();
     expect(updatedXml).toContain('<loc>https://luisices.com.br/loja/novo-produto--p4</loc>');
@@ -368,30 +463,16 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     vi.stubGlobal('fetch', vi.fn(async () => new Response('error', { status: 503 })));
     const fallbackRes = await frontendWorker.fetch(
       new Request('https://luisices.com.br/sitemap.xml', { method: 'GET' }),
-      { ASSETS: { fetch: assetsFetch } },
+      sitemapEnv.env,
     );
     expect(fallbackRes.status).toBe(200);
-    expect(await fallbackRes.text()).toContain('<urlset>static</urlset>');
-    expect(assetsFetch).toHaveBeenCalledTimes(1);
+    expect(await fallbackRes.text()).toContain('<loc>https://luisices.com.br/loja/novo-produto--p4</loc>');
+    expect(fallbackRes.headers.get('Cache-Control')).toBe('no-store');
+    expect(assetsFetch).not.toHaveBeenCalled();
   });
 
   it('preserva o último sitemap dinâmico válido durante falha da API e isola o cache por ambiente', async () => {
     let apiUnavailable = false;
-    const storedSitemaps = new Map<string, Response>();
-    const cacheKeys: string[] = [];
-    const edgeCache = {
-      match: vi.fn(async (key: Request) => {
-        cacheKeys.push(key.url);
-        if (!key.url.includes('/__edge-cache/dynamic-sitemap-v1')) return undefined;
-        return storedSitemaps.get(key.url)?.clone();
-      }),
-      put: vi.fn(async (key: Request, response: Response) => {
-        if (key.url.includes('/__edge-cache/dynamic-sitemap-v1')) {
-          storedSitemaps.set(key.url, response.clone());
-        }
-      }),
-    };
-    vi.stubGlobal('caches', { default: edgeCache });
     vi.stubGlobal('fetch', vi.fn(async () => apiUnavailable
       ? new Response('catalog unavailable', { status: 503 })
       : new Response(JSON.stringify({
@@ -403,44 +484,35 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
       headers: { 'content-type': 'application/xml' },
     }));
 
+    const productionEnv = createSitemapEnvironment({ assetsFetch });
+    const devEnv = createSitemapEnvironment({ env: { STOREFRONT_PREVIEW_ENV: 'dev' }, assetsFetch });
     const firstRes = await frontendWorker.fetch(
       new Request('https://luisices.com.br/sitemap.xml'),
-      { ASSETS: { fetch: assetsFetch } },
+      productionEnv.env,
     );
     const firstXml = await firstRes.text();
     expect(firstXml).toContain('<loc>https://luisices.com.br/loja/planner-floral--p1</loc>');
 
     apiUnavailable = true;
     const outageRes = await frontendWorker.fetch(
-      new Request('https://luisices.com.br/sitemap.xml'),
-      { ASSETS: { fetch: assetsFetch } },
+      new Request('https://www.luisices.com.br/sitemap.xml'),
+      productionEnv.env,
     );
     expect(await outageRes.text()).toContain('<loc>https://luisices.com.br/loja/planner-floral--p1</loc>');
     expect(assetsFetch).not.toHaveBeenCalled();
 
     const previewRes = await frontendWorker.fetch(
       new Request('https://preview.workers.dev/sitemap.xml'),
-      { STOREFRONT_PREVIEW_ENV: 'dev', ASSETS: { fetch: assetsFetch } },
+      devEnv.env,
     );
     expect(await previewRes.text()).toBe('<urlset>static</urlset>');
-    const sitemapKeys = cacheKeys.filter((key) => key.includes('/__edge-cache/dynamic-sitemap-v1'));
-    expect(sitemapKeys.some((key) => key.includes(encodeURIComponent('https://api.luisices.com.br/api/public-catalog-products')))).toBe(true);
-    expect(sitemapKeys.some((key) => key.includes(encodeURIComponent('https://api.dev.luisices.com.br/api/public-catalog-products')))).toBe(true);
-    expect(sitemapKeys).toHaveLength(2);
+    expect(productionEnv.namespace.idFromName).toHaveBeenCalledWith('storefront-sitemap-v1');
+    expect(devEnv.namespace.idFromName).toHaveBeenCalledWith('storefront-sitemap-v1');
+    expect(productionEnv.namespace.get).toHaveBeenCalledTimes(2);
+    expect(productionEnv.namespace.get.mock.calls[0][0]).toBe(productionEnv.namespace.get.mock.calls[1][0]);
   });
 
   it('atualiza o último sitemap ao receber produtos novos ou um catálogo vazio', async () => {
-    const storedSitemaps = new Map<string, Response>();
-    vi.stubGlobal('caches', {
-      default: {
-        match: vi.fn(async (key: Request) => storedSitemaps.get(key.url)?.clone()),
-        put: vi.fn(async (key: Request, response: Response) => {
-          if (key.url.includes('/__edge-cache/dynamic-sitemap-v1')) {
-            storedSitemaps.set(key.url, response.clone());
-          }
-        }),
-      },
-    });
     let mode: 'first' | 'updated' | 'empty' | 'offline' = 'first';
     vi.stubGlobal('fetch', vi.fn(async () => {
       if (mode === 'offline') return new Response('offline', { status: 503 });
@@ -453,7 +525,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     }));
     const assetsFetch = vi.fn(async () => new Response('<urlset>static</urlset>', { status: 200 }));
     const request = () => new Request('https://luisices.com.br/sitemap.xml');
-    const env = { ASSETS: { fetch: assetsFetch } };
+    const env = createSitemapEnvironment({ assetsFetch }).env;
 
     const firstXml = await (await frontendWorker.fetch(request(), env)).text();
     expect(firstXml).toContain('--p1</loc>');
@@ -478,17 +550,6 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
   });
 
   it('isola o último sitemap de Beta e conserva o fallback Dev que respondeu pela API Beta', async () => {
-    const storedSitemaps = new Map<string, Response>();
-    vi.stubGlobal('caches', {
-      default: {
-        match: vi.fn(async (key: Request) => storedSitemaps.get(key.url)?.clone()),
-        put: vi.fn(async (key: Request, response: Response) => {
-          if (key.url.includes('/__edge-cache/dynamic-sitemap-v1')) {
-            storedSitemaps.set(key.url, response.clone());
-          }
-        }),
-      },
-    });
     let failAll = false;
     let failDevOnly = true;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -503,8 +564,8 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     }));
     const assetsFetch = vi.fn(async () => new Response('<urlset>static</urlset>', { status: 200 }));
     const request = () => new Request('https://preview.workers.dev/sitemap.xml');
-    const devEnv = { STOREFRONT_PREVIEW_ENV: 'dev', ASSETS: { fetch: assetsFetch } };
-    const betaEnv = { STOREFRONT_PREVIEW_ENV: 'beta', ASSETS: { fetch: assetsFetch } };
+    const devEnv = createSitemapEnvironment({ env: { STOREFRONT_PREVIEW_ENV: 'dev' }, assetsFetch }).env;
+    const betaEnv = createSitemapEnvironment({ env: { STOREFRONT_PREVIEW_ENV: 'beta' }, assetsFetch }).env;
 
     const devXml = await (await frontendWorker.fetch(request(), devEnv)).text();
     expect(devXml).toContain('--dev-fallback</loc>');
@@ -516,23 +577,10 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(await (await frontendWorker.fetch(request(), devEnv)).text()).toContain('--dev-fallback</loc>');
     expect(await (await frontendWorker.fetch(request(), betaEnv)).text()).toContain('--beta-native</loc>');
     expect(assetsFetch).not.toHaveBeenCalled();
-    const keys = [...storedSitemaps.keys()];
-    expect(keys.some((key) => key.includes(encodeURIComponent('https://api.dev.luisices.com.br/api/public-catalog-products')))).toBe(true);
-    expect(keys.some((key) => key.includes(encodeURIComponent('https://api.beta.luisices.com.br/api/public-catalog-products')))).toBe(true);
+    expect(devEnv.SITEMAP_STORE).not.toBe(betaEnv.SITEMAP_STORE);
   });
 
   it('respeita HEAD no sitemap dinâmico, no último válido e no fallback estático', async () => {
-    const storedSitemaps = new Map<string, Response>();
-    vi.stubGlobal('caches', {
-      default: {
-        match: vi.fn(async (key: Request) => storedSitemaps.get(key.url)?.clone()),
-        put: vi.fn(async (key: Request, response: Response) => {
-          if (key.url.includes('/__edge-cache/dynamic-sitemap-v1')) {
-            storedSitemaps.set(key.url, response.clone());
-          }
-        }),
-      },
-    });
     let offline = false;
     vi.stubGlobal('fetch', vi.fn(async () => offline
       ? new Response('offline', { status: 503 })
@@ -541,13 +589,13 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
       status: 200,
       headers: { 'content-type': 'application/xml' },
     }));
-    const env = { ASSETS: { fetch: assetsFetch } };
+    const env = createSitemapEnvironment({ assetsFetch }).env;
     const headRequest = () => new Request('https://luisices.com.br/sitemap.xml', { method: 'HEAD' });
 
     const generatedHead = await frontendWorker.fetch(headRequest(), env);
     expect(generatedHead.status).toBe(200);
     expect(await generatedHead.text()).toBe('');
-    expect(generatedHead.headers.get('Cache-Control')).toBe('public, max-age=60');
+    expect(generatedHead.headers.get('Cache-Control')).toBe('no-store');
     offline = true;
     const cachedHead = await frontendWorker.fetch(headRequest(), env);
     expect(cachedHead.status).toBe(200);
@@ -556,37 +604,147 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
 
     vi.unstubAllGlobals();
     vi.stubGlobal('fetch', vi.fn(async () => new Response('offline', { status: 503 })));
-    vi.stubGlobal('caches', { default: { match: vi.fn(async () => undefined) } });
-    const fallbackHead = await frontendWorker.fetch(headRequest(), env);
+    const fallbackEnv = createSitemapEnvironment({
+      env: {},
+      assetsFetch,
+      storage: {
+        get: vi.fn(async () => undefined),
+        put: vi.fn(async () => undefined),
+      },
+    }).env;
+    const fallbackHead = await frontendWorker.fetch(headRequest(), fallbackEnv);
     expect(fallbackHead.status).toBe(200);
     expect(await fallbackHead.text()).toBe('');
     expect(assetsFetch).toHaveBeenCalledTimes(1);
     expect(assetsFetch.mock.calls[0][0].method).toBe('HEAD');
   });
 
-  it('usa o fallback mínimo se o cache falhar, não existir ou não aceitar gravação', async () => {
+  it('usa o fallback estático apenas com ausência confirmada e responde 503 se o estado não puder ser lido ou gravado', async () => {
     const assetsFetch = vi.fn(async () => new Response('<urlset>static</urlset>', { status: 200 }));
-    const env = { ASSETS: { fetch: assetsFetch } };
     const request = () => new Request('https://luisices.com.br/sitemap.xml');
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('offline', { status: 503 })));
-    vi.stubGlobal('caches', { default: { match: vi.fn(async () => { throw new Error('cache read failed'); }) } });
-    expect(await (await frontendWorker.fetch(request(), env)).text()).toBe('<urlset>static</urlset>');
-
-    vi.stubGlobal('caches', { default: { match: vi.fn(async () => undefined) } });
-    expect(await (await frontendWorker.fetch(request(), env)).text()).toBe('<urlset>static</urlset>');
+    const confirmedEmptyEnv = createSitemapEnvironment({ assetsFetch }).env;
+    const staticResponse = await frontendWorker.fetch(request(), confirmedEmptyEnv);
+    expect(staticResponse.status).toBe(200);
+    expect(staticResponse.headers.get('Cache-Control')).toBe('no-store');
+    expect(await staticResponse.text()).toBe('<urlset>static</urlset>');
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ products: [{ id: 'p1', name: 'Planner', status: 'active' }] }), { status: 200 })));
-    vi.stubGlobal('caches', {
-      default: {
-        match: vi.fn(async () => undefined),
-        put: vi.fn(async () => { throw new Error('cache write failed'); }),
+    const failedWriteEnv = createSitemapEnvironment({
+      assetsFetch,
+      storage: {
+        get: vi.fn(async () => undefined),
+        put: vi.fn(async () => { throw new Error('durable write failed'); }),
       },
-    });
-    expect(await (await frontendWorker.fetch(request(), env)).text()).toContain('--p1</loc>');
+    }).env;
+    const failedWriteResponse = await frontendWorker.fetch(request(), failedWriteEnv);
+    expect(failedWriteResponse.status).toBe(503);
+    expect(failedWriteResponse.headers.get('Retry-After')).toBe('5');
+    expect(failedWriteResponse.headers.get('Cache-Control')).toBe('no-store');
+    expect(await failedWriteResponse.text()).not.toContain('--p1</loc>');
+
+    const failedReadEnv = createSitemapEnvironment({
+      assetsFetch,
+      storage: {
+        get: vi.fn(async () => { throw new Error('durable read failed'); }),
+        put: vi.fn(),
+      },
+    }).env;
+    const failedReadResponse = await frontendWorker.fetch(request(), failedReadEnv);
+    expect(failedReadResponse.status).toBe(503);
+    expect(await failedReadResponse.text()).not.toContain('<urlset>static</urlset>');
+    expect(assetsFetch).toHaveBeenCalledOnce();
+
+    const noBindingResponse = await frontendWorker.fetch(request(), { ASSETS: { fetch: assetsFetch } });
+    expect(noBindingResponse.status).toBe(503);
+  });
+
+  it('mantém o LKG global válido até 24 horas exatas e trata o estado expirado como ausente', async () => {
+    const now = Date.now();
+    const lkgXml = '<?xml version="1.0"?><urlset><url><loc>https://luisices.com.br/loja/lkg--p1</loc></url></urlset>';
+    const storage = {
+      get: vi.fn(async () => ({ xml: lkgXml, storedAt: now - 24 * 60 * 60 * 1000 })),
+      put: vi.fn(),
+    };
+    vi.spyOn(Date, 'now').mockReturnValue(now);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('offline', { status: 503 })));
-    expect(await (await frontendWorker.fetch(request(), env)).text()).toBe('<urlset>static</urlset>');
-    expect(assetsFetch).toHaveBeenCalledTimes(3);
+    const exactBoundaryEnv = createSitemapEnvironment({ storage }).env;
+    const exactBoundaryResponse = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/sitemap.xml'),
+      exactBoundaryEnv,
+    );
+    expect(exactBoundaryResponse.status).toBe(200);
+    expect(await exactBoundaryResponse.text()).toBe(lkgXml);
+    expect(exactBoundaryResponse.headers.get('Cache-Control')).toBe('no-store');
+
+    storage.get.mockResolvedValue({ xml: lkgXml, storedAt: now - 24 * 60 * 60 * 1000 - 1 });
+    const expiredEnv = createSitemapEnvironment({ storage }).env;
+    const expiredResponse = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/sitemap.xml'),
+      expiredEnv,
+    );
+    expect(expiredResponse.status).toBe(200);
+    expect(await expiredResponse.text()).toContain('<urlset>static</urlset>');
+  });
+
+  it('não responde 200 até a escrita do primeiro LKG ser confirmada', async () => {
+    let finishWrite: () => void = () => {};
+    const writePending = new Promise<void>((resolve) => { finishWrite = resolve; });
+    const storage = {
+      get: vi.fn(async () => undefined),
+      put: vi.fn(async () => writePending),
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      products: [{ id: 'p1', name: 'Planner', status: 'active' }],
+    }), { status: 200 })));
+    const sitemapStore = new SitemapDurableObject({ storage }, {});
+    let settled = false;
+    const pendingResponse = sitemapStore.fetch(new Request('https://sitemap.internal/sitemap.xml'));
+    void pendingResponse.then(() => { settled = true; });
+    await vi.waitFor(() => expect(storage.put).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    finishWrite();
+    expect((await pendingResponse).status).toBe(200);
+  });
+
+  it('serializa fetch e persistência no Durable Object e rejeita excesso de fila sem escolher fallback', async () => {
+    let releaseFirstFetch: (response: Response) => void = () => {};
+    const firstFetch = new Promise<Response>((resolve) => { releaseFirstFetch = resolve; });
+    let fetchCount = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      fetchCount += 1;
+      if (fetchCount === 1) return firstFetch;
+      if (fetchCount === 2) return new Response('catalog unavailable', { status: 503 });
+      return new Response(JSON.stringify({ products: [{ id: `p${fetchCount}`, name: 'Produto', status: 'active' }] }), { status: 200 });
+    }));
+    const stored = new Map();
+    const storage = {
+      get: vi.fn(async (key) => stored.get(key)),
+      put: vi.fn(async (key, value) => { stored.set(key, structuredClone(value)); }),
+    };
+    const sitemapStore = new SitemapDurableObject({ storage }, {});
+    const request = () => new Request('https://sitemap.internal/sitemap.xml');
+    const first = sitemapStore.fetch(request());
+    await vi.waitFor(() => expect(fetchCount).toBe(1));
+    const second = sitemapStore.fetch(request());
+    const queuedRequests = Array.from({ length: 15 }, () => sitemapStore.fetch(request()));
+    const overloaded = await sitemapStore.fetch(request());
+    expect(overloaded.status).toBe(503);
+    expect(overloaded.headers.get('Retry-After')).toBe('5');
+    expect(fetchCount).toBe(1);
+
+    releaseFirstFetch(new Response(JSON.stringify({ products: [{ id: 'p1', name: 'Produto', status: 'active' }] }), { status: 200 }));
+    const firstResponse = await first;
+    const secondResponse = await second;
+    const secondXml = await secondResponse.text();
+    await Promise.all(queuedRequests);
+    expect(firstResponse.status).toBe(200);
+    expect(secondResponse.status).toBe(200);
+    expect(secondXml).toContain('--p1</loc>');
+    expect(fetchCount).toBe(17);
+    expect(stored.get('dynamic-sitemap-v1').xml).toContain('--p17</loc>');
   });
 
   it('injeta bootstrap sanitizado de storefrontSettings, reescreve preconnect em preview e usa cache de borda 60s', async () => {

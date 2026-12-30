@@ -187,3 +187,11 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "❌ CLOUDFLARE_API_TOKEN ausente"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "❌ CLOUDFLARE_ACCOUNT_ID ausente"; exit 1; }
           npx wrangler deploy -c cloudflare/frontend-worker/wrangler.toml -e production
+
+      - name: Confirmar Worker do sitemap ativo em Produção
+        run: node scripts/verify-storefront-sitemap-worker.mjs "https://luisices.com.br/sitemap.xml?worker_probe=${GITHUB_SHA}"
+
+      - name: Purgar respostas antigas do sitemap em Produção
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/purge-storefront-sitemap.mjs production

@@ -4,8 +4,9 @@
 2. Atualizar `src/app/routes.tsx` (`/loja/:productSlug`, `/catalogo/:productSlug`), `src/app/pages/PublicCatalog.tsx` (deep-link, sincronização de URL e ações de copiar/compartilhar no card e preview) e `src/app/utils/storeSeo.ts` (SEO por produto).
 3. Atualizar `cloudflare/frontend-worker/src/index.js` para:
    - Preview Open Graph / canonical em `/loja/:productSlug` e `/catalogo/:productSlug`;
-   - `GET /sitemap.xml` dinâmico com `/loja` e os produtos `active` recebidos do catálogo público; `public/sitemap.xml` fica como fallback mínimo de `/loja`, não como fonte para novos produtos.
+   - `GET` e `HEAD /sitemap.xml` dinâmicos com `/loja` e os produtos `active` recebidos do catálogo público; persistir LKG em Durable Object isolado por ambiente, não usar Cache API local como estado do sitemap, responder `no-store` e reservar `public/sitemap.xml` para ausência/expiração confirmada de LKG.
 4. Criar/atualizar testes unitários (`tests/unit/product-slug.test.ts`, `tests/unit/store-seo.test.ts`, `tests/unit/cloudflare-frontend-worker.test.ts`), rodar `npm run typecheck` e validar em Produção após merge.
+5. Publicar o Durable Object em Dev/Beta/Produção com migrations por ambiente; usar `scripts/verify-storefront-sitemap-worker.mjs` para confirmar `X-Sitemap-Worker-Version: durable-object-v1` e, após confirmação em Produção, purgar `/sitemap.xml` nos domínios canônicos. Falhas de confirmação ou purge bloqueiam a conclusão do deploy.
 
 ## Riscos e cuidados
 - **Produtos pausados/removidos:** nunca retornar `500` nem erro quebrado na URL antiga; exibir aviso amigável na loja ou redirecionar para `/loja` e não incluir pausados no `sitemap.xml`.

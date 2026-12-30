@@ -768,6 +768,12 @@ describe('Cloudflare Workers: Validação e Testes Unitários de Borda', () => {
     it('configura Static Assets SPA com Worker de preview Open Graph e cabeçalhos de segurança estritos', () => {
       const wranglerRaw = readFileSync(resolve(process.cwd(), 'cloudflare/frontend-worker/wrangler.toml'), 'utf8');
       expect(wranglerRaw).toContain('name = "luisices-frontend-prod"');
+      expect(wranglerRaw).toContain('name = "SITEMAP_STORE"');
+      expect(wranglerRaw).toContain('class_name = "SitemapDurableObject"');
+      expect(wranglerRaw).toContain('new_sqlite_classes = ["SitemapDurableObject"]');
+      expect(wranglerRaw).toContain('[[env.dev.durable_objects.bindings]]');
+      expect(wranglerRaw).toContain('[[env.beta.durable_objects.bindings]]');
+      expect(wranglerRaw).toContain('[[env.production.durable_objects.bindings]]');
       expect(wranglerRaw).toContain('[env.production]');
       expect(wranglerRaw).toContain('[env.dev]');
       expect(wranglerRaw).toContain('name = "luisices-frontend-dev-preview"');

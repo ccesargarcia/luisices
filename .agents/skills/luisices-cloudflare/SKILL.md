@@ -33,6 +33,7 @@ Luisices uses Cloudflare for edge routing, caching, and rate limiting:
    * **Dev preview:** `luisices-frontend-dev-preview` em `workers.dev`, publicado automaticamente de `develop` pelo workflow `deploy-storefront-worker-previews.yml`.
    * **Beta preview:** `luisices-frontend-beta-preview` em `workers.dev`, publicado manualmente pelo mesmo workflow somente para SHA com deploy Dev bem-sucedido.
    * Os previews não têm rotas customizadas e enviam `X-Robots-Tag: noindex, nofollow, noarchive`. O deploy base também fica desativado (`workers_dev = false`).
+   * `/sitemap.xml` usa um Durable Object SQLite isolado por ambiente como estado global do último XML dinâmico válido. A Cache API local por PoP não é fonte do LKG. As respostas usam `Cache-Control: no-store`; erro de Durable Object/storage ou fila cheia (16 aguardando além da ativa) retorna `503` com `Retry-After: 5`. O XML estático só entra quando storage confirma que não há LKG com até 24 horas.
 
 ---
 
@@ -67,6 +68,8 @@ CI=true ./node_modules/.bin/vitest run tests/unit/cloudflare-workers.test.ts
 Always deploy to **Dev** first and verify before deploying to **Production**.
 
 For the storefront Worker, use `.github/workflows/deploy-storefront-worker-previews.yml`: a push to `develop` publishes the Dev preview; manual Beta promotion requires the exact same SHA to have a successful Dev preview run first. Do not deploy the base Wrangler config without an explicit environment.
+
+Production storefront release deploys `cloudflare/frontend-worker/wrangler.toml -e production`, probes `/sitemap.xml` with `scripts/verify-storefront-sitemap-worker.mjs` for `X-Sitemap-Worker-Version: durable-object-v1` and `Cache-Control: no-store`, then purges the exact production sitemap URLs with `scripts/purge-storefront-sitemap.mjs production`. The purge must run only after the probe proves the new Worker is active; either probe or purge failure keeps the release failed. Dev/Beta workers.dev previews run the same sitemap probe after deploy.
 
 ### Development Deploy:
 ```bash

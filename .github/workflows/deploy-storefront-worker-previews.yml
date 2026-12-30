@@ -125,6 +125,9 @@ jobs:
           echo "preview_url=$preview_url" >> "$GITHUB_OUTPUT"
           echo "Preview $TARGET_ENV publicado em $preview_url"
 
+      - name: Verify sitemap Worker preview
+        run: node scripts/verify-storefront-sitemap-worker.mjs "${{ steps.deploy.outputs.preview_url }}/sitemap.xml"
+
       - name: Verify storefront preview
         env:
           PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
