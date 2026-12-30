@@ -50,6 +50,7 @@ export function CatalogProductPreviewModal({
         hideClose
         noPadding
         size="3xl"
+        aria-labelledby={titleId}
         className="max-h-[min(90dvh,48rem)] overflow-hidden p-0"
       >
         <div className="flex w-full flex-col md:flex-row">
