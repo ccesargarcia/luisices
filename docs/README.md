@@ -9,6 +9,7 @@ Este diretório consolida a documentação técnica oficial, arquitetura viva e 
 | Processo | Foco & Quando Consultar |
 | :--- | :--- |
 | **[Spec-Driven Development](../specs/README.md)** | Processo de especificação, constituição, modelos e workflows compatíveis com Antigravity. |
+| **[Time de Agentes Especialistas](TIME_DE_AGENTES.md)** | Organização dos 13 agentes especialistas (5 do núcleo fixo + 8 sob demanda), matriz por demanda e definições em `.agents/agents/`. |
 
 ### Guias do sistema
 
