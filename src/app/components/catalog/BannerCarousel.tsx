@@ -200,9 +200,6 @@ export function BannerCarousel({
       className={`relative w-full select-none group ${className}`}
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
       role="group"
       aria-roledescription="carousel"
       aria-label={`Banners em destaque de ${storeName}`}
@@ -210,6 +207,9 @@ export function BannerCarousel({
       <div
         data-slot="banner-media"
         className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)]`}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
       >
         {validBanners.map((banner, idx) => {
           const isActive = idx === currentIndex;

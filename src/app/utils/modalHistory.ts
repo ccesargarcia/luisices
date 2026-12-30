@@ -20,8 +20,34 @@ let pendingProgrammaticPops = 0;
 let isPopstateDispatching = false;
 let popTimeout: ReturnType<typeof setTimeout> | null = null;
 
+function requestHistoryBack() {
+  pendingProgrammaticPops++;
+  if (popTimeout) clearTimeout(popTimeout);
+  popTimeout = setTimeout(() => {
+    pendingProgrammaticPops = 0;
+    popTimeout = null;
+  }, 500);
+
+  try {
+    window.history.back();
+  } catch (err) {
+    pendingProgrammaticPops = Math.max(0, pendingProgrammaticPops - 1);
+    console.warn('Erro ao restaurar histórico após fechar modal:', err);
+  }
+}
+
+function isOrphanedModalState(state: unknown) {
+  if (!state || typeof state !== 'object' || !('__modalId' in state)) return false;
+  const modalId = (state as { __modalId?: unknown }).__modalId;
+  return typeof modalId === 'string' && !modalStack.some((entry) => entry.id === modalId);
+}
+
+function consumeOrphanedModalState(state: unknown) {
+  if (isOrphanedModalState(state)) requestHistoryBack();
+}
+
 if (typeof window !== 'undefined') {
-  window.addEventListener('popstate', () => {
+  window.addEventListener('popstate', (event) => {
     // Se o popstate veio de um history.back() disparado programaticamente por nós, ignore
     if (pendingProgrammaticPops > 0) {
       pendingProgrammaticPops--;
@@ -29,6 +55,9 @@ if (typeof window !== 'undefined') {
         clearTimeout(popTimeout);
         popTimeout = null;
       }
+      // Se todos os modais fecharam no mesmo ciclo, pode haver um sentinel antigo
+      // abaixo do sentinel removido. Consuma-o para não exigir outro Back vazio.
+      consumeOrphanedModalState(event.state);
       return;
     }
 
@@ -62,7 +91,10 @@ if (typeof window !== 'undefined') {
       } finally {
         isPopstateDispatching = false;
       }
+      return;
     }
+
+    consumeOrphanedModalState(event.state);
   });
 }
 
@@ -99,17 +131,7 @@ export function registerModal(id: string, close: () => void, canClose?: () => bo
           currentState && typeof currentState === 'object' && currentState.__modalId === entry.id,
         );
         if (currentUrl === entry.originUrl && ownsCurrentSentinel) {
-          pendingProgrammaticPops++;
-          if (popTimeout) clearTimeout(popTimeout);
-          popTimeout = setTimeout(() => {
-            pendingProgrammaticPops = 0;
-          }, 500);
-
-          try {
-            window.history.back();
-          } catch (err) {
-            console.warn('Erro ao restaurar histórico após fechar modal:', err);
-          }
+          requestHistoryBack();
         }
       }
     }

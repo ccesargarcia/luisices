@@ -346,6 +346,59 @@ test('Voltar mantém a sacola durante envio e libera a camada quando o envio ter
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('Voltar fecha o sucesso do pedido antes da sacola que continua aberta', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/tests/viewport/catalog-cart-drawer.fixture.html');
+  const cartDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(cartDialog).toBeVisible();
+
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:show-success')));
+  const successDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Pedido Enviado com Sucesso!' }) });
+  await expect(successDialog).toBeVisible();
+
+  await page.goBack();
+  await expect(successDialog).toHaveCount(0);
+  await expect(cartDialog).toBeVisible();
+
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('Concluir pedido remove os sentinels do sucesso e da sacola sem Back vazio', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.goto('/tests/viewport/catalog-cart-drawer.fixture.html');
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Sacola de Encomendas' })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:show-success')));
+  const successDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Pedido Enviado com Sucesso!' }) });
+  await expect(successDialog).toBeVisible();
+
+  await successDialog.getByRole('button', { name: 'Concluir e Limpar Sacola' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test('X do sucesso volta à sacola sem sentinel fantasma', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.goto('/tests/viewport/catalog-cart-drawer.fixture.html');
+  const cartDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(cartDialog).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:show-success')));
+  const successDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Pedido Enviado com Sucesso!' }) });
+  await expect(successDialog).toBeVisible();
+
+  await successDialog.getByRole('button', { name: 'Fechar' }).click();
+  await expect(successDialog).toHaveCount(0);
+  await expect(cartDialog).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/catalog-cart-drawer\.fixture\.html$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+});
+
 test('BannerCarousel preserva ausência de controles com zero, um banner ou controles desativados', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=0`);
@@ -372,7 +425,22 @@ test('BannerCarousel preserva ausência de controles com zero, um banner ou cont
 
   await page.setViewportSize({ width: 320, height: 720 });
   await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 320);
-  await lastIndicator.scrollIntoViewIfNeeded();
+  const indicatorStripBox = await indicators.boundingBox();
+  expect(indicatorStripBox).not.toBeNull();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  const touchY = indicatorStripBox!.y + indicatorStripBox!.height / 2;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ id: 1, x: indicatorStripBox!.x + indicatorStripBox!.width - 12, y: touchY, radiusX: 1, radiusY: 1, force: 1 }],
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [{ id: 1, x: indicatorStripBox!.x + 32, y: touchY, radiusX: 1, radiusY: 1, force: 1 }],
+  });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => indicators.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await expect(indicators.getByRole('button', { name: 'Ir para o banner 1' })).toHaveAttribute('aria-current', 'true');
   const scrollState = await indicators.evaluate((element) => ({
     scrollLeft: element.scrollLeft,
     scrollWidth: element.scrollWidth,
