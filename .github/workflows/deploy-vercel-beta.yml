@@ -333,6 +333,7 @@ jobs:
             echo 'O Wrangler não retornou a URL workers.dev do preview Beta.' >&2
             exit 1
           fi
+          node scripts/verify-storefront-sitemap-worker.mjs "$PREVIEW_URL/sitemap.xml"
           PREVIEW_URL="$PREVIEW_URL" node <<'NODE'
           const assert = require('node:assert/strict');
           (async () => {

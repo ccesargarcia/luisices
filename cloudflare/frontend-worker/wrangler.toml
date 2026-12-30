@@ -4,6 +4,14 @@ compatibility_date = "2024-09-01"
 compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = false
 
+[[durable_objects.bindings]]
+name = "SITEMAP_STORE"
+class_name = "SitemapDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SitemapDurableObject"]
+
 [assets]
 directory = "../../dist"
 binding = "ASSETS"
@@ -25,6 +33,14 @@ workers_dev = true
 [env.dev.vars]
 STOREFRONT_PREVIEW_ENV = "dev"
 
+[[env.dev.durable_objects.bindings]]
+name = "SITEMAP_STORE"
+class_name = "SitemapDurableObject"
+
+[[env.dev.migrations]]
+tag = "v1"
+new_sqlite_classes = ["SitemapDurableObject"]
+
 [env.dev.assets]
 directory = "../../dist"
 binding = "ASSETS"
@@ -45,6 +61,14 @@ workers_dev = true
 
 [env.beta.vars]
 STOREFRONT_PREVIEW_ENV = "beta"
+
+[[env.beta.durable_objects.bindings]]
+name = "SITEMAP_STORE"
+class_name = "SitemapDurableObject"
+
+[[env.beta.migrations]]
+tag = "v1"
+new_sqlite_classes = ["SitemapDurableObject"]
 
 [env.beta.assets]
 directory = "../../dist"
@@ -68,6 +92,14 @@ routes = [
   { pattern = "luisices.com.br/*", zone_name = "luisices.com.br" },
   { pattern = "www.luisices.com.br/*", zone_name = "luisices.com.br" }
 ]
+
+[[env.production.durable_objects.bindings]]
+name = "SITEMAP_STORE"
+class_name = "SitemapDurableObject"
+
+[[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["SitemapDurableObject"]
 
 [env.production.assets]
 directory = "../../dist"

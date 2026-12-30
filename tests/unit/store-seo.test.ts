@@ -78,10 +78,13 @@ describe('SEO da Loja Pública (seo-loja-indexacao)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('sitemap.xml inclui /loja e /catalogo sem URLs de redirecionamento 301', () => {
+  it('fallback estático do sitemap contém somente a página canônica da loja', () => {
     const sitemap = readFileSync(resolve(process.cwd(), 'public/sitemap.xml'), 'utf8');
     expect(sitemap).toContain('<loc>https://luisices.com.br/loja</loc>');
-    expect(sitemap).toContain('<loc>https://luisices.com.br/catalogo</loc>');
+    expect(sitemap).not.toContain('/catalogo');
+    expect(sitemap).not.toContain('/login');
+    expect(sitemap).not.toContain('/registrar');
+    expect(sitemap).not.toContain('/recuperar-senha');
     expect(sitemap).not.toContain('loja.luisices.com.br');
   });
 

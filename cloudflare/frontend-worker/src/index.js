@@ -7,6 +7,9 @@ const DEFAULT_STORE_DESCRIPTION =
   'Papelaria personalizada de afeto Luisices. Cadernos, planners, agendas e presentes artesanais feitos sob encomenda. Faça seu pedido online!';
 const DEFAULT_STORE_IMAGE = 'https://luisices.com.br/icon-512.png';
 const STORE_CDN_ORIGIN = 'https://cdn.luisices.com.br';
+const DYNAMIC_SITEMAP_STORAGE_KEY = 'dynamic-sitemap-v1';
+const DYNAMIC_SITEMAP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const DYNAMIC_SITEMAP_MAX_QUEUE = 16;
 const STOREFRONT_PREVIEW_CONFIGS = Object.freeze({
   dev: Object.freeze({
     apiUrl: 'https://api.dev.luisices.com.br/api/public-catalog-products',
@@ -281,32 +284,19 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
 
 export function buildDynamicSitemapXml(products) {
   const staticUrls = [
-    { loc: 'https://luisices.com.br/loja', changefreq: 'daily', priority: '1.0' },
-    { loc: 'https://luisices.com.br/catalogo', changefreq: 'daily', priority: '0.8' },
-    { loc: 'https://luisices.com.br/login', changefreq: 'monthly', priority: '0.3' },
-    { loc: 'https://luisices.com.br/registrar', changefreq: 'monthly', priority: '0.3' },
-    { loc: 'https://luisices.com.br/recuperar-senha', changefreq: 'monthly', priority: '0.2' },
+    { loc: CANONICAL_STORE_URL },
   ];
 
   const productUrls = (Array.isArray(products) ? products : [])
-    .filter((p) => p && p.id && p.status !== 'paused')
+    .filter((p) => p && p.id && p.status === 'active')
     .map((p) => {
       const slug = buildProductSlug(p.id, p.name);
-      return slug
-        ? {
-            loc: `${CANONICAL_STORE_URL}/${slug}`,
-            changefreq: 'weekly',
-            priority: '0.9',
-          }
-        : null;
+      return slug ? { loc: `${CANONICAL_STORE_URL}/${slug}` } : null;
     })
     .filter(Boolean);
 
   const entries = [...staticUrls, ...productUrls]
-    .map(
-      (entry) =>
-        `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`,
-    )
+    .map((entry) => `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>\n  </url>`)
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>\n`;
@@ -436,6 +426,114 @@ async function applyPreviewRobotsHeader(response, isPreview, noindex = false) {
   });
 }
 
+function sitemapResponse(xml, requestMethod) {
+  return new Response(requestMethod === 'HEAD' ? null : xml, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Sitemap-Worker-Version': 'durable-object-v1',
+    },
+  });
+}
+
+function sitemapUnavailableResponse() {
+  return new Response('Sitemap temporariamente indisponível.', {
+    status: 503,
+    headers: {
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Retry-After': '5',
+      'X-Sitemap-Worker-Version': 'durable-object-v1',
+    },
+  });
+}
+
+function isValidSitemapRecord(record, now) {
+  return record && typeof record.xml === 'string' && record.xml.length > 0
+    && Number.isFinite(record.storedAt)
+    && record.storedAt <= now
+    && now - record.storedAt <= DYNAMIC_SITEMAP_MAX_AGE_MS;
+}
+
+export class SitemapDurableObject {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this.pendingRequests = 0;
+    this.requestQueue = Promise.resolve();
+  }
+
+  fetch(request) {
+    if (!['GET', 'HEAD'].includes(request.method)) {
+      return new Response('Método não permitido.', {
+        status: 405,
+        headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' },
+      });
+    }
+    // The active request is not part of the waiting queue limit.
+    if (this.pendingRequests > DYNAMIC_SITEMAP_MAX_QUEUE) {
+      return sitemapUnavailableResponse();
+    }
+
+    this.pendingRequests += 1;
+    const operation = this.requestQueue.then(() => this.resolveSitemap(request.method));
+    this.requestQueue = operation.catch(() => undefined);
+    return operation
+      .catch(() => sitemapUnavailableResponse())
+      .finally(() => { this.pendingRequests -= 1; });
+  }
+
+  async resolveSitemap(requestMethod) {
+    let lastKnownGood;
+    const now = Date.now();
+    try {
+      lastKnownGood = await this.state.storage.get(DYNAMIC_SITEMAP_STORAGE_KEY);
+    } catch {
+      return sitemapUnavailableResponse();
+    }
+
+    const config = resolveStorefrontConfig(this.env);
+    const apiUrls = [config.apiUrl, config.apiFallbackUrl].filter(Boolean);
+    for (const apiUrl of apiUrls) {
+      try {
+        const response = await fetch(apiUrl, {
+          method: 'GET',
+          signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+            ? AbortSignal.timeout(config.timeoutMs || 350)
+            : undefined,
+        });
+        if (!response.ok) continue;
+        const catalog = await response.json();
+        if (!Array.isArray(catalog?.products)) continue;
+
+        const xml = buildDynamicSitemapXml(catalog.products);
+        try {
+          await this.state.storage.put(DYNAMIC_SITEMAP_STORAGE_KEY, { xml, storedAt: Date.now() });
+        } catch {
+          return sitemapUnavailableResponse();
+        }
+        return sitemapResponse(xml, requestMethod);
+      } catch {
+        // Try the explicitly configured fallback API, if one exists.
+      }
+    }
+
+    if (isValidSitemapRecord(lastKnownGood, now)) {
+      return sitemapResponse(lastKnownGood.xml, requestMethod);
+    }
+
+    return new Response(null, {
+      status: 404,
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Sitemap-Fallback': 'static',
+        'X-Sitemap-Worker-Version': 'durable-object-v1',
+      },
+    });
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const config = resolveStorefrontConfig(env);
@@ -447,20 +545,28 @@ export default {
     const normalizedPath = normalizePathname(url.pathname);
 
     if (normalizedPath === '/sitemap.xml') {
-      const catalog = await fetchPublicCatalogProductsEdge(config, ctx);
-      const products = Array.isArray(catalog) ? catalog : catalog?.products;
-      if (Array.isArray(products)) {
-        const xml = buildDynamicSitemapXml(products);
-        const response = new Response(request.method === 'HEAD' ? null : xml, {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/xml; charset=utf-8',
-            'Cache-Control': 'public, max-age=300',
-          },
-        });
-        return applyPreviewRobotsHeader(response, config.isPreview);
+      if (!env.SITEMAP_STORE) return applyPreviewRobotsHeader(sitemapUnavailableResponse(), config.isPreview);
+      try {
+        const id = env.SITEMAP_STORE.idFromName('storefront-sitemap-v1');
+        const stub = env.SITEMAP_STORE.get(id);
+        const storeResponse = await stub.fetch(new Request('https://sitemap.internal/sitemap.xml', {
+          method: request.method,
+        }));
+        if (storeResponse.headers.get('X-Sitemap-Fallback') === 'static') {
+          const staticResponse = await env.ASSETS.fetch(request);
+          const headers = new Headers(staticResponse.headers);
+          headers.set('Cache-Control', 'no-store');
+          headers.set('X-Sitemap-Worker-Version', 'durable-object-v1');
+          return applyPreviewRobotsHeader(new Response(staticResponse.body, {
+            status: staticResponse.status,
+            statusText: staticResponse.statusText,
+            headers,
+          }), config.isPreview);
+        }
+        return applyPreviewRobotsHeader(storeResponse, config.isPreview);
+      } catch {
+        return applyPreviewRobotsHeader(sitemapUnavailableResponse(), config.isPreview);
       }
-      return applyPreviewRobotsHeader(await env.ASSETS.fetch(request), config.isPreview);
     }
 
     const storeRoute = parseStoreRoute(url.pathname);
