@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 
 const FIXTURE = '/tests/viewport/catalog-product-preview.fixture.html';
 const PUBLIC_CATALOG_FIXTURE = '/tests/viewport/catalog-product-preview-public-catalog.fixture.html';
+const BANNER_CAROUSEL_FIXTURE = '/tests/viewport/banner-carousel.fixture.html';
 const PUBLIC_TEST_PRODUCT = {
   id: 'preview-route-product',
   name: 'Caderno de teste da rota',
@@ -25,7 +26,7 @@ async function stubPublicCatalogApi(page: import('@playwright/test').Page) {
         catalogStoreMode: 'cart',
         featureFlags: { enableOnlineOrders: true },
         businessName: 'Luisices',
-        whatsapp: '11999999999',
+        whatsappPhone: '5511999999999',
       },
     }),
   }));
@@ -188,8 +189,201 @@ test('PublicCatalog real integra rota, Voltar, X e adição à sacola sem reabri
   await openPreview.click();
   await page.getByRole('button', { name: 'Adicionar à Sacola' }).click();
   await expect(page).toHaveURL(/\/loja$/);
-  await expect(page.getByText('Sacola de Encomendas', { exact: true })).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(1);
+  const cartDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(cartDialog).toBeVisible();
+
+  await cartDialog.getByPlaceholder('Ex: Preciso receber até dia 20 para o aniversário...').fill('Manter minhas observações');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/loja$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Abrir sacola de encomendas' }).click();
+  const reopenedCart = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(reopenedCart).toBeVisible();
+  await expect(reopenedCart.getByText('1 item adicionado')).toBeVisible();
+  await expect(reopenedCart.getByPlaceholder('Ex: Preciso receber até dia 20 para o aniversário...')).toHaveValue('Manter minhas observações');
+
+  await reopenedCart.getByRole('button', { name: 'Limpar sacola' }).click();
+  const clearDialog = page.getByRole('alertdialog');
+  await expect(clearDialog).toBeVisible();
+  await page.goBack();
+  await expect(clearDialog).toHaveCount(0);
+  await expect(reopenedCart).toBeVisible();
+  await expect(reopenedCart.getByText('1 item adicionado')).toBeVisible();
+  await expect(reopenedCart.getByPlaceholder('Ex: Preciso receber até dia 20 para o aniversário...')).toHaveValue('Manter minhas observações');
+
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/loja$/);
+
+  await page.getByRole('button', { name: 'Abrir sacola de encomendas' }).click();
+  const cartAfterBack = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(cartAfterBack).toBeVisible();
+  await cartAfterBack.getByRole('button', { name: 'Limpar sacola' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Limpar sacola' }).click();
+  await expect(cartAfterBack.getByText('Sua sacola está vazia.')).toBeVisible();
+  await cartAfterBack.getByRole('button', { name: 'Fechar sacola' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Abrir sacola de encomendas' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Sacola de Encomendas' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/loja$/);
+});
+
+test('BannerCarousel mantém a arte livre no mobile e controles acessíveis no desktop', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=3`);
+  const carousel = page.locator('[aria-roledescription="carousel"]');
+  const media = page.locator('[data-slot="banner-media"]');
+  const indicators = page.locator('[data-slot="banner-indicators"]');
+  await expect(carousel).toBeVisible();
+  await expect(carousel).toHaveAttribute('role', 'group');
+  await expect(page.getByRole('button', { name: 'Banner anterior' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Próximo banner' })).toBeHidden();
+  await expect(indicators).toBeVisible();
+  const firstIndicatorBox = await indicators.getByRole('button', { name: 'Ir para o banner 1' }).boundingBox();
+  expect(firstIndicatorBox).not.toBeNull();
+  expect(firstIndicatorBox!.width).toBeGreaterThanOrEqual(44);
+  expect(firstIndicatorBox!.height).toBeGreaterThanOrEqual(44);
+
+  const mediaBox = await media.boundingBox();
+  const indicatorsBox = await indicators.boundingBox();
+  expect(mediaBox).not.toBeNull();
+  expect(indicatorsBox).not.toBeNull();
+  expect(indicatorsBox!.y).toBeGreaterThanOrEqual(mediaBox!.y + mediaBox!.height);
+  await indicators.getByRole('button', { name: 'Ir para o banner 3' }).click();
+  await expect(indicators.getByRole('button', { name: 'Ir para o banner 3' })).toHaveAttribute('aria-current', 'true');
+
+  await media.evaluate((element) => {
+    const start = new Touch({ identifier: 1, target: element, clientX: 300, clientY: 100 });
+    const end = new Touch({ identifier: 1, target: element, clientX: 100, clientY: 100 });
+    element.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [start], targetTouches: [start] }));
+    element.dispatchEvent(new TouchEvent('touchmove', { bubbles: true, touches: [end], targetTouches: [end] }));
+    element.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [end], touches: [], targetTouches: [] }));
+  });
+  await expect(indicators.getByRole('button', { name: 'Ir para o banner 1' })).toHaveAttribute('aria-current', 'true');
+  const [bannerPopup] = await Promise.all([
+    page.waitForEvent('popup'),
+    media.locator('a[href$="banner-1"]').click(),
+  ]);
+  await expect(bannerPopup).toHaveURL('https://example.com/banner-1');
+  await bannerPopup.close();
+
+  await indicators.getByRole('button', { name: 'Ir para o banner 1' }).evaluate((element) => (element as HTMLElement).blur());
+  await page.mouse.move(0, 0);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(1, 1);
+  const previous = page.getByRole('button', { name: 'Banner anterior' });
+  await expect(previous).toHaveCSS('opacity', '0');
+  await expect(previous).toHaveCSS('pointer-events', 'none');
+  const landscapeMediaBox = await media.boundingBox();
+  const landscapeIndicatorsBox = await indicators.boundingBox();
+  expect(landscapeMediaBox).not.toBeNull();
+  expect(landscapeIndicatorsBox).not.toBeNull();
+  expect(landscapeIndicatorsBox!.y).toBeGreaterThanOrEqual(landscapeMediaBox!.y + landscapeMediaBox!.height);
+
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(previous).toBeHidden();
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(previous).toHaveCSS('opacity', '0');
+  await expect(previous).toHaveCSS('pointer-events', 'none');
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(previous).toBeVisible();
+  const desktopArrowBox = await previous.boundingBox();
+  expect(desktopArrowBox).not.toBeNull();
+  expect(desktopArrowBox!.width).toBeGreaterThanOrEqual(44);
+  expect(desktopArrowBox!.height).toBeGreaterThanOrEqual(44);
+  await expect(previous).toHaveCSS('opacity', '0');
+  await carousel.hover();
+  await expect(previous).toHaveCSS('opacity', '1');
+  await page.mouse.move(0, 0);
+  await expect(previous).toHaveCSS('opacity', '0');
+  await media.locator('a[href$="banner-1"]').focus();
+  await page.keyboard.press('Tab');
+  await expect(previous).toBeFocused();
+  await expect(previous).toHaveCSS('opacity', '1');
+});
+
+test('PublicCatalog fecha a sacola por Escape/backdrop e preserva a rota base', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubPublicCatalogApi(page);
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+
+  await page.getByRole('button', { name: 'Abrir sacola de encomendas' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Sacola de Encomendas' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/loja$/);
+
+  await page.getByRole('button', { name: 'Abrir sacola de encomendas' }).click();
+  const cartDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(cartDialog).toBeVisible();
+  await cartDialog.locator('xpath=..').locator('div.absolute.inset-0').click({ position: { x: 5, y: 5 } });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/loja$/);
+});
+
+test('Voltar mantém a sacola durante envio e libera a camada quando o envio termina', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/tests/viewport/catalog-cart-drawer.fixture.html');
+  const cartDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(cartDialog).toBeVisible();
+  await cartDialog.getByRole('button', { name: 'Confirmar & Enviar Pedido no WhatsApp' }).click();
+  await expect(cartDialog.getByText('Registrando e abrindo WhatsApp...')).toBeVisible();
+
+  await page.goBack();
+  await expect(cartDialog).toBeVisible();
+  await expect(cartDialog.getByText('Registrando e abrindo WhatsApp...')).toBeVisible();
+
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:finish-order')));
+  await expect(cartDialog.getByRole('button', { name: 'Confirmar & Enviar Pedido no WhatsApp' })).toBeEnabled();
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('BannerCarousel preserva ausência de controles com zero, um banner ou controles desativados', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=0`);
+  await expect(page.locator('[aria-roledescription="carousel"]')).toHaveCount(0);
+
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=1`);
+  await expect(page.getByRole('button', { name: 'Banner anterior' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Próximo banner' })).toHaveCount(0);
+  await expect(page.locator('[data-slot="banner-indicators"]')).toHaveCount(0);
+
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=3&controls=false`);
+  await expect(page.getByRole('button', { name: 'Banner anterior' })).toHaveCount(0);
+  await expect(page.locator('[data-slot="banner-indicators"]')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=8`);
+  const indicators = page.locator('[data-slot="banner-indicators"]');
+  const lastIndicator = indicators.getByRole('button', { name: 'Ir para o banner 8' });
+  const lastIndicatorBox = await lastIndicator.boundingBox();
+  expect(lastIndicatorBox).not.toBeNull();
+  expect(lastIndicatorBox!.width).toBeGreaterThanOrEqual(44);
+  expect(lastIndicatorBox!.height).toBeGreaterThanOrEqual(44);
+  await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 390);
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 320);
+  await lastIndicator.scrollIntoViewIfNeeded();
+  const scrollState = await indicators.evaluate((element) => ({
+    scrollLeft: element.scrollLeft,
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(scrollState.scrollLeft).toBeGreaterThan(0);
+  expect(scrollState.scrollWidth).toBeGreaterThan(scrollState.clientWidth);
+  const narrowLastIndicatorBox = await lastIndicator.boundingBox();
+  expect(narrowLastIndicatorBox).not.toBeNull();
+  expect(narrowLastIndicatorBox!.width).toBeGreaterThanOrEqual(44);
+  expect(narrowLastIndicatorBox!.height).toBeGreaterThanOrEqual(44);
 });
 
 test('PublicCatalog real preserva a rota base e o histórico em /catalogo e no root do subdomínio', async ({ page }) => {
@@ -211,6 +405,12 @@ test('PublicCatalog real preserva a rota base e o histórico em /catalogo e no r
     await openPreview.click();
     await page.getByRole('button', { name: 'Fechar prévia' }).click();
     await expect(new URL(page.url()).pathname).toBe(expectedBasePath);
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(new URL(page.url()).pathname).toBe(expectedBasePath);
+
+    await page.getByRole('button', { name: 'Abrir sacola de encomendas' }).click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Sacola de Encomendas' })).toBeVisible();
     await page.goBack();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(new URL(page.url()).pathname).toBe(expectedBasePath);

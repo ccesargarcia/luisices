@@ -17,3 +17,5 @@
 - [x] **T8 — Evitar sobreposição das ações flutuantes no mobile:** elevar o atalho do WhatsApp acima da barra fixa da sacola apenas enquanto ela estiver visível; manter a posição padrão nos demais estados e em telas maiores.
   - Evidência: `npm run typecheck`, `npm run build`, PR #249 com Fast Checks, CodeQL, segurança e E2E aprovados; Dev, preview Worker Dev, Beta e Produção publicados. Validação Playwright mobile em Dev, Beta e Produção (393×852): distância vertical de 79 px entre WhatsApp e “Ver Sacola”, sem interseção.
   - Copiloto (Gemini) e MCP/ChatGPT sem impacto: alteração exclusivamente visual; nenhum fluxo, contrato, dado ou ferramenta foi afetado.
+- [ ] **T9 — Voltar nativo e controles responsivos:** fechar apenas a camada superior da sacola via Back, preservar estado e proteger envio em andamento; tirar controles do carrossel de cima da arte em mobile e cobrir navegação por toque, teclado e mouse.
+  - Evidência prevista: testes unitários de `modalHistory`, E2E integrado de sacola e confirmação, matriz do carrossel em mobile/paisagem/tablet/desktop, typecheck e revisão independente rígida.

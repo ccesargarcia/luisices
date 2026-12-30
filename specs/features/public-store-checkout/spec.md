@@ -3,7 +3,7 @@
 - **ID:** `public-store-checkout`
 - **Status:** Implementada e publicada em Beta
 - **Responsável:** Luisices
-- **Atualizado em:** 2026-12-04
+- **Atualizado em:** 2026-12-30
 - **Referências:** `docs/FUNCIONALIDADES.md`; `docs/MODELAGEM_AMEACAS_SEGURANCA.md`; `functions/README.md`; `functions/orders/catalog.js`; `functions/orders/index.js`; `functions/common/rateLimiters.js`; `src/app/pages/PublicCatalog.tsx`; `src/app/pages/StoreOrders.tsx`; `src/services/firebaseCatalogOrderService.ts`; `firestore.rules`; `tests/unit/public-checkout-callable.test.ts`; `tests/e2e/store-checkout.spec.ts`.
 
 ## Problema e contexto
@@ -49,6 +49,8 @@ Esta spec consolida o fluxo da encomenda e registra a proteção de borda implem
 - **RF-12 — Conversão em produção:** pessoa autorizada informa os dados de atendimento necessários (nome, telefone e entrega) e a equipe converte pelo caminho de `createOrder`, associando o `catalogOrderId`. A transação cria pedido/ledger e marca a encomenda como convertida com referência ao pedido. Pedidos legados sem `verifiedByServer` têm preço recalculado contra o catálogo antes da conversão; pedidos verificados usam os valores oficiais persistidos na submissão. Repetir conversão reconhece o vínculo existente em vez de criar outro pedido.
 - **RF-13 — Limpeza da sacola:** o visitante pode solicitar a remoção de todos os itens pela gaveta da sacola; a interface pede confirmação e, ao confirmar, remove itens persistidos no navegador, observações da encomenda e a chave de idempotência do checkout da sessão. O botão não aparece quando a sacola está vazia.
 - **RF-14 — Ações nos cards:** os cards da vitrine não oferecem compartilhamento direto pelo WhatsApp; a prévia do produto mantém suas ações de compartilhamento e cópia de link, e o checkout mantém o envio do pedido pelo WhatsApp.
+- **RF-15 — Voltar nativo na sacola:** enquanto a gaveta da sacola estiver aberta, o botão/gesto Voltar do navegador e do sistema fecha somente a camada superior. A rota da vitrine e os itens, quantidades e observações permanecem. Se a confirmação de limpeza estiver aberta, o primeiro Voltar fecha só a confirmação; limpar dados exige confirmação explícita. Durante o envio do pedido, Voltar não descarta a operação em andamento.
+- **RF-16 — Controles do carrossel responsivos:** em telas estreitas, setas não cobrem a arte; indicadores ficam em uma faixa abaixo da imagem, com alvos de pelo menos 44 px, e a navegação por toque/deslize continua disponível. Quando muitos indicadores não couberem, a rolagem horizontal fica contida na faixa, sem ampliar a página. Em telas maiores, setas aparecem ao passar o ponteiro ou ao focar controles por teclado; indicadores seguem fora da arte. Carrossel com uma imagem ou controles desativados não mostra navegação.
 
 ## Critérios de aceitação do baseline
 
@@ -65,6 +67,8 @@ Esta spec consolida o fluxo da encomenda e registra a proteção de borda implem
 - **CA-11 (RF-1, RF-9):** no host Beta, a leitura pública do catálogo passa pelo Worker `functions-beta`, mantém o mesmo payload e fallback GCP e retorna os dados sem cache. A Vercel recusa chamada direta sem `x-beta-edge-secret`; a rota do Worker permite apenas GET/HEAD, aplica limite por caminho/IP e não encaminha a rota para outras origens/hosts.
 - **CA-12 (interface mobile):** quando a barra fixa da sacola estiver visível, o atalho flutuante do WhatsApp fica acima dela em telas estreitas; sem a barra, e em telas `sm` ou maiores, mantém o posicionamento habitual. Ambos continuam acessíveis.
 - **CA-13 (RF-13, RF-14):** limpar a sacola exige confirmação; ao confirmar, a lista fica vazia, as observações e a chave de idempotência anterior são apagadas e a persistência local é atualizada. Cancelar preserva os dados. Os cards não mostram o botão de compartilhar no WhatsApp, e as demais ações da prévia e do checkout continuam disponíveis.
+- **CA-14 (RF-15):** com sacola aberta em `/loja`, `/catalogo` ou rota raiz da loja, Voltar fecha a gaveta sem navegar para fora nem perder itens/observações; Back repetido não reabre camadas antigas. Na confirmação de limpeza, um Back fecha só a confirmação e preserva os dados; durante envio, Back mantém a camada até a operação terminar.
+- **CA-15 (RF-16):** até 767 px, nenhuma seta cobre a arte; indicadores operam com toque e deslizar troca o banner. Em 320 px, oito alvos continuam com pelo menos 44 px, podem ser rolados até o último e não causam overflow horizontal no documento. Em 768 px ou mais, setas não capturam toque enquanto estão visualmente ocultas. Em desktop, hover e foco por teclado revelam setas. Uma imagem e `showControls=false` não expõem controles; ativar um banner com link continua abrindo seu destino.
 
 ## Requisitos não funcionais e integridade
 
@@ -108,7 +112,9 @@ Esta spec consolida o fluxo da encomenda e registra a proteção de borda implem
 - Revisão documental e das fontes de código listadas acima.
 - `npm run typecheck`, testes dedicados `tests/unit/api-beta-worker.test.ts` e `git diff --check`.
 - Para a limpeza da sacola e remoção do compartilhamento nos cards: validar confirmação/cancelamento, persistência e fluxo do checkout em viewport mobile; Copiloto (Gemini) e MCP/ChatGPT não têm impacto porque endpoints, dados e contratos permanecem inalterados.
+- Para Voltar nativo e o carrossel: a suíte Playwright de viewport verifica camadas/histórico, preservação de itens e notas, confirmação de limpeza, viewport estreita/paisagem/tablet/desktop, foco, hover, indicadores, gesto de toque e estados sem controles. Copiloto (Gemini) e MCP/ChatGPT não têm impacto: a mudança é local à navegação e apresentação da vitrine, sem API, dados ou contrato de integração.
 - Para mudanças futuras do checkout: `tests/unit/public-checkout-callable.test.ts`, `tests/unit/security-hardening.test.ts`, `tests/unit/security-attack-simulations.test.ts`, `tests/e2e/store-checkout.spec.ts` e validação no emulador/ambiente compatível conforme o domínio alterado.
+- Validação desta rodada local: Playwright `test:catalog-preview` passou **18/18**, incluindo a confirmação real do Radix, sacola, Back durante envio pendente, navegação entre rotas da loja, carrossel/link e viewports 320/390/700/768/844/1280 px; `tests/unit/modal-history.test.ts` passou **2/2**; `npx vite build` passou. `npm run typecheck` ainda reporta 9 erros em `OrderDetailsDialog`, `EmailComposerModal`, `ui/calendar`, `ChatArea` e `ChatInput`, sem erro nos arquivos alterados. A suíte unitária completa ficou em **335 arquivos aprovados, 8 falhos; 4.452 testes aprovados, 10 falhos, 1 ignorado e 1 erro não tratado**, ligados aos bloqueios existentes de Firebase API key e Sentry/startup/dependências. A revisão rígida integral segue pendente; nada foi publicado.
 
 ## Evidências de conclusão
 

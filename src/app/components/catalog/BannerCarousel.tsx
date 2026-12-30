@@ -203,10 +203,12 @@ export function BannerCarousel({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      role="group"
       aria-roledescription="carousel"
       aria-label={`Banners em destaque de ${storeName}`}
     >
       <div
+        data-slot="banner-media"
         className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)]`}
       >
         {validBanners.map((banner, idx) => {
@@ -284,7 +286,7 @@ export function BannerCarousel({
               e.stopPropagation();
               goToPrev();
             }}
-            className="absolute left-2 sm:left-3.5 top-1/2 -translate-y-1/2 z-20 p-1.5 sm:p-2 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur-md opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-all duration-200 cursor-pointer shadow-md hover:scale-105 active:scale-95"
+            className="absolute left-2 md:left-3.5 top-1/2 -translate-y-1/2 z-20 hidden size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-md backdrop-blur-md transition-all duration-200 hover:scale-105 hover:bg-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 md:pointer-events-none md:flex md:opacity-0 md:group-hover:pointer-events-auto md:group-hover:opacity-100 md:group-focus-within:pointer-events-auto md:group-focus-within:opacity-100"
             aria-label="Banner anterior"
           >
             <ChevronLeft size={18} />
@@ -300,45 +302,50 @@ export function BannerCarousel({
               e.stopPropagation();
               goToNext();
             }}
-            className="absolute right-2 sm:right-3.5 top-1/2 -translate-y-1/2 z-20 p-1.5 sm:p-2 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur-md opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-all duration-200 cursor-pointer shadow-md hover:scale-105 active:scale-95"
+            className="absolute right-2 md:right-3.5 top-1/2 -translate-y-1/2 z-20 hidden size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-md backdrop-blur-md transition-all duration-200 hover:scale-105 hover:bg-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 md:pointer-events-none md:flex md:opacity-0 md:group-hover:pointer-events-auto md:group-hover:opacity-100 md:group-focus-within:pointer-events-auto md:group-focus-within:opacity-100"
             aria-label="Próximo banner"
           >
             <ChevronRight size={18} />
           </button>
         )}
 
-        {/* Indicadores de posição (Dots / Pílulas animadas na base) */}
-        {showControls && validBanners.length > 1 && (
-          <div className="absolute bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/30 backdrop-blur-md">
-            {validBanners.map((_, dotIdx) => {
-              const isActive = dotIdx === currentIndex;
-              return (
-                <button
-                  key={`dot-${dotIdx}`}
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setCurrentIndex(dotIdx);
-                  }}
-                  className="flex min-h-6 min-w-6 items-center justify-center rounded-full cursor-pointer"
-                  aria-label={`Ir para o banner ${dotIdx + 1}`}
-                  aria-current={isActive ? 'true' : 'false'}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`block rounded-full transition-all duration-300 ${
-                      isActive
-                        ? 'w-5 sm:w-6 h-1.5 sm:h-2 bg-white shadow-xs'
-                        : 'w-1.5 sm:w-2 h-1.5 sm:h-2 bg-white/45 group-hover:bg-white/80'
-                    }`}
-                  />
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
+      {/* Indicadores fora da arte para preservar a leitura do banner em telas estreitas. */}
+      {showControls && validBanners.length > 1 && (
+        <div
+          data-slot="banner-indicators"
+          role="group"
+          aria-label="Selecionar banner"
+          className="flex w-full max-w-full items-center gap-0 overflow-x-auto overflow-y-hidden [justify-content:safe_center] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {validBanners.map((_, dotIdx) => {
+            const isActive = dotIdx === currentIndex;
+            return (
+              <button
+                key={`dot-${dotIdx}`}
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setCurrentIndex(dotIdx);
+                }}
+                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={`Ir para o banner ${dotIdx + 1}`}
+                aria-current={isActive ? 'true' : 'false'}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`block rounded-full transition-all duration-300 ${
+                    isActive
+                      ? 'w-5 sm:w-6 h-1.5 sm:h-2 bg-foreground shadow-xs'
+                      : 'w-1.5 sm:w-2 h-1.5 sm:h-2 bg-foreground/45 group-hover:bg-foreground/80'
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

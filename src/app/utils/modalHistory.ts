@@ -12,6 +12,7 @@ interface ModalEntry {
   id: string;
   originUrl: string;
   close: () => void;
+  canClose?: () => boolean;
 }
 
 const modalStack: ModalEntry[] = [];
@@ -32,15 +33,34 @@ if (typeof window !== 'undefined') {
     }
 
     // Fecha o modal do topo da pilha se houver algum aberto
-    if (modalStack.length > 0) {
-      const topModal = modalStack.pop();
-      if (topModal) {
-        isPopstateDispatching = true;
+    const topModal = modalStack[modalStack.length - 1];
+    if (topModal) {
+      let mayClose = true;
+      try {
+        mayClose = topModal.canClose?.() !== false;
+      } catch {
+        mayClose = false;
+      }
+
+      if (!mayClose) {
+        // O usuário voltou enquanto a operação do modal ainda está protegida.
+        // Recria o sentinel na mesma URL e mantém a entrada no topo da pilha.
         try {
-          topModal.close();
-        } finally {
-          isPopstateDispatching = false;
+          const state = window.history.state;
+          const currentState = state && typeof state === 'object' ? state : {};
+          window.history.pushState({ ...currentState, __modalId: topModal.id }, '', window.location.href);
+        } catch (err) {
+          console.warn('Não foi possível manter o modal no histórico durante uma operação:', err);
         }
+        return;
+      }
+
+      modalStack.pop();
+      isPopstateDispatching = true;
+      try {
+        topModal.close();
+      } finally {
+        isPopstateDispatching = false;
       }
     }
   });
@@ -50,7 +70,7 @@ if (typeof window !== 'undefined') {
  * Registra a abertura de um modal na pilha.
  * Insere um estado no histórico para interceptar o botão voltar do celular.
  */
-export function registerModal(id: string, close: () => void): () => void {
+export function registerModal(id: string, close: () => void, canClose?: () => boolean): () => void {
   if (typeof window === 'undefined') return () => {};
 
   const originUrl = window.location.pathname + window.location.search;
@@ -62,7 +82,7 @@ export function registerModal(id: string, close: () => void): () => void {
     console.warn('Não foi possível registrar estado no histórico para o modal:', err);
   }
 
-  modalStack.push({ id, originUrl, close });
+  modalStack.push({ id, originUrl, close, canClose });
 
   return () => {
     const index = modalStack.findIndex((m) => m.id === id);
@@ -74,7 +94,11 @@ export function registerModal(id: string, close: () => void): () => void {
       // e ainda estamos na mesma URL onde o modal foi aberto, removemos a entrada do histórico
       if (!isPopstateDispatching) {
         const currentUrl = window.location.pathname + window.location.search;
-        if (currentUrl === entry.originUrl) {
+        const currentState = window.history.state;
+        const ownsCurrentSentinel = Boolean(
+          currentState && typeof currentState === 'object' && currentState.__modalId === entry.id,
+        );
+        if (currentUrl === entry.originUrl && ownsCurrentSentinel) {
           pendingProgrammaticPops++;
           if (popTimeout) clearTimeout(popTimeout);
           popTimeout = setTimeout(() => {
@@ -95,16 +119,18 @@ export function registerModal(id: string, close: () => void): () => void {
 /**
  * Hook do React para sincronizar o estado aberto de um modal com o histórico do navegador.
  */
-export function useModalHistory(isOpen: boolean, onClose?: () => void) {
+export function useModalHistory(isOpen: boolean, onClose?: () => void, canClose?: () => boolean) {
   const id = React.useId();
   const onCloseRef = React.useRef(onClose);
+  const canCloseRef = React.useRef(canClose);
   onCloseRef.current = onClose;
+  canCloseRef.current = canClose;
 
   React.useEffect(() => {
     if (!isOpen) return;
 
     return registerModal(id, () => {
       onCloseRef.current?.();
-    });
+    }, () => canCloseRef.current?.() !== false);
   }, [isOpen, id]);
 }
