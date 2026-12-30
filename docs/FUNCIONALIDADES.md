@@ -98,7 +98,9 @@ O MCP/ChatGPT também oferece CRUD de produtos internos, gestão da vitrine e co
 
 Vitrine com produtos, imagens, opções comerciais, personalização e envio de encomendas. O catálogo público recebe campos liberados pelo backend; produtos ocultos e metadados internos não são expostos. O envio passa por `submitPublicCatalogOrder`, que revalida disponibilidade, preço e pedido mínimo; a tela de gestão (`/pedidos-lojinha`) e a personalização (`/personalizar-lojinha`) exigem a permissão `store` (alinhada às `firestore.rules` de `catalogOrders`), enquanto `/produtos-lojinha` aceita `storeProducts.view` ou `store`.
 
-O enriquecimento visual por IA sugere textos e campos do produto. Prazo, preço, disponibilidade e selos comerciais precisam de conferência humana; uma fotografia não comprova estoque, prazo de fabricação ou popularidade.
+Fotos da vitrine aceitam JPEG, PNG, WebP e HEIC/HEIF nativos do iPhone quando o navegador consegue decodificar e converter o conteúdo. O app valida assinatura e limites e grava apenas WebP; a extensão não determina o formato. A criação ou edição com nova foto envia o arquivo antes de gravar a URL no produto. Foto ausente ou quebrada permanece como espaço neutro: não há arte de estoque substituindo a imagem personalizada. Se o Firestore não confirmar o resultado, a tela informa a incerteza e mantém o arquivo enviado para não quebrar uma gravação que possa ter sido aplicada.
+
+O enriquecimento visual por IA sugere textos e campos do produto e consome a imagem normalizada para WebP; a publicação em lote aguarda uma análise em voo para não gravar campos anteriores ao resultado exibido. Se a análise falhar, a publicação manual continua disponível. Prazo, preço, disponibilidade e selos comerciais precisam de conferência humana; uma fotografia não comprova estoque, prazo de fabricação ou popularidade. Copiloto (Gemini) mantém as mesmas ferramentas e contratos; MCP/ChatGPT não ganha operação nem schema novo.
 
 Fontes: [PublicCatalog](../src/app/pages/PublicCatalog.tsx), [StoreProducts](../src/app/pages/StoreProducts.tsx), [StoreOrders](../src/app/pages/StoreOrders.tsx), [backend](../functions/orders/index.js).
 

@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { X, Tag, Clock, ShoppingBag, MessageCircle, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '../../utils/currency';
@@ -9,6 +9,7 @@ import {
   generateProductInquiryWhatsAppMessage,
 } from '../../utils/whatsapp';
 import type { CatalogProduct } from '../../pages/PublicCatalog';
+import { CatalogProductImage } from './CatalogProductImage';
 import {
   ResponsiveDialog,
   ResponsiveDialogClose,
@@ -28,6 +29,7 @@ export interface CatalogProductPreviewModalProps {
   enableOnlineOrders: boolean;
   buttonStyle: React.CSSProperties;
   manageHistory?: boolean;
+  returnFocusTo?: HTMLElement | null;
   onAddToCart: (product: CatalogProduct, customName?: string) => void;
 }
 
@@ -40,9 +42,44 @@ export function CatalogProductPreviewModal({
   enableOnlineOrders,
   buttonStyle,
   manageHistory = true,
+  returnFocusTo,
   onAddToCart,
 }: CatalogProductPreviewModalProps) {
   const titleId = useId();
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const dialogElementRef = useRef<HTMLElement | null>(null);
+  const triggerKindRef = useRef<string | undefined>(returnFocusTo?.dataset.catalogProductTriggerKind);
+  const productIdRef = useRef(product?.id);
+  const shouldPreserveExternalFocus = () => {
+    const activeElement = document.activeElement;
+    return activeElement instanceof HTMLElement
+      && activeElement !== document.body
+      && activeElement !== document.documentElement
+      && !dialogElementRef.current?.contains(activeElement);
+  };
+  productIdRef.current = product?.id;
+  triggerKindRef.current = returnFocusTo?.dataset.catalogProductTriggerKind ?? triggerKindRef.current;
+  const findProductTrigger = () => Array.from(document.querySelectorAll<HTMLElement>('[data-catalog-product-trigger]'))
+    .find((element) => element.dataset.catalogProductTrigger === productIdRef.current
+      && (!triggerKindRef.current || element.dataset.catalogProductTriggerKind === triggerKindRef.current));
+  useEffect(() => {
+    return () => {
+      requestAnimationFrame(() => {
+        // Opening the cart can happen in the same update that removes this
+        // preview. In that case the cart owns focus and the preview must not
+        // move it back to the product trigger.
+        if (shouldPreserveExternalFocus()) {
+          previousFocusRef.current = null;
+          return;
+        }
+        const previous = previousFocusRef.current;
+        const trigger = findProductTrigger();
+        previousFocusRef.current = null;
+        const target = previous?.isConnected ? previous : trigger;
+        if (target?.isConnected) target.focus({ preventScroll: true });
+      });
+    };
+  }, []);
   if (!product) return null;
 
   return (
@@ -57,6 +94,24 @@ export function CatalogProductPreviewModal({
         size="3xl"
         aria-modal="true"
         aria-labelledby={titleId}
+        onOpenAutoFocus={(event) => {
+          dialogElementRef.current = event.currentTarget as HTMLElement;
+          previousFocusRef.current = returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+          event.preventDefault();
+          (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (shouldPreserveExternalFocus()) {
+            previousFocusRef.current = null;
+            return;
+          }
+          const previous = previousFocusRef.current;
+          const trigger = findProductTrigger();
+          previousFocusRef.current = null;
+          const target = previous?.isConnected ? previous : trigger;
+          if (target?.isConnected) target.focus({ preventScroll: true });
+        }}
         style={buttonStyle}
         className="max-h-[min(90dvh,48rem)] p-0"
       >
@@ -64,14 +119,10 @@ export function CatalogProductPreviewModal({
 
         {/* Coluna Esquerda (Desktop): Imagem */}
         <div className="relative h-40 md:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
-          <img
+          <CatalogProductImage
             src={product.imageUrl}
             alt={product.name}
-            onError={(e) => {
-              e.currentTarget.src = 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80';
-            }}
             className="w-full h-full object-cover"
-            decoding="async"
           />
           <div className="absolute top-3 left-3 right-14 z-10 flex flex-wrap items-center gap-2">
             <button

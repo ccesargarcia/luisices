@@ -37,6 +37,7 @@ import { toast } from 'sonner';
 import { useAuth } from '../../../contexts/AuthContext';
 import { StoreProduct } from '../../types';
 import { firebaseStoreProductService } from '../../../services/firebaseStoreProductService';
+import { firebaseStorageService } from '../../../services/firebaseStorageService';
 import { FormattedDescription } from '../FormattedDescription';
 import { optimizeImageForAi } from '../../utils/imageOptimizer';
 
@@ -119,6 +120,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
 
   const [form, setForm] = useState<StoreProductFormState>(editing ? formFromStoreProduct(editing) : emptyForm());
   const [saving, setSaving] = useState(false);
+  const saveLockRef = useRef(false);
   const [analyzingWithAi, setAnalyzingWithAi] = useState(false);
   const [autoAiOnPhoto, setAutoAiOnPhoto] = useState(true);
   const [descTab, setDescTab] = useState<"editor" | "preview">("editor");
@@ -169,7 +171,8 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
       let mimeType: string | undefined;
 
       if (targetFile) {
-        const optimized = await optimizeImageForAi(targetFile);
+        const normalized = await firebaseStorageService.prepareStoreProductPhoto(targetFile);
+        const optimized = await optimizeImageForAi(normalized);
         imageBase64 = await fileToBase64(optimized);
         mimeType = optimized.type;
       }
@@ -216,11 +219,16 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   }
 
   function handlePhotoSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    if (saving) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      toast.error("Selecione uma imagem válida (JPG, PNG ou WebP)");
+    const allowedTypes = new Set([
+      'image/jpeg', 'image/jpg', 'image/png', 'image/webp',
+      'image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence',
+    ]);
+    if (file.type && !allowedTypes.has(file.type.toLowerCase())) {
+      toast.error("Selecione uma imagem JPEG, PNG, WebP, HEIC ou HEIF válida.");
       return;
     }
     if (file.size > 8 * 1024 * 1024) {
@@ -247,6 +255,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   }
 
   async function handleSave() {
+    if (saveLockRef.current) return;
     if (!form.name.trim()) {
       toast.error("Informe o nome do produto");
       return;
@@ -258,6 +267,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
       return;
     }
 
+    saveLockRef.current = true;
     setSaving(true);
     try {
       const payload: Partial<StoreProduct> = {
@@ -272,16 +282,16 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         status: form.status,
       };
 
-      let prodId = editing?.id;
       if (editing) {
-        await firebaseStoreProductService.updateStoreProduct(editing.id, payload);
+        if (photoFile) {
+          await firebaseStoreProductService.updateStoreProductWithPhoto(editing.id, payload, photoFile);
+        } else {
+          await firebaseStoreProductService.updateStoreProduct(editing.id, payload);
+        }
+      } else if (photoFile) {
+        await firebaseStoreProductService.createStoreProductWithPhoto(payload, photoFile);
       } else {
-        const created = await firebaseStoreProductService.createStoreProduct(payload);
-        prodId = created.id;
-      }
-
-      if (photoFile && prodId) {
-        await firebaseStoreProductService.uploadPhoto(prodId, photoFile);
+        await firebaseStoreProductService.createStoreProduct(payload);
       }
 
       toast.success(editing ? "Produto da vitrine atualizado!" : "Produto publicado na vitrine da lojinha!");
@@ -290,13 +300,20 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
       console.error(err);
       toast.error(err?.message || "Erro ao salvar produto da lojinha");
     } finally {
+      saveLockRef.current = false;
       setSaving(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" noPadding className="max-h-[90dvh] flex flex-col overflow-hidden">
+    <Dialog open={open} onOpenChange={(nextOpen) => {
+      if (saving && !nextOpen) {
+        toast.warning('Aguarde o salvamento do produto terminar.');
+        return;
+      }
+      onOpenChange(nextOpen);
+    }}>
+      <DialogContent size="lg" noPadding hideClose={saving} className="max-h-[90dvh] flex flex-col overflow-hidden">
         <DialogHeader className="p-4 sm:p-6 pb-3 border-b border-border">
           <DialogTitle className="flex items-center gap-2">
             <Store className="size-5 text-primary" />
@@ -308,6 +325,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         </DialogHeader>
 
         <DialogBody className="p-4 sm:p-6 space-y-4">
+          <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0 space-y-4">
           {/* Foto Comercial de Vitrine */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -330,7 +348,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
 
             <div className="flex items-center gap-4">
               <div
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => { if (!saving) fileInputRef.current?.click(); }}
                 className="relative size-24 rounded-2xl border-2 border-dashed border-primary/40 bg-muted/30 hover:bg-primary/5 flex flex-col items-center justify-center cursor-pointer overflow-hidden transition-colors shrink-0 shadow-xs"
               >
                 {sanitizeImagePreviewUrl(photoPreview) ? (
@@ -389,7 +407,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence"
                   onChange={handlePhotoSelect}
                   className="hidden"
                 />
@@ -651,10 +669,11 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
             </div>
 
           </div>
+          </fieldset>
         </DialogBody>
 
         <DialogFooter className="p-4 sm:p-6 pt-3 border-t border-border">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancelar</Button>
           <Button onClick={handleSave} disabled={saving || analyzingWithAi}>
             {saving && <Loader2 className="size-4 mr-2 animate-spin" />}
             {editing ? "Salvar Alterações" : "Publicar na Vitrine"}

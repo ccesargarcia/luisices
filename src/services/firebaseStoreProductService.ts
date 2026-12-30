@@ -140,12 +140,11 @@ class FirebaseStoreProductService {
     ).catch(() => {});
   }
 
-  async createStoreProduct(data: Partial<StoreProduct>): Promise<StoreProduct> {
+  private buildStoreProductPayload(data: Partial<StoreProduct>) {
     this.validateStoreProductPayload(data, true);
     const now = Timestamp.now();
     const currentUid = auth.currentUser?.uid || null;
-
-    const ref = await addDoc(collection(db, STORE_PRODUCTS_COLLECTION), {
+    return {
       name: data.name!.trim(),
       price: this.ensurePositive(data.price),
       category: data.category?.trim() || 'Geral',
@@ -161,11 +160,75 @@ class FirebaseStoreProductService {
       userId: currentUid,
       createdAt: now,
       updatedAt: now,
-    });
+    };
+  }
 
-    const snap = await getDoc(ref);
+  async createStoreProduct(data: Partial<StoreProduct>): Promise<StoreProduct> {
+    const payload = this.buildStoreProductPayload(data);
+    const ref = await addDoc(collection(db, STORE_PRODUCTS_COLLECTION), payload);
     await this.bumpCatalogVersion();
-    return this.mapDoc(ref.id, snap.data()!);
+    return this.mapDoc(ref.id, payload);
+  }
+
+  private async createStoreProductWithAllocatedId(data: Partial<StoreProduct>, allocatedId: string): Promise<StoreProduct> {
+    const payload = this.buildStoreProductPayload(data);
+    const ref = doc(db, STORE_PRODUCTS_COLLECTION, allocatedId);
+    await setDoc(ref, payload);
+
+    await this.bumpCatalogVersion();
+    return this.mapDoc(ref.id, payload);
+  }
+
+  private isDefinitiveWriteRejection(error: unknown): boolean {
+    const code = (error as { code?: unknown } | null)?.code;
+    return typeof code === 'string' && [
+      'permission-denied', 'unauthenticated', 'invalid-argument', 'not-found',
+      'already-exists', 'failed-precondition', 'out-of-range',
+    ].includes(code);
+  }
+
+  private async cleanupRejectedPhoto(imageUrl: string): Promise<void> {
+    try {
+      await firebaseStorageService.deleteImage(imageUrl);
+    } catch (cleanupError) {
+      console.error('[StoreProduct] Não foi possível remover a foto órfã após rejeição do Firestore.', cleanupError);
+    }
+  }
+
+  async createStoreProductWithPhoto(data: Partial<StoreProduct>, file: File): Promise<StoreProduct> {
+    this.validateStoreProductPayload(data, true);
+    const allocatedId = doc(collection(db, STORE_PRODUCTS_COLLECTION)).id;
+    const imageUrl = await firebaseStorageService.uploadStoreProductPhoto(file, allocatedId);
+    try {
+      return await this.createStoreProductWithAllocatedId({ ...data, imageUrl }, allocatedId);
+    } catch (error) {
+      if (this.isDefinitiveWriteRejection(error)) {
+        await this.cleanupRejectedPhoto(imageUrl);
+        throw error;
+      }
+      throw new Error(
+        'A foto foi enviada, mas não foi possível confirmar se o produto foi salvo. Verifique a lista de produtos antes de tentar novamente.',
+        { cause: error },
+      );
+    }
+  }
+
+  async updateStoreProductWithPhoto(id: string, changes: Partial<StoreProduct>, file: File): Promise<string> {
+    this.validateStoreProductPayload(changes, false);
+    const imageUrl = await firebaseStorageService.uploadStoreProductPhoto(file, id);
+    try {
+      await this.updateStoreProduct(id, { ...changes, imageUrl });
+      return imageUrl;
+    } catch (error) {
+      if (this.isDefinitiveWriteRejection(error)) {
+        await this.cleanupRejectedPhoto(imageUrl);
+        throw error;
+      }
+      throw new Error(
+        'Não foi possível confirmar o salvamento. Verifique o produto antes de tentar novamente para conferir qual foto ficou salva.',
+        { cause: error },
+      );
+    }
   }
 
   async updateStoreProduct(id: string, changes: Partial<StoreProduct>): Promise<void> {
@@ -264,13 +327,7 @@ class FirebaseStoreProductService {
   }
 
   async uploadPhoto(productId: string, file: File): Promise<string> {
-    const url = await firebaseStorageService.uploadStoreProductPhoto(file, productId);
-    await updateDoc(doc(db, STORE_PRODUCTS_COLLECTION, productId), {
-      imageUrl: url,
-      updatedAt: Timestamp.now(),
-    });
-    await this.bumpCatalogVersion();
-    return url;
+    return this.updateStoreProductWithPhoto(productId, {}, file);
   }
 
   async enrichStoreProductWithAi(params: EnrichStoreProductParams): Promise<StoreProductAiSuggestion> {
