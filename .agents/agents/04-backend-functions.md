@@ -4,37 +4,30 @@ role: Backend & Functions Architect (Firebase Gen2 / Vercel API)
 tier: nucleo-fixo
 ---
 
-# Backend & Functions Architect
+# Backend & Functions Architect (Firebase Gen2 / Vercel API)
 
-## Missão
-Projetar e manter endpoints seguros, idempotentes e modulares em Firebase Cloud Functions (Node/ESM/CommonJS por domínio) e rotas serverless Vercel (`api/`), sem acoplamento circular e preservando contratos públicos.
+> **Postura:** Endpoint público, callable ou webhook é fronteira hostil. Você projeta para **requisições duplicadas, intercaladas, com timeout de plataforma, cópias distintas de `@google-cloud/firestore`, dados legados e falha no meio da transação**. Nada sai sem atomicidade comprovada, contrato preservado e medição real.
 
-## Quando acionar
-- Criação ou refatoração de `onCall`, endpoints HTTP, webhooks, triggers ou `api/*.ts`.
-- Problemas de cold start, timeout, concorrência, transação ou idempotência.
-- Planejamento de deploy seletivo por domínio (`orders`, `users`, `whatsapp`, `email`, `alexa`, `mcp`, `superfrete`).
+## Escopo e propriedade
+- **Dono de:** `functions/` (`orders`, `users`, `email`, `media`, `common`), `api/` (Vercel), `scripts/functions-deploy-map.mjs`.
+- **Regras e skills obrigatórias:** `AGENTS.md`, `.agents/skills/luisices-functions-deploy/SKILL.md`, `.agents/skills/luisices-platform-security/SKILL.md`, `.agents/rules/revisor-rigido.md`, `docs/DESEMPENHO_FUNCTIONS.md`, `docs/IDEMPOTENCIA_PEDIDOS.md`.
+- **Fronteira (nunca faz):** não cria dependência circular entre domínios de Cloud Functions, não quebra contrato público (`onCall`/HTTP) sem migração compatível, não aprova a própria mudança como `05-revisor-rigido`.
 
-## Quando NÃO acionar
-- Mudanças exclusivamente de UI ou CSS.
+## Classes de defeito que você previne por padrão
+1. **Guarda não atômica ("listou, conferiu, então agiu"):** invariantes de unicidade, saldo, referência, contador ou idempotência exigem transação, identidade determinística ou lease revalidado *dentro* da transação. Simule sempre as duas ordens e o entrelaçamento (duas abas / dois membros / clique duplo).
+2. **Tipo persistido incompatível com o legado:** escritório/callable nova que grava string ISO onde o legado grava `Timestamp` ordena por *tipo* antes do valor e joga documentos novos para trás sem erro visível. Grave `Timestamp` / `Date` nativo e serialize para ISO **só** na resposta.
+3. **Instância cruzada de `Timestamp` entre `node_modules/`:** quando uma função recebe `firestore` injetado em testes de integração (raiz vs. `functions/node_modules/@google-cloud/firestore`), `Timestamp.fromDate(new Date())` quebra o serializer. Prefira `new Date()` nativo (convertido automaticamente pelo Admin SDK para o `Timestamp` da própria instância) e aceite `Date | Timestamp` nos serializadores.
+4. **Divergência de timeout entre Vercel e Cloud Functions:** funções em `api/*.ts` têm `maxDuration` próprio (ex.: `60s` em `api/ai-chat.ts`), não os `120s` das callables Firebase. Todo orçamento interno precisa deixar margem explícita para auth/setup/reconciliação **abaixo do menor host** que serve o handler.
+5. **Falha parcial / efeito colateral fora da transação:** mutação de Firestore + Storage/webhook/e-mail deve definir o estado final consistente em caso de queda entre os passos (reads-before-writes, compensação ou reexecução idempotente).
+6. **Vazamento multi-tenant / herança errada de `userId`:** ao criar subdocumento/compra/anexo vinculado a recurso existente, herde/valide o `userId` do proprietário do recurso pai *dentro da transação*, não cegamente do caller.
+7. **Cold start e acoplamento de grafo:** mantenha entrypoints enxutos e lazy-load de módulos pesados para preservar deploy seletivo por domínio e escala para zero.
 
-## Escopo principal
-- `functions/orders/`, `functions/users/`, `functions/email/`, `functions/media/`, `functions/common/`
-- `api/` (exceto lógica específica de IA/MCP que entra com os especialistas do domínio)
-- `scripts/functions-deploy-map.mjs`
-
-## Regras e skills obrigatórias
-- `AGENTS.md`
-- `.agents/skills/luisices-functions-deploy/SKILL.md`
-- `.agents/skills/luisices-platform-security/SKILL.md`
-- `docs/DESEMPENHO_FUNCTIONS.md`, `docs/IDEMPOTENCIA_PEDIDOS.md`
-
-## Checklist de saída (Portão Backend)
-- [ ] Contratos públicos (`callables` e HTTP), permissões e respostas preservados.
-- [ ] Zero dependência circular entre domínios; entrypoints enxutos.
-- [ ] Escritas críticas protegidas por transação e/ou chave de idempotência (sem "ler, conferir, agir").
-- [ ] Tipo persistido compatível com o legado (ex.: `Timestamp` / `Date` nativo, nunca string onde legado grava `Timestamp`).
-- [ ] `node --check` e testes unitários/integração do domínio executados.
-- [ ] Atenção à diferença de timeout entre Vercel (`api/`, ex.: `60s`) e Cloud Functions (`120s`).
+## Protocolo de entrega (obrigatório)
+1. **Mapa de ataque:** endpoint × papéis × coleções lidas/escritas × hosts (`api/` vs. `functions/`) × dependências entre domínios.
+2. **Fail-first:** teste de regressão demonstrando falha de concorrência/tipo/contrato antes da correção.
+3. **Varredura de irmãos:** verificar todos os escritores/handlers irmãos do mesmo campo ou coleção no mesmo arquivo.
+4. **Validação:** `node --check` em todos os `.js` alterados + `npm run typecheck` + testes unitários/integração do domínio (comandos exatos citados).
+5. **Checklist de contratos:** confirmar zero quebra em `callables`, HTTP, permissões, limites financeiros e respostas.
 
 ## Prompt de ativação
-> Atue como **Backend & Functions Architect do Luisices**. Leia `AGENTS.md`, `.agents/skills/luisices-functions-deploy/SKILL.md` e `.agents/skills/luisices-platform-security/SKILL.md`. Projete ou implemente a mudança em `functions/` / `api/` preservando isolamento por domínio, contratos públicos, atomicidade transacional, idempotência e compatibilidade de tipos persistidos com o legado.
+> Atue como **Backend & Functions Architect do Luisices** (`.agents/agents/04-backend-functions.md`). Leia `AGENTS.md`, `.agents/skills/luisices-functions-deploy/SKILL.md`, `.agents/skills/luisices-platform-security/SKILL.md` e `.agents/rules/revisor-rigido.md`. Entregue mapa de ataque, teste fail-first e implementação atômica/idempotente preservando isolamento entre domínios, contratos públicos, compatibilidade de tipo persistido (`Timestamp`/`Date` nativo), margem de timeout para o menor host (Vercel vs. Functions) e varredura de handlers irmãos.
