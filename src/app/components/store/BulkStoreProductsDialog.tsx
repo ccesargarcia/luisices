@@ -33,6 +33,7 @@ import { toast } from 'sonner';
 import { useAuth } from '../../../contexts/AuthContext';
 import { FormattedDescription } from '../FormattedDescription';
 import { firebaseStoreProductService } from '../../../services/firebaseStoreProductService';
+import { firebaseStorageService } from '../../../services/firebaseStorageService';
 import { StoreProduct } from '../../types';
 import {
   parsePriceInput,
@@ -129,7 +130,8 @@ export function BulkStoreProductsDialog({
 
     updateItem(itemId, { isAiAnalyzing: true });
     try {
-      const optimizedForAi = await optimizeImageForAi(file);
+      const normalized = await firebaseStorageService.prepareStoreProductPhoto(file);
+      const optimizedForAi = await optimizeImageForAi(normalized);
       const imageBase64 = await fileToBase64(optimizedForAi);
       const res = await firebaseStoreProductService.enrichStoreProductWithAi({
         imageBase64,
@@ -155,7 +157,11 @@ export function BulkStoreProductsDialog({
     const validFiles: File[] = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      if (!file.type.startsWith('image/')) {
+      const allowedTypes = new Set([
+        'image/jpeg', 'image/jpg', 'image/png', 'image/webp',
+        'image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence',
+      ]);
+      if (file.type && !allowedTypes.has(file.type.toLowerCase())) {
         toast.error(`"${file.name}" não é uma imagem válida.`);
         continue;
       }
@@ -265,8 +271,13 @@ export function BulkStoreProductsDialog({
   }
 
   async function handlePublishAll() {
+    if (isProcessing) return;
     if (items.length === 0) {
       toast.error('Adicione pelo menos uma foto para publicar');
+      return;
+    }
+    if (items.some((item) => item.isAiAnalyzing)) {
+      toast.warning('Aguarde a análise das fotos terminar antes de publicar.');
       return;
     }
 
@@ -303,13 +314,7 @@ export function BulkStoreProductsDialog({
           description: item.description?.trim() || 'Produto artesanal confeccionado sob encomenda com acabamento refinado.',
         };
 
-        // 1. Cria produto no Firestore
-        const created = await firebaseStoreProductService.createStoreProduct(payload);
-
-        // 2. Faz upload da foto para o Storage associado ao produto recém-criado
-        if (created.id && item.file) {
-          await firebaseStoreProductService.uploadPhoto(created.id, item.file);
-        }
+        await firebaseStoreProductService.createStoreProductWithPhoto(payload, item.file);
 
         updateItem(item.id, { status: 'success' });
         successCount++;
@@ -412,7 +417,7 @@ export function BulkStoreProductsDialog({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/jpeg,image/png,image/webp"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence"
                 className="hidden"
                 onChange={handleFileSelect}
               />

@@ -13,7 +13,9 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog';
 import { Button } from '../ui/button';
+import { CatalogProductImage } from './CatalogProductImage';
 import { useCatalogDialogA11y } from './useCatalogDialogA11y';
+import { useModalHistory } from '../../utils/modalHistory';
 
 export interface CatalogCartDrawerProps {
   isOpen: boolean;
@@ -57,6 +59,7 @@ export function CatalogCartDrawer({
     onClose,
     escapeEnabled: !isClearConfirmationOpen && !submittingOrder,
   });
+  useModalHistory(isOpen, onClose, () => !submittingOrder);
   if (!isOpen) return null;
 
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -139,14 +142,10 @@ export function CatalogCartDrawer({
               >
                 <div className="flex justify-between items-start gap-2">
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
+                    <CatalogProductImage
                       src={item.product.imageUrl}
                       alt={item.product.name}
-                      onError={(e) => {
-                        e.currentTarget.src = 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80';
-                      }}
-                      className="size-12 rounded-xl object-cover border border-white/60 shrink-0"
-                      decoding="async"
+                      className="size-12 rounded-xl object-cover border border-white/60 shrink-0 bg-muted"
                     />
                     <div className="min-w-0">
                       <h4 className="text-xs font-bold text-catalog-ink-light dark:text-catalog-ink-dark truncate" title={item.product.name}>

@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import { X, CheckCircle2, Sparkles, MessageCircle } from 'lucide-react';
 import { useCatalogDialogA11y } from './useCatalogDialogA11y';
+import { useModalHistory } from '../../utils/modalHistory';
 
 export interface CatalogOrderSuccessModalProps {
   orderInfo: {
@@ -21,6 +22,7 @@ export function CatalogOrderSuccessModal({
     open: Boolean(orderInfo),
     onClose,
   });
+  useModalHistory(Boolean(orderInfo), onClose);
   if (!orderInfo) return null;
 
   return (
