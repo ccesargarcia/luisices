@@ -47,8 +47,16 @@ export function CatalogProductPreviewModal({
 }: CatalogProductPreviewModalProps) {
   const titleId = useId();
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const dialogElementRef = useRef<HTMLElement | null>(null);
   const triggerKindRef = useRef<string | undefined>(returnFocusTo?.dataset.catalogProductTriggerKind);
   const productIdRef = useRef(product?.id);
+  const shouldPreserveExternalFocus = () => {
+    const activeElement = document.activeElement;
+    return activeElement instanceof HTMLElement
+      && activeElement !== document.body
+      && activeElement !== document.documentElement
+      && !dialogElementRef.current?.contains(activeElement);
+  };
   productIdRef.current = product?.id;
   triggerKindRef.current = returnFocusTo?.dataset.catalogProductTriggerKind ?? triggerKindRef.current;
   const findProductTrigger = () => Array.from(document.querySelectorAll<HTMLElement>('[data-catalog-product-trigger]'))
@@ -57,6 +65,13 @@ export function CatalogProductPreviewModal({
   useEffect(() => {
     return () => {
       requestAnimationFrame(() => {
+        // Opening the cart can happen in the same update that removes this
+        // preview. In that case the cart owns focus and the preview must not
+        // move it back to the product trigger.
+        if (shouldPreserveExternalFocus()) {
+          previousFocusRef.current = null;
+          return;
+        }
         const previous = previousFocusRef.current;
         const trigger = findProductTrigger();
         previousFocusRef.current = null;
@@ -80,12 +95,17 @@ export function CatalogProductPreviewModal({
         aria-modal="true"
         aria-labelledby={titleId}
         onOpenAutoFocus={(event) => {
+          dialogElementRef.current = event.currentTarget as HTMLElement;
           previousFocusRef.current = returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
           event.preventDefault();
           (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          if (shouldPreserveExternalFocus()) {
+            previousFocusRef.current = null;
+            return;
+          }
           const previous = previousFocusRef.current;
           const trigger = findProductTrigger();
           previousFocusRef.current = null;

@@ -370,6 +370,30 @@ test('PublicCatalog real restaura foco em todos os fechamentos no mobile e deskt
   }
 });
 
+test('Adicionar à sacola mantém o foco na sacola quando ela já foi carregada', async ({ page }) => {
+  await stubPublicCatalogApi(page);
+
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(PUBLIC_CATALOG_FIXTURE);
+
+    const cartTrigger = page.getByRole('button', { name: 'Abrir sacola de encomendas' });
+    await cartTrigger.click();
+    const initialCart = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+    await expect(initialCart).toBeVisible();
+    await initialCart.getByRole('button', { name: 'Fechar sacola' }).click();
+    await expect(initialCart).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' }).click();
+    const preview = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Caderno de teste da rota' }) });
+    await preview.getByRole('button', { name: 'Adicionar à Sacola' }).click();
+
+    const openedCart = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+    await expect(openedCart).toBeVisible();
+    await expect.poll(() => openedCart.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  }
+});
+
 test('BannerCarousel mantém a arte livre no mobile e controles acessíveis no desktop', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=3`);
