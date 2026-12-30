@@ -8,3 +8,4 @@
 - [x] **T5 — Migrar a prévia para diálogo responsivo:** usar `ResponsiveDialog` e manter o botão X acima do conteúdo, com alvo tátil de 44 px e espaço reservado para compartilhar/copiar.
   - Evidência: componente atualizado nesta branch em `src/app/components/catalog/CatalogProductPreviewModal.tsx`; sem alteração de API, Copiloto ou MCP.
 - [ ] **T6 — Validar a prévia em mobile:** executar typecheck e E2E da loja; revisar a posição do painel, do X e das ações em viewport móvel antes de concluir.
+  - `PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium)" npm run test:catalog-preview` passou no Termux: 12/12. Os testes focados Vitest passaram: 2 arquivos, 16/16. T6 segue aberta para conferência do teclado virtual e insets físicos, que a viewport emulada não representa.

@@ -8,12 +8,17 @@ import { cn } from "./utils";
 import { isBetaDashboardRedesignEnabled } from "../../utils/betaHost";
 import { useModalHistory } from "../../utils/modalHistory";
 
+type DialogRootProps = React.ComponentProps<typeof DialogPrimitive.Root> & {
+  manageHistory?: boolean;
+};
+
 function Dialog({
   open: controlledOpen,
   defaultOpen,
   onOpenChange: controlledOnOpenChange,
+  manageHistory = true,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Root>) {
+}: DialogRootProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : uncontrolledOpen;
@@ -28,7 +33,7 @@ function Dialog({
     [isControlled, controlledOnOpenChange]
   );
 
-  useModalHistory(Boolean(open), () => handleOpenChange(false));
+  useModalHistory(manageHistory && Boolean(open), () => handleOpenChange(false));
 
   return (
     <DialogPrimitive.Root

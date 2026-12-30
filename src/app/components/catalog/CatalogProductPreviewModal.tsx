@@ -26,6 +26,7 @@ export interface CatalogProductPreviewModalProps {
     [key: string]: any;
   };
   enableOnlineOrders: boolean;
+  buttonStyle: React.CSSProperties;
   onAddToCart: (product: CatalogProduct, customName?: string) => void;
 }
 
@@ -36,6 +37,7 @@ export function CatalogProductPreviewModal({
   setPreviewCustomName,
   businessInfo,
   enableOnlineOrders,
+  buttonStyle,
   onAddToCart,
 }: CatalogProductPreviewModalProps) {
   const titleId = useId();
@@ -50,8 +52,10 @@ export function CatalogProductPreviewModal({
         hideClose
         noPadding
         size="3xl"
+        aria-modal="true"
         aria-labelledby={titleId}
-        className="max-h-[min(90dvh,48rem)] overflow-hidden p-0"
+        style={buttonStyle}
+        className="max-h-[min(90dvh,48rem)] p-0"
       >
         <div className="flex w-full flex-col md:flex-row">
 
@@ -143,11 +147,12 @@ export function CatalogProductPreviewModal({
             {/* Campo de Personalização */}
             {product.isCustomizable && (
               <div className="space-y-1.5 pt-1">
-                <label className="block text-xs font-semibold text-foreground">
+                <label htmlFor={`${titleId}-custom-name`} className="block text-xs font-semibold text-foreground">
                   Nome ou tema para personalização:
                 </label>
                 <input
                   type="text"
+                  id={`${titleId}-custom-name`}
                   placeholder="Ex: Nome da criança, idade ou tema desejado"
                   value={previewCustomName}
                   onChange={(e) => setPreviewCustomName(e.target.value)}
@@ -161,7 +166,7 @@ export function CatalogProductPreviewModal({
           </div>
 
           {/* Ação de Adicionar ou Consulta direta via WhatsApp */}
-          <div className="pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-0 border-t border-glass-border shrink-0 bg-background space-y-2">
+          <div className="pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:pb-0 border-t border-glass-border shrink-0 bg-background space-y-2">
             {enableOnlineOrders ? (
               <>
                 <button

@@ -25,6 +25,7 @@ import {
 } from "./drawer";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "./utils";
+import { useModalHistory } from "../../utils/modalHistory";
 
 interface ResponsiveDialogContextValue {
   isDesktop: boolean;
@@ -80,20 +81,35 @@ export function ResponsiveDialog({
   repositionInputs,
 }: ResponsiveDialogProps) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
+  const isControlled = open !== undefined;
+  const resolvedOpen = isControlled ? open : uncontrolledOpen;
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (!isControlled) setUncontrolledOpen(nextOpen);
+      onOpenChange?.(nextOpen);
+    },
+    [isControlled, onOpenChange],
+  );
+
+  // O registro fica na raiz estável: trocar Dialog por Drawer ao cruzar o
+  // breakpoint não remove e recria entradas no histórico do navegador.
+  useModalHistory(Boolean(resolvedOpen), () => handleOpenChange(false));
 
   const contextValue = React.useMemo(() => ({ isDesktop }), [isDesktop]);
 
   return (
     <ResponsiveDialogContext.Provider value={contextValue}>
       {isDesktop ? (
-        <Dialog open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
+        <Dialog open={resolvedOpen} onOpenChange={handleOpenChange} manageHistory={false}>
           {children}
         </Dialog>
       ) : (
         <Drawer
-          open={open}
-          defaultOpen={defaultOpen}
-          onOpenChange={onOpenChange}
+          open={resolvedOpen}
+          onOpenChange={handleOpenChange}
+          manageHistory={false}
           shouldScaleBackground={shouldScaleBackground}
           dismissible={dismissible}
           repositionInputs={repositionInputs}

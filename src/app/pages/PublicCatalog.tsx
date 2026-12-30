@@ -1395,10 +1395,15 @@ export function PublicCatalog() {
     };
   };
 
+  const catalogButtonStyle = {
+    '--store-primary': businessInfo.primaryColor || '#613d3e',
+    ...getButtonVars(),
+  } as React.CSSProperties;
+
   const isBetaStorefront = isBetaDashboardRedesignEnabled();
 
   return (
-    <div className={isDarkMode ? 'dark' : 'light'} style={{ '--store-primary': businessInfo.primaryColor || '#613d3e', ...getButtonVars() } as React.CSSProperties}>
+    <div className={isDarkMode ? 'dark' : 'light'} style={catalogButtonStyle}>
 
       {/* 
         Container Principal com Iluminação Atmosférica Radial (Glassmorphism & Depth) ou Papel Clean Solid
@@ -2831,6 +2836,7 @@ export function PublicCatalog() {
           setPreviewCustomName={setPreviewCustomName}
           businessInfo={businessInfo}
           enableOnlineOrders={featureFlags.enableOnlineOrders !== false}
+          buttonStyle={catalogButtonStyle}
           onAddToCart={(prod, customName) => {
             addToCart(prod, customName);
             handleClosePreview();

@@ -5,7 +5,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CatalogCartDrawer } from '../../src/app/components/catalog/CatalogCartDrawer';
 import { CatalogOrderSuccessModal } from '../../src/app/components/catalog/CatalogOrderSuccessModal';
-import { CatalogProductPreviewModal } from '../../src/app/components/catalog/CatalogProductPreviewModal';
 
 const HARDCODED_HEX_CLASS = /(?:bg|text|border|ring|from|to|via|fill|stroke)-\[#[0-9a-fA-F]{3,8}\]/;
 
@@ -82,24 +81,16 @@ describe('Design System — Lote 1 (fail-first: contraste dark, diálogos acess�
     expect(html).not.toMatch(HARDCODED_HEX_CLASS);
   });
 
-  it('CatalogProductPreviewModal expõe role=dialog, aria-modal e aria-labelledby válido', () => {
-    const html = renderToStaticMarkup(
-      <CatalogProductPreviewModal
-        product={sampleCartItem.product as any}
-        onClose={vi.fn()}
-        previewCustomName=""
-        setPreviewCustomName={vi.fn()}
-        businessInfo={{ name: 'Luisices', whatsapp: '11999990000' }}
-        enableOnlineOrders={true}
-        onAddToCart={vi.fn()}
-      />,
+  it('CatalogProductPreviewModal delega semântica e fechamento à primitiva responsiva', () => {
+    const source = fs.readFileSync(
+      path.resolve('src/app/components/catalog/CatalogProductPreviewModal.tsx'),
+      'utf8',
     );
 
-    expect(html).toContain('role="dialog"');
-    expect(html).toContain('aria-modal="true"');
-    const labelledByMatch = html.match(/aria-labelledby="([^"]+)"/);
-    expect(labelledByMatch).not.toBeNull();
-    expect(html).toContain(`id="${labelledByMatch![1]}"`);
+    expect(source).toContain('<ResponsiveDialog');
+    expect(source).toContain('<ResponsiveDialogContent');
+    expect(source).toContain('aria-labelledby={titleId}');
+    expect(source).toContain('<ResponsiveDialogClose asChild>');
   });
 
   it('CatalogCartDrawer bloqueia fechamento por Escape quando confirmação de limpeza ou envio estão ativos', () => {

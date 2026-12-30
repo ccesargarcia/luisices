@@ -54,12 +54,27 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 - **Guias/specs revisados:** [specs/features/README.md](../README.md), [public-store-checkout](../public-store-checkout/spec.md), [luisices-design-system](../../../.agents/skills/luisices-design-system/SKILL.md).
 - **Copiloto (Gemini) e MCP/ChatGPT:** Não impactados (correção exclusivamente de apresentação e interação da prévia pública; sem APIs, contratos ou dados).
 
+## Mapa de interação da prévia
+
+| Ação | Superfície | Fonte de decisão/estado | Efeito |
+| --- | --- | --- | --- |
+| Abrir/trocar produto | Cards da `PublicCatalog` | `selectedProductPreview` | Uma instância de `CatalogProductPreviewModal` exibe o produto atual. |
+| Personalizar | Campo dentro do diálogo | `previewCustomName` controlado pela `PublicCatalog` | Mantém o valor enquanto o produto ou breakpoint muda. |
+| Tema do CTA | Botão de sacola no portal | `businessInfo.primaryColor`, `buttonStyle` e `buttonRadius`, calculados por `getButtonVars()` em `PublicCatalog` | O diálogo recebe o mesmo objeto inline `catalogButtonStyle` do wrapper da loja. |
+| Fechar | X, Escape, backdrop ou Voltar do histórico | `ResponsiveDialog`/`useModalHistory` chama `handleClosePreview` | Todos os canais fecham a mesma camada e limpam a seleção. |
+| Copiar/compartilhar | Ações sobre a imagem | `product.id` e `product.name` atuais | Copia URL ou abre o link de WhatsApp do item exibido. |
+| Adicionar à sacola | CTA do diálogo | Produto e `previewCustomName` atuais | `addToCart` recebe ambos, fecha a prévia e abre a sacola. |
+
 ## Evidências de conclusão
 
-- Correção da prévia em andamento: camada migrada para `ResponsiveDialog` e X com alvo tátil de 44 px; validação automatizada ainda pendente.
+- Correção da prévia: `ResponsiveDialog` mantém rolagem vertical no desktop e mobile; o portal recebe as mesmas variáveis `--btn-*` calculadas pela vitrine; X com alvo tátil de 44 px e rótulo acessível no campo de personalização.
 
 - Histórico do redesign: a implementação visual permanece em [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx), atrás de `isBetaDashboardRedesignEnabled()`; os resultados abaixo registram a validação desse trabalho anterior.
-- Correção do preview: implementada nesta branch em [CatalogProductPreviewModal.tsx](../../../src/app/components/catalog/CatalogProductPreviewModal.tsx) com `ResponsiveDialog`; typecheck e validação visual ainda pendentes.
-- `npm run typecheck` -> exit code `0`.
+- Correção do preview: `npx vitest run tests/unit/design-system-lote1.test.tsx tests/unit/design-system-correcao.test.tsx --reporter=verbose` -> **2 arquivos, 16 testes passaram**; os dois testes que falhavam no HEAD original foram reproduzidos antes da correção.
+- O E2E da prévia executado em Chromium do sistema no Termux (`PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium)" npm run test:catalog-preview`) passou: **12 testes** para desktop/mobile, conteúdo longo, viewport reduzida, mudança de breakpoint, tema, Escape, histórico, backdrop, cópia (sucesso/erro), compartilhamento e sacola. A matriz usa viewports emulados e verifica bounds/padding; não abre o teclado virtual do sistema nem simula fisicamente os insets de recorte.
+- O script `npm run test:catalog-preview` também está disponível no workflow Playwright manual como alvo `catalog-preview`.
+- `npm run typecheck` permanece com **9 erros de baseline** em `OrderDetailsDialog.tsx`, `EmailComposerModal.tsx`, `ui/calendar.tsx`, `ChatArea.tsx` e `ChatInput.tsx`; os mesmos erros ocorrem em `develop` no SHA base `316a519d`.
+- `npm run test:unit -- --reporter=dot` -> **334 arquivos passaram, 8 falharam; 4.450 testes passaram, 10 falharam, 1 ignorado e 1 erro não tratado**. Os arquivos falhos são `backend-routing`, `security-hardening`, `orders/import-orders-dialog`, `orders/importOrdersExcel`, `orders/xlsxSheetjsCveRegression`, `mcp-tracing`, `alexa/verification` e `functions-startup`; a execução encontrou Firebase API key inválida e APIs/dependências Sentry/startup ausentes ou incompatíveis no `node_modules` disponível. A instalação limpa foi bloqueada pela dependência remota `xlsx`. Nenhuma falha observada nos testes unitários da prévia.
+- Histórico de T4: `npm run typecheck` passou na validação daquela etapa; a execução atual no HEAD da PR e no SHA base `316a519d` encontra os 9 erros de baseline listados acima.
 - `./node_modules/.bin/vitest run tests/unit/beta-host.test.ts tests/unit/beta-dashboard-view.test.tsx --reporter=verbose` -> **2 arquivos, 5 testes passaram** (`5/5`).
 - Pendente: validação visual local em `/loja?betaRedesign=1` e posterior publicação/validação em `loja.beta.luisices.com.br`.
