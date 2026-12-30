@@ -1,6 +1,35 @@
 import { expect, test } from '@playwright/test';
 
 const FIXTURE = '/tests/viewport/catalog-product-preview.fixture.html';
+const PUBLIC_CATALOG_FIXTURE = '/tests/viewport/catalog-product-preview-public-catalog.fixture.html';
+const PUBLIC_TEST_PRODUCT = {
+  id: 'preview-route-product',
+  name: 'Caderno de teste da rota',
+  category: 'Papelaria artesanal',
+  price: 84.5,
+  description: 'Produto real renderizado por PublicCatalog.',
+  leadTimeDays: 5,
+  imageUrl: 'https://example.com/caderno.jpg',
+  isCustomizable: true,
+  active: true,
+};
+
+async function stubPublicCatalogApi(page: import('@playwright/test').Page) {
+  await page.route(/\/api\/public-catalog-products(?:\?.*)?$/, (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      products: [PUBLIC_TEST_PRODUCT],
+      storefrontSettings: {
+        storePublished: true,
+        catalogStoreMode: 'cart',
+        featureFlags: { enableOnlineOrders: true },
+        businessName: 'Luisices',
+        whatsapp: '11999999999',
+      },
+    }),
+  }));
+}
 
 async function openPreview(page: import('@playwright/test').Page) {
   await page.goto(FIXTURE);
@@ -129,6 +158,63 @@ test('voltar do histórico fecha o diálogo uma única vez', async ({ page }) =>
   await page.goBack();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByTestId('fixture-state')).toHaveText('close:1;added:');
+});
+
+test('PublicCatalog real integra rota, Voltar, X e adição à sacola sem reabrir a prévia', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await stubPublicCatalogApi(page);
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+
+  const openPreview = page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' });
+  await expect(openPreview).toBeVisible();
+  await openPreview.click();
+  await expect(page).toHaveURL(/\/loja\/caderno-de-teste-da-rota--preview-route-product$/);
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Caderno de teste da rota' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('[data-slot="drawer-content"]')).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/loja$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await openPreview.click();
+  await page.getByRole('button', { name: 'Fechar prévia' }).click();
+  await expect(page).toHaveURL(/\/loja$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/loja$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await openPreview.click();
+  await page.getByRole('button', { name: 'Adicionar à Sacola' }).click();
+  await expect(page).toHaveURL(/\/loja$/);
+  await expect(page.getByText('Sacola de Encomendas', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+});
+
+test('PublicCatalog real preserva a rota base e o histórico em /catalogo e no root do subdomínio', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubPublicCatalogApi(page);
+
+  for (const [base, expectedBasePath] of [['catalogo', '/catalogo'], ['root', '/']] as const) {
+    await page.goto(`${PUBLIC_CATALOG_FIXTURE}?base=${base}`);
+    const openPreview = page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' });
+    await expect(openPreview).toBeVisible();
+    await openPreview.click();
+    await expect(page).toHaveURL(new RegExp(`${expectedBasePath === '/' ? '' : expectedBasePath}/caderno-de-teste-da-rota--preview-route-product$`));
+    await expect(page.locator('[data-slot="drawer-content"]')).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`${expectedBasePath === '/' ? '/?$' : `${expectedBasePath}$`}`));
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await openPreview.click();
+    await page.getByRole('button', { name: 'Fechar prévia' }).click();
+    await expect(new URL(page.url()).pathname).toBe(expectedBasePath);
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(new URL(page.url()).pathname).toBe(expectedBasePath);
+  }
 });
 
 test('voltar do histórico fecha o drawer após troca desktop para mobile', async ({ page }) => {

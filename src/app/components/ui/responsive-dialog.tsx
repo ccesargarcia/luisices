@@ -44,6 +44,8 @@ export interface ResponsiveDialogProps {
   onOpenChange?: (open: boolean) => void;
   shouldScaleBackground?: boolean;
   dismissible?: boolean;
+  /** Desativa a entrada de histórico quando a navegação proprietária já controla a abertura. */
+  manageHistory?: boolean;
   /**
    * Mobile apenas (vaul): repassado ao `Drawer`. O padrão do vaul é
    * `true` — ele escuta o `visualViewport` e, com um campo focado,
@@ -79,6 +81,7 @@ export function ResponsiveDialog({
   shouldScaleBackground,
   dismissible = true,
   repositionInputs,
+  manageHistory = true,
 }: ResponsiveDialogProps) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
@@ -95,7 +98,7 @@ export function ResponsiveDialog({
 
   // O registro fica na raiz estável: trocar Dialog por Drawer ao cruzar o
   // breakpoint não remove e recria entradas no histórico do navegador.
-  useModalHistory(Boolean(resolvedOpen), () => handleOpenChange(false));
+  useModalHistory(manageHistory && Boolean(resolvedOpen), () => handleOpenChange(false));
 
   const contextValue = React.useMemo(() => ({ isDesktop }), [isDesktop]);
 

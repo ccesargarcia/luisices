@@ -27,6 +27,7 @@ export interface CatalogProductPreviewModalProps {
   };
   enableOnlineOrders: boolean;
   buttonStyle: React.CSSProperties;
+  manageHistory?: boolean;
   onAddToCart: (product: CatalogProduct, customName?: string) => void;
 }
 
@@ -38,6 +39,7 @@ export function CatalogProductPreviewModal({
   businessInfo,
   enableOnlineOrders,
   buttonStyle,
+  manageHistory = true,
   onAddToCart,
 }: CatalogProductPreviewModalProps) {
   const titleId = useId();
@@ -47,6 +49,7 @@ export function CatalogProductPreviewModal({
     <ResponsiveDialog
       open={Boolean(product)}
       onOpenChange={(open) => { if (!open) onClose(); }}
+      manageHistory={manageHistory}
     >
       <ResponsiveDialogContent
         hideClose
@@ -60,7 +63,7 @@ export function CatalogProductPreviewModal({
         <div className="flex w-full flex-col md:flex-row">
 
         {/* Coluna Esquerda (Desktop): Imagem */}
-        <div className="relative h-40 sm:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
+        <div className="relative h-40 md:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
           <img
             src={product.imageUrl}
             alt={product.name}

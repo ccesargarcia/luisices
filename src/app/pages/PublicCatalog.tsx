@@ -856,7 +856,7 @@ export function PublicCatalog() {
     lastUrlMatchedIdRef.current = null;
     setSelectedProductPreview(null);
     if (urlProductSlug) {
-      navigate(storeBasePath || '/');
+      navigate(storeBasePath || '/', { replace: true });
     }
   }, [urlProductSlug, navigate, storeBasePath]);
 
@@ -2837,6 +2837,7 @@ export function PublicCatalog() {
           businessInfo={businessInfo}
           enableOnlineOrders={featureFlags.enableOnlineOrders !== false}
           buttonStyle={catalogButtonStyle}
+          manageHistory={false}
           onAddToCart={(prod, customName) => {
             addToCart(prod, customName);
             handleClosePreview();
