@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { X, Tag, Clock, ShoppingBag, MessageCircle, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '../../utils/currency';
@@ -9,6 +9,7 @@ import {
   generateProductInquiryWhatsAppMessage,
 } from '../../utils/whatsapp';
 import type { CatalogProduct } from '../../pages/PublicCatalog';
+import { CatalogProductImage } from './CatalogProductImage';
 import {
   ResponsiveDialog,
   ResponsiveDialogClose,
@@ -28,6 +29,7 @@ export interface CatalogProductPreviewModalProps {
   enableOnlineOrders: boolean;
   buttonStyle: React.CSSProperties;
   manageHistory?: boolean;
+  returnFocusTo?: HTMLElement | null;
   onAddToCart: (product: CatalogProduct, customName?: string) => void;
 }
 
@@ -40,9 +42,29 @@ export function CatalogProductPreviewModal({
   enableOnlineOrders,
   buttonStyle,
   manageHistory = true,
+  returnFocusTo,
   onAddToCart,
 }: CatalogProductPreviewModalProps) {
   const titleId = useId();
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const triggerKindRef = useRef<string | undefined>(returnFocusTo?.dataset.catalogProductTriggerKind);
+  const productIdRef = useRef(product?.id);
+  productIdRef.current = product?.id;
+  triggerKindRef.current = returnFocusTo?.dataset.catalogProductTriggerKind ?? triggerKindRef.current;
+  const findProductTrigger = () => Array.from(document.querySelectorAll<HTMLElement>('[data-catalog-product-trigger]'))
+    .find((element) => element.dataset.catalogProductTrigger === productIdRef.current
+      && (!triggerKindRef.current || element.dataset.catalogProductTriggerKind === triggerKindRef.current));
+  useEffect(() => {
+    return () => {
+      requestAnimationFrame(() => {
+        const previous = previousFocusRef.current;
+        const trigger = findProductTrigger();
+        previousFocusRef.current = null;
+        const target = previous?.isConnected ? previous : trigger;
+        if (target?.isConnected) target.focus({ preventScroll: true });
+      });
+    };
+  }, []);
   if (!product) return null;
 
   return (
@@ -57,6 +79,19 @@ export function CatalogProductPreviewModal({
         size="3xl"
         aria-modal="true"
         aria-labelledby={titleId}
+        onOpenAutoFocus={(event) => {
+          previousFocusRef.current = returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+          event.preventDefault();
+          (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const previous = previousFocusRef.current;
+          const trigger = findProductTrigger();
+          previousFocusRef.current = null;
+          const target = previous?.isConnected ? previous : trigger;
+          if (target?.isConnected) target.focus({ preventScroll: true });
+        }}
         style={buttonStyle}
         className="max-h-[min(90dvh,48rem)] p-0"
       >
@@ -64,14 +99,10 @@ export function CatalogProductPreviewModal({
 
         {/* Coluna Esquerda (Desktop): Imagem */}
         <div className="relative h-40 md:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
-          <img
+          <CatalogProductImage
             src={product.imageUrl}
             alt={product.name}
-            onError={(e) => {
-              e.currentTarget.src = 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80';
-            }}
             className="w-full h-full object-cover"
-            decoding="async"
           />
           <div className="absolute top-3 left-3 right-14 z-10 flex flex-wrap items-center gap-2">
             <button

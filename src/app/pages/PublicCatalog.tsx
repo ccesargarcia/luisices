@@ -39,6 +39,7 @@ import {
   generateBespokeConsultationWhatsAppMessage,
 } from '../utils/whatsapp';
 import { BannerCarousel, CatalogBannerItem } from '../components/catalog/BannerCarousel';
+import { CatalogProductImage, normalizeCatalogProductImageUrl } from '../components/catalog/CatalogProductImage';
 import { CatalogFloatingWhatsApp } from '../components/catalog/CatalogFloatingWhatsApp';
 import { acquireCatalogScrollLock } from '../components/catalog/useCatalogDialogA11y';
 import type {
@@ -71,7 +72,7 @@ export interface CatalogProduct {
   price: number;
   description: string;
   leadTimeDays: number;
-  imageUrl: string;
+  imageUrl?: string;
   badge?: string;
   isCustomizable?: boolean;
   order?: number;
@@ -104,8 +105,11 @@ function readCachedCatalogProducts(): CatalogProduct[] {
       typeof product.name === 'string' &&
       typeof product.category === 'string' &&
       Number.isFinite(product.price) &&
-      typeof product.imageUrl === 'string'
-    );
+      (product.imageUrl === undefined || typeof product.imageUrl === 'string')
+    ).map((product: CatalogProduct) => ({
+      ...product,
+      imageUrl: normalizeCatalogProductImageUrl(product.imageUrl),
+    }));
   } catch {
     return [];
   }
@@ -447,6 +451,9 @@ export function PublicCatalog() {
         ...item,
         id: item.id || `cart-${idx}-${Date.now()}-${secureRandomId()}`,
         quantity: Math.min(100, Math.max(1, Math.floor(Number(item.quantity) || 1))),
+        product: item.product && typeof item.product === 'object'
+          ? { ...item.product, imageUrl: normalizeCatalogProductImageUrl(item.product.imageUrl) }
+          : item.product,
       }));
     } catch {
       return [];
@@ -455,6 +462,7 @@ export function PublicCatalog() {
 
   const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
   const [selectedProductPreview, setSelectedProductPreview] = useState<CatalogProduct | null>(null);
+  const previewTriggerRef = useRef<HTMLElement | null>(null);
   const [customerNotes, setCustomerNotes] = useState<string>(() => {
     try { return sessionStorage.getItem('luisices_catalog_customer_notes') || ''; } catch { return ''; }
   });
@@ -764,7 +772,7 @@ export function PublicCatalog() {
             price: Number(data.price ?? data.unitPrice) || 0,
             description: data.description || 'Produto artesanal confeccionado com carinho sob encomenda.',
             leadTimeDays,
-            imageUrl: toCdnUrl(rawImg) || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80',
+            imageUrl: normalizeCatalogProductImageUrl(toCdnUrl(rawImg)),
             badge: data.badge || undefined,
             isCustomizable: data.isCustomizable ?? true,
             order: data.order !== undefined ? Number(data.order) : undefined,
@@ -1246,7 +1254,8 @@ export function PublicCatalog() {
     }
   };
 
-  const handleOpenPreview = (product: CatalogProduct) => {
+  const handleOpenPreview = (product: CatalogProduct, trigger?: HTMLElement) => {
+    previewTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     lastUrlMatchedIdRef.current = product.id;
     setSelectedProductPreview(product);
     setPreviewCustomName('');
@@ -2063,30 +2072,26 @@ export function PublicCatalog() {
                     }`}
                     role="button"
                     tabIndex={0}
+                    data-catalog-product-trigger={prod.id}
+                    data-catalog-product-trigger-kind="image"
                     aria-label={`Ver detalhes${prod.badge ? ` ${prod.badge}` : ''} ${formatCurrency(prod.price)}: ${prod.name}${prod.status === 'paused' ? ', Pausado' : ''}`}
                     aria-disabled={prod.status === 'paused'}
-                    onClick={() => prod.status !== 'paused' && handleOpenPreview(prod)}
+                    onClick={(event) => prod.status !== 'paused' && handleOpenPreview(prod, event.currentTarget)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
-                        if (prod.status !== 'paused') handleOpenPreview(prod);
+                        if (prod.status !== 'paused') handleOpenPreview(prod, event.currentTarget);
                       }
                     }}
                   >
-                    <img
+                    <CatalogProductImage
                       src={prod.imageUrl}
                       alt={prod.name}
-                      onError={(e) => {
-                        e.currentTarget.src = 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80';
-                      }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       loading={index === 0 ? 'eager' : 'lazy'}
-                      {...({
-                        fetchpriority: index === 0 && !((businessInfo.banners && businessInfo.banners.length > 0) || Boolean(businessInfo.banner))
-                          ? 'high'
-                          : 'auto',
-                      } as any)}
-                      decoding="async"
+                      fetchPriority={index === 0 && !((businessInfo.banners && businessInfo.banners.length > 0) || Boolean(businessInfo.banner))
+                        ? 'high'
+                        : 'auto'}
                     />
                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
                       <span className="bg-white/95 dark:bg-black/90 text-[11px] font-bold px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-md text-stone-900 dark:text-stone-100">
@@ -2123,8 +2128,19 @@ export function PublicCatalog() {
                         <span className="truncate">{prod.category || 'Geral'}</span>
                       </span>
                       <h3 
+                        role="button"
+                        tabIndex={prod.status === 'paused' ? -1 : 0}
+                        data-catalog-product-trigger={prod.id}
+                        data-catalog-product-trigger-kind="title"
+                        aria-label={`Ver detalhes: ${prod.name}`}
                         className={`text-xs sm:text-sm font-bold text-catalog-ink-light dark:text-catalog-ink-dark line-clamp-2 leading-snug cursor-pointer group-hover:text-[var(--store-primary,#613d3e)] dark:group-hover:text-catalog-accent-dark transition-colors ${titleFontClass}`}
-                        onClick={() => prod.status !== 'paused' && handleOpenPreview(prod)}
+                        onClick={(event) => prod.status !== 'paused' && handleOpenPreview(prod, event.currentTarget)}
+                        onKeyDown={(event) => {
+                          if (prod.status !== 'paused' && (event.key === 'Enter' || event.key === ' ')) {
+                            event.preventDefault();
+                            handleOpenPreview(prod, event.currentTarget);
+                          }
+                        }}
                         title={prod.name}
                       >
                         {prod.name}
@@ -2162,10 +2178,12 @@ export function PublicCatalog() {
                       </button>
                     ) : businessInfo.storeMode === 'cart' && featureFlags.enableOnlineOrders !== false ? (
                       <button
+                        data-catalog-product-trigger={prod.id}
+                        data-catalog-product-trigger-kind="action"
                         onClick={(e) => {
                           e.stopPropagation();
                           if (prod.isCustomizable) {
-                            handleOpenPreview(prod);
+                            handleOpenPreview(prod, e.currentTarget);
                           } else {
                             addToCart(prod);
                             setIsCartOpen(true);
@@ -2200,9 +2218,11 @@ export function PublicCatalog() {
                       </a>
                     ) : (
                       <button
+                        data-catalog-product-trigger={prod.id}
+                        data-catalog-product-trigger-kind="details"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleOpenPreview(prod);
+                          handleOpenPreview(prod, e.currentTarget);
                         }}
                         className="w-full mt-2 py-2 sm:py-2.5 px-3 rounded-[var(--btn-radius)] font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 bg-stone-100 dark:bg-stone-800 text-[var(--store-primary,#613d3e)] dark:text-catalog-accent-dark border border-[var(--store-primary,#613d3e)]/20 dark:border-catalog-accent-dark/20 hover:bg-[var(--store-primary,#613d3e)]/10 active:scale-98 transition-all cursor-pointer"
                         title="Ver detalhes do produto"
@@ -2838,6 +2858,7 @@ export function PublicCatalog() {
           enableOnlineOrders={featureFlags.enableOnlineOrders !== false}
           buttonStyle={catalogButtonStyle}
           manageHistory={false}
+          returnFocusTo={previewTriggerRef.current}
           onAddToCart={(prod, customName) => {
             addToCart(prod, customName);
             handleClosePreview();

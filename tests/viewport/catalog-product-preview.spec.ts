@@ -15,12 +15,15 @@ const PUBLIC_TEST_PRODUCT = {
   active: true,
 };
 
-async function stubPublicCatalogApi(page: import('@playwright/test').Page) {
+async function stubPublicCatalogApi(
+  page: import('@playwright/test').Page,
+  products = [PUBLIC_TEST_PRODUCT],
+) {
   await page.route(/\/api\/public-catalog-products(?:\?.*)?$/, (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      products: [PUBLIC_TEST_PRODUCT],
+      products,
       storefrontSettings: {
         storePublished: true,
         catalogStoreMode: 'cart',
@@ -32,11 +35,114 @@ async function stubPublicCatalogApi(page: import('@playwright/test').Page) {
   }));
 }
 
+test('PublicCatalog conserva placeholder neutro para foto ausente e quebrada na prévia e sacola', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const productName = 'Caderno de teste da rota';
+  const placeholderLabel = `Imagem indisponível: ${productName}`;
+
+  for (const imageUrl of [undefined, 'https://cdn.example.test/broken-product.webp']) {
+    const product = { ...PUBLIC_TEST_PRODUCT, imageUrl };
+    if (!imageUrl) delete (product as Partial<typeof PUBLIC_TEST_PRODUCT>).imageUrl;
+    await stubPublicCatalogApi(page, [product as typeof PUBLIC_TEST_PRODUCT]);
+    if (imageUrl) await page.route(imageUrl, (route) => route.abort());
+    await page.goto(PUBLIC_CATALOG_FIXTURE);
+
+    await expect(page.getByRole('img', { name: placeholderLabel })).toHaveCount(1);
+    await page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' }).click();
+    const preview = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: productName }) });
+    await expect(preview.getByRole('img', { name: placeholderLabel })).toBeVisible();
+    await expect(page.locator('img[src*="images.unsplash.com"]')).toHaveCount(0);
+
+    await preview.getByRole('button', { name: 'Adicionar à Sacola' }).click();
+    const cart = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+    await expect(cart.getByRole('img', { name: placeholderLabel })).toBeVisible();
+    await expect(cart.locator('img[src*="images.unsplash.com"]')).toHaveCount(0);
+    await cart.getByRole('button', { name: 'Fechar sacola' }).click();
+  }
+});
+
+test('cache legado de catálogo e sacola remove URL Unsplash quando a API pública falha', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => {
+    const product = {
+      ...{
+        id: 'legacy-product',
+        name: 'Caderno legado',
+        category: 'Papelaria artesanal',
+        price: 44,
+        description: 'Produto vindo do cache antigo',
+        leadTimeDays: 5,
+        isCustomizable: false,
+        active: true,
+      },
+      imageUrl: 'https://images.unsplash.com/photo-legacy-stock-image',
+    };
+    localStorage.setItem('luisices_public_catalog_products_v1', JSON.stringify({ savedAt: Date.now(), products: [product] }));
+    localStorage.setItem('luisices_catalog_cart', JSON.stringify([{ id: 'legacy-cart-item', quantity: 1, product }]));
+  });
+  await page.route(/\/api\/public-catalog-products(?:\?.*)?$/, (route) => route.abort());
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+
+  await expect(page.getByRole('img', { name: 'Imagem indisponível: Caderno legado' })).toBeVisible();
+  await page.getByRole('button', { name: 'Abrir sacola de encomendas' }).click();
+  const cart = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(cart.getByRole('img', { name: 'Imagem indisponível: Caderno legado' })).toBeVisible();
+  await expect(page.locator('img[src*="images.unsplash.com"]')).toHaveCount(0);
+});
+
 async function openPreview(page: import('@playwright/test').Page) {
   await page.goto(FIXTURE);
   await page.getByRole('button', { name: 'Abrir prévia' }).click();
   return page.getByRole('dialog');
 }
+
+test('desktop move o foco para a prévia e restaura no acionador ao fechar', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(FIXTURE);
+  const trigger = page.getByRole('button', { name: 'Abrir prévia' });
+  await trigger.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+
+  await dialog.getByRole('button', { name: 'Fechar prévia' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
+});
+
+test('desktop mantém Tab e Shift+Tab dentro da prévia aberta por teclado', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(FIXTURE);
+  const trigger = page.getByRole('button', { name: 'Abrir prévia' });
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+
+  const first = dialog.getByRole('button', { name: 'Copiar link do produto' });
+  const last = dialog.getByRole('link', { name: 'Tirar dúvidas deste item no WhatsApp' });
+  await first.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect.poll(() => last.evaluate((element) => document.activeElement === element)).toBe(true);
+  await page.keyboard.press('Tab');
+  await expect.poll(() => first.evaluate((element) => document.activeElement === element)).toBe(true);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
+});
+
+test('mobile abre a prévia sem focar o campo de personalização', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const dialog = await openPreview(page);
+  const activeElementIsTextInput = await page.evaluate(() => {
+    const element = document.activeElement;
+    return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+  });
+  expect(activeElementIsTextInput).toBe(false);
+  await expect(dialog).toBeVisible();
+});
 
 test('desktop curto mantém detalhes longos e CTA alcançáveis por rolagem', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 430 });
@@ -168,6 +274,7 @@ test('PublicCatalog real integra rota, Voltar, X e adição à sacola sem reabri
 
   const openPreview = page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' });
   await expect(openPreview).toBeVisible();
+  await openPreview.focus();
   await openPreview.click();
   await expect(page).toHaveURL(/\/loja\/caderno-de-teste-da-rota--preview-route-product$/);
   await expect(page.getByRole('dialog').getByRole('heading', { name: 'Caderno de teste da rota' })).toBeVisible();
@@ -177,11 +284,13 @@ test('PublicCatalog real integra rota, Voltar, X e adição à sacola sem reabri
   await page.goBack();
   await expect(page).toHaveURL(/\/loja$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => openPreview.evaluate((element) => document.activeElement === element)).toBe(true);
 
   await openPreview.click();
   await page.getByRole('button', { name: 'Fechar prévia' }).click();
   await expect(page).toHaveURL(/\/loja$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => openPreview.evaluate((element) => document.activeElement === element)).toBe(true);
   await page.goBack();
   await expect(page).toHaveURL(/\/loja$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -230,6 +339,35 @@ test('PublicCatalog real integra rota, Voltar, X e adição à sacola sem reabri
   await page.goBack();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/\/loja$/);
+});
+
+test('PublicCatalog real restaura foco em todos os fechamentos no mobile e desktop', async ({ page }) => {
+  await stubPublicCatalogApi(page);
+
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const closeMethod of ['X', 'Escape', 'backdrop', 'Voltar'] as const) {
+      await page.goto(PUBLIC_CATALOG_FIXTURE);
+      const trigger = page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' });
+      await trigger.focus();
+      await trigger.click();
+      const preview = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Caderno de teste da rota' }) });
+      await expect(preview).toBeVisible();
+
+      if (closeMethod === 'X') {
+        await preview.getByRole('button', { name: 'Fechar prévia' }).click();
+      } else if (closeMethod === 'Escape') {
+        await page.keyboard.press('Escape');
+      } else if (closeMethod === 'backdrop') {
+        await page.mouse.click(2, 2);
+      } else {
+        await page.goBack();
+      }
+
+      await expect(preview).toHaveCount(0);
+      await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
+    }
+  }
 });
 
 test('BannerCarousel mantém a arte livre no mobile e controles acessíveis no desktop', async ({ page }) => {
@@ -320,12 +458,43 @@ test('PublicCatalog fecha a sacola por Escape/backdrop e preserva a rota base', 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/\/loja$/);
 
-  await page.getByRole('button', { name: 'Abrir sacola de encomendas' }).click();
+  const cartTrigger = page.getByRole('button', { name: 'Abrir sacola de encomendas' });
+  await cartTrigger.focus();
+  await cartTrigger.click();
   const cartDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
   await expect(cartDialog).toBeVisible();
   await cartDialog.locator('xpath=..').locator('div.absolute.inset-0').click({ position: { x: 5, y: 5 } });
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/\/loja$/);
+});
+
+test('PublicCatalog mobile restaura o foco no acionador da sacola ao usar Voltar', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubPublicCatalogApi(page);
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+  const trigger = page.getByRole('button', { name: 'Abrir sacola de encomendas' });
+  await trigger.focus();
+  await trigger.click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Sacola de Encomendas' })).toBeVisible();
+
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
+});
+
+test('PublicCatalog mobile restaura o foco no acionador do produto após fechar pelo backdrop', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubPublicCatalogApi(page);
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+  const trigger = page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' });
+  await trigger.focus();
+  await trigger.click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Caderno de teste da rota' })).toBeVisible();
+
+  await page.locator('[data-slot="drawer-overlay"]').click({ position: { x: 8, y: 8 } });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/loja$/);
+  await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
 });
 
 test('Voltar mantém a sacola durante envio e libera a camada quando o envio termina', async ({ page }) => {

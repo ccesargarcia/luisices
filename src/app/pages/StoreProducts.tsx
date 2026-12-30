@@ -1,6 +1,7 @@
 import { BulkDeleteStoreProductsDialog } from '../components/store/BulkDeleteStoreProductsDialog';
 import { BulkStoreProductsDialog } from '../components/store/BulkStoreProductsDialog';
 import { StoreProductDialog } from '../components/store/StoreProductDialog';
+import { CatalogProductImage } from '../components/catalog/CatalogProductImage';
 import { ImportFromAtelierDialog } from '../components/store/ImportFromAtelierDialog';
 import { useState, useEffect, useMemo } from 'react';
 import { cn } from '../components/ui/utils';
@@ -40,7 +41,6 @@ import {
   Store,
   Loader2,
   X,
-  ImageIcon,
   LayoutGrid,
   LayoutList,
   Clock,
@@ -778,14 +778,11 @@ export function StoreProducts() {
                     )}
                   </button>
                 )}
-                {prod.imageUrl ? (
-                  <img src={prod.imageUrl} alt={prod.name} className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground gap-1">
-                    <ImageIcon size={28} className="opacity-40" />
-                    <span className="text-[10px]">Sem foto</span>
-                  </div>
-                )}
+                <CatalogProductImage
+                  src={prod.imageUrl}
+                  alt={prod.name}
+                  className="w-full h-full object-cover"
+                />
 
                 {/* Selo de Destaque */}
                 {prod.badge && (
@@ -917,13 +914,11 @@ export function StoreProducts() {
                     )}
                   </button>
                 )}
-                {prod.imageUrl ? (
-                  <img src={prod.imageUrl} alt={prod.name} className="size-12 sm:size-14 rounded-xl object-cover shrink-0" />
-                ) : (
-                  <div className="size-12 sm:size-14 rounded-xl bg-muted flex items-center justify-center text-muted-foreground shrink-0">
-                    <ImageIcon size={20} />
-                  </div>
-                )}
+                <CatalogProductImage
+                  src={prod.imageUrl}
+                  alt={prod.name}
+                  className="size-12 sm:size-14 rounded-xl object-cover shrink-0"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="text-xs sm:text-sm font-bold text-foreground truncate max-w-full" title={prod.name}>

@@ -23,6 +23,10 @@ export type AllowedStorageMime =
   | 'image/jpeg'
   | 'image/png'
   | 'image/webp'
+  | 'image/heic'
+  | 'image/heif'
+  | 'image/heic-sequence'
+  | 'image/heif-sequence'
   | 'image/gif'
   | 'application/pdf';
 
@@ -52,6 +56,35 @@ async function computeSha256Hex(blob: Blob): Promise<string> {
 }
 
 const MAX_IMAGE_PIXELS = 40_000_000;
+const MAX_STORE_PRODUCT_SOURCE_BYTES = 8 * 1024 * 1024;
+const MAX_STORE_PRODUCT_WEBP_BYTES = 5 * 1024 * 1024;
+
+const HEIC_STILL_BRANDS = new Set(['heic', 'heix', 'heim', 'heis']);
+const HEIC_SEQUENCE_BRANDS = new Set(['hevc', 'hevx', 'hevm', 'hevs']);
+
+async function detectHeifMime(file: File | Blob): Promise<AllowedStorageMime | null> {
+  if (file.size < 20) return null;
+  const header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  if (String.fromCharCode(...header.slice(4, 8)) !== 'ftyp') return null;
+
+  const boxSize = new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(0, false);
+  if (boxSize < 20 || boxSize % 4 !== 0 || boxSize > file.size || boxSize > 4096) return null;
+
+  const ftyp = new Uint8Array(await file.slice(0, boxSize).arrayBuffer());
+  const brands: string[] = [String.fromCharCode(...ftyp.slice(8, 12))];
+  for (let offset = 16; offset + 4 <= boxSize; offset += 4) {
+    brands.push(String.fromCharCode(...ftyp.slice(offset, offset + 4)));
+  }
+  const hasBrand = (set: Set<string>) => brands.some((brand) => set.has(brand));
+  const isHeicSequence = hasBrand(HEIC_SEQUENCE_BRANDS);
+  const isHeifSequence = brands.includes('msf1');
+  if (isHeicSequence && isHeifSequence) return null;
+  if (isHeicSequence) return 'image/heic-sequence';
+  if (isHeifSequence) return 'image/heif-sequence';
+  if (hasBrand(HEIC_STILL_BRANDS)) return 'image/heic';
+  if (brands.includes('mif1')) return 'image/heif';
+  return null;
+}
 
 async function decodeRasterImage(file: File | Blob): Promise<boolean> {
   if (typeof createImageBitmap === 'function') {
@@ -140,6 +173,8 @@ export async function validateFileSignature(
       return { valid: false, detectedMime: null, error: 'Documento PDF incompleto ou inválido.' };
     }
     detectedMime = 'application/pdf';
+  } else if (String.fromCharCode(...bytes.slice(4, 8)) === 'ftyp') {
+    detectedMime = await detectHeifMime(file);
   }
 
   if (!detectedMime) {
@@ -148,7 +183,8 @@ export async function validateFileSignature(
   if (allowedMimes?.length && !allowedMimes.includes(detectedMime)) {
     return { valid: false, detectedMime, error: `Formato detectado (${detectedMime}) não é permitido nesta operação.` };
   }
-  if (file.type && file.type !== detectedMime && !(file.type === 'image/jpg' && detectedMime === 'image/jpeg')) {
+  const declaredMime = file.type.trim().toLowerCase();
+  if (declaredMime && declaredMime !== detectedMime && !(declaredMime === 'image/jpg' && detectedMime === 'image/jpeg')) {
     return { valid: false, detectedMime, error: `Tipo informado (${file.type}) não corresponde ao conteúdo (${detectedMime}).` };
   }
 
@@ -227,17 +263,47 @@ export class FirebaseStorageService {
   /**
    * Upload de foto de produto da vitrine da lojinha pública (otimizada em WebP)
    */
-  async uploadStoreProductPhoto(file: File, productId: string): Promise<string> {
-    const validation = await validateFileSignature(file, ['image/jpeg', 'image/png', 'image/webp']);
-    if (!validation.valid) throw new Error(validation.error || 'Arquivo deve ser uma imagem válida (JPEG, PNG ou WebP).');
+  async prepareStoreProductPhoto(file: File): Promise<File> {
+    if (file.size > MAX_STORE_PRODUCT_SOURCE_BYTES) {
+      throw new Error('A imagem original deve ter no máximo 8 MiB.');
+    }
+    const validation = await validateFileSignature(file, [
+      'image/jpeg', 'image/png', 'image/webp',
+      'image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence',
+    ]);
+    if (!validation.valid) {
+      throw new Error(validation.error || 'Envie uma imagem JPEG, PNG, WebP, HEIC ou HEIF válida.');
+    }
+    const detectedMime = validation.detectedMime ?? 'application/octet-stream';
+    const normalizedSource = file.type.trim().toLowerCase() === detectedMime
+      ? file
+      : new File([file], file.name || 'foto', { type: detectedMime, lastModified: file.lastModified });
 
     // Otimiza para WebP com dimensão ideal de vitrine para reduzir payload no mobile
-    const optimizedFile = await optimizeImageToWebP(file, { maxDimension: 1000, quality: 0.82, fallbackOnError: false });
-    if (optimizedFile.size > 5 * 1024 * 1024) throw new Error('Imagem muito grande. Máximo: 5MB');
+    const optimizedFile = await optimizeImageToWebP(normalizedSource, {
+      maxDimension: 1000,
+      quality: 0.82,
+      fallbackOnError: false,
+      forceResize: true,
+    });
+    if (optimizedFile.type !== 'image/webp') {
+      throw new Error('Este navegador não conseguiu converter a foto para WebP. Exporte-a como JPEG e tente novamente.');
+    }
+    if (optimizedFile.size > MAX_STORE_PRODUCT_WEBP_BYTES) {
+      throw new Error('A imagem convertida deve ter no máximo 5 MiB.');
+    }
+    const optimizedValidation = await validateFileSignature(optimizedFile, ['image/webp']);
+    if (!optimizedValidation.valid) {
+      throw new Error(optimizedValidation.error || 'Não foi possível validar a imagem convertida.');
+    }
 
-    const timestamp = Date.now();
-    const ext = optimizedFile.name.split('.').pop() || 'webp';
-    const fileName = `store_product_${productId}_${timestamp}.${ext}`;
+    return optimizedFile;
+  }
+
+  async uploadStoreProductPhoto(file: File, productId: string): Promise<string> {
+    const optimizedFile = await this.prepareStoreProductPhoto(file);
+
+    const fileName = `store_product_${productId}_${secureRandomId()}.webp`;
     const storageRef = ref(storage, `store/products/${fileName}`);
     const currentUid = auth.currentUser?.uid || '';
     await this.uploadValidatedBytes(storageRef, optimizedFile, {
@@ -245,7 +311,7 @@ export class FirebaseStorageService {
         uploadedAt: new Date().toISOString(),
         userId: currentUid,
       },
-    }, ['image/jpeg', 'image/png', 'image/webp']);
+    }, ['image/webp']);
     return toPublicCdnUrl(storageRef.fullPath);
   }
 
