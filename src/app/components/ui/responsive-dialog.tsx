@@ -25,6 +25,7 @@ import {
 } from "./drawer";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "./utils";
+import { useModalHistory } from "../../utils/modalHistory";
 
 interface ResponsiveDialogContextValue {
   isDesktop: boolean;
@@ -43,6 +44,8 @@ export interface ResponsiveDialogProps {
   onOpenChange?: (open: boolean) => void;
   shouldScaleBackground?: boolean;
   dismissible?: boolean;
+  /** Desativa a entrada de histórico quando a navegação proprietária já controla a abertura. */
+  manageHistory?: boolean;
   /**
    * Mobile apenas (vaul): repassado ao `Drawer`. O padrão do vaul é
    * `true` — ele escuta o `visualViewport` e, com um campo focado,
@@ -78,22 +81,38 @@ export function ResponsiveDialog({
   shouldScaleBackground,
   dismissible = true,
   repositionInputs,
+  manageHistory = true,
 }: ResponsiveDialogProps) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
+  const isControlled = open !== undefined;
+  const resolvedOpen = isControlled ? open : uncontrolledOpen;
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (!isControlled) setUncontrolledOpen(nextOpen);
+      onOpenChange?.(nextOpen);
+    },
+    [isControlled, onOpenChange],
+  );
+
+  // O registro fica na raiz estável: trocar Dialog por Drawer ao cruzar o
+  // breakpoint não remove e recria entradas no histórico do navegador.
+  useModalHistory(manageHistory && Boolean(resolvedOpen), () => handleOpenChange(false));
 
   const contextValue = React.useMemo(() => ({ isDesktop }), [isDesktop]);
 
   return (
     <ResponsiveDialogContext.Provider value={contextValue}>
       {isDesktop ? (
-        <Dialog open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
+        <Dialog open={resolvedOpen} onOpenChange={handleOpenChange} manageHistory={false}>
           {children}
         </Dialog>
       ) : (
         <Drawer
-          open={open}
-          defaultOpen={defaultOpen}
-          onOpenChange={onOpenChange}
+          open={resolvedOpen}
+          onOpenChange={handleOpenChange}
+          manageHistory={false}
           shouldScaleBackground={shouldScaleBackground}
           dismissible={dismissible}
           repositionInputs={repositionInputs}

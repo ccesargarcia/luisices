@@ -1,6 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
 import dotenv from 'dotenv';
 
+const chromiumLaunchOptions = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+  ? {
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+      args: ['--no-sandbox', '--disable-gpu'],
+    }
+  : undefined;
+
 // Carregar variáveis de ambiente do .env.local e .env.test (se existirem)
 dotenv.config({ path: '.env.local' });
 dotenv.config({ path: '.env.test' });
@@ -57,6 +64,7 @@ export default defineConfig({
 
     /* Desabilitar service workers para evitar cache */
     serviceWorkers: 'block',
+    launchOptions: chromiumLaunchOptions,
   },
 
   /* Configurar projetos para diferentes navegadores */

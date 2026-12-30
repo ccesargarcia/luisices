@@ -27,6 +27,7 @@ on:
           - help
           - audit
           - store
+          - catalog-preview
           - store-checkout
           - whatsapp
           - responsive

@@ -19,7 +19,7 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 
 - Aplicar a estética **Boutique Liquid Glass** (Desktop e Mobile) na barra de busca/sacola, hero da loja, cards de produto e barra flutuante mobile da sacola, usando tokens semânticos de [theme.css](../../../src/styles/theme.css) (zero hex novo).
 - Garantir ergonomia mobile (`min-h-[44px]`, `safe-area-inset-bottom`) e sincronização com modo claro/escuro.
-- Manter 100% intactos `BannerCarousel`, `CatalogCartDrawer` (SuperFrete + checkout), `CatalogProductPreviewModal`, `CatalogOrderSuccessModal`, `CatalogFloatingWhatsApp` e `StoreCustomization`.
+- Preservar o conteúdo e os fluxos de `BannerCarousel`, `CatalogCartDrawer` (SuperFrete + checkout), `CatalogProductPreviewModal`, `CatalogOrderSuccessModal`, `CatalogFloatingWhatsApp` e `StoreCustomization`. A camada de abertura da prévia do produto pode adotar o `ResponsiveDialog` compartilhado para corrigir posicionamento e ergonomia mobile; essa correção funcional vale em Dev, Beta e Produção, sem ativar o redesign visual fora do Beta.
 
 ## Fora de escopo
 
@@ -39,6 +39,7 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 - **RF-2:** Atualizar barra de busca/ações, Hero da loja, cards da grade de produtos e barra flutuante mobile da sacola com tokens semânticos (`bg-card`, `border-glass-border`, `text-foreground`, `text-muted-foreground`, `bg-primary`, `shadow-[var(--glass-shadow)]`).
 - **RF-3:** Preservar `BannerCarousel`, personalização `--store-primary` quando configurada, busca, filtros de categorias, `CatalogCartDrawer`, WhatsApp e modais existentes.
 - **RF-4:** Nos previews isolados `workers.dev`, ativar a mesma apresentação da vitrine do ambiente correspondente (Dev ou Beta), para que a validação visual represente a versão que será promovida.
+- **RF-5:** A prévia do produto usa a primitiva `ResponsiveDialog` compartilhada, mantendo o painel dentro da viewport móvel dinâmica, respeitando safe areas e oferecendo um botão de fechar visível com alvo tátil mínimo de 44 px. Os controles de compartilhar/copiar permanecem dentro da imagem sem sobrepor o botão de fechar. Como a rota da loja controla a prévia, o diálogo não cria uma segunda entrada de histórico; fechar substitui a rota do produto pela rota da loja, e Voltar fecha a prévia sem reabri-la. A correção da camada aplica-se em Dev, Beta e Produção; o restante do redesign segue restrito ao Beta.
 
 ## Critérios de aceitação
 
@@ -46,15 +47,35 @@ A vitrine pública atual ([PublicCatalog.tsx](../../../src/app/pages/PublicCatal
 - **CA-2:** No Beta (`loja.beta.luisices.com.br` ou `/loja?betaRedesign=1` local), barra de ações, hero, cards e barra mobile da sacola exibem Liquid Glass semântico em modo claro e escuro, sem cores hex novas e com alvos táteis adequados.
 - **CA-3:** `npm run typecheck` e testes unitários passam sem regressões.
 - **CA-4:** Builds dos previews Dev e Beta ativam `isBetaDashboardRedesignEnabled()` quando `VITE_STOREFRONT_PREVIEW_ENV` está definido para aquele ambiente.
+- **CA-5:** Ao abrir a prévia em viewport móvel, a superfície e o X ficam totalmente visíveis e utilizáveis, sem deslocamento pelo scroll da vitrine nem sobreposição entre controles; o X mantém alvo de pelo menos 44 px. Desktop conserva o diálogo centralizado e os fluxos de produto, compartilhamento e sacola permanecem funcionais. O histórico da rota abre e fecha a prévia sem entradas duplicadas nem reabertura ao voltar.
 
 ## Impacto na documentação
 
 - **Guias/specs revisados:** [specs/features/README.md](../README.md), [public-store-checkout](../public-store-checkout/spec.md), [luisices-design-system](../../../.agents/skills/luisices-design-system/SKILL.md).
-- **Copiloto (Gemini) e MCP/ChatGPT:** Não impactados (mudança exclusivamente visual na vitrine pública Beta).
+- **Copiloto (Gemini) e MCP/ChatGPT:** Não impactados (correção exclusivamente de apresentação e interação da prévia pública; sem APIs, contratos ou dados).
+
+## Mapa de interação da prévia
+
+| Ação | Superfície | Fonte de decisão/estado | Efeito |
+| --- | --- | --- | --- |
+| Abrir/trocar produto | Cards da `PublicCatalog` | `selectedProductPreview` | Uma instância de `CatalogProductPreviewModal` exibe o produto atual. |
+| Personalizar | Campo dentro do diálogo | `previewCustomName` controlado pela `PublicCatalog` | Mantém o valor enquanto o produto ou breakpoint muda. |
+| Tema do CTA | Botão de sacola no portal | `businessInfo.primaryColor`, `buttonStyle` e `buttonRadius`, calculados por `getButtonVars()` em `PublicCatalog` | O diálogo recebe o mesmo objeto inline `catalogButtonStyle` do wrapper da loja. |
+| Fechar | X, Escape ou backdrop | `handleClosePreview` substitui a rota do produto pela rota da loja; `ResponsiveDialog` não registra histórico próprio | Fecha a camada e limpa a seleção sem deixar uma entrada que reabra a prévia. |
+| Voltar | Botão/gesto de voltar do navegador | Rota da loja via `popstate`; efeito de sincronização limpa `selectedProductPreview` | Fecha a prévia ao voltar uma vez, sem duplicar o histórico do produto. E2E exercita `/loja`, `/catalogo` e root do subdomínio, incluindo resize desktop/mobile no `PublicCatalog` real. |
+| Copiar/compartilhar | Ações sobre a imagem | `product.id` e `product.name` atuais | Copia URL ou abre o link de WhatsApp do item exibido. |
+| Adicionar à sacola | CTA do diálogo | Produto e `previewCustomName` atuais | `addToCart` recebe ambos, fecha a prévia e abre a sacola. |
 
 ## Evidências de conclusão
 
-- Implementação local concluída em [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx) atrás de `isBetaDashboardRedesignEnabled()` (sem commit/deploy).
-- `npm run typecheck` -> exit code `0`.
+- Correção da prévia: `ResponsiveDialog` mantém rolagem vertical no desktop e mobile; o portal recebe as mesmas variáveis `--btn-*` calculadas pela vitrine; X com alvo tátil de 44 px e rótulo acessível no campo de personalização.
+
+- Histórico do redesign: a implementação visual permanece em [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx), atrás de `isBetaDashboardRedesignEnabled()`; os resultados abaixo registram a validação desse trabalho anterior.
+- Correção do preview: `npx vitest run tests/unit/design-system-lote1.test.tsx tests/unit/design-system-correcao.test.tsx --reporter=verbose` -> **2 arquivos, 16 testes passaram**; os dois testes que falhavam no HEAD original foram reproduzidos antes da correção.
+- O E2E da prévia executado em Chromium do sistema no Termux (`PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium-browser)" npm run test:catalog-preview`) passou: **14 testes** para desktop/mobile, conteúdo longo, viewport reduzida/paisagem, mudança de breakpoint, tema, Escape, histórico independente e controlado por `/loja`, `/catalogo` e root, backdrop, cópia (sucesso/erro), compartilhamento e sacola. A matriz usa viewports emulados e verifica bounds/padding; não abre o teclado virtual do sistema nem simula fisicamente os insets de recorte.
+- O script `npm run test:catalog-preview` também está disponível no workflow Playwright manual como alvo `catalog-preview`.
+- `npm run typecheck` permanece com **9 erros de baseline** em `OrderDetailsDialog.tsx`, `EmailComposerModal.tsx`, `ui/calendar.tsx`, `ChatArea.tsx` e `ChatInput.tsx`; os mesmos erros ocorrem em `develop` no SHA base `316a519d`.
+- `npm run test:unit -- --reporter=dot` -> **334 arquivos passaram, 8 falharam; 4.450 testes passaram, 10 falharam, 1 ignorado e 1 erro não tratado**. Os arquivos falhos são `backend-routing`, `security-hardening`, `orders/import-orders-dialog`, `orders/importOrdersExcel`, `orders/xlsxSheetjsCveRegression`, `mcp-tracing`, `alexa/verification` e `functions-startup`; a execução encontrou Firebase API key inválida e APIs/dependências Sentry/startup ausentes ou incompatíveis no `node_modules` disponível. A instalação limpa foi bloqueada pela dependência remota `xlsx`. Nenhuma falha observada nos testes unitários da prévia.
+- Histórico de T4: `npm run typecheck` passou na validação daquela etapa; a execução atual no HEAD da PR e no SHA base `316a519d` encontra os 9 erros de baseline listados acima.
 - `./node_modules/.bin/vitest run tests/unit/beta-host.test.ts tests/unit/beta-dashboard-view.test.tsx --reporter=verbose` -> **2 arquivos, 5 testes passaram** (`5/5`).
 - Pendente: validação visual local em `/loja?betaRedesign=1` e posterior publicação/validação em `loja.beta.luisices.com.br`.

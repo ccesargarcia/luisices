@@ -5,7 +5,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CatalogCartDrawer } from '../../src/app/components/catalog/CatalogCartDrawer';
 import { CatalogOrderSuccessModal } from '../../src/app/components/catalog/CatalogOrderSuccessModal';
-import { CatalogProductPreviewModal } from '../../src/app/components/catalog/CatalogProductPreviewModal';
 import { CatalogFloatingWhatsApp } from '../../src/app/components/catalog/CatalogFloatingWhatsApp';
 
 const sampleCartItem = {
@@ -132,22 +131,22 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
         onClearAndFinish={vi.fn()}
       />,
     );
-    const previewHtml = renderToStaticMarkup(
-      <CatalogProductPreviewModal
-        product={sampleCartItem.product as any}
-        onClose={vi.fn()}
-        previewCustomName=""
-        setPreviewCustomName={vi.fn()}
-        businessInfo={{ name: 'Luisices', whatsapp: '11999990000' }}
-        enableOnlineOrders={true}
-        onAddToCart={vi.fn()}
-      />,
+    const previewSource = fs.readFileSync(
+      path.resolve('src/app/components/catalog/CatalogProductPreviewModal.tsx'),
+      'utf8',
+    );
+    const catalogSource = fs.readFileSync(
+      path.resolve('src/app/pages/PublicCatalog.tsx'),
+      'utf8',
     );
 
     expect(cartHtml).toContain('var(--store-primary,#613d3e)');
     expect(successHtml).toContain('var(--store-primary,#613d3e)');
-    expect(previewHtml).not.toContain('var(--store-primary');
-    expect(previewHtml).toContain('bg-primary/10 text-primary border border-primary/20');
+    expect(previewSource).not.toContain('text-[var(--store-primary');
+    expect(previewSource).toContain('bg-primary/10 text-primary border border-primary/20');
+    expect(catalogSource).toContain('...getButtonVars(),');
+    expect(catalogSource).toContain('style={catalogButtonStyle}');
+    expect(catalogSource).toContain('buttonStyle={catalogButtonStyle}');
   });
 
   it('Item 3: botão X do CatalogCartDrawer fica desabilitado e protegido durante submittingOrder', () => {

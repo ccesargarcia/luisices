@@ -97,6 +97,18 @@ npm run test:products
 npm run test:e2e:emulator
 ```
 
+### Termux / Android com Chromium do sistema
+
+O pacote Playwright padrão pode parar com `Unsupported platform: android` ao procurar um browser próprio. Quando o ambiente for Termux e Chromium já estiver instalado, desative a busca do cache do Playwright e aponte o projeto ao binário do sistema. Não execute `playwright install` nesse ambiente:
+
+```bash
+PLAYWRIGHT_BROWSERS_PATH=0 \
+PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium-browser 2>/dev/null || command -v chromium)" \
+npm run test:catalog-preview
+```
+
+As configs `playwright.config.ts` e `playwright.catalog-preview.config.ts` passam esse caminho a `launchOptions.executablePath` e usam `--no-sandbox --disable-gpu`. Para outra suíte, aplique as mesmas variáveis ao script Playwright correspondente. Se o comando falhar antes de abrir o Chromium, registre a saída exata e confira `command -v chromium-browser || command -v chromium` e `chromium --version`; não conte esse caso como teste executado.
+
 ---
 
 ## 5. Known Gotchas & Troubleshooting
