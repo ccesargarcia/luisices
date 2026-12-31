@@ -14,6 +14,7 @@ import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import sharp from 'sharp';
+import { findTombstonedGalleryPath, normalizeObjectUrls } from './store-product-gallery-migration.mjs';
 
 function parseServiceAccount(raw, name) {
   if (!raw) {
@@ -32,6 +33,11 @@ const migrateStorageFiles = process.env.MIGRATE_STORAGE_FILES !== 'false';
 const migrateStoreSettings = process.env.MIGRATE_STORE_SETTINGS !== 'false';
 const migrateStoreProducts = process.env.MIGRATE_STORE_PRODUCTS !== 'false';
 const migrateInternalProducts = process.env.MIGRATE_INTERNAL_PRODUCTS !== 'false';
+const galleryWriteFreezeConfirmed = process.env.STORE_PRODUCT_GALLERY_WRITE_FREEZE_CONFIRMED === 'true';
+
+if ((migrateStorageFiles || migrateStoreProducts) && !galleryWriteFreezeConfirmed) {
+  throw new Error('❌ Antes da migração, pause gravações da galeria em Dev e Prod e defina STORE_PRODUCT_GALLERY_WRITE_FREEZE_CONFIRMED=true.');
+}
 
 console.log('====================================================');
 console.log('📦 MIGRAÇÃO COMPLETA FIREBASE: DEV ➔ PROD');
@@ -82,33 +88,47 @@ const prodStorage = getStorage(prodApp);
 
 const devBucket = devStorage.bucket(devBucketName);
 const prodBucket = prodStorage.bucket(prodBucketName);
-
-/**
- * Normaliza URLs substituindo referências de Dev por Produção
- */
-function normalizeUrlToProd(url) {
-  if (!url || typeof url !== 'string') return url;
-  return url
-    .replace(/cdn-dev\.luisices\.com\.br/g, 'cdn.luisices.com.br')
-    .replace(/luisices-dev\.firebasestorage\.app/g, 'papelaria-dashboard.firebasestorage.app')
-    .replace(/luisices-dev\.appspot\.com/g, 'papelaria-dashboard.firebasestorage.app');
+const [devTombstoneSnapshot, prodTombstoneSnapshot] = await Promise.all([
+  devDb.collection('storeProductGalleryTombstones').get(),
+  prodDb.collection('storeProductGalleryTombstones').get(),
+]);
+const tombstonedStoreProductPaths = new Set([...devTombstoneSnapshot.docs, ...prodTombstoneSnapshot.docs]
+  .map((document) => document.data()?.storagePath)
+  .filter((path) => typeof path === 'string'));
+const storeProductStorageFiles = migrateStorageFiles
+  ? await Promise.all([
+    devBucket.getFiles({ prefix: 'store/' }),
+    devBucket.getFiles({ prefix: 'users/' }),
+  ]).then(([[storeFiles], [userFiles]]) => [...storeFiles, ...userFiles])
+  : [];
+const tombstonedStoreProductFile = storeProductStorageFiles.find((file) =>
+  file.name.startsWith('store/products/') && tombstonedStoreProductPaths.has(file.name));
+if (tombstonedStoreProductFile) {
+  throw new Error(`❌ Migração abortada: o path de produto ${tombstonedStoreProductFile.name} está tombstonado.`);
 }
 
-function normalizeObjectUrls(obj) {
-  if (!obj || typeof obj !== 'object') return obj;
-  if (Array.isArray(obj)) return obj.map(normalizeObjectUrls);
-
-  const cleaned = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (typeof value === 'string' && (value.startsWith('http://') || value.startsWith('https://'))) {
-      cleaned[key] = normalizeUrlToProd(value);
-    } else if (typeof value === 'object' && value !== null) {
-      cleaned[key] = normalizeObjectUrls(value);
-    } else {
-      cleaned[key] = value;
+const normalizedStoreProducts = new Map();
+if (migrateStoreProducts) {
+  const storeProductPreflight = await devDb.collection('storeProducts').get();
+  for (const productDoc of storeProductPreflight.docs) {
+    const images = Array.isArray(productDoc.data()?.images) ? productDoc.data().images : [];
+    const tombstonedPath = findTombstonedGalleryPath(images, tombstonedStoreProductPaths);
+    if (tombstonedPath) {
+      throw new Error(`❌ Migração abortada: o produto ${productDoc.id} referencia path tombstonado: ${tombstonedPath}.`);
     }
+    normalizedStoreProducts.set(productDoc.id, normalizeObjectUrls(productDoc.data()));
   }
-  return cleaned;
+}
+const settingsPreflight = migrateStoreSettings
+  ? await devDb.collection('storeSettings').doc('public').get()
+  : null;
+const normalizedStoreSettings = settingsPreflight?.exists ? normalizeObjectUrls(settingsPreflight.data()) : null;
+const internalProductsPreflight = migrateInternalProducts
+  ? await devDb.collection('products').get()
+  : null;
+const normalizedInternalProducts = new Map();
+for (const productDoc of internalProductsPreflight?.docs || []) {
+  normalizedInternalProducts.set(productDoc.id, normalizeObjectUrls(productDoc.data()));
 }
 
 let totalMigrated = 0;
@@ -118,11 +138,7 @@ try {
   if (migrateStorageFiles) {
     console.log(`🖼️ [1/4] Transferindo e otimizando imagens de Dev (${devBucketName}) para Prod (${prodBucketName})...`);
     try {
-      // Busca arquivos das pastas 'store/' e 'users/'
-      const [storeFiles] = await devBucket.getFiles({ prefix: 'store/' }).catch(() => [[]]);
-      const [userFiles] = await devBucket.getFiles({ prefix: 'users/' }).catch(() => [[]]);
-      const allFiles = [...storeFiles, ...userFiles];
-
+      const allFiles = storeProductStorageFiles;
       if (allFiles.length === 0) {
         console.log('ℹ️ Nenhum arquivo de imagem encontrado no bucket de Dev.');
       } else {
@@ -193,11 +209,10 @@ try {
   // ─── 3. Migrar Configurações Completas da Lojinha (Banners, Rodapé, Header) ─────
   if (migrateStoreSettings) {
     console.log('🎨 [2/4] Consultando storeSettings/public em Dev...');
-    const settingsDoc = await devDb.collection('storeSettings').doc('public').get();
+    const settingsDoc = settingsPreflight;
 
     if (settingsDoc.exists) {
-      const rawData = settingsDoc.data();
-      const data = normalizeObjectUrls(rawData);
+      const data = normalizedStoreSettings;
 
       console.log('✔ Configurações da Lojinha encontradas em Dev:');
       console.log(`  • Nome da Loja: "${data.catalogStoreName || data.name || data.businessName || 'Não definido'}"`);
@@ -229,7 +244,7 @@ try {
   // ─── 4. Migrar storeProducts (Produtos da Vitrine da Lojinha) ─────────────────
   if (migrateStoreProducts) {
     console.log('🛍️ [3/4] Consultando coleção storeProducts em Dev (luisices-dev)...');
-    const snap = await devDb.collection('storeProducts').get();
+    const snap = { docs: [...normalizedStoreProducts].map(([id, data]) => ({ id, data: () => data })), empty: normalizedStoreProducts.size === 0, size: normalizedStoreProducts.size };
 
     if (snap.empty) {
       console.log('ℹ️ Nenhum produto encontrado na vitrine de Dev.');
@@ -240,7 +255,13 @@ try {
 
       snap.docs.forEach((doc, idx) => {
         const rawData = doc.data();
-        const data = normalizeObjectUrls(rawData);
+        const images = Array.isArray(rawData.images) ? rawData.images : [];
+        for (const image of images) {
+          if (typeof image?.storagePath === 'string' && tombstonedStoreProductPaths.has(image.storagePath)) {
+            throw new Error(`❌ Migração abortada: o produto ${doc.id} referencia path tombstonado.`);
+          }
+        }
+        const data = rawData;
 
         console.log(`  [${idx + 1}/${snap.size}] ID: ${doc.id} | Nome: "${data.name || 'Sem nome'}" | Preço: R$ ${Number(data.price ?? 0).toFixed(2)} | Imagem: ${data.imageUrl ? 'Sim' : 'Não'}`);
 
@@ -264,7 +285,7 @@ try {
   // ─── 5. Migrar products (Catálogo Geral do Ateliê) ───────────────────────────
   if (migrateInternalProducts) {
     console.log('📋 [4/4] Consultando coleção products (Catálogo Geral) em Dev...');
-    const internalSnap = await devDb.collection('products').get();
+    const internalSnap = { docs: [...normalizedInternalProducts].map(([id, data]) => ({ id, data: () => data })), empty: normalizedInternalProducts.size === 0, size: normalizedInternalProducts.size };
 
     if (internalSnap.empty) {
       console.log('ℹ️ Nenhum produto encontrado no catálogo geral em Dev.');
@@ -274,8 +295,7 @@ try {
       const batch = prodDb.batch();
 
       internalSnap.docs.forEach((doc, idx) => {
-        const rawData = doc.data();
-        const data = normalizeObjectUrls(rawData);
+        const data = doc.data();
 
         console.log(`  [${idx + 1}/${internalSnap.size}] ID: ${doc.id} | Nome: "${data.name || 'Sem nome'}" | Preço: R$ ${Number(data.unitPrice ?? data.price ?? 0).toFixed(2)} | Categoria: ${data.category || 'Geral'}`);
 

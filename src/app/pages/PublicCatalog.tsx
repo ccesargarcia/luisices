@@ -26,6 +26,7 @@ import {
   SlidersHorizontal,
   HelpCircle,
   Percent,
+  Images,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '../utils/currency';
@@ -51,6 +52,7 @@ import type {
 } from '../../services/firebaseSettingsService';
 import { secureRandomId } from '../utils/random';
 import { toCdnUrl } from '../utils/cdnUtils';
+import { normalizeCatalogImages } from '../utils/catalogGallery';
 import { getPublicCatalogSnapshot, readBootstrappedStoreSettings } from '../utils/publicCatalogApi';
 import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import {
@@ -73,6 +75,7 @@ export interface CatalogProduct {
   description: string;
   leadTimeDays: number;
   imageUrl?: string;
+  images: Array<{ id: string; url: string }>;
   badge?: string;
   isCustomizable?: boolean;
   order?: number;
@@ -106,10 +109,10 @@ function readCachedCatalogProducts(): CatalogProduct[] {
       typeof product.category === 'string' &&
       Number.isFinite(product.price) &&
       (product.imageUrl === undefined || typeof product.imageUrl === 'string')
-    ).map((product: CatalogProduct) => ({
-      ...product,
-      imageUrl: normalizeCatalogProductImageUrl(product.imageUrl),
-    }));
+    ).map((product: CatalogProduct) => {
+      const images = normalizeCatalogImages(product.images, product.imageUrl);
+      return { ...product, images, imageUrl: images[0]?.url || normalizeCatalogProductImageUrl(product.imageUrl) };
+    });
   } catch {
     return [];
   }
@@ -764,7 +767,8 @@ export function PublicCatalog() {
           const leadTimeDays = rawLead !== undefined && rawLead !== null && !isNaN(Number(rawLead))
             ? Math.max(0, Number(rawLead))
             : 5;
-          const rawImg = data.imageUrl || data.photoUrl || (data.images && data.images[0]);
+          const rawImg = data.imageUrl || data.photoUrl;
+          const images = normalizeCatalogImages(data.images, rawImg);
           storeList.push({
             id: d.id,
             name: data.name,
@@ -772,7 +776,8 @@ export function PublicCatalog() {
             price: Number(data.price ?? data.unitPrice) || 0,
             description: data.description || 'Produto artesanal confeccionado com carinho sob encomenda.',
             leadTimeDays,
-            imageUrl: normalizeCatalogProductImageUrl(toCdnUrl(rawImg)),
+            imageUrl: images[0]?.url || normalizeCatalogProductImageUrl(toCdnUrl(rawImg)),
+            images,
             badge: data.badge || undefined,
             isCustomizable: data.isCustomizable ?? true,
             order: data.order !== undefined ? Number(data.order) : undefined,
@@ -2074,7 +2079,7 @@ export function PublicCatalog() {
                     tabIndex={0}
                     data-catalog-product-trigger={prod.id}
                     data-catalog-product-trigger-kind="image"
-                    aria-label={`Ver detalhes${prod.badge ? ` ${prod.badge}` : ''} ${formatCurrency(prod.price)}: ${prod.name}${prod.status === 'paused' ? ', Pausado' : ''}`}
+                    aria-label={`Ver detalhes${prod.badge ? ` ${prod.badge}` : ''} ${formatCurrency(prod.price)}: ${prod.name}${prod.images.length > 1 ? `, ${prod.images.length} fotos` : ''}${prod.status === 'paused' ? ', Pausado' : ''}`}
                     aria-disabled={prod.status === 'paused'}
                     onClick={(event) => prod.status !== 'paused' && handleOpenPreview(prod, event.currentTarget)}
                     onKeyDown={(event) => {
@@ -2111,6 +2116,17 @@ export function PublicCatalog() {
                     {prod.badge && (businessInfo.showBadgeBestSeller || businessInfo.showBadgeNew) && (
                       <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[var(--store-primary,#613d3e)]/90 dark:bg-catalog-accent-dark/90 text-white dark:text-catalog-accent-dark-foreground backdrop-blur-xs shadow-xs">
                         {prod.badge}
+                      </span>
+                    )}
+
+                    {prod.images.length > 1 && (
+                      <span
+                        className="absolute top-2 right-2 inline-flex min-h-8 items-center gap-1 rounded-full border border-glass-border bg-background/90 px-2.5 text-[10px] font-semibold text-foreground shadow-sm backdrop-blur-sm"
+                        aria-hidden="true"
+                        title={`${prod.images.length} fotos`}
+                      >
+                        <Images size={13} aria-hidden="true" />
+                        <span>{prod.images.length} fotos</span>
                       </span>
                     )}
 

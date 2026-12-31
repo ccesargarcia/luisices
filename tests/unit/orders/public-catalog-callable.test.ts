@@ -65,6 +65,7 @@ describe('getPublicCatalogProducts callable', () => {
           category: 'Caixas',
           description: 'Descrição pública',
           imageUrl: 'https://example.com/image.jpg',
+          images: [{ id: 'legacy-4244df48', url: 'https://example.com/image.jpg' }],
           leadTimeDays: 3,
           badge: undefined,
           isCustomizable: false,
@@ -79,6 +80,7 @@ describe('getPublicCatalogProducts callable', () => {
           category: 'Geral',
           description: '',
           imageUrl: '',
+          images: [],
           leadTimeDays: 5,
           badge: undefined,
           isCustomizable: true,
@@ -93,6 +95,38 @@ describe('getPublicCatalogProducts callable', () => {
       'name', 'price', 'unitPrice', 'category', 'description', 'imageUrl', 'photoUrl', 'images',
       'leadTimeDays', 'badge', 'isCustomizable', 'active', 'status', 'order', 'createdAt',
     );
+  });
+
+  it('projects only six unique HTTPS gallery images and never exposes Storage paths', async () => {
+    const validImages = Array.from({ length: 7 }, (_, index) => ({
+      id: `photo-${index}`,
+      url: `https://cdn.luisices.com.br/photo-${index}.webp`,
+      storagePath: `store/products/private-${index}.webp`,
+    }));
+    mocks.products.mockResolvedValueOnce({
+      docs: [{
+        id: 'gallery-product',
+        data: () => ({
+          name: 'Caixa floral', price: 10, status: 'active', imageUrl: 'https://old.example/cover.webp',
+          images: [validImages[0], { ...validImages[0] }, { id: 'http', url: 'http://unsafe.example/photo.webp' }, ...validImages.slice(1)],
+        }),
+      }],
+    });
+
+    const result = await handleGetPublicCatalogProducts({}, { getFirestore: mocks.getFirestore, isEmulator: true });
+    expect(result.products[0].images).toEqual(validImages.slice(0, 6).map(({ id, url }) => ({ id, url })));
+    expect(result.products[0].imageUrl).toBe(validImages[0].url);
+    expect(JSON.stringify(result)).not.toContain('storagePath');
+    expect(JSON.stringify(result)).not.toContain('private-');
+  });
+
+  it('does not project HTTP legacy covers as active public images', async () => {
+    mocks.products.mockResolvedValueOnce({
+      docs: [{ id: 'http-legacy', data: () => ({ name: 'Imagem antiga', price: 10, status: 'active', imageUrl: 'http://unsafe.example/old.jpg' }) }],
+    });
+    const result = await handleGetPublicCatalogProducts({}, { getFirestore: mocks.getFirestore, isEmulator: true });
+    expect(result.products[0].imageUrl).toBe('');
+    expect(result.products[0].images).toEqual([]);
   });
 
   it('includes only public storefront presentation fields for the HTTP catalog response', async () => {

@@ -40,6 +40,54 @@ const PUBLIC_STOREFRONT_SETTING_FIELDS = [
   'catalogWhatsappGreeting', 'catalogWhatsappPhone',
 ];
 
+function legacyGalleryId(url) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < url.length; index += 1) {
+    hash ^= url.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `legacy-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function publicGalleryImage(value) {
+  const candidate = typeof value === 'string'
+    ? { id: legacyGalleryId(value), url: value }
+    : value && typeof value === 'object' && !Array.isArray(value)
+      ? { id: value.id, url: value.url }
+      : null;
+  if (!candidate) return null;
+  const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
+  const url = typeof candidate.url === 'string' ? candidate.url.trim() : '';
+  if (!id || id.length > 128 || !url || url.length > 2048) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+  } catch { return null; }
+  return { id, url };
+}
+
+function normalizePublicGallery(data) {
+  const rawImages = Array.isArray(data.images) ? data.images : [];
+  const hasCanonicalObjects = rawImages.some((image) => image && typeof image === 'object' && !Array.isArray(image));
+  const imageUrl = typeof data.imageUrl === 'string' ? data.imageUrl.trim() : '';
+  const photoUrl = typeof data.photoUrl === 'string' ? data.photoUrl.trim() : '';
+  const candidates = hasCanonicalObjects
+    ? rawImages
+    : [imageUrl, photoUrl, ...rawImages];
+  const gallery = [];
+  const seenIds = new Set();
+  const seenUrls = new Set();
+  for (const value of candidates) {
+    const image = publicGalleryImage(value);
+    if (!image || seenIds.has(image.id) || seenUrls.has(image.url)) continue;
+    seenIds.add(image.id);
+    seenUrls.add(image.url);
+    gallery.push(image);
+    if (gallery.length === 6) break;
+  }
+  return gallery;
+}
+
 function selectPublicStorefrontSettings(settings) {
   const publicSettings = {};
   for (const field of PUBLIC_STOREFRONT_SETTING_FIELDS) {
@@ -99,8 +147,9 @@ async function handleGetPublicCatalogProducts(_request, {
     const leadTimeDays = rawLead !== undefined && rawLead !== null && Number.isFinite(Number(rawLead))
       ? Math.max(0, Number(rawLead))
       : 5;
-    const rawImage = data.imageUrl || data.photoUrl || (Array.isArray(data.images) ? data.images[0] : '');
-    const imageUrl = typeof rawImage === 'string' ? rawImage.trim().slice(0, 2048) : '';
+    const images = normalizePublicGallery(data);
+    const legacyCover = publicGalleryImage(data.imageUrl) || publicGalleryImage(data.photoUrl);
+    const imageUrl = images[0]?.url || legacyCover?.url || '';
     return [{
       id: doc.id,
       name: String(data.name).slice(0, 200),
@@ -108,6 +157,7 @@ async function handleGetPublicCatalogProducts(_request, {
       category: typeof data.category === 'string' ? data.category.slice(0, 100) : 'Geral',
       description: typeof data.description === 'string' ? data.description.slice(0, 4000) : '',
       imageUrl,
+      images,
       leadTimeDays,
       badge: typeof data.badge === 'string' ? data.badge.slice(0, 80) : undefined,
       isCustomizable: data.isCustomizable !== false,

@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { CATALOG_PRODUCTS_RAW_LIMIT, CATALOG_LIST_LIMIT, STORE_PRODUCTS_RAW_LIMIT } = require('./catalogLimits');
 const { MAX_ORDER_ITEMS } = require('./repositories');
+const { handleCommitStoreProductGallery } = require('../orders/storeProductGalleryCore');
 function getMcpIdempotencyContext(db, scope, toolName, key, args) {
   const idempotencyKey = typeof key === 'string' ? key.trim() : '';
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) fail('invalid-argument', 'Informe uma chave de idempotência válida.');
@@ -8,7 +9,7 @@ function getMcpIdempotencyContext(db, scope, toolName, key, args) {
   const payload = { ...args };
   delete payload.idempotencyKey;
   const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);
-  return { ref: db.collection('mcpIdempotency').doc(operationId), payloadHash: crypto.createHash('sha256').update(canonical(payload)).digest('hex') };
+  return { operationId, ref: db.collection('mcpIdempotency').doc(operationId), payloadHash: crypto.createHash('sha256').update(canonical(payload)).digest('hex') };
 }
 function readIdempotentResult(snapshot, payloadHash) {
   if (!snapshot.exists) return null;
@@ -16,6 +17,41 @@ function readIdempotentResult(snapshot, payloadHash) {
   if (previous.payloadHash !== payloadHash) fail('already-exists', 'Esta chave já foi usada com outros dados.');
   if (!previous.completed || !previous.result) fail('failed-precondition', 'A operação anterior ainda está em processamento.');
   return previous.result;
+}
+
+function normalizeStoredGalleryImages(product) {
+  const values = Array.isArray(product.images) ? product.images : [];
+  const images = [];
+  const seenUrls = new Set();
+  const seenIds = new Set();
+  for (const value of values) {
+    let image = null;
+    if (typeof value === 'string' && value.startsWith('https://')) {
+      image = {
+        id: `legacy-${crypto.createHash('sha256').update(value).digest('hex').slice(0, 24)}`,
+        url: value,
+        storagePath: null,
+      };
+    } else if (value && typeof value === 'object' && !Array.isArray(value)
+      && typeof value.id === 'string' && typeof value.url === 'string'
+      && (typeof value.storagePath === 'string' || value.storagePath === null)) {
+      image = { id: value.id, url: value.url, storagePath: value.storagePath };
+    }
+    if (!image || seenIds.has(image.id) || seenUrls.has(image.url)) continue;
+    try { if (new URL(image.url).protocol !== 'https:') continue; } catch { continue; }
+    seenIds.add(image.id);
+    seenUrls.add(image.url);
+    images.push(image);
+    if (images.length === 6) break;
+  }
+  if (!images.length && typeof product.imageUrl === 'string' && product.imageUrl.startsWith('https://')) {
+    images.push({
+      id: `legacy-${crypto.createHash('sha256').update(product.imageUrl).digest('hex').slice(0, 24)}`,
+      url: product.imageUrl,
+      storagePath: null,
+    });
+  }
+  return images;
 }
 
 function fail(code, message) {
@@ -66,7 +102,7 @@ function cleanImageUrl(value) {
   if (!raw) return null;
   let parsed;
   try { parsed = new URL(raw); } catch { fail('invalid-argument', 'URL da imagem deve ser absoluta e válida.'); }
-  if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) fail('invalid-argument', 'URL da imagem deve usar HTTP(S) sem credenciais.');
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) fail('invalid-argument', 'URL da imagem deve usar HTTPS sem credenciais.');
   return parsed.toString();
 }
 
@@ -228,12 +264,20 @@ async function createStoreProduct(repos, args, scope) {
   const status = normalizedStatus(args.status || 'active');
   if (!status) fail('invalid-argument', 'Status deve ser active, paused ou hidden.');
   const now = new Date();
+  const imageUrl = cleanImageUrl(args.imageUrl);
+  const images = imageUrl ? [{
+    id: `mcp-${crypto.createHash('sha256').update(imageUrl).digest('hex').slice(0, 24)}`,
+    url: imageUrl,
+    storagePath: null,
+  }] : [];
   const payload = {
     name,
     price: price / 100,
     category: cleanString(args.category, 100, 'Categoria') || 'Geral',
     description: cleanString(args.description, 4000, 'Descrição') || '',
-    imageUrl: cleanImageUrl(args.imageUrl),
+    ...(imageUrl ? { imageUrl } : {}),
+    images,
+    galleryRevision: 0,
     leadTimeDays: args.leadTimeDays === undefined ? 5 : args.leadTimeDays,
     badge: cleanString(args.badge, 80, 'Selo') || null,
     isCustomizable: args.isCustomizable !== false,
@@ -291,6 +335,46 @@ async function updateStoreProduct(repos, args, scope) {
   }
   if (!Object.keys(updates).length) fail('invalid-argument', 'Informe ao menos um campo para atualizar.');
   updates.updatedAt = new Date();
+  if (Object.prototype.hasOwnProperty.call(updates, 'imageUrl')) {
+    const idempotency = getMcpIdempotencyContext(db, scope, 'update_store_product', args.idempotencyKey, { ...args, confirmed: true });
+    const previousOperation = await idempotency.ref.get();
+    const replay = readIdempotentResult(previousOperation, idempotency.payloadHash);
+    if (replay) return replay;
+    const requestedCover = updates.imageUrl;
+    delete updates.imageUrl;
+    const productSnap = await ref.get();
+    if (!productSnap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
+    const product = productSnap.data() || {};
+    const currentImages = normalizeStoredGalleryImages(product);
+    let images;
+    if (requestedCover) {
+      const current = currentImages.find((image) => image.url === requestedCover);
+      const nextCover = current || {
+        id: `mcp-${crypto.createHash('sha256').update(requestedCover).digest('hex').slice(0, 24)}`,
+        url: requestedCover,
+        storagePath: null,
+      };
+      images = [nextCover, ...currentImages.filter((image) => image.url !== requestedCover)].slice(0, 6);
+    } else {
+      images = currentImages.slice(1, 6);
+    }
+    const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;
+    const hasOwnedStoragePaths = images.some((image) => image.storagePath !== null);
+    const storage = hasOwnedStoragePaths ? require('firebase-admin/storage').getStorage() : null;
+    await handleCommitStoreProductGallery({
+      auth: { uid: scope.uid, token: { auth_time: 0 } },
+      data: { productId, expectedGalleryRevision: revision, operationId: idempotency.operationId, images },
+    }, db, storage, {
+      additionalProductUpdates: updates,
+      idempotencyPayloadHash: idempotency.payloadHash,
+      trustedMcpSession: true,
+    });
+    const result = { success: true, productId, ...(updates.status ? { status: updates.status, active: updates.active } : {}) };
+    await db.runTransaction(async (tx) => {
+      tx.set(idempotency.ref, { completed: true, payloadHash: idempotency.payloadHash, result, createdAt: new Date() });
+    });
+    return result;
+  }
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) fail('not-found', 'Produto da vitrine não encontrado.');

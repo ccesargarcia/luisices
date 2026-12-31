@@ -32,9 +32,135 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
       name: 'Cartão', price: 3.5, status: 'hidden', idempotencyKey: 'store-create-01', confirmed: true,
     }, { uid: 'u', active: true, permissions: { store: true } });
     expect(result).toMatchObject({ success: true, status: 'hidden', active: false });
-    expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).toMatchObject({ status: 'hidden', active: false, userId: 'u' });
+    expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).toMatchObject({
+      status: 'hidden', active: false, userId: 'u', images: [], galleryRevision: 0,
+    });
+    expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).not.toHaveProperty('imageUrl');
     expect(writes.some((entry) => entry.ref.name === 'mcpIdempotency')).toBe(true);
     expect(writes.find((entry) => entry.ref.name === 'storeSettings')?.data.catalogVersion).toEqual(expect.any(Number));
+  });
+
+  it('MCP troca a capa preservando fotos secundárias e recusa HTTP sem alterar o produto', async () => {
+    const records = new Map([
+      ['userProfiles/u', { role: 'user', active: true, permissions: { storeProducts: { edit: true } } }],
+      ['storeProducts/s1', {
+        name: 'Produto', galleryRevision: 3, imageUrl: 'https://cdn.luisices.com.br/first.webp',
+        images: [
+          { id: 'first', url: 'https://cdn.luisices.com.br/first.webp', storagePath: null },
+          { id: 'second', url: 'https://cdn.luisices.com.br/second.webp', storagePath: null },
+        ],
+      }],
+      ['storeSettings/public', { catalogVersion: 5 }],
+    ]);
+    const ref = (path) => ({ path, get: async () => ({ exists: records.has(path), data: () => records.get(path) }) });
+    const db = {
+      doc: ref,
+      collection: (name) => ({ doc: (id) => ref(`${name}/${id}`) }),
+      runTransaction: async (fn) => fn({
+        get: async (documentRef) => ({ exists: records.has(documentRef.path), data: () => records.get(documentRef.path) }),
+        update: (documentRef, data) => records.set(documentRef.path, { ...records.get(documentRef.path), ...data }),
+        set: (documentRef, data) => records.set(documentRef.path, { ...records.get(documentRef.path), ...data }),
+        create: (documentRef, data) => {
+          if (records.has(documentRef.path)) throw Object.assign(new Error('exists'), { code: 'already-exists' });
+          records.set(documentRef.path, data);
+        },
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
+    const scope = { uid: 'u', active: true, permissions: { storeProducts: { edit: true } } };
+    const updateArgs = {
+      productId: 's1', imageUrl: 'https://cdn.luisices.com.br/new.webp', description: 'Atualizada',
+      idempotencyKey: 'mcp-gallery-update-01', confirmed: true,
+    };
+    await executor.executeUpdateStoreProduct(updateArgs, scope);
+    await executor.executeUpdateStoreProduct(updateArgs, scope);
+    const product = records.get('storeProducts/s1');
+    expect(product.imageUrl).toBe('https://cdn.luisices.com.br/new.webp');
+    expect(product.images.map((image) => image.url)).toEqual([
+      'https://cdn.luisices.com.br/new.webp', 'https://cdn.luisices.com.br/first.webp', 'https://cdn.luisices.com.br/second.webp',
+    ]);
+    expect(product.galleryRevision).toBe(4);
+    expect(product.description).toBe('Atualizada');
+    const beforeHttp = structuredClone(product);
+    await expect(executor.executeUpdateStoreProduct({
+      productId: 's1', imageUrl: 'http://cdn.luisices.com.br/insecure.webp', confirmed: true,
+    }, scope)).rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(records.get('storeProducts/s1')).toEqual(beforeHttp);
+    await expect(executor.executeUpdateStoreProduct({
+      productId: 's1', imageUrl: 'https://cdn.luisices.com.br/other.webp', confirmed: true,
+    }, scope)).rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(records.get('storeProducts/s1').galleryRevision).toBe(4);
+  });
+
+  it('MCP normaliza e preserva images legado em string[] ao trocar/remover a capa', async () => {
+    const legacyImages = ['https://cdn.luisices.com.br/first.webp', 'https://cdn.luisices.com.br/second.webp'];
+    const records = new Map([
+      ['userProfiles/u', { role: 'user', active: true, permissions: { storeProducts: { edit: true } } }],
+      ['storeProducts/s1', { name: 'Produto', imageUrl: legacyImages[0], images: legacyImages, galleryRevision: 1 }],
+      ['storeSettings/public', { catalogVersion: 5 }],
+    ]);
+    const ref = (path) => ({ path, get: async () => ({ exists: records.has(path), data: () => records.get(path) }) });
+    const db = {
+      doc: ref,
+      collection: (name) => ({ doc: (id) => ref(`${name}/${id}`) }),
+      runTransaction: async (fn) => fn({
+        get: async (documentRef) => ({ exists: records.has(documentRef.path), data: () => records.get(documentRef.path) }),
+        update: (documentRef, data) => records.set(documentRef.path, { ...records.get(documentRef.path), ...data }),
+        set: (documentRef, data) => records.set(documentRef.path, { ...records.get(documentRef.path), ...data }),
+        create: (documentRef, data) => records.set(documentRef.path, data),
+      }),
+    };
+    const executor = new AiToolsExecutor({ db });
+    const scope = { uid: 'u', active: true, permissions: { storeProducts: { edit: true } } };
+
+    await executor.executeUpdateStoreProduct({
+      productId: 's1', imageUrl: 'https://cdn.luisices.com.br/new.webp', idempotencyKey: 'legacy-cover-new-1', confirmed: true,
+    }, scope);
+    const replaced = records.get('storeProducts/s1');
+    expect(replaced.images.map((image) => image.url)).toEqual([
+      'https://cdn.luisices.com.br/new.webp', ...legacyImages,
+    ]);
+    expect(replaced.images[1].id).toMatch(/^legacy-/);
+
+    await executor.executeUpdateStoreProduct({
+      productId: 's1', imageUrl: null, idempotencyKey: 'legacy-cover-remove-1', confirmed: true,
+    }, scope);
+    expect(records.get('storeProducts/s1').images.map((image) => image.url)).toEqual([legacyImages[0], legacyImages[1]]);
+  });
+
+  it('MCP replaya a mesma chave após o commit da galeria e falha ao gravar o recibo MCP', async () => {
+    const records = new Map([
+      ['userProfiles/u', { role: 'user', active: true, permissions: { storeProducts: { edit: true } } }],
+      ['storeProducts/s1', { name: 'Produto', galleryRevision: 0, imageUrl: 'https://cdn.luisices.com.br/old.webp' }],
+      ['storeSettings/public', { catalogVersion: 1 }],
+    ]);
+    const ref = (path) => ({ path, get: async () => ({ exists: records.has(path), data: () => records.get(path) }) });
+    let transactionCalls = 0;
+    const db = {
+      doc: ref,
+      collection: (name) => ({ doc: (id) => ref(`${name}/${id}`) }),
+      runTransaction: async (fn) => {
+        transactionCalls += 1;
+        if (transactionCalls === 2) throw new Error('simulated lost idempotency receipt write');
+        return fn({
+          get: async (documentRef) => ({ exists: records.has(documentRef.path), data: () => records.get(documentRef.path) }),
+          update: (documentRef, data) => records.set(documentRef.path, { ...records.get(documentRef.path), ...data }),
+          set: (documentRef, data) => records.set(documentRef.path, { ...records.get(documentRef.path), ...data }),
+          create: (documentRef, data) => {
+            if (records.has(documentRef.path)) throw Object.assign(new Error('exists'), { code: 'already-exists' });
+            records.set(documentRef.path, data);
+          },
+        });
+      },
+    };
+    const executor = new AiToolsExecutor({ db });
+    const scope = { uid: 'u', active: true, permissions: { storeProducts: { edit: true } } };
+    const args = { productId: 's1', imageUrl: 'https://cdn.luisices.com.br/new.webp', idempotencyKey: 'mcp-gallery-retry-01', confirmed: true };
+    await expect(executor.executeUpdateStoreProduct(args, scope)).rejects.toThrow('simulated lost idempotency receipt write');
+    const result = await executor.executeUpdateStoreProduct(args, scope);
+    expect(result).toMatchObject({ success: true, productId: 's1' });
+    expect(records.get('storeProducts/s1').galleryRevision).toBe(1);
+    expect(records.get('storeProducts/s1').imageUrl).toBe(args.imageUrl);
   });
 
   it('converte preço legado dentro da transação e marca o pedido como convertido uma única vez', async () => {

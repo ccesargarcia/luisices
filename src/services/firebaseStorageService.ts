@@ -10,6 +10,7 @@ import {
   uploadBytes,
   uploadBytesResumable,
   getDownloadURL,
+  getMetadata,
   deleteObject,
   UploadMetadata,
 } from 'firebase/storage';
@@ -278,8 +279,6 @@ export class FirebaseStorageService {
     const normalizedSource = file.type.trim().toLowerCase() === detectedMime
       ? file
       : new File([file], file.name || 'foto', { type: detectedMime, lastModified: file.lastModified });
-
-    // Otimiza para WebP com dimensão ideal de vitrine para reduzir payload no mobile
     const optimizedFile = await optimizeImageToWebP(normalizedSource, {
       maxDimension: 1000,
       quality: 0.82,
@@ -296,23 +295,34 @@ export class FirebaseStorageService {
     if (!optimizedValidation.valid) {
       throw new Error(optimizedValidation.error || 'Não foi possível validar a imagem convertida.');
     }
-
     return optimizedFile;
   }
 
   async uploadStoreProductPhoto(file: File, productId: string): Promise<string> {
-    const optimizedFile = await this.prepareStoreProductPhoto(file);
+    return (await this.uploadStoreProductGalleryPhoto(file, productId)).url;
+  }
 
-    const fileName = `store_product_${productId}_${secureRandomId()}.webp`;
-    const storageRef = ref(storage, `store/products/${fileName}`);
+  async uploadStoreProductGalleryPhoto(file: File, productId: string, assetId = secureRandomId(32).toLowerCase()): Promise<{ id: string; url: string; storagePath: string }> {
+    const optimizedFile = await this.prepareStoreProductPhoto(file);
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(productId)) throw new Error('Produto inválido para upload.');
+    if (!/^[a-f0-9]{32}$/.test(assetId)) throw new Error('Identificador de foto inválido.');
+    const storageRef = ref(storage, `store/products/store_product_${productId}_asset-${assetId}.webp`);
     const currentUid = auth.currentUser?.uid || '';
-    await this.uploadValidatedBytes(storageRef, optimizedFile, {
-      customMetadata: {
-        uploadedAt: new Date().toISOString(),
-        userId: currentUid,
-      },
-    }, ['image/webp']);
-    return toPublicCdnUrl(storageRef.fullPath);
+    if (!currentUid) throw new Error('Entre na sua conta para enviar uma foto.');
+    try {
+      await this.uploadValidatedBytes(storageRef, optimizedFile, {
+        customMetadata: {
+          uploadedAt: new Date().toISOString(), userId: currentUid,
+          productId, assetId,
+        },
+      }, ['image/webp']);
+    } catch (uploadError) {
+      const existing = await getMetadata(storageRef).catch(() => null);
+      const metadata = existing?.customMetadata;
+      if (existing?.contentType !== 'image/webp' || metadata?.userId !== currentUid
+        || metadata?.productId !== productId || metadata?.assetId !== assetId) throw uploadError;
+    }
+    return { id: assetId, url: toPublicCdnUrl(storageRef.fullPath), storagePath: storageRef.fullPath };
   }
 
   /**
