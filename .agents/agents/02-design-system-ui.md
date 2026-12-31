@@ -1,6 +1,6 @@
 ---
 name: design-system-ui
-aliases: [design, ui, a11y]
+aliases: [design, ui, a11y, dona-florinda]
 role: Design System & UI/A11y Architect
 tier: nucleo-fixo
 ---

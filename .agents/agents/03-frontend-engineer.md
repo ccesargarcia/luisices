@@ -1,6 +1,6 @@
 ---
 name: frontend-engineer
-aliases: [front, frontend]
+aliases: [front, frontend, chaves]
 role: Frontend Engineer (React 19 / Vite / TypeScript)
 tier: nucleo-fixo
 ---

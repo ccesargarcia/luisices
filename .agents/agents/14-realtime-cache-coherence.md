@@ -1,6 +1,6 @@
 ---
 name: realtime-cache-coherence
-aliases: [realtime, tempo-real, cache]
+aliases: [realtime, tempo-real, cache, popis]
 role: Realtime & Cache Coherence Engineer
 tier: sob-demanda
 ---

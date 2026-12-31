@@ -1,6 +1,6 @@
 ---
 name: release-edge-sre
-aliases: [release, sre, edge]
+aliases: [release, sre, edge, godinez]
 role: Release, Edge & SRE Engineer
 tier: sob-demanda
 ---
