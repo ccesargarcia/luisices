@@ -311,4 +311,25 @@ describe('Visualizador expandido em carrossel (Radix Dialog real + history)', ()
     expect(onParentOpenChange).not.toHaveBeenCalled();
     expect(backSpy).not.toHaveBeenCalled();
   });
+
+  it('sanitiza URL com protocolo inseguro no lightbox usando SafeImg', async () => {
+    const unsafeImages: StoreProductGalleryDraftImage[] = [
+      { key: 'bad', id: 'bad', url: 'javascript:alert(1)', storagePath: null },
+    ];
+    await act(async () => {
+      root!.render(
+        <Dialog open onOpenChange={vi.fn()}>
+          <DialogContent aria-label="Dialogo do produto">
+            <DialogTitle>Produto</DialogTitle>
+            <StoreProductGalleryEditor images={unsafeImages} onChange={vi.fn()} />
+          </DialogContent>
+        </Dialog>,
+      );
+    });
+    const thumb = document.body.querySelector<HTMLButtonElement>('[aria-label="Ampliar foto 1 de 1"]')!;
+    await act(async () => { thumb.click(); });
+    const lightboxImg = document.body.querySelector<HTMLImageElement>('[aria-roledescription="carrossel"] img');
+    expect(lightboxImg).toBeTruthy();
+    expect(lightboxImg?.getAttribute('src') || '').not.toContain('javascript:');
+  });
 });

@@ -89,4 +89,40 @@ describe('carrossel da prévia de produto', () => {
     act(() => container!.querySelector<HTMLButtonElement>('[aria-label="Ver próxima foto"]')!.click());
     expect(container!.querySelector('img')?.getAttribute('src')).toBe('https://cdn.example/detail.webp');
   });
+
+  it('preserva swipe horizontal sobre a foto sem abrir o lightbox e permite clique curto para ampliar', () => {
+    render(product);
+    const expandButton = container!.querySelector<HTMLButtonElement>('[aria-label="Ampliar foto 1 de 2 de Caderno floral"]')!;
+    expect(expandButton).toBeTruthy();
+
+    const makeTouchEvent = (type: string, clientX: number, clientY: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'touches', { value: [{ clientX, clientY }] });
+      Object.defineProperty(event, 'changedTouches', { value: [{ clientX, clientY }] });
+      return event;
+    };
+
+    // Swipe para a esquerda sobre a foto: navega para foto 2 e suprime o clique residual
+    act(() => {
+      expandButton.dispatchEvent(makeTouchEvent('touchstart', 220, 120));
+      expandButton.dispatchEvent(makeTouchEvent('touchend', 120, 120));
+      expandButton.click();
+    });
+    expect(container!.textContent).toContain('2 de 2');
+    expect(document.body.querySelector('[aria-label="Fechar visualização"]')).toBeNull();
+
+    // Seta esquerda com foco no botão de ampliação volta para foto 1
+    const expandButton2 = container!.querySelector<HTMLButtonElement>('[aria-label="Ampliar foto 2 de 2 de Caderno floral"]')!;
+    act(() => {
+      expandButton2.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(container!.textContent).toContain('1 de 2');
+
+    // Clique curto (sem swipe) abre o lightbox
+    const expandButton1 = container!.querySelector<HTMLButtonElement>('[aria-label="Ampliar foto 1 de 2 de Caderno floral"]')!;
+    act(() => {
+      expandButton1.click();
+    });
+    expect(document.body.querySelector('[aria-label="Fechar visualização"]')).toBeTruthy();
+  });
 });

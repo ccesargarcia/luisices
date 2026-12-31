@@ -9,6 +9,7 @@ import {
   DialogPortal,
   DialogTitle,
 } from '../ui/dialog';
+import { SafeImg } from '../SafeMedia';
 
 export interface GalleryLightboxImage {
   id: string;
@@ -140,7 +141,7 @@ export function GalleryImageLightbox({
 
           <div className="relative flex w-full flex-1 items-center justify-center overflow-hidden px-2 pb-4 sm:px-14">
             {currentImage && !failedIds.has(currentImage.id) ? (
-              <img
+              <SafeImg
                 src={currentImage.url}
                 alt={currentImage.alt || `${title}, foto ${safeIndex + 1} de ${images.length}`}
                 onError={() => setFailedIds((prev) => new Set(prev).add(currentImage.id))}

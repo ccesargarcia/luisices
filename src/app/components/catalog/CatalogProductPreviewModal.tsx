@@ -85,6 +85,7 @@ export function CatalogProductPreviewModal({
   const [failedImageIds, setFailedImageIds] = useState<Set<string>>(() => new Set());
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const didSwipeRef = useRef(false);
   const images = product?.images?.length
     ? product.images
     : product?.imageUrl ? [{ id: 'cover', url: product.imageUrl }] : [];
@@ -112,6 +113,7 @@ export function CatalogProductPreviewModal({
     const deltaX = touch.clientX - start.x;
     const deltaY = touch.clientY - start.y;
     if (Math.abs(deltaX) < 40 || Math.abs(deltaX) < Math.abs(deltaY) * 1.2) return;
+    didSwipeRef.current = true;
     goToImage(currentIndex + (deltaX < 0 ? 1 : -1));
   }
 
@@ -159,12 +161,17 @@ export function CatalogProductPreviewModal({
           aria-label={`Fotos de ${product.name}`}
           tabIndex={0}
           onKeyDown={(event) => {
-            if (event.target !== event.currentTarget && (event.target as HTMLElement).closest('button, a')) return;
+            const interactiveTarget = (event.target as HTMLElement).closest('button, a');
+            if (event.target !== event.currentTarget
+              && interactiveTarget
+              && interactiveTarget.getAttribute('data-carousel-expand') !== 'true') return;
             if (event.key === 'ArrowLeft') { event.preventDefault(); goToImage(currentIndex - 1); }
             if (event.key === 'ArrowRight') { event.preventDefault(); goToImage(currentIndex + 1); }
           }}
           onTouchStart={(event) => {
-            if ((event.target as HTMLElement).closest('button, a')) {
+            didSwipeRef.current = false;
+            const interactiveTarget = (event.target as HTMLElement).closest('button, a');
+            if (interactiveTarget && interactiveTarget.getAttribute('data-carousel-expand') !== 'true') {
               touchStartRef.current = null;
               return;
             }
@@ -176,7 +183,14 @@ export function CatalogProductPreviewModal({
           {currentImage && !failedImageIds.has(currentImage.id) ? (
             <button
               type="button"
-              onClick={() => setLightboxOpen(true)}
+              data-carousel-expand="true"
+              onClick={() => {
+                if (didSwipeRef.current) {
+                  didSwipeRef.current = false;
+                  return;
+                }
+                setLightboxOpen(true);
+              }}
               aria-label={`Ampliar foto ${currentIndex + 1} de ${images.length} de ${product.name}`}
               className="block size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             >
