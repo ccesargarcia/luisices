@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { validateComplexOrderUpdate, buildAuthoritativePaymentHistory } from '../../functions/orders/index.js';
+import {
+  validateComplexOrderUpdate,
+  assertComplexOrderData,
+  buildAuthoritativePaymentHistory,
+} from '../../functions/orders/index.js';
 
 const ownerProfile = {
   role: 'user',
@@ -103,6 +107,55 @@ describe('validação de edição complexa de pedido no servidor', () => {
       .exchangeItems).toHaveLength(20);
     expect(() => validateComplexOrderUpdate({ ...base, exchangeItems: exchange(21) }, order, 'owner', ownerProfile))
       .toThrow(/permuta são inválidos/);
+  });
+
+  it('correção 9: tolera status null/inválido legado em updates que não escrevem exchangeItems, mas rejeita escrita nova e create', () => {
+    const legacyOrder = {
+      ...orderWithItems(5),
+      isExchange: true,
+      payment: {
+        status: 'paid',
+        method: null,
+        totalAmount: 0,
+        paidAmount: 0,
+        remainingAmount: 0,
+      },
+      exchangeItems: [
+        { name: 'Item legado null', quantity: 1, value: 50, status: null },
+        { name: 'Item legado typo', quantity: 1, value: 30, status: 'recieved' },
+      ],
+    };
+
+    // Updates que NÃO escrevem exchangeItems devem ser aceitos
+    expect(validateComplexOrderUpdate({ status: 'completed' }, legacyOrder, 'owner', ownerProfile).status)
+      .toBe('completed');
+    expect(validateComplexOrderUpdate({ notes: 'Observação atualizada' }, legacyOrder, 'owner', ownerProfile).notes)
+      .toBe('Observação atualizada');
+    expect(validateComplexOrderUpdate({ deliveryDate: '2027-02-01' }, legacyOrder, 'owner', ownerProfile).deliveryDate)
+      .toBe('2027-02-01');
+
+    // Update que ESCREVE exchangeItems com status null ou inválido deve ser rejeitado
+    expect(() => validateComplexOrderUpdate({
+      exchangeItems: [{ name: 'Item null', quantity: 1, value: 50, status: null }],
+    }, legacyOrder, 'owner', ownerProfile)).toThrow(/permuta são inválidos/);
+    expect(() => validateComplexOrderUpdate({
+      exchangeItems: [{ name: 'Item inválido', quantity: 1, value: 50, status: 'recieved' }],
+    }, legacyOrder, 'owner', ownerProfile)).toThrow(/permuta são inválidos/);
+
+    // Update que ESCREVE exchangeItems válido (incl. item sem status) deve ser aceito
+    expect(validateComplexOrderUpdate({
+      exchangeItems: [
+        { name: 'Item sem status', quantity: 1, value: 50 },
+        { name: 'Item prometido', quantity: 1, value: 25, status: 'promised' },
+        { name: 'Item recebido', quantity: 1, value: 40, status: 'received' },
+      ],
+    }, legacyOrder, 'owner', ownerProfile).exchangeItems).toHaveLength(3);
+
+    // Create / assertComplexOrderData direto (sem documento herdado) continua estrito
+    expect(() => assertComplexOrderData({
+      ...legacyOrder,
+      exchangeItems: [{ name: 'Novo null', quantity: 1, value: 50, status: null }],
+    }, true)).toThrow(/permuta são inválidos/);
   });
 
   it('nega usuário sem permissão, perfil inativo e alteração de campo privilegiado', () => {

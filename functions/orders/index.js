@@ -388,7 +388,8 @@ function assertQuoteProjectionMatches(submitted, projection) {
   }
 }
 
-function assertComplexOrderData(next, isExchange) {
+function assertComplexOrderData(next, isExchange, options = {}) {
+  const validateExchangeItemStatus = options.validateExchangeItemStatus !== false;
   if (typeof next.price !== 'number' || !Number.isFinite(next.price) || next.price < 0 || next.price > 1000000
     || !Number.isSafeInteger(next.quantity) || next.quantity < 1 || next.quantity > 10000) {
     throw new HttpsError('invalid-argument', 'Preço ou quantidade do pedido inválidos.');
@@ -484,7 +485,7 @@ function assertComplexOrderData(next, isExchange) {
       || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 10000
       || (item.value != null && (typeof item.value !== 'number' || !Number.isFinite(item.value)
         || item.value < 0 || item.value > 1000000))
-      || (item.status !== undefined && item.status !== 'promised' && item.status !== 'received')))) {
+      || (validateExchangeItemStatus && item.status !== undefined && item.status !== 'promised' && item.status !== 'received')))) {
     throw new HttpsError('invalid-argument', 'Itens recebidos na permuta são inválidos.');
   }
   if (next.cardColor != null && (typeof next.cardColor !== 'string' || next.cardColor.length > 50)) {
@@ -517,7 +518,10 @@ function validateComplexOrderUpdate(updates, order, uid, profile) {
   } else if (changesItemTotals && updates.items === null && Array.isArray(order.items)) {
     throw new HttpsError('invalid-argument', 'Não é permitido remover os itens estruturados do pedido.');
   }
-  return assertComplexOrderData(next, next.isExchange);
+  const writesExchangeItems = Object.prototype.hasOwnProperty.call(updates, 'exchangeItems');
+  return assertComplexOrderData(next, next.isExchange, {
+    validateExchangeItemStatus: writesExchangeItems,
+  });
 }
 
 /**
@@ -1889,6 +1893,7 @@ module.exports = {
   backfillSalesLedger,
   handleBackfillSalesLedger,
   validateComplexOrderUpdate,
+  assertComplexOrderData,
   buildAuthoritativePaymentHistory,
   compressPaymentHistory,
   handleUpdateComplexOrder,
