@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ExchangeItem, Order } from '../../types';
+import { Order } from '../../types';
 import { firebaseOrderService } from '../../../services/firebaseOrderService';
 import {
+  buildExchangeItemsForSave,
+  EditableExchangeItem,
   isExchangeManuallySettled,
+  mapOrderExchangeItemsToEditable,
   setExchangeSettledMarker,
   stripExchangeSettledMarker,
   getExchangeOrderCompensationDetail,
@@ -41,14 +44,6 @@ interface ExchangeReturnDialogProps {
   partnerName: string;
   orders: Order[];
   initialOrderId?: string | null;
-}
-
-interface EditableExchangeItem {
-  name: string;
-  quantity: string;
-  value: string;
-  status: 'promised' | 'received';
-  receivedAt?: string | null;
 }
 
 export function ExchangeReturnDialog({
@@ -92,17 +87,7 @@ export function ExchangeReturnDialog({
 
   useEffect(() => {
     if (!open || !selectedOrder) return;
-    const loadedItems: EditableExchangeItem[] =
-      selectedOrder.exchangeItems && selectedOrder.exchangeItems.length > 0
-        ? selectedOrder.exchangeItems.map((item) => ({
-            name: item.name,
-            quantity: String(item.quantity || 1),
-            value: item.value != null ? Number(item.value).toFixed(2).replace('.', ',') : '',
-            status: item.status === 'received' ? 'received' : 'promised',
-            receivedAt: item.receivedAt || null,
-          }))
-        : [{ name: '', quantity: '1', value: '', status: 'received' }];
-    setItems(loadedItems);
+    setItems(mapOrderExchangeItemsToEditable(selectedOrder.exchangeItems));
     setNotes(stripExchangeSettledMarker(selectedOrder.exchangeNotes));
     setSettled(isExchangeManuallySettled(selectedOrder));
   }, [open, selectedOrder?.id]);
@@ -132,29 +117,10 @@ export function ExchangeReturnDialog({
   const handleSave = async () => {
     if (!selectedOrder || saving) return;
 
-    const validItems: ExchangeItem[] = [];
-    for (const item of items) {
-      const name = item.name.trim();
-      if (!name) continue;
-      const trimmedQty = item.quantity.trim();
-      const qty = trimmedQty ? Number(trimmedQty) : Number.NaN;
-      if (!Number.isInteger(qty) || qty < 1 || qty > 10000) {
-        toast.error(`Informe uma quantidade inteira válida para "${name}".`);
-        return;
-      }
-      const parsedValue = item.value.trim() ? parseDecimalMoneyInput(item.value) : null;
-      if (item.value.trim() && parsedValue === null) {
-        toast.error(`Informe um valor válido para "${name}".`);
-        return;
-      }
-      const isReceived = item.status === 'received';
-      validItems.push({
-        name,
-        quantity: qty,
-        ...(parsedValue !== null ? { value: parsedValue } : {}),
-        status: item.status,
-        ...(isReceived ? { receivedAt: item.receivedAt || new Date().toISOString() } : {}),
-      });
+    const { items: validItems, error } = buildExchangeItemsForSave(items, parseDecimalMoneyInput);
+    if (error) {
+      toast.error(error);
+      return;
     }
 
     if (validItems.length > MAX_ORDER_ITEMS) {
@@ -203,6 +169,7 @@ export function ExchangeReturnDialog({
           ...row,
           status: nextStatus,
           receivedAt: nextStatus === 'received' ? (row.receivedAt || new Date().toISOString()) : null,
+          wasInitiallyReceived: nextStatus === 'promised' ? false : row.wasInitiallyReceived,
         };
       }),
     );

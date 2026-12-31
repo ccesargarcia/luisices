@@ -22,6 +22,7 @@ import { httpsCallable } from 'firebase/functions';
 import { Order, OrderItem, OrderStatus, ProductionStep, ProductionWorkflow } from '../app/types';
 import { parseDecimalMoneyInput } from '../app/utils/parseDecimalMoneyInput';
 import { normalizeOrderItems } from '../app/utils/normalizeOrderItems';
+import { isExchangeItemStatusValid } from '../app/utils/exchanges';
 import { MAX_ORDER_ITEMS, MAX_ORDER_TAGS } from '../app/utils/orderLimits';
 import { canArchiveOrder } from '../app/utils/orderArchiveGate';
 import { firebaseLedgerService } from './firebaseLedgerService';
@@ -363,8 +364,9 @@ export class FirebaseOrderService {
       for (const item of data.exchangeItems) {
         if (!item || typeof item.name !== 'string' || !item.name.trim() || item.name.trim().length > 200 ||
             !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 10000 ||
-            (item.value != null && (typeof item.value !== 'number' || !Number.isFinite(item.value) || item.value < 0 || item.value > 1000000))) {
-          throw new Error('Confira os itens recebidos: nome, quantidade e valor precisam ser válidos.');
+            (item.value != null && (typeof item.value !== 'number' || !Number.isFinite(item.value) || item.value < 0 || item.value > 1000000)) ||
+            !isExchangeItemStatusValid(item.status)) {
+          throw new Error('Confira os itens recebidos: nome, quantidade, valor e status precisam ser válidos.');
         }
       }
     }

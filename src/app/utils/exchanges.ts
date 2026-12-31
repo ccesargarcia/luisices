@@ -62,30 +62,127 @@ export function getExchangeItemsValue(items?: ExchangeItem[] | null): number {
   return sumExchangeItemsCents(items) / 100;
 }
 
+export interface EditableExchangeItem {
+  name: string;
+  quantity: string;
+  value: string;
+  status: 'promised' | 'received';
+  receivedAt?: string | null;
+  /** Indica se o item já estava recebido no documento persistido (`'received'` ou legado `undefined`). */
+  wasInitiallyReceived?: boolean;
+}
+
 /**
- * Retorna apenas os itens combinados/prometidos (inclui registros legados sem status).
+ * Valida o campo `status` de um `ExchangeItem`.
+ * Aceita apenas `undefined` (legado), `'promised'` ou `'received'`.
+ * Rejeita `null`, strings inválidas ou outros tipos.
+ */
+export function isExchangeItemStatusValid(status: unknown): status is undefined | 'promised' | 'received' {
+  return status === undefined || status === 'promised' || status === 'received';
+}
+
+/**
+ * Regra única de recebimento: somente `status === 'received'` ou legado sem `status` (`undefined`).
+ * Todo o restante (`'promised'`, `null`, string inválida) é tratado como combinado/promised.
+ */
+export function isExchangeItemReceived(item: Pick<ExchangeItem, 'status'>): boolean {
+  return item.status === undefined || item.status === 'received';
+}
+
+/**
+ * Mapeia os itens persistidos de uma permuta para o estado editável do diálogo de retorno.
+ * Itens legados sem `status` (`undefined`) ou `'received'` são preservados como `'received'`;
+ * `'promised'`, `null` ou valores inválidos vão para `'promised'`.
+ */
+export function mapOrderExchangeItemsToEditable(items?: ExchangeItem[] | null): EditableExchangeItem[] {
+  if (!items || items.length === 0) {
+    return [{ name: '', quantity: '1', value: '', status: 'received', wasInitiallyReceived: false }];
+  }
+  return items.map((item) => {
+    const initiallyReceived = isExchangeItemReceived(item);
+    return {
+      name: item.name,
+      quantity: String(item.quantity || 1),
+      value: item.value != null ? Number(item.value).toFixed(2).replace('.', ',') : '',
+      status: initiallyReceived ? 'received' : 'promised',
+      receivedAt: item.receivedAt || null,
+      wasInitiallyReceived: initiallyReceived,
+    };
+  });
+}
+
+/**
+ * Monta os `ExchangeItem` prontos para persistência no diálogo de retorno.
+ * `receivedAt` só é carimbado com `nowIso` quando o item transiciona para `'received'`
+ * (ou é adicionado novo como recebido); itens que já estavam recebidos (`'received'`
+ * ou legado `undefined`) preservam o `receivedAt` original — inclusive `null`.
+ */
+export function buildExchangeItemsForSave(
+  editableItems: EditableExchangeItem[],
+  parseValue: (raw: string) => number | null,
+  nowIso: string = new Date().toISOString(),
+): { items: ExchangeItem[]; error?: string } {
+  const validItems: ExchangeItem[] = [];
+  for (const item of editableItems) {
+    const name = item.name.trim();
+    if (!name) continue;
+    const trimmedQty = item.quantity.trim();
+    const qty = trimmedQty ? Number(trimmedQty) : Number.NaN;
+    if (!Number.isInteger(qty) || qty < 1 || qty > 10000) {
+      return { items: [], error: `Informe uma quantidade inteira válida para "${name}".` };
+    }
+    const parsedValue = item.value.trim() ? parseValue(item.value) : null;
+    if (item.value.trim() && parsedValue === null) {
+      return { items: [], error: `Informe um valor válido para "${name}".` };
+    }
+    const isReceived = item.status === 'received';
+    if (isReceived) {
+      const receivedAt = item.wasInitiallyReceived
+        ? (item.receivedAt ?? null)
+        : (item.receivedAt || nowIso);
+      validItems.push({
+        name,
+        quantity: qty,
+        ...(parsedValue !== null ? { value: parsedValue } : {}),
+        status: 'received',
+        receivedAt,
+      });
+    } else {
+      validItems.push({
+        name,
+        quantity: qty,
+        ...(parsedValue !== null ? { value: parsedValue } : {}),
+        status: 'promised',
+      });
+    }
+  }
+  return { items: validItems };
+}
+
+/**
+ * Retorna os itens combinados/prometidos (`'promised'` explícito, `null` ou valor inválido).
+ * Registros legados sem `status` (`undefined`) são considerados recebidos.
  */
 export function getExchangePromisedItems(items?: ExchangeItem[] | null): ExchangeItem[] {
-  return (items || []).filter((item) => item.status !== 'received');
+  return (items || []).filter((item) => !isExchangeItemReceived(item));
 }
 
 /**
- * Retorna apenas os itens efetivamente recebidos e confirmados.
+ * Retorna os itens recebidos: estritamente `status === 'received'` ou legado sem `status` (`undefined`).
  */
 export function getExchangeReceivedItems(items?: ExchangeItem[] | null): ExchangeItem[] {
-  return (items || []).filter((item) => item.status === 'received');
+  return (items || []).filter(isExchangeItemReceived);
 }
 
 /**
- * Valor total da contrapartida combinada/prometida (exclui itens já confirmados como recebidos).
+ * Valor total da contrapartida combinada/prometida (inclui valores inválidos/`null` por segurança).
  */
 export function getExchangePromisedItemsValue(items?: ExchangeItem[] | null): number {
   return sumExchangeItemsCents(getExchangePromisedItems(items)) / 100;
 }
 
 /**
- * Valor total da contrapartida EFETIVAMENTE recebida e confirmada.
- * Itens legados sem `status` NÃO são contabilizados como recebidos.
+ * Valor total da contrapartida recebida (`status === 'received'` ou legado sem `status`).
  */
 export function getExchangeReceivedItemsValue(items?: ExchangeItem[] | null): number {
   return sumExchangeItemsCents(getExchangeReceivedItems(items)) / 100;
@@ -93,8 +190,9 @@ export function getExchangeReceivedItemsValue(items?: ExchangeItem[] | null): nu
 
 /**
  * Calcula o detalhamento completo da compensação de um pedido de permuta.
- * - Saldo = efetivamente recebido - valor entregue.
- * - Itens prometidos ou legados sem confirmação não reduzem o saldo em aberto.
+ * - Saldo = recebido - valor entregue.
+ * - Itens `promised` explícitos ou com status inválido não reduzem o saldo em aberto;
+ *   itens legados sem `status` (`undefined`) contam como recebidos.
  * - Quitação manual (`[Compensada]`) é distinguida da compensação por valor.
  */
 export function getExchangeOrderCompensationDetail(
@@ -104,7 +202,8 @@ export function getExchangeOrderCompensationDetail(
   const promisedCents = sumExchangeItemsCents(getExchangePromisedItems(order.exchangeItems));
   const receivedItems = getExchangeReceivedItems(order.exchangeItems);
   const receivedCents = sumExchangeItemsCents(receivedItems);
-  const hasUnconfirmedLegacyItems = (order.exchangeItems || []).some((item) => item.status === undefined);
+  // Regra de migração: item legado sem status é considerado recebido, nunca "não confirmado".
+  const hasUnconfirmedLegacyItems = false;
 
   const deliveredTotal = deliveredCents / 100;
   const promisedTotal = promisedCents / 100;

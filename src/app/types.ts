@@ -147,7 +147,7 @@ export interface ExchangeItem {
   name: string;
   quantity: number;
   value?: number; // valor estimado (combinado ou recebido)
-  /** 'promised' = combinado/previsto; 'received' = efetivamente recebido. Ausente em registros legados (tratado como combinado). */
+  /** 'promised' = combinado/previsto; 'received' = efetivamente recebido. Ausente em registros legados (tratado como recebido por regra de migração). */
   status?: 'promised' | 'received';
   receivedAt?: string | null;
 }
