@@ -16,6 +16,7 @@ import {
   orderBy,
   Timestamp,
   writeBatch,
+  type DocumentSnapshot,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { auth, db, functions } from '../lib/firebase';
@@ -115,7 +116,7 @@ class FirebaseStoreProductService {
       price: Number(data.price ?? data.unitPrice ?? 0),
       category: data.category || 'Geral',
       description: data.description || '',
-      imageUrl: images[0]?.url || toPublicCdnUrl(data.imageUrl || data.photoUrl) || undefined,
+      imageUrl: toPublicCdnUrl(images[0]?.url || data.imageUrl || data.photoUrl) || undefined,
       images,
       galleryRevision: Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0 ? data.galleryRevision : 0,
       leadTimeDays: data.leadTimeDays ? Number(data.leadTimeDays) : 5,
@@ -159,7 +160,16 @@ class FirebaseStoreProductService {
   async getStoreProductDraft(id: string): Promise<StoreProduct | null> {
     const currentUid = auth.currentUser?.uid || null;
     if (!currentUid) throw new Error('Sessão necessária para recuperar o rascunho do produto.');
-    const snapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
+    let snapshot: DocumentSnapshot;
+    try {
+      snapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
+    } catch (error) {
+      // Mesma classe do createStoreProduct: pro perfil só-criação, a
+      // leitura de um rascunho inexistente (ou alheio) é negada — não há
+      // rascunho recuperável, e a tentativa de criação decide o resto.
+      if ((error as { code?: string })?.code === 'permission-denied') return null;
+      throw error;
+    }
     if (!snapshot.exists()) return null;
     const data = snapshot.data();
     if (data.userId !== currentUid) throw new Error('Este rascunho não pertence à sessão atual.');
@@ -257,8 +267,11 @@ class FirebaseStoreProductService {
     for (const value of rawImages) {
       let image: StoreProductGalleryImage | null = null;
       if (typeof value === 'string') {
-        const url = toPublicCdnUrl(value);
-        image = { id: stableLegacyGalleryId(url), url, storagePath: null };
+        // Representação de commit: a URL persistida é preservada EXATA — a
+        // function compara a foto legada com a string gravada. Normalizar
+        // pra CDN aqui reescreveria a capa e o commit seria rejeitado como
+        // "remoção de legada" (achado #499 P2). CDN é só exibição (mapDoc).
+        image = { id: stableLegacyGalleryId(value), url: value, storagePath: null };
       } else if (value && typeof value === 'object' && !Array.isArray(value)
         && typeof value.id === 'string' && typeof value.url === 'string'
         && (typeof value.storagePath === 'string' || value.storagePath === null)) {
@@ -274,7 +287,7 @@ class FirebaseStoreProductService {
     const legacyCover = typeof product.imageUrl === 'string' ? product.imageUrl : product.photoUrl;
     const hasCanonicalObjects = rawImages.some((value: unknown) => value && typeof value === 'object' && !Array.isArray(value));
     if (!hasCanonicalObjects && typeof legacyCover === 'string') {
-      const url = toPublicCdnUrl(legacyCover);
+      const url = legacyCover;
       try {
         if (new URL(url).protocol === 'https:') {
           const existingIndex = images.findIndex((image) => image.url === url);
@@ -308,8 +321,22 @@ class FirebaseStoreProductService {
     let productRef;
     if (stableDraftId) {
       productRef = doc(db, STORE_PRODUCTS_COLLECTION, stableDraftId);
-      const existing = await getDoc(productRef);
-      if (existing.exists()) {
+      // A checagem de existência é uma LEITURA, e a regra de leitura de um
+      // perfil só-criação exige o documento e o dono (resource.data.userId):
+      // pra documento inexistente — e pra produto de outro usuário — o
+      // getDoc é NEGADO. Nos dois casos quem decide é a tentativa de
+      // criação logo abaixo: set em documento novo é `create` (permitido
+      // ao perfil); set sobre produto alheio é `update` (negado pelas
+      // Rules, sem vazar nem sobrescrever). Erro que não seja
+      // permission-denied continua propagando.
+      let existing: DocumentSnapshot | null = null;
+      try {
+        existing = await getDoc(productRef);
+      } catch (error) {
+        if ((error as { code?: string })?.code !== 'permission-denied') throw error;
+        existing = null;
+      }
+      if (existing?.exists()) {
         const existingData = existing.data();
         if (existingData.userId !== currentUid) throw new Error('O identificador deste rascunho já pertence a outro produto.');
         if (!sameCreatePayload(existingData, payload)) {
@@ -433,11 +460,17 @@ class FirebaseStoreProductService {
       const product = productSnapshot.data();
       const currentImages = this.normalizeStoredGalleryImages(product);
       const normalizedCover = typeof imageUrl === 'string' ? toPublicCdnUrl(imageUrl) : null;
+      // A capa pode chegar na forma CDN enquanto a foto persistida está na
+      // URL crua (ou vice-versa): o casamento é pela forma CDN (chave de
+      // equivalência), mas a entrada encontrada mantém a URL PERSISTIDA —
+      // é ela que a function confere no commit.
+      const isCover = (image: StoreProductGalleryImage) => normalizedCover !== null
+        && toPublicCdnUrl(image.url) === normalizedCover;
       const images = normalizedCover
         ? [
-          currentImages.find((image) => image.url === normalizedCover)
+          currentImages.find(isCover)
             || { id: `external-${secureRandomId(24)}`, url: normalizedCover, storagePath: null },
-          ...currentImages.filter((image) => image.url !== normalizedCover),
+          ...currentImages.filter((image) => !isCover(image)),
         ].slice(0, 6)
         : currentImages.slice(1, 6);
       const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;

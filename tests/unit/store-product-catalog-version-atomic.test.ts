@@ -333,3 +333,60 @@ describe('Fase 1 — catalogVersion atômico com a escrita do produto', () => {
     expect(mocks.getDoc).not.toHaveBeenCalled();
   });
 });
+
+describe('Correção #499 P1 — perfil só-criação e a checagem de existência do rascunho', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.state.batches = [];
+    mocks.state.commitBehavior = null;
+  });
+
+  it('createStoreProduct: getDoc negado (permission-denied) NÃO trava a criação — a tentativa de criar decide', async () => {
+    // Perfil só-create: a regra de leitura exige resource (dono), então o
+    // getDoc de existência é negado tanto pra doc inexistente quanto pra
+    // produto alheio. A criação prossegue: set em doc novo é create
+    // (permitido); set sobre produto alheio é update (negado pelas Rules).
+    mocks.getDoc.mockRejectedValue(Object.assign(
+      new Error('Missing or insufficient permissions.'),
+      { code: 'permission-denied' },
+    ));
+
+    const created = await firebaseStoreProductService.createStoreProduct(
+      { name: 'Caderno', price: 12 },
+      'draft-product-0003',
+    );
+
+    const batch = expectSingleAtomicCommit();
+    expect(batch.ops).toContainEqual({
+      type: 'set',
+      ref: expect.objectContaining({ path: 'storeProducts/draft-product-0003' }),
+      data: expect.objectContaining({ name: 'Caderno' }),
+      options: undefined,
+    });
+    expect(batch.ops).toContainEqual(SETTINGS_OP);
+    expect(created.id).toBe('draft-product-0003');
+  });
+
+  it('createStoreProduct: erro de leitura que NÃO é permission-denied propaga e nada é escrito', async () => {
+    mocks.getDoc.mockRejectedValue(Object.assign(
+      new Error('backend unavailable'),
+      { code: 'unavailable' },
+    ));
+
+    await expect(firebaseStoreProductService.createStoreProduct(
+      { name: 'Caderno', price: 12 },
+      'draft-product-0004',
+    )).rejects.toThrow('backend unavailable');
+    expect(mocks.state.batches).toHaveLength(0);
+  });
+
+  it('getStoreProductDraft: leitura negada devolve null (rascunho não recuperável) em vez de travar o fluxo', async () => {
+    mocks.getDoc.mockRejectedValue(Object.assign(
+      new Error('Missing or insufficient permissions.'),
+      { code: 'permission-denied' },
+    ));
+
+    await expect(firebaseStoreProductService.getStoreProductDraft('draft-product-0005'))
+      .resolves.toBeNull();
+  });
+});
