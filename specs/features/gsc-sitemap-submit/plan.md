@@ -23,6 +23,8 @@ Gatilhos Firestore de produção observam mudanças em `storeProducts/{productId
 ## Segurança e integridade
 
 - OAuth ADC do service account Cloud Functions; sem chave JSON/segredo no repositório.
+- O primeiro deploy de produção exige os vínculos IAM de Pub/Sub/Eventarc/Cloud Run descritos no [runbook de rollback](./rollback.md); Dev/Beta não recebem os exports nem esses gatilhos.
+- A API `searchconsole.googleapis.com` deve estar habilitada no projeto e o service account runtime deve ter permissão Full na propriedade `sc-domain:luisices.com.br`.
 - Verificação dupla do projeto dentro do export e da função de submissão.
 - `401/403` bloqueiam o token atual e geram log de autorização; erros transitórios ficam pendentes para o próximo ciclo.
 - O flush verifica os URLs dos produtos alterados e, ao republicar a loja, todas as URLs públicas do catálogo; ao despublicar, confirma que só resta `/loja`. Deixa os eventos pendentes quando a cache ainda está desatualizada.

@@ -18,6 +18,33 @@ As funções existem somente no projeto `papelaria-dashboard`, região
 Dev e Beta não exportam essas funções. A feature não altera o XML servido pelo
 Worker nem os cabeçalhos `noindex` desses ambientes.
 
+## Pré-requisitos IAM de produção
+
+No primeiro deploy, o Firebase CLI exigiu os seguintes vínculos no projeto
+`papelaria-dashboard` para Pub/Sub/Eventarc/Cloud Run:
+
+- `roles/iam.serviceAccountTokenCreator` para
+  `service-789537219751@gcp-sa-pubsub.iam.gserviceaccount.com`;
+- `roles/run.invoker` para
+  `789537219751-compute@developer.gserviceaccount.com`;
+- `roles/eventarc.eventReceiver` para
+  `789537219751-compute@developer.gserviceaccount.com`.
+
+O projeto também precisa ter a API `searchconsole.googleapis.com` habilitada.
+Ela foi habilitada durante a validação de produção; sem ela, o PUT do sitemap
+retornou 403. A identidade runtime é
+`789537219751-compute@developer.gserviceaccount.com` e precisa ter permissão
+Full na propriedade `sc-domain:luisices.com.br` do Search Console.
+
+Esses vínculos já foram aplicados para viabilizar este deploy. A reversão das
+Functions não os remove. Mantenha-os durante o rollback: o service account
+padrão também pode servir outras Functions ou integrações do projeto. Só remova
+um vínculo depois de confirmar que nenhum recurso ativo depende dele e de
+registrar a decisão na revisão de IAM do projeto.
+O rollback das Functions também não desabilita a Search Console API. Mantenha-a
+habilitada, a menos que uma auditoria confirme que nenhum outro recurso do
+projeto a utiliza.
+
 ## Sinais para iniciar rollback
 
 Iniciar rollback se o deploy falhar parcialmente, se houver erro persistente de
@@ -78,6 +105,7 @@ firebase functions:list --project papelaria-dashboard
 
 Essa contenção remove os gatilhos Firestore e o agendador; não apaga documentos
 da fila nem altera o sitemap público.
+Ela também não altera os vínculos IAM listados acima.
 
 O Firebase CLI também remove implicitamente, durante `firebase deploy`, funções
 que deixaram de existir nos arquivos de origem. A confirmação explícita do
