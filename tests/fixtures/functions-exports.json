@@ -126,5 +126,10 @@
   ],
   "./media/gallery": [
     "galleryMedia"
+  ],
+  "./orders/gscSitemapSubmission": [
+    "queueStoreProductSitemapChange",
+    "queueStorePublicationSitemapChange",
+    "flushStorefrontSitemapSubmission"
   ]
 }

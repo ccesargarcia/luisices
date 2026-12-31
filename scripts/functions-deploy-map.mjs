@@ -10,6 +10,12 @@ export const DEV_ONLY_SANDBOX_FUNCTIONS = [
   'createSuperfreteLabel',
 ];
 
+export const PROD_ONLY_FUNCTIONS = [
+  'queueStoreProductSitemapChange',
+  'queueStorePublicationSitemapChange',
+  'flushStorefrontSitemapSubmission',
+];
+
 export const DOMAIN_FUNCTIONS = {
   whatsapp: [
     'sendWhatsAppDirectMessage',
@@ -56,6 +62,9 @@ export const DOMAIN_FUNCTIONS = {
     'softDeleteOrder',
     'submitPublicCatalogOrder',
     'getPublicCatalogProducts',
+    'queueStoreProductSitemapChange',
+    'queueStorePublicationSitemapChange',
+    'flushStorefrontSitemapSubmission',
   ],
   superfrete: [
     'calculateSuperfreteShipping',
@@ -236,7 +245,7 @@ export function getDomainChunks(domain, env = 'prod') {
         ...DOMAIN_FUNCTIONS.ordersCore,
         ...(isDev ? DOMAIN_FUNCTIONS.superfrete : []),
         ...DOMAIN_FUNCTIONS.media,
-      ];
+      ].filter((name) => !isDev || !PROD_ONLY_FUNCTIONS.includes(name));
       return [
         { label: 'Pedidos', functions: orderFns },
         { label: 'Acompanhamento', functions: [...DOMAIN_FUNCTIONS.tracking] },
@@ -255,7 +264,7 @@ export function getDomainChunks(domain, env = 'prod') {
 }
 
 /**
- * Retorna os chunks do fallback particionado completo (63 funções em dev, 61 em prod).
+ * Retorna os chunks do fallback particionado completo (72 funções em Dev e 73 em produção).
  * @param {'dev' | 'prod'} env
  * @returns {Array<{ label: string, functions: string[], targets: string }>}
  */
@@ -271,7 +280,7 @@ export function getFallbackChunks(env = 'prod') {
       functions: [
         ...DOMAIN_FUNCTIONS.ordersCore,
         ...(isDev ? DOMAIN_FUNCTIONS.superfrete : []),
-      ],
+      ].filter((name) => !isDev || !PROD_ONLY_FUNCTIONS.includes(name)),
     },
     { label: 'Acompanhamento', functions: [...DOMAIN_FUNCTIONS.tracking] },
     { label: 'Usuários', functions: [...DOMAIN_FUNCTIONS.users] },
@@ -330,6 +339,9 @@ export function resolveDeployPlan(scope, env = 'prod') {
   const explicitFns = tokens.map((t) => t.replace(/^functions:/, '')).filter(Boolean);
   if (env === 'prod' && explicitFns.some((fn) => DEV_ONLY_SANDBOX_FUNCTIONS.includes(fn))) {
     throw new Error('A integração SuperFrete Sandbox só pode ser publicada no ambiente dev.');
+  }
+  if (env === 'dev' && explicitFns.some((fn) => PROD_ONLY_FUNCTIONS.includes(fn))) {
+    throw new Error('A integração Google Search Console só pode ser publicada em produção.');
   }
 
   return {

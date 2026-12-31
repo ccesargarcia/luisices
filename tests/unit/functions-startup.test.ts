@@ -27,6 +27,20 @@ function checkStartup(script: string, extraEnv: Record<string, string> = {}) {
 }
 
 describe('inicialização das Functions com SDK real', () => {
+  it('não exporta submissões GSC em Dev/Beta e exporta os gatilhos somente em produção', () => {
+    checkStartup(`
+      assert.equal(Object.hasOwn(functions, 'queueStoreProductSitemapChange'), false);
+      assert.equal(Object.hasOwn(functions, 'queueStorePublicationSitemapChange'), false);
+      assert.equal(Object.hasOwn(functions, 'flushStorefrontSitemapSubmission'), false);
+    `, { GCLOUD_PROJECT: 'luisices-dev' });
+
+    checkStartup(`
+      assert.equal(typeof functions.queueStoreProductSitemapChange, 'function');
+      assert.equal(typeof functions.queueStorePublicationSitemapChange, 'function');
+      assert.equal(typeof functions.flushStorefrontSitemapSubmission, 'function');
+    `, { GCLOUD_PROJECT: 'papelaria-dashboard' });
+  }, 15000);
+
   it('getAiUsage não carrega fábricas ou dependências do chat/Gemini', () => {
     checkStartup(`
       const handler = functions.getAiUsage;
@@ -590,7 +604,8 @@ describe('inicialização das Functions com SDK real', () => {
       (async () => {
         const domains = ${JSON.stringify(exportsByDomain)};
         const domainEntries = Object.entries(domains).filter(([domain]) =>
-          domain !== './orders/superfrete' || ${sandbox});
+          (domain !== './orders/superfrete' || ${sandbox}) &&
+          (domain !== './orders/gscSitemapSubmission' || ${project === 'papelaria-dashboard' && !emulator}));
         const expected = domainEntries.flatMap(([, names]) => names);
         assert.deepEqual(Object.keys(functions).sort(), expected.sort());
         for (const [domain, names] of domainEntries) {

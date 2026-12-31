@@ -55,7 +55,7 @@ async function sha256Hex(blob: Blob): Promise<string> {
 }
 
 const DOWNLOAD_URL =
-  'https://firebasestorage.googleapis.com/v0/b/bucket/o/users%2Fuser-1%2Fwhatsapp-notices%2Fx.webp?alt=media&token=t';
+  'https://cdn-dev.luisices.com.br/users/user-1/whatsapp-notices/x.webp?alt=media&token=t';
 
 describe('FirebaseStorageService.uploadNoticeCustomImage', () => {
   let objectExists: boolean;
