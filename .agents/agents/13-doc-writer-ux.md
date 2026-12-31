@@ -1,6 +1,6 @@
 ---
 name: doc-writer-ux
-aliases: [docs, doc, ux]
+aliases: [docs, doc, ux, dona-neves]
 role: Technical Writer & UX/Produto (PT-BR)
 tier: sob-demanda
 ---

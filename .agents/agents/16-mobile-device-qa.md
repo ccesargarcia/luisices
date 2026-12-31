@@ -1,6 +1,6 @@
 ---
 name: mobile-device-qa
-aliases: [mobile, aparelho, device-qa]
+aliases: [mobile, aparelho, device-qa, malicha]
 role: Mobile & Device QA Specialist
 tier: sob-demanda
 ---

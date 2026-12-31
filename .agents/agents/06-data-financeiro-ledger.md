@@ -1,6 +1,6 @@
 ---
 name: data-financeiro-ledger
-aliases: [ledger, financeiro, dados]
+aliases: [ledger, financeiro, dados, quico]
 role: Data, Financeiro & Auditoria de Ledger Specialist
 tier: sob-demanda
 ---

@@ -1,6 +1,6 @@
 ---
 name: qa-test-engineer
-aliases: [qa, testes]
+aliases: [qa, testes, chiquinha]
 role: QA & Test Engineer
 tier: sob-demanda
 ---

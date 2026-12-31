@@ -1,6 +1,6 @@
 ---
 name: po-spec-lead
-aliases: [po, produto, spec]
+aliases: [po, produto, spec, professor-girafales]
 role: Product Owner & Spec Lead
 tier: nucleo-fixo
 ---
