@@ -1,0 +1,128 @@
+name: Migração de fotos legadas da galeria (produção)
+
+# Migração das fotos legadas (pré-galeria canônica) dos produtos da vitrine:
+# copia cada foto legada pro caminho canônico (assetId determinístico,
+# WebP real com a metadata completa da galeria) e faz o commit transacional
+# por produto conferindo galleryRevision. NUNCA apaga objeto legado (a
+# limpeza é etapa separada) e nunca move: só copia + atualiza referências.
+# Modo dry-run (padrão) é somente leitura e produz o plano por produto.
+# O apply exige batch_size e a confirmação digitada MIGRAR-PRODUCAO, grava
+# snapshot pré-apply dos documentos afetados e o ledger por produto
+# (base do rollback) como artefatos da execução.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run (só leitura, plano) ou apply (executa até batch_size produtos)'
+        required: true
+        type: choice
+        options:
+          - dry-run
+          - apply
+        default: dry-run
+      batch_size:
+        description: 'Apply: quantos produtos migrar nesta execução (obrigatório no apply)'
+        required: false
+        type: string
+      confirm_apply:
+        description: 'Apply: digite MIGRAR-PRODUCAO para confirmar a escrita em produção'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-legacy-gallery-prod
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Migrar fotos legadas (produção)
+    if: inputs.mode == 'dry-run' || inputs.confirm_apply == 'MIGRAR-PRODUCAO'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      MIGRATION_OUT_DIR: ${{ github.workspace }}/migration-out
+    steps:
+      - name: Definir caminho da credencial temporária
+        run: echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-migrate-gallery.json" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependências
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund sharp@0.34.5
+
+      - name: Testar classificador e plano (sem rede)
+        run: node --test scripts/audit-legacy-gallery.test.mjs scripts/migrate-legacy-gallery.test.mjs
+
+      - name: Preparar credencial temporária
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD || secrets.PROD_FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
+          if (!raw) {
+            throw new Error('FIREBASE_SERVICE_ACCOUNT_PROD não está configurado.');
+          }
+          const parsed = JSON.parse(raw);
+          if (parsed.project_id !== 'papelaria-dashboard') {
+            throw new Error(
+              `Credencial é do projeto ${parsed.project_id || '(desconhecido)'}, ` +
+                'mas a migração exige papelaria-dashboard. Abortando sem ler nada.',
+            );
+          }
+          fs.writeFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, raw, { mode: 0o600 });
+          console.log('Credencial de produção validada (project_id confere).');
+          NODE
+
+      - name: Executar a migração (modo escolhido)
+        run: |
+          mkdir -p "$MIGRATION_OUT_DIR"
+          ARGS="--project=papelaria-dashboard --confirm-project=papelaria-dashboard --mode=${{ inputs.mode }} --out-dir=$MIGRATION_OUT_DIR"
+          if [ "${{ inputs.mode }}" = "apply" ]; then
+            ARGS="$ARGS --batch-size=${{ inputs.batch_size }}"
+          fi
+          node scripts/migrate-legacy-gallery.mjs $ARGS
+
+      - name: Resumo da migração
+        if: always()
+        run: |
+          {
+            echo '## Migração de fotos legadas — produção'
+            echo ''
+            echo "- Modo: **${{ inputs.mode }}** · Lote: ${{ inputs.batch_size }}"
+            if [ -f "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json" ]; then
+              echo "- Plano (dry-run): produtos $(jq -r '.totals.products' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json") · afetados $(jq -r '.totals.affectedProducts' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json") · prontos $(jq -r '.totals.ready' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json") · pulados $(jq -r '.totals.skip' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json") · cópias planejadas $(jq -r '.totals.copiesPlanned' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json")"
+            fi
+            if [ -f "$MIGRATION_OUT_DIR/ledger-migracao-fotos-legadas.json" ]; then
+              echo "- Apply: tentados $(jq -r '.totals.attempted' "$MIGRATION_OUT_DIR/ledger-migracao-fotos-legadas.json") · migrados $(jq -r '.totals.migrated' "$MIGRATION_OUT_DIR/ledger-migracao-fotos-legadas.json") · conflito de revisão $(jq -r '.totals.skippedConflict' "$MIGRATION_OUT_DIR/ledger-migracao-fotos-legadas.json") · falha de cópia $(jq -r '.totals.failedCopy' "$MIGRATION_OUT_DIR/ledger-migracao-fotos-legadas.json")"
+            fi
+            echo ''
+            echo 'Plano/snapshot/ledger completos no artefato desta execução (snapshot = base do rollback; objetos legados nunca são apagados aqui).'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar artefatos da migração
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: migracao-fotos-legadas-prod-${{ inputs.mode }}
+          path: ${{ env.MIGRATION_OUT_DIR }}
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Remover credencial temporária
+        if: always()
+        run: rm -f "$GOOGLE_APPLICATION_CREDENTIALS"
