@@ -398,7 +398,7 @@ const TOOLS_METADATA = [
         exchangeItems: {
           type: 'array',
           maxItems: 20,
-          description: 'Itens recebidos em troca na permuta (até 20 itens).',
+          description: 'Itens recebidos em troca na permuta (até 20 itens). Omita status para criar como prometido (promised).',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -406,6 +406,8 @@ const TOOLS_METADATA = [
               name: { type: 'string', minLength: 1, maxLength: 200 },
               quantity: { type: 'integer', minimum: 1, maximum: 10000 },
               value: moneyInput('Valor estimado do item recebido (opcional).', { minimum: 0, maximum: 1000000 }),
+              status: { type: 'string', enum: ['promised', 'received'], description: 'Status do item de permuta: promised (prometido, padrão) ou received (já recebido).' },
+              receivedAt: { type: 'string', maxLength: 50, description: 'Data/hora ISO de recebimento do item (opcional, usado quando status é received).' },
             },
           },
         },
@@ -506,7 +508,7 @@ const TOOLS_METADATA = [
         exchangeItems: {
           type: 'array',
           maxItems: 20,
-          description: 'Itens recebidos em troca na permuta (até 20 itens).',
+          description: 'Itens recebidos em troca na permuta (até 20 itens). Ao editar itens existentes, consulte get_order_edit_form e preserve existingIndex, status e receivedAt; omita existingIndex para item novo (nasce como promised).',
           items: {
             type: 'object',
             required: ['name', 'quantity'],
@@ -514,6 +516,9 @@ const TOOLS_METADATA = [
               name: { type: 'string', minLength: 1, maxLength: 200 },
               quantity: { type: 'integer', minimum: 1, maximum: 10000 },
               value: moneyInput('Valor estimado do item recebido (opcional).', { minimum: 0, maximum: 1000000 }),
+              status: { type: 'string', enum: ['promised', 'received'], description: 'Status do item de permuta: promised (prometido) ou received (recebido). Omita com existingIndex para preservar o estado atual.' },
+              receivedAt: { type: 'string', maxLength: 50, description: 'Data/hora ISO de recebimento do item (opcional; preservada automaticamente quando o status permanece received).' },
+              existingIndex: { type: 'integer', minimum: 0, maximum: 19, description: 'Campo interno: índice do item carregado por get_order_edit_form. Preserve ao editar um item existente; omita para item novo.' },
             },
           },
         },

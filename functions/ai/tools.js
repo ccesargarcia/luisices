@@ -39,6 +39,11 @@ function isConfirmed(value) {
   return value === true || value === 'true';
 }
 
+function normalizeExchangeItemStatusForEdit(status) {
+  if (status === undefined) return undefined;
+  return status === 'received' ? 'received' : 'promised';
+}
+
 function getStoredItemUnitPrice(item) {
   const unitPrice = Number(item?.unitPrice);
   if (Number.isFinite(unitPrice) && unitPrice > 0) return unitPrice;
@@ -1795,7 +1800,23 @@ class AiToolsExecutor {
         theme: order.data.theme || '',
         notes: order.data.notes || '',
         isExchange,
-        exchangeItems: Array.isArray(order.data.exchangeItems) ? order.data.exchangeItems : null,
+        exchangeItems: Array.isArray(order.data.exchangeItems)
+          ? order.data.exchangeItems.map((exItem, existingIndex) => {
+              const source = exItem && typeof exItem === 'object' ? exItem : {};
+              const normalizedStatus = normalizeExchangeItemStatusForEdit(source.status);
+              const exReceivedAt = typeof source.receivedAt === 'string' && source.receivedAt.trim()
+                ? source.receivedAt.trim()
+                : undefined;
+              const base = { ...source, existingIndex };
+              delete base.status;
+              delete base.receivedAt;
+              return {
+                ...base,
+                ...(normalizedStatus !== undefined ? { status: normalizedStatus } : {}),
+                ...(exReceivedAt !== undefined ? { receivedAt: exReceivedAt } : {}),
+              };
+            })
+          : null,
         exchangeNotes: typeof order.data.exchangeNotes === 'string' && order.data.exchangeNotes.trim() ? order.data.exchangeNotes : null,
         tags: Array.isArray(order.data.tags) ? order.data.tags : [],
         isArchived: Boolean(order.data.isArchived),
@@ -1977,6 +1998,7 @@ class AiToolsExecutor {
       }
       updates.exchangeNotes = typeof args.exchangeNotes === 'string' ? (args.exchangeNotes.trim() || null) : null;
     }
+    let exchangeItemEntries = null;
     if (args.exchangeItems !== undefined) {
       if (args.exchangeItems === null) {
         updates.exchangeItems = null;
@@ -1986,7 +2008,8 @@ class AiToolsExecutor {
           error.code = 'invalid-argument';
           throw error;
         }
-        updates.exchangeItems = args.exchangeItems.map((exItem) => {
+        const usedExchangeSourceIndexes = new Set();
+        exchangeItemEntries = args.exchangeItems.map((exItem) => {
           const exName = typeof exItem?.name === 'string' ? exItem.name.trim() : '';
           const exQty = Number(exItem?.quantity);
           const hasValue = exItem?.value !== undefined && exItem?.value !== null;
@@ -1996,21 +2019,39 @@ class AiToolsExecutor {
           const exReceivedAt = typeof exItem?.receivedAt === 'string' && exItem.receivedAt.trim()
             ? exItem.receivedAt.trim()
             : undefined;
+          const hasExistingIndex = exItem?.existingIndex !== undefined && exItem?.existingIndex !== null;
+          const sourceIndex = hasExistingIndex ? Number(exItem.existingIndex) : null;
+          if (hasExistingIndex && Number.isSafeInteger(sourceIndex) && usedExchangeSourceIndexes.has(sourceIndex)) {
+            const error = new Error('Confira os itens recebidos na permuta: índice de item existente duplicado.');
+            error.code = 'invalid-argument';
+            throw error;
+          }
           if (!exName || exName.length > 200 || !Number.isSafeInteger(exQty) || exQty < 1 || exQty > 10000
             || (hasValue && (!Number.isFinite(exVal) || exVal < 0 || exVal > 1000000))
-            || (hasStatus && exStatus !== 'promised' && exStatus !== 'received')) {
+            || (hasStatus && exStatus !== 'promised' && exStatus !== 'received')
+            || (hasExistingIndex && (!Number.isSafeInteger(sourceIndex) || sourceIndex < 0 || sourceIndex >= MAX_ORDER_ITEMS))) {
             const error = new Error('Confira os itens recebidos na permuta: nome, quantidade e valor precisam ser válidos.');
             error.code = 'invalid-argument';
             throw error;
           }
+          if (hasExistingIndex) usedExchangeSourceIndexes.add(sourceIndex);
           return {
             name: exName,
             quantity: exQty,
-            ...(hasValue ? { value: roundMoney(exVal) } : {}),
-            ...(hasStatus ? { status: exStatus } : {}),
-            ...(exReceivedAt ? { receivedAt: exReceivedAt } : {}),
+            hasValue,
+            value: hasValue ? roundMoney(exVal) : undefined,
+            explicitStatus: exStatus,
+            explicitReceivedAt: exReceivedAt,
+            sourceIndex,
           };
         });
+        updates.exchangeItems = exchangeItemEntries.map((entry) => ({
+          name: entry.name,
+          quantity: entry.quantity,
+          ...(entry.hasValue ? { value: entry.value } : {}),
+          ...(entry.explicitStatus !== undefined ? { status: entry.explicitStatus } : {}),
+          ...(entry.explicitReceivedAt !== undefined ? { receivedAt: entry.explicitReceivedAt } : {}),
+        }));
       }
     }
     if (args.tags !== undefined) {
@@ -2040,6 +2081,36 @@ class AiToolsExecutor {
       const error = new Error('Pedido não encontrado ou sem permissão para editá-lo.');
       error.code = 'not-found';
       throw error;
+    }
+    if (exchangeItemEntries) {
+      const currentExchangeItems = Array.isArray(order.data.exchangeItems) ? order.data.exchangeItems : [];
+      const staleExchangeIndex = exchangeItemEntries.find(
+        (entry) => entry.sourceIndex !== null && entry.sourceIndex >= currentExchangeItems.length,
+      );
+      if (staleExchangeIndex) {
+        const error = new Error('Os itens de permuta do pedido mudaram desde a consulta. Carregue novamente antes de editar.');
+        error.code = 'failed-precondition';
+        throw error;
+      }
+      updates.exchangeItems = exchangeItemEntries.map((entry) => {
+        const orig = entry.sourceIndex !== null ? currentExchangeItems[entry.sourceIndex] : null;
+        const finalStatus = entry.explicitStatus !== undefined
+          ? entry.explicitStatus
+          : (orig !== null ? normalizeExchangeItemStatusForEdit(orig?.status) : 'promised');
+        const origReceivedAt = typeof orig?.receivedAt === 'string' && orig.receivedAt.trim()
+          ? orig.receivedAt.trim()
+          : undefined;
+        const finalReceivedAt = finalStatus === 'received'
+          ? (entry.explicitReceivedAt !== undefined ? entry.explicitReceivedAt : origReceivedAt)
+          : undefined;
+        return {
+          name: entry.name,
+          quantity: entry.quantity,
+          ...(entry.hasValue ? { value: entry.value } : {}),
+          ...(finalStatus !== undefined ? { status: finalStatus } : {}),
+          ...(finalReceivedAt !== undefined ? { receivedAt: finalReceivedAt } : {}),
+        };
+      });
     }
     const effectiveIsExchange = updates.isExchange !== undefined ? Boolean(updates.isExchange) : Boolean(order.data.isExchange);
     const itemsToCheckForGifts = updates.items || (Array.isArray(order.data.items) ? order.data.items : null);
@@ -3268,8 +3339,14 @@ class AiToolsExecutor {
         const exQty = Number(exItem?.quantity);
         const hasValue = exItem?.value !== undefined && exItem?.value !== null;
         const exVal = hasValue ? Number(exItem.value) : undefined;
+        const hasStatus = exItem?.status !== undefined && exItem?.status !== null && exItem?.status !== '';
+        const exStatus = hasStatus ? String(exItem.status) : 'promised';
+        const exReceivedAt = typeof exItem?.receivedAt === 'string' && exItem.receivedAt.trim()
+          ? exItem.receivedAt.trim()
+          : undefined;
         if (!exName || exName.length > 200 || !Number.isSafeInteger(exQty) || exQty < 1 || exQty > 10000
-          || (hasValue && (!Number.isFinite(exVal) || exVal < 0 || exVal > 1000000))) {
+          || (hasValue && (!Number.isFinite(exVal) || exVal < 0 || exVal > 1000000))
+          || (exStatus !== 'promised' && exStatus !== 'received')) {
           const error = new Error('Confira os itens recebidos na permuta: nome, quantidade e valor precisam ser válidos.');
           error.code = 'invalid-argument';
           throw error;
@@ -3278,7 +3355,8 @@ class AiToolsExecutor {
           name: exName,
           quantity: exQty,
           ...(hasValue ? { value: roundMoney(exVal) } : {}),
-          status: 'promised',
+          status: exStatus,
+          ...(exStatus === 'received' && exReceivedAt ? { receivedAt: exReceivedAt } : {}),
         };
       });
     }
