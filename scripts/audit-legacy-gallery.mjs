@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+/**
+ * Inventário SOMENTE LEITURA das fotos legadas da galeria de produtos da vitrine.
+ *
+ * Classifica as referências de foto de `storeProducts` (images, imageUrl, photoUrl)
+ * espelhando as regras de functions/orders/storeProductGalleryCore.js:
+ *  - canônica: storagePath/URL gerenciada no formato
+ *    store/products/store_product_<productId>_asset-<32 hex>.webp
+ *  - legada gerenciada: URL gerenciada (CDN ou firebasestorage) fora do formato canônico
+ *    (ex.: store/products/store_product_<productId>_<timestamp>.<ext>)
+ *  - externa: URL fora dos hosts gerenciados
+ * Cruza com os objetos do Storage sob store/products/ para achar órfãos e quebradas.
+ * NUNCA escreve: sem --apply (recusado), só get/list e o relatório JSON local.
+ *
+ * Uso (GitHub Actions, credencial via GOOGLE_APPLICATION_CREDENTIALS):
+ *   node scripts/audit-legacy-gallery.mjs \
+ *     --project=papelaria-dashboard \
+ *     --confirm-read-only=papelaria-dashboard \
+ *     [--out=inventario-fotos-legadas.json]
+ */
+import { writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+export const CANONICAL_PATH_RE = /^store\/products\/store_product_[A-Za-z0-9_-]{1,128}_asset-[a-f0-9]{32}\.webp$/;
+const MANAGED_HOSTS = new Set(['cdn.luisices.com.br', 'cdn-dev.luisices.com.br', 'firebasestorage.googleapis.com']);
+
+function normalizedHostname(url) {
+  return url.hostname.toLowerCase().replace(/\.+$/, '');
+}
+
+/** Espelha managedStoragePathFromUrl: path gerenciado, '' se malformado, null se não gerenciado. */
+export function managedStoragePathFromUrl(value) {
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  const hostname = normalizedHostname(url);
+  if (hostname === 'cdn.luisices.com.br' || hostname === 'cdn-dev.luisices.com.br') {
+    try { return decodeURIComponent(url.pathname.replace(/^\/+/, '')); } catch { return ''; }
+  }
+  if (hostname === 'firebasestorage.googleapis.com') {
+    const match = url.pathname.match(/\/o\/(.+)$/);
+    if (!match) return '';
+    try { return decodeURIComponent(match[1]); } catch { return ''; }
+  }
+  return null;
+}
+
+/**
+ * Classifica UMA referência de foto.
+ * ref = { url?: string|null, storagePath?: string|null }
+ * Retorna { kind: 'canonical'|'legacy'|'external'|'managed-unparseable'|'managed-other-prefix'|'invalid', path: string|null }
+ */
+export function classifyReference(ref) {
+  if (ref && typeof ref.storagePath === 'string' && ref.storagePath) {
+    return CANONICAL_PATH_RE.test(ref.storagePath)
+      ? { kind: 'canonical', path: ref.storagePath }
+      : { kind: 'legacy', path: ref.storagePath };
+  }
+  const url = ref?.url;
+  if (typeof url !== 'string' || !url) return { kind: 'invalid', path: null };
+  const managedPath = managedStoragePathFromUrl(url);
+  if (managedPath === null) {
+    try { new URL(url); return { kind: 'external', path: null }; }
+    catch { return { kind: 'invalid', path: null }; }
+  }
+  if (managedPath === '') return { kind: 'managed-unparseable', path: null };
+  if (CANONICAL_PATH_RE.test(managedPath)) return { kind: 'canonical', path: managedPath };
+  if (!managedPath.startsWith('store/products/')) return { kind: 'managed-other-prefix', path: managedPath };
+  return { kind: 'legacy', path: managedPath };
+}
+
+/** Extrai as referências de um produto (images em string ou objeto, imageUrl, photoUrl), sem duplicar. */
+export function productReferences(product) {
+  const refs = [];
+  const seen = new Set();
+  const push = (ref) => {
+    const key = `${ref.storagePath ?? ''}|${ref.url ?? ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push(ref);
+  };
+  const images = Array.isArray(product?.images) ? product.images : [];
+  for (const image of images) {
+    if (typeof image === 'string') push({ url: image, storagePath: null });
+    else if (image && typeof image === 'object' && !Array.isArray(image)) {
+      push({ url: typeof image.url === 'string' ? image.url : null, storagePath: typeof image.storagePath === 'string' ? image.storagePath : null });
+    }
+  }
+  for (const alias of [product?.imageUrl, product?.photoUrl]) {
+    if (typeof alias === 'string' && alias) push({ url: alias, storagePath: null });
+  }
+  return refs;
+}
+
+/** A referência de capa: images[0], senão imageUrl, senão photoUrl. */
+export function coverReference(product) {
+  const images = Array.isArray(product?.images) ? product.images : [];
+  if (images.length > 0) {
+    const first = images[0];
+    if (typeof first === 'string') return { url: first, storagePath: null };
+    if (first && typeof first === 'object') {
+      return { url: typeof first.url === 'string' ? first.url : null, storagePath: typeof first.storagePath === 'string' ? first.storagePath : null };
+    }
+  }
+  if (typeof product?.imageUrl === 'string' && product.imageUrl) return { url: product.imageUrl, storagePath: null };
+  if (typeof product?.photoUrl === 'string' && product.photoUrl) return { url: product.photoUrl, storagePath: null };
+  return null;
+}
+
+/**
+ * Monta o inventário a partir de dados já lidos (puro, testável sem rede).
+ * products: [{ id, images, imageUrl, photoUrl }] · storageObjectNames: string[]
+ */
+export function buildInventory(products, storageObjectNames) {
+  const objectSet = new Set(storageObjectNames);
+  const counts = { canonical: 0, legacy: 0, external: 0, 'managed-unparseable': 0, 'managed-other-prefix': 0, invalid: 0 };
+  const referencedLegacyPaths = new Set();
+  const blockedProductIds = [];
+  const perProduct = [];
+  const brokenLegacyRefs = [];
+
+  for (const product of products) {
+    const refs = productReferences(product);
+    let legacyCount = 0;
+    const legacyPaths = [];
+    for (const ref of refs) {
+      const { kind, path } = classifyReference(ref);
+      counts[kind] = (counts[kind] ?? 0) + 1;
+      if (kind === 'legacy' && path) {
+        legacyCount += 1;
+        legacyPaths.push(path);
+        referencedLegacyPaths.add(path);
+        if (!objectSet.has(path)) brokenLegacyRefs.push({ productId: product.id, path });
+      }
+    }
+    if (legacyCount > 0) {
+      blockedProductIds.push(product.id);
+      const cover = coverReference(product);
+      const coverClass = cover ? classifyReference(cover) : null;
+      perProduct.push({
+        productId: product.id,
+        legacyCount,
+        legacyPaths,
+        legacyIsCover: coverClass?.kind === 'legacy',
+      });
+    }
+  }
+
+  const storageLegacyObjects = storageObjectNames.filter(
+    (name) => name.startsWith('store/products/') && !CANONICAL_PATH_RE.test(name),
+  );
+  const storageCanonicalObjects = storageObjectNames.filter((name) => CANONICAL_PATH_RE.test(name)).length;
+  const orphanLegacyPaths = storageLegacyObjects.filter((name) => !referencedLegacyPaths.has(name));
+
+  return {
+    totals: {
+      products: products.length,
+      productsWithLegacy: blockedProductIds.length,
+      references: counts,
+      storageObjectsUnderPrefix: storageObjectNames.length,
+      storageCanonicalObjects,
+      storageLegacyObjects: storageLegacyObjects.length,
+      orphanLegacyObjects: orphanLegacyPaths.length,
+      brokenLegacyReferences: brokenLegacyRefs.length,
+    },
+    blockedProductIds,
+    orphanLegacyPaths,
+    brokenLegacyRefs,
+    perProduct,
+  };
+}
+
+function parseCliArgs(argv) {
+  const args = {};
+  for (const arg of argv) {
+    if (arg === '--apply' || arg.startsWith('--apply=')) {
+      throw new Error('Este script é somente leitura: --apply não existe.');
+    }
+    const match = arg.match(/^--([a-z-]+)(?:=(.*))?$/);
+    if (!match) throw new Error(`Argumento não reconhecido: ${arg}`);
+    args[match[1]] = match[2] ?? 'true';
+  }
+  return args;
+}
+
+async function main() {
+  const args = parseCliArgs(process.argv.slice(2));
+  const project = args.project;
+  if (!project || args['confirm-read-only'] !== project) {
+    throw new Error('Uso: --project=<projeto> --confirm-read-only=<mesmo projeto> [--out=arquivo.json]');
+  }
+  const { initializeApp, getApps } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+  const { getStorage } = await import('firebase-admin/storage');
+  if (!getApps().length) initializeApp({ projectId: project });
+  const db = getFirestore();
+  const bucket = getStorage().bucket();
+
+  const snap = await db.collection('storeProducts').select('images', 'imageUrl', 'photoUrl').get();
+  const products = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const [files] = await bucket.getFiles({ prefix: 'store/products/' });
+  const storageObjectNames = files.map((file) => file.name);
+
+  const inventory = buildInventory(products, storageObjectNames);
+  const report = { projectId: project, generatedAt: new Date().toISOString(), ...inventory };
+  const out = args.out;
+  if (out) writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+  console.log(JSON.stringify(report.totals, null, 2));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error?.message || error);
+    process.exit(1);
+  });
+}
