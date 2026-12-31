@@ -60,30 +60,52 @@ export function managedBucketFromUrl(value) {
 }
 
 /**
+ * Identidade do alvo de uma URL gerenciada:
+ * - cdn-prod: cdn.luisices.com.br → buckets de produção (fallback primário→legado)
+ * - cdn-dev: cdn-dev.luisices.com.br → buckets do projeto DEV (worker roteia por
+ *   hostname, cloudflare/cdn-worker/src/index.js) — fora de um inventário de produção
+ * - firebase: bucket nomeado na URL (pode ou não estar entre os coletados)
+ * - null: host não gerenciado
+ */
+export function managedTargetFromUrl(value) {
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  const hostname = normalizedHostname(url);
+  if (hostname === 'cdn.luisices.com.br') return { type: 'cdn-prod', bucket: null };
+  if (hostname === 'cdn-dev.luisices.com.br') return { type: 'cdn-dev', bucket: null };
+  if (hostname === 'firebasestorage.googleapis.com') return { type: 'firebase', bucket: managedBucketFromUrl(value) };
+  return null;
+}
+
+/**
  * Classifica UMA referência de foto.
  * ref = { url?: string|null, storagePath?: string|null }
- * Retorna { kind, path, bucket }: bucket é o bucket nomeado na URL Firebase
- * (a existência confere SÓ nele) ou null (CDN/storagePath: qualquer bucket,
- * espelhando o fallback do worker).
+ * Retorna { kind, path, bucket, target }:
+ * - target diz ONDE a existência deve ser conferida (bucket nomeado, qualquer
+ *   bucket de produção, ou fora do inventário coletado → não verificada);
+ * - bucket é o bucket nomeado numa URL Firebase, senão null.
+ * storagePath cru tem target 'storage-path' (resolve nos buckets do projeto).
  */
 export function classifyReference(ref) {
   if (ref && typeof ref.storagePath === 'string' && ref.storagePath) {
+    const target = { type: 'storage-path', bucket: null };
     return CANONICAL_PATH_RE.test(ref.storagePath)
-      ? { kind: 'canonical', path: ref.storagePath, bucket: null }
-      : { kind: 'legacy', path: ref.storagePath, bucket: null };
+      ? { kind: 'canonical', path: ref.storagePath, bucket: null, target }
+      : { kind: 'legacy', path: ref.storagePath, bucket: null, target };
   }
   const url = ref?.url;
-  if (typeof url !== 'string' || !url) return { kind: 'invalid', path: null, bucket: null };
+  if (typeof url !== 'string' || !url) return { kind: 'invalid', path: null, bucket: null, target: null };
   const managedPath = managedStoragePathFromUrl(url);
   if (managedPath === null) {
-    try { new URL(url); return { kind: 'external', path: null, bucket: null }; }
-    catch { return { kind: 'invalid', path: null, bucket: null }; }
+    try { new URL(url); return { kind: 'external', path: null, bucket: null, target: null }; }
+    catch { return { kind: 'invalid', path: null, bucket: null, target: null }; }
   }
-  if (managedPath === '') return { kind: 'managed-unparseable', path: null, bucket: null };
-  const bucket = managedBucketFromUrl(url);
-  if (CANONICAL_PATH_RE.test(managedPath)) return { kind: 'canonical', path: managedPath, bucket };
-  if (!managedPath.startsWith('store/products/')) return { kind: 'managed-other-prefix', path: managedPath, bucket };
-  return { kind: 'legacy', path: managedPath, bucket };
+  if (managedPath === '') return { kind: 'managed-unparseable', path: null, bucket: null, target: null };
+  const target = managedTargetFromUrl(url);
+  const bucket = target?.type === 'firebase' ? target.bucket : null;
+  if (CANONICAL_PATH_RE.test(managedPath)) return { kind: 'canonical', path: managedPath, bucket, target };
+  if (!managedPath.startsWith('store/products/')) return { kind: 'managed-other-prefix', path: managedPath, bucket, target };
+  return { kind: 'legacy', path: managedPath, bucket, target };
 }
 
 /** Extrai as referências de um produto (images em string ou objeto, imageUrl, photoUrl), sem duplicar. */
@@ -151,35 +173,58 @@ export function buildInventory(products, objectsByBucket) {
     .map(([name]) => name)
     .sort();
 
-  // Existência com identidade de bucket: referência que nomeia o bucket
-  // (URL Firebase /v0/b/<bucket>/o/...) só é saudável se o objeto existir
-  // NAQUELE bucket; referência CDN/storagePath resolve em qualquer bucket
-  // (fallback primário→legado do worker de CDN).
-  const existsFor = (path, bucket) =>
-    bucket ? (setsByBucket.get(bucket)?.has(path) ?? false) : unionSet.has(path);
+  // Existência definida pela identidade COMPLETA do alvo da referência:
+  // - firebase com bucket nomeado: confere SÓ naquele bucket, se ele foi
+  //   coletado; bucket fora do inventário coletado → NÃO VERIFICADA;
+  // - cdn-dev: o worker roteia pro projeto dev — fora de um inventário de
+  //   produção → NÃO VERIFICADA (nunca resolvida contra objetos de produção);
+  // - cdn-prod / storage-path / firebase sem bucket: qualquer bucket coletado
+  //   (fallback primário→legado do worker de CDN).
+  // Referência não verificada não entra em quebradas nem marca objeto como
+  // referenciado: ela simplesmente não foi conferida.
+  const verdictFor = (path, target) => {
+    if (!target) return 'unverified';
+    if (target.type === 'cdn-dev') return 'unverified';
+    if (target.type === 'firebase' && target.bucket) {
+      if (!setsByBucket.has(target.bucket)) return 'unverified';
+      return setsByBucket.get(target.bucket).has(path) ? 'exists' : 'missing';
+    }
+    return unionSet.has(path) ? 'exists' : 'missing';
+  };
+  const unverifiedReason = (target) => {
+    if (target?.type === 'cdn-dev') return 'cdn-dev: ambiente dev fora do inventário coletado (produção)';
+    if (target?.type === 'firebase' && target.bucket) return `bucket fora do inventário coletado: ${target.bucket}`;
+    return 'alvo fora do inventário coletado';
+  };
 
   const counts = { canonical: 0, legacy: 0, external: 0, 'managed-unparseable': 0, 'managed-other-prefix': 0, invalid: 0 };
   const referencedQualified = new Set(); // `${bucket}|${path}` de refs que nomeiam bucket
-  const referencedAnyBucket = new Set(); // paths de refs CDN/storagePath
+  const referencedAnyBucket = new Set(); // paths de refs CDN-prod/storagePath
   const blockedProductIds = [];
   const perProduct = [];
   const brokenLegacyRefs = [];
+  const unverifiedRefs = [];
 
   for (const product of products) {
     const refs = productReferences(product);
     let legacyCount = 0;
     const legacyPaths = [];
     for (const ref of refs) {
-      const { kind, path, bucket } = classifyReference(ref);
+      const { kind, path, bucket, target } = classifyReference(ref);
       counts[kind] = (counts[kind] ?? 0) + 1;
-      if (path) {
-        if (bucket) referencedQualified.add(`${bucket}|${path}`);
-        else referencedAnyBucket.add(path);
+      if (!path) continue;
+      const verdict = verdictFor(path, target);
+      if (verdict === 'unverified') {
+        unverifiedRefs.push({ productId: product.id, path, kind, reason: unverifiedReason(target) });
+        if (kind === 'legacy') { legacyCount += 1; legacyPaths.push(path); }
+        continue;
       }
-      if (kind === 'legacy' && path) {
+      if (bucket) referencedQualified.add(`${bucket}|${path}`);
+      else referencedAnyBucket.add(path);
+      if (kind === 'legacy') {
         legacyCount += 1;
         legacyPaths.push(path);
-        if (!existsFor(path, bucket)) brokenLegacyRefs.push({ productId: product.id, path, bucket });
+        if (verdict === 'missing') brokenLegacyRefs.push({ productId: product.id, path, bucket });
       }
     }
     if (legacyCount > 0) {
@@ -219,10 +264,12 @@ export function buildInventory(products, objectsByBucket) {
       orphanLegacyObjects: orphanLegacyObjects.length,
       brokenLegacyReferences: brokenLegacyRefs.length,
       duplicatePathsAcrossBuckets: duplicatePathsAcrossBuckets.length,
+      unverifiedReferences: unverifiedRefs.length,
     },
     blockedProductIds,
     orphanLegacyObjects,
     brokenLegacyRefs,
+    unverifiedRefs,
     duplicatePathsAcrossBuckets,
     perProduct,
   };
