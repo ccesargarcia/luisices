@@ -117,6 +117,10 @@ export interface StoreProductDialogProps {
   onOpenChange: (o: boolean) => void;
   editing?: StoreProduct | null;
   existingCategories: string[];
+  onProductStatusSave?: (
+    productId: string,
+    status: 'active' | 'paused' | 'hidden',
+  ) => { commit: () => void; finish: () => void };
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -132,7 +136,7 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export function StoreProductDialog({ open, onOpenChange, editing, existingCategories }: StoreProductDialogProps) {
+export function StoreProductDialog({ open, onOpenChange, editing, existingCategories, onProductStatusSave }: StoreProductDialogProps) {
   const { userProfile } = useAuth();
   const isAdmin = userProfile?.role === "admin";
   const canUseAi = isAdmin || userProfile?.permissions?.aiCopilot === true;
@@ -430,6 +434,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
     saveLockRef.current = true;
     setSaving(true);
     setGalleryUploadProgress(null);
+    let statusCoord: { commit: () => void; finish: () => void } | undefined;
     try {
       const payload: Partial<StoreProduct> = {
         name: form.name.trim(),
@@ -456,6 +461,9 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         changedPayload.active = payload.active;
       }
 
+      if (editing && changedPayload.status !== undefined) {
+        statusCoord = onProductStatusSave?.(editing.id, changedPayload.status);
+      }
       let prodId = editing?.id;
       let commitUpdates: Partial<StoreProduct> = {};
       let baseRevisionForCommit = galleryBaseRevision;
@@ -572,6 +580,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         galleryCommitAttemptedRef.current = false;
       }
 
+      statusCoord?.commit();
       toast.success(editing ? "Produto da vitrine atualizado!" : "Produto publicado na vitrine da lojinha!");
       onOpenChange(false);
     } catch (err: any) {
@@ -585,6 +594,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         toast.error(err?.message || "Erro ao salvar produto da lojinha");
       }
     } finally {
+      statusCoord?.finish();
       saveLockRef.current = false;
       setSaving(false);
       setGalleryUploadProgress(null);

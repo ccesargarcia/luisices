@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   subscribeCallback: null as null | ((list: any[]) => void),
   bulkUpdateStatus: vi.fn(),
+  dialogProps: null as null | Record<string, any>,
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 
@@ -30,7 +31,10 @@ vi.mock('../../src/services/firebaseStoreProductService', () => ({
   },
 }));
 vi.mock('../../src/app/components/store/StoreProductDialog', () => ({
-  StoreProductDialog: () => null,
+  StoreProductDialog: (props: Record<string, any>) => {
+    mocks.dialogProps = props;
+    return null;
+  },
 }));
 vi.mock('../../src/app/components/store/BulkStoreProductsDialog', () => ({
   BulkStoreProductsDialog: () => null,
@@ -102,6 +106,7 @@ async function changeSelectValue(select: HTMLSelectElement, value: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.subscribeCallback = null;
+  mocks.dialogProps = null;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -304,5 +309,74 @@ describe('StoreProducts — troca de status otimista no card e na lista', () => 
       await Promise.resolve();
     });
     expect(getProductStatusSelect().value).toBe('active');
+  });
+
+  it('intercalação Codex (diálogo): individual (Ativo) em voo → diálogo salva Oculto → individual conclui depois sem sobrescrever Oculto', async () => {
+    const pending: Array<{ ids: string[]; status: string; resolve: () => void; reject: (err: Error) => void }> = [];
+    mocks.bulkUpdateStatus.mockImplementation((ids: string[], status: string) => new Promise<void>((resolve, reject) => {
+      pending.push({ ids, status, resolve, reject });
+    }));
+
+    await act(async () => {
+      root!.render(<StoreProducts />);
+    });
+    await act(async () => {
+      mocks.subscribeCallback!([pausedProduct]);
+    });
+
+    // 1. Ativa pelo seletor individual (escrita em voo)
+    await changeSelectValue(getProductStatusSelect(), 'active');
+    expect(getProductStatusSelect().value).toBe('active');
+
+    // 2. Diálogo inicia salvamento de Oculto para o mesmo produto (antes da individual concluir)
+    let dialogCoord: { commit: () => void; finish: () => void } | undefined;
+    await act(async () => {
+      dialogCoord = mocks.dialogProps?.onProductStatusSave?.('p1', 'hidden');
+    });
+    expect(dialogCoord).toBeTruthy();
+    expect(getProductStatusSelect().value).toBe('hidden');
+
+    // 3. Snapshot do diálogo chega com Oculto
+    await act(async () => {
+      mocks.subscribeCallback!([{ ...pausedProduct, status: 'hidden', active: false }]);
+    });
+    expect(getProductStatusSelect().value).toBe('hidden');
+
+    // 4. Conclusão tardia da individual NÃO pode sobrescrever Oculto
+    await act(async () => {
+      pending[0].resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getProductStatusSelect().value).toBe('hidden');
+
+    // 5. Conclusão do diálogo confirma e limpa overlay mantendo Oculto
+    await act(async () => {
+      dialogCoord!.commit();
+      dialogCoord!.finish();
+    });
+    expect(getProductStatusSelect().value).toBe('hidden');
+  });
+
+  it('rollback do diálogo: falha no salvamento de Oculto limpa overlay sem alterar o status anterior', async () => {
+    await act(async () => {
+      root!.render(<StoreProducts />);
+    });
+    await act(async () => {
+      mocks.subscribeCallback!([pausedProduct]);
+    });
+
+    let dialogCoord: { commit: () => void; finish: () => void } | undefined;
+    await act(async () => {
+      dialogCoord = mocks.dialogProps?.onProductStatusSave?.('p1', 'hidden');
+    });
+    expect(dialogCoord).toBeTruthy();
+    expect(getProductStatusSelect().value).toBe('hidden');
+
+    // Diálogo falhou: chama apenas finish() sem commit()
+    await act(async () => {
+      dialogCoord!.finish();
+    });
+    expect(getProductStatusSelect().value).toBe('paused');
   });
 });

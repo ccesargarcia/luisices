@@ -1084,6 +1084,14 @@ export function StoreProducts() {
         onOpenChange={setFormOpen}
         editing={editingProduct}
         existingCategories={categories}
+        onProductStatusSave={(productId, status) => {
+          const targetIds = [productId];
+          const tokenById = beginStatusUpdate(targetIds, status);
+          return {
+            commit: () => { commitStatusUpdate(targetIds, status, tokenById); },
+            finish: () => clearPendingStatus(targetIds, tokenById),
+          };
+        }}
       />
 
       {/* Modal de Exclusão em Massa */}

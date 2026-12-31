@@ -352,4 +352,77 @@ describe('Diagnóstico: produto com 4 fotos pausado → ativo em UMA salvada', (
       expect.objectContaining({ status: 'hidden', active: false }),
     );
   });
+
+  it('StoreProductDialog coordena onProductStatusSave nos DOIS subcaminhos (updateStoreProduct direto e commit de galeria)', async () => {
+    const events: string[] = [];
+    const onProductStatusSave = vi.fn((productId: string, status: string) => {
+      events.push(`start:${productId}:${status}`);
+      return {
+        commit: () => events.push(`commit:${productId}:${status}`),
+        finish: () => events.push(`finish:${productId}:${status}`),
+      };
+    });
+    mocks.updateDoc.mockImplementationOnce(async () => { events.push('write:updateDoc'); });
+    mocks.commitCallable.mockImplementationOnce(async () => {
+      events.push('write:commitGallery');
+      return { data: { success: true, productId: 'prod-4fotos', galleryRevision: 5, catalogVersion: 124 } };
+    });
+
+    // Subcaminho (a): updateStoreProduct direto (sem mexer na galeria)
+    const productA = makeFourPhotoProduct({ status: 'paused', active: true });
+    await act(async () => {
+      root!.render(
+        <StoreProductDialog
+          open
+          onOpenChange={vi.fn()}
+          editing={productA as any}
+          existingCategories={['Papelaria']}
+          onProductStatusSave={onProductStatusSave}
+        />,
+      );
+    });
+    await selectStatusByLabel('Oculto');
+    await act(async () => {
+      findButtonByText('Salvar Alterações').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(events).toEqual([
+      'start:prod-4fotos:hidden',
+      'write:updateDoc',
+      'commit:prod-4fotos:hidden',
+      'finish:prod-4fotos:hidden',
+    ]);
+
+    // Subcaminho (b): commitStoreProductGallery com additionalProductUpdates carregando status
+    events.length = 0;
+    await act(async () => { root!.render(null); });
+    const productB = makeFourPhotoProduct({ status: 'paused', active: true });
+    await act(async () => {
+      root!.render(
+        <StoreProductDialog
+          open
+          onOpenChange={vi.fn()}
+          editing={productB as any}
+          existingCategories={['Papelaria']}
+          onProductStatusSave={onProductStatusSave}
+        />,
+      );
+    });
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[aria-label="Mover foto 3 para antes"]')!.click();
+    });
+    await selectStatusByLabel('Oculto');
+    await act(async () => {
+      findButtonByText('Salvar Alterações').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(events).toEqual([
+      'start:prod-4fotos:hidden',
+      'write:commitGallery',
+      'commit:prod-4fotos:hidden',
+      'finish:prod-4fotos:hidden',
+    ]);
+  });
 });
