@@ -14,7 +14,7 @@ test('classifica canônica por storagePath e por URL CDN', () => {
 test('classifica legada por CDN e por firebasestorage', () => {
   assert.equal(classifyReference({ url: `https://cdn.luisices.com.br/${LEGACY}`, storagePath: null }).kind, 'legacy');
   const fb = `https://firebasestorage.googleapis.com/v0/b/papelaria-dashboard.appspot.com/o/${encodeURIComponent(LEGACY)}?alt=media`;
-  assert.deepEqual(classifyReference({ url: fb, storagePath: null }), { kind: 'legacy', path: LEGACY, bucket: 'papelaria-dashboard.appspot.com', target: { type: 'firebase', bucket: 'papelaria-dashboard.appspot.com' } });
+  assert.deepEqual(classifyReference({ url: fb, storagePath: null }), { kind: 'legacy', path: LEGACY, bucket: 'papelaria-dashboard.appspot.com', target: { type: 'firebase', bucket: 'papelaria-dashboard.appspot.com' }, divergent: false, urlPath: null });
 });
 
 test('externa (Unsplash) e inválida', () => {
@@ -153,4 +153,36 @@ test('bucket Firebase fora do inventário coletado é não verificada, não queb
   assert.equal(inv.totals.brokenLegacyReferences, 0);
   assert.equal(inv.totals.unverifiedReferences, 1);
   assert.match(inv.unverifiedRefs[0].reason, /outro-projeto\.appspot\.com/);
+});
+
+test('precedência: URL cdn-dev + storagePath de produção → alvo é o da URL (não verificada; objeto segue órfão)', () => {
+  const products = [{ id: 'abc123', images: [{ id: 'a1', url: `https://cdn-dev.luisices.com.br/${LEGACY}`, storagePath: LEGACY }], imageUrl: null, photoUrl: null }];
+  const objects = [{ bucket: 'papelaria-dashboard.firebasestorage.app', objects: [LEGACY] }];
+  const inv = buildInventory(products, objects);
+  assert.equal(inv.totals.unverifiedReferences, 1);
+  assert.match(inv.unverifiedRefs[0].reason, /cdn-dev/);
+  assert.equal(inv.totals.brokenLegacyReferences, 0);
+  assert.deepEqual(inv.orphanLegacyObjects, [{ bucket: 'papelaria-dashboard.firebasestorage.app', path: LEGACY }]);
+});
+
+test('precedência: URL Firebase pro bucket legado vazio + storagePath → confere no bucket nomeado (quebrada)', () => {
+  const fbLegacy = `https://firebasestorage.googleapis.com/v0/b/papelaria-dashboard.appspot.com/o/${encodeURIComponent(LEGACY)}?alt=media`;
+  const products = [{ id: 'abc123', images: [{ id: 'a1', url: fbLegacy, storagePath: LEGACY }], imageUrl: null, photoUrl: null }];
+  const objects = [
+    { bucket: 'papelaria-dashboard.firebasestorage.app', objects: [LEGACY] },
+    { bucket: 'papelaria-dashboard.appspot.com', objects: [] },
+  ];
+  const inv = buildInventory(products, objects);
+  assert.deepEqual(inv.brokenLegacyRefs, [{ productId: 'abc123', path: LEGACY, bucket: 'papelaria-dashboard.appspot.com' }]);
+  assert.equal(inv.totals.unverifiedReferences, 0);
+});
+
+test('divergência url × storagePath → não verificada por divergência de identidade', () => {
+  const products = [{ id: 'abc123', images: [{ id: 'a1', url: `https://cdn.luisices.com.br/${LEGACY2}`, storagePath: LEGACY }], imageUrl: null, photoUrl: null }];
+  const objects = [{ bucket: 'papelaria-dashboard.firebasestorage.app', objects: [LEGACY] }];
+  const inv = buildInventory(products, objects);
+  assert.equal(inv.totals.unverifiedReferences, 1);
+  assert.match(inv.unverifiedRefs[0].reason, /divergentes/);
+  assert.equal(inv.totals.brokenLegacyReferences, 0);
+  assert.deepEqual(inv.orphanLegacyObjects, [{ bucket: 'papelaria-dashboard.firebasestorage.app', path: LEGACY }]);
 });

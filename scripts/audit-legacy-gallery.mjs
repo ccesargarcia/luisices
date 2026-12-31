@@ -87,25 +87,44 @@ export function managedTargetFromUrl(value) {
  * storagePath cru tem target 'storage-path' (resolve nos buckets do projeto).
  */
 export function classifyReference(ref) {
+  const base = { bucket: null, target: null, divergent: false, urlPath: null };
   if (ref && typeof ref.storagePath === 'string' && ref.storagePath) {
-    const target = { type: 'storage-path', bucket: null };
-    return CANONICAL_PATH_RE.test(ref.storagePath)
-      ? { kind: 'canonical', path: ref.storagePath, bucket: null, target }
-      : { kind: 'legacy', path: ref.storagePath, bucket: null, target };
+    const path = ref.storagePath;
+    const kind = CANONICAL_PATH_RE.test(path) ? 'canonical' : 'legacy';
+    const url = typeof ref.url === 'string' && ref.url ? ref.url : null;
+    if (!url) {
+      // Sem URL: o storagePath é a identidade inteira da referência.
+      return { ...base, kind, path, target: { type: 'storage-path', bucket: null } };
+    }
+    // COM URL presente, o ALVO vem da URL (é pra onde a referência aponta ao
+    // ser renderizada), mesmo havendo storagePath — o alvo 'storage-path' é
+    // reservado a referências sem URL que determine outro alvo. URL externa
+    // (sem caminho gerenciado) não determina alvo de Storage: vale o
+    // storagePath. URL gerenciada com caminho DIVERGENTE do storagePath é
+    // anomalia de identidade: não verificada, nunca resolvida em silêncio.
+    const urlTarget = managedTargetFromUrl(url);
+    const urlPath = managedStoragePathFromUrl(url);
+    if (urlTarget && urlPath !== null) {
+      if (urlPath === '' || urlPath !== path) {
+        return { ...base, kind, path, bucket: urlTarget.bucket, target: urlTarget, divergent: true, urlPath: urlPath || null };
+      }
+      return { ...base, kind, path, bucket: urlTarget.bucket, target: urlTarget };
+    }
+    return { ...base, kind, path, target: { type: 'storage-path', bucket: null } };
   }
   const url = ref?.url;
-  if (typeof url !== 'string' || !url) return { kind: 'invalid', path: null, bucket: null, target: null };
+  if (typeof url !== 'string' || !url) return { ...base, kind: 'invalid', path: null };
   const managedPath = managedStoragePathFromUrl(url);
   if (managedPath === null) {
-    try { new URL(url); return { kind: 'external', path: null, bucket: null, target: null }; }
-    catch { return { kind: 'invalid', path: null, bucket: null, target: null }; }
+    try { new URL(url); return { ...base, kind: 'external', path: null }; }
+    catch { return { ...base, kind: 'invalid', path: null }; }
   }
-  if (managedPath === '') return { kind: 'managed-unparseable', path: null, bucket: null, target: null };
+  if (managedPath === '') return { ...base, kind: 'managed-unparseable', path: null };
   const target = managedTargetFromUrl(url);
   const bucket = target?.type === 'firebase' ? target.bucket : null;
-  if (CANONICAL_PATH_RE.test(managedPath)) return { kind: 'canonical', path: managedPath, bucket, target };
-  if (!managedPath.startsWith('store/products/')) return { kind: 'managed-other-prefix', path: managedPath, bucket, target };
-  return { kind: 'legacy', path: managedPath, bucket, target };
+  if (CANONICAL_PATH_RE.test(managedPath)) return { ...base, kind: 'canonical', path: managedPath, bucket, target };
+  if (!managedPath.startsWith('store/products/')) return { ...base, kind: 'managed-other-prefix', path: managedPath, bucket, target };
+  return { ...base, kind: 'legacy', path: managedPath, bucket, target };
 }
 
 /** Extrai as referências de um produto (images em string ou objeto, imageUrl, photoUrl), sem duplicar. */
@@ -182,7 +201,8 @@ export function buildInventory(products, objectsByBucket) {
   //   (fallback primário→legado do worker de CDN).
   // Referência não verificada não entra em quebradas nem marca objeto como
   // referenciado: ela simplesmente não foi conferida.
-  const verdictFor = (path, target) => {
+  const verdictFor = (path, target, divergent = false) => {
+    if (divergent) return 'unverified';
     if (!target) return 'unverified';
     if (target.type === 'cdn-dev') return 'unverified';
     if (target.type === 'firebase' && target.bucket) {
@@ -191,7 +211,8 @@ export function buildInventory(products, objectsByBucket) {
     }
     return unionSet.has(path) ? 'exists' : 'missing';
   };
-  const unverifiedReason = (target) => {
+  const unverifiedReason = (target, classified) => {
+    if (classified?.divergent) return `url e storagePath divergentes (url: ${classified.urlPath ?? 'ilegível'} × storagePath: ${classified.path})`;
     if (target?.type === 'cdn-dev') return 'cdn-dev: ambiente dev fora do inventário coletado (produção)';
     if (target?.type === 'firebase' && target.bucket) return `bucket fora do inventário coletado: ${target.bucket}`;
     return 'alvo fora do inventário coletado';
@@ -210,12 +231,13 @@ export function buildInventory(products, objectsByBucket) {
     let legacyCount = 0;
     const legacyPaths = [];
     for (const ref of refs) {
-      const { kind, path, bucket, target } = classifyReference(ref);
+      const classified = classifyReference(ref);
+      const { kind, path, bucket, target } = classified;
       counts[kind] = (counts[kind] ?? 0) + 1;
       if (!path) continue;
-      const verdict = verdictFor(path, target);
+      const verdict = verdictFor(path, target, classified.divergent);
       if (verdict === 'unverified') {
-        unverifiedRefs.push({ productId: product.id, path, kind, reason: unverifiedReason(target) });
+        unverifiedRefs.push({ productId: product.id, path, kind, reason: unverifiedReason(target, classified) });
         if (kind === 'legacy') { legacyCount += 1; legacyPaths.push(path); }
         continue;
       }
