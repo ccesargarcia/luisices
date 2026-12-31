@@ -191,17 +191,38 @@ async function main() {
   const { initializeApp, getApps } = await import('firebase-admin/app');
   const { getFirestore } = await import('firebase-admin/firestore');
   const { getStorage } = await import('firebase-admin/storage');
-  if (!getApps().length) initializeApp({ projectId: project });
+  // O Admin SDK NÃO deriva o bucket padrão do projectId: sem storageBucket,
+  // getStorage().bucket() lança. Os nomes seguem cloudflare/cdn-worker/wrangler.toml
+  // (primário .firebasestorage.app; legado .appspot.com como fallback).
+  const primaryBucket = args.bucket || `${project}.firebasestorage.app`;
+  if (!getApps().length) initializeApp({ projectId: project, storageBucket: primaryBucket });
   const db = getFirestore();
-  const bucket = getStorage().bucket();
+  const storage = getStorage();
 
   const snap = await db.collection('storeProducts').select('images', 'imageUrl', 'photoUrl').get();
   const products = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  const [files] = await bucket.getFiles({ prefix: 'store/products/' });
-  const storageObjectNames = files.map((file) => file.name);
+
+  // Lista o prefixo no bucket primário e, se existir, no bucket legado
+  // (projetos antigos têm os dois nomes; os objetos podem estar em qualquer um).
+  const bucketNames = [...new Set([primaryBucket, `${project}.appspot.com`])];
+  const objectNameSet = new Set();
+  const buckets = [];
+  for (const name of bucketNames) {
+    try {
+      const [files] = await storage.bucket(name).getFiles({ prefix: 'store/products/' });
+      for (const file of files) objectNameSet.add(file.name);
+      buckets.push({ name, objectsUnderPrefix: files.length, error: null });
+    } catch (error) {
+      buckets.push({ name, objectsUnderPrefix: 0, error: String(error?.message || error) });
+    }
+  }
+  if (!buckets.some((bucket) => bucket.error === null)) {
+    throw new Error(`Nenhum bucket pôde ser listado: ${buckets.map((b) => `${b.name}: ${b.error}`).join(' | ')}`);
+  }
+  const storageObjectNames = [...objectNameSet];
 
   const inventory = buildInventory(products, storageObjectNames);
-  const report = { projectId: project, generatedAt: new Date().toISOString(), ...inventory };
+  const report = { projectId: project, generatedAt: new Date().toISOString(), buckets, ...inventory };
   const out = args.out;
   if (out) writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report.totals, null, 2));
