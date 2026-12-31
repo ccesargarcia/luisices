@@ -9,6 +9,7 @@ import {
   decideCommit,
   deterministicAssetId,
   hasCanonicalMetadata,
+  parseBatchSize,
   recordLedgerEntry,
 } from './migrate-legacy-gallery.mjs';
 
@@ -20,7 +21,10 @@ const LEGACY2 = 'store/products/store_product_abc123_1700000001111.png';
 const CANON = 'store/products/store_product_abc123_asset-0123456789abcdef0123456789abcdef.webp';
 
 function indexOf(entries) {
-  return new Map(entries.map(([path, buckets, userId]) => [path, { buckets, userId }]));
+  return new Map(entries.map(([path, buckets, userId]) => [path, {
+    buckets,
+    userIdByBucket: Object.fromEntries(buckets.map((b) => [b, userId])),
+  }]));
 }
 
 test('assetId determinístico: estável, 32 hex, sensível a produto e caminho', () => {
@@ -300,4 +304,59 @@ test('varredura images: divergente, canônica de outro produto e id divergente p
 
   const invalid = withLegacy({ id: 'x', url: '::not-a-url::', storagePath: null });
   assert.equal(buildMigrationPlan(invalid, idx, COLLECTED, PRIMARY).status, 'skip');
+});
+
+test('varredura P2: userId da cópia vem do bucket EFETIVAMENTE resolvido, não do primeiro do índice', () => {
+  const fb = (bucket, path) => `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path)}?alt=media`;
+  const idx = new Map([[LEGACY, {
+    buckets: [PRIMARY, LEGACY_BUCKET],
+    userIdByBucket: { [PRIMARY]: 'donoDoPrimario', [LEGACY_BUCKET]: 'donoDoLegado' },
+  }]]);
+  const product = {
+    id: 'abc123', galleryRevision: 0, userId: 'donoDoProduto',
+    images: [{ id: 'a', url: fb(LEGACY_BUCKET, LEGACY), storagePath: null }],
+    imageUrl: null, photoUrl: null,
+  };
+  const plan = buildMigrationPlan(product, idx, COLLECTED, PRIMARY);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.copies.length, 1);
+  assert.equal(plan.copies[0].sourceBucket, LEGACY_BUCKET);
+  assert.equal(plan.copies[0].userId, 'donoDoLegado');
+});
+
+test('varredura P1 (script): parseBatchSize só aceita inteiro >= 1, sem prefixo nem sufixo', () => {
+  assert.equal(parseBatchSize('5'), 5);
+  assert.equal(parseBatchSize('120'), 120);
+  for (const bad of ['5; rm -rf /', '5abc', 'abc', '2.5', '-3', '0', '', ' 5', '5 ', '$(reboot)']) {
+    assert.throws(() => parseBatchSize(bad), /batch-size/, `deveria rejeitar: ${JSON.stringify(bad)}`);
+  }
+});
+
+test('varredura P1 (workflow): nenhum input de dispatch interpolado dentro de blocos run:', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { existsSync } = await import('node:fs');
+  const candidates = [
+    new URL('./migrate-legacy-gallery.yml', import.meta.url),
+    new URL('../.github/workflows/migrate-legacy-gallery.yml', import.meta.url),
+  ];
+  const found = candidates.find((u) => existsSync(u));
+  assert.ok(found, 'workflow da migração não encontrado pros testes');
+  const yml = await readFile(found, 'utf8');
+  const lines = yml.split('\n');
+  let inRun = false;
+  let runIndent = 0;
+  const offenders = [];
+  lines.forEach((line, i) => {
+    const runMatch = line.match(/^(\s*)run:\s*[|>]?\s*$/);
+    if (runMatch) { inRun = true; runIndent = runMatch[1].length; return; }
+    if (inRun) {
+      const indent = line.match(/^(\s*)/)[1].length;
+      if (line.trim() !== '' && indent <= runIndent) inRun = false;
+    }
+    if (inRun && line.includes('${{ inputs.')) offenders.push(`${i + 1}: ${line.trim()}`);
+  });
+  assert.deepEqual(offenders, []);
+  // Os inputs chegam ao shell por env: (não por interpolação):
+  assert.match(yml, /MIGRATION_MODE:\s*\$\{\{\s*inputs\.mode\s*\}\}/);
+  assert.match(yml, /MIGRATION_BATCH_SIZE:\s*\$\{\{\s*inputs\.batch_size\s*\}\}/);
 });

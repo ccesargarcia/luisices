@@ -67,8 +67,9 @@ function revisionOf(product) {
 
 /**
  * Plano de migração de UM produto (puro, sem rede).
- * objectIndex: Map<path, { buckets: string[], userId: string|null }> — onde o
- * objeto existe (buckets coletados) e o userId da metadata dele.
+ * objectIndex: Map<path, { buckets: string[], userIdByBucket: Object }> —
+ * onde o objeto existe (buckets coletados) e o userId da metadata dele EM
+ * CADA bucket (a cópia usa o da origem efetivamente resolvida).
  * Retorna { productId, status: 'ready'|'noop'|'skip', skipReasons, copies,
  *           newImages, imageUrlAction, photoUrlAction, expectedRevision,
  *           photoUrlAbsorbed }
@@ -113,7 +114,7 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = [], 
       assetId,
       canonicalPath,
       newUrl: cdnUrlFor(canonicalPath),
-      userId: info?.userId ?? userIdFallback,
+      userId: info?.userIdByBucket?.[resolvedBucket] ?? userIdFallback,
     };
     copyByPath.set(legacyPath, copy);
     plan.copies.push(copy);
@@ -497,6 +498,20 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+/** batch-size estrito: só dígitos, inteiro seguro >= 1 (parseInt aceitaria
+ * prefixos como '5abc' — aqui qualquer sufixo/prefixo rejeita). */
+export function parseBatchSize(raw) {
+  const text = typeof raw === 'string' ? raw : '';
+  if (!/^\d+$/.test(text)) {
+    throw new Error('O modo apply exige --batch-size=N (inteiro >= 1): quantos produtos migrar nesta execução.');
+  }
+  const value = Number.parseInt(text, 10);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error('O modo apply exige --batch-size=N (inteiro >= 1): quantos produtos migrar nesta execução.');
+  }
+  return value;
+}
+
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   const project = args.project;
@@ -506,12 +521,7 @@ async function main() {
   }
   if (mode !== 'dry-run' && mode !== 'apply') throw new Error(`--mode inválido: ${mode}`);
   let batchSize = null;
-  if (mode === 'apply') {
-    batchSize = Number.parseInt(args['batch-size'] ?? '', 10);
-    if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
-      throw new Error('O modo apply exige --batch-size=N (N >= 1): quantos produtos migrar nesta execução.');
-    }
-  }
+  if (mode === 'apply') batchSize = parseBatchSize(args['batch-size']);
   const outDir = args['out-dir'] || '.';
 
   const { initializeApp, getApps } = await import('firebase-admin/app');
@@ -526,12 +536,13 @@ async function main() {
   const products = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const { objectsByBucket, buckets } = await collectStorageObjectNames(storage, project, primaryBucket);
 
-  // Índice de objetos: caminho -> buckets onde existe. userId vem da metadata
-  // de cada objeto legado distinto (leitura pontual, só dos caminhos legados).
+  // Índice de objetos: caminho -> buckets onde existe. O userId é lido da
+  // metadata POR (bucket, caminho): o mesmo caminho em dois buckets pode ter
+  // donos diferentes, e a cópia usa o da origem efetivamente resolvida.
   const objectIndex = new Map();
   for (const { bucket, objects } of objectsByBucket) {
     for (const name of objects) {
-      if (!objectIndex.has(name)) objectIndex.set(name, { buckets: [], userId: null });
+      if (!objectIndex.has(name)) objectIndex.set(name, { buckets: [], userIdByBucket: {} });
       objectIndex.get(name).buckets.push(bucket);
     }
   }
@@ -549,10 +560,12 @@ async function main() {
   for (const path of legacyPaths) {
     const info = objectIndex.get(path);
     if (!info || info.buckets.length === 0) continue;
-    try {
-      const [metadata] = await storage.bucket(info.buckets[0]).file(path).getMetadata();
-      info.userId = metadata?.metadata?.userId || null;
-    } catch { info.userId = null; }
+    for (const bucket of info.buckets) {
+      try {
+        const [metadata] = await storage.bucket(bucket).file(path).getMetadata();
+        info.userIdByBucket[bucket] = metadata?.metadata?.userId || null;
+      } catch { info.userIdByBucket[bucket] = null; }
+    }
   }
 
   const plans = affected.map((product) => buildMigrationPlan(product, objectIndex, objectsByBucket.map((entry) => entry.bucket), primaryBucket));
