@@ -6,6 +6,14 @@ export interface PublicCatalogSnapshot {
   products: Array<Record<string, unknown> & { id: string }>;
   storefrontSettings?: Record<string, unknown>;
   catalogVersion?: CatalogVersionToken;
+  /**
+   * Marcado SOMENTE pelo fallback (callable/Firestore) quando a resposta
+   * não trouxe a catalogVersion pareada aos produtos: o conteúdo é
+   * exibível, mas nenhuma versão pode ser dada como aplicada a partir
+   * dele (P2 da #502). Payloads da rota primária nunca trazem o marcador
+   * — a degradação legada deles segue intacta no controlador.
+   */
+  versionUnconfirmed?: boolean;
 }
 
 const STORE_BOOTSTRAP_SCRIPT_ID = 'luisices-store-bootstrap';
@@ -106,6 +114,11 @@ export function fetchPublicCatalogSnapshotFresh(
     const catalogVersion = normalizeCatalogVersion(paired.catalogVersion);
     if (catalogVersion !== null) {
       snapshot.catalogVersion = catalogVersion;
+    } else {
+      // Sem versão pareada, o snapshot se declara NÃO confirmado: exibir
+      // pode, carimbar versão alvo não (P2 da #502 — o ramo de degradação
+      // do controlador carimbava a alvo sobre produtos não confirmados).
+      snapshot.versionUnconfirmed = true;
     }
     return snapshot;
   });

@@ -58,6 +58,7 @@ describe('public catalog snapshot', () => {
     const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
 
     await expect(getPublicCatalogSnapshot()).resolves.toEqual({
+      versionUnconfirmed: true,
       products: [{ id: 'fallback-product' }],
       storefrontSettings: { catalogBanner: 'https://cdn.test/fallback-banner.jpg' },
     });
@@ -76,6 +77,7 @@ describe('public catalog snapshot', () => {
     const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
 
     await expect(getPublicCatalogSnapshot()).resolves.toEqual({
+      versionUnconfirmed: true,
       products: [{ id: 'emulator-product' }],
       storefrontSettings: { catalogBanner: 'https://cdn.test/emulator-banner.jpg' },
     });
@@ -113,6 +115,9 @@ describe('public catalog snapshot', () => {
     const snapshot = await fetchPublicCatalogSnapshotFresh();
     expect(snapshot.products).toEqual([{ id: 'p-sem-versao' }]);
     expect(snapshot).not.toHaveProperty('catalogVersion');
+    // E o snapshot se declara NÃO confirmado: o controlador não pode
+    // carimbar a versão alvo sobre estes produtos (P2 da #502).
+    expect(snapshot.versionUnconfirmed).toBe(true);
   });
 
   it('permite cache HTTP/CDN na leitura da vitrine e extrai bootstrap JSON com segurança', async () => {
