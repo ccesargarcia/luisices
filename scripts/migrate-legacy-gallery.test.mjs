@@ -360,3 +360,36 @@ test('varredura P1 (workflow): nenhum input de dispatch interpolado dentro de bl
   assert.match(yml, /MIGRATION_MODE:\s*\$\{\{\s*inputs\.mode\s*\}\}/);
   assert.match(yml, /MIGRATION_BATCH_SIZE:\s*\$\{\{\s*inputs\.batch_size\s*\}\}/);
 });
+
+test('varredura P2 (metadata): cópia existente com OUTRO dono NÃO é reutilizada — recopia com o dono resolvido', () => {
+  // Cenário reproduzido: o plano resolve o userId da origem (bucket legado);
+  // no destino já existe uma cópia deixada por tentativa anterior com a
+  // metadata de OUTRO dono.
+  const idx = new Map([[LEGACY, {
+    buckets: [LEGACY_BUCKET],
+    userIdByBucket: { [LEGACY_BUCKET]: 'donoResolvido' },
+  }]]);
+  const product = {
+    id: 'abc123', galleryRevision: 0, userId: 'donoDoProduto',
+    images: [{ id: 'a', url: `https://cdn.luisices.com.br/${LEGACY}`, storagePath: null }],
+    imageUrl: null, photoUrl: null,
+  };
+  const plan = buildMigrationPlan(product, idx, COLLECTED, PRIMARY);
+  assert.equal(plan.status, 'ready');
+  const copy = plan.copies[0];
+  assert.equal(copy.userId, 'donoResolvido');
+
+  const existingWrongOwner = {
+    contentType: 'image/webp',
+    metadata: { productId: 'abc123', assetId: copy.assetId, userId: 'outroDono' },
+  };
+  // O ramo de reuso de main() só reutiliza quando hasCanonicalMetadata é true:
+  assert.equal(hasCanonicalMetadata(existingWrongOwner, 'abc123', copy), false);
+
+  // Recópia: as opções de save carregam o dono resolvido, e a metadata final
+  // (forma do getMetadata) confere com ele:
+  const saveOptions = canonicalSaveOptions(copy, 'abc123');
+  assert.equal(saveOptions.metadata.metadata.userId, 'donoResolvido');
+  const finalMetadata = { contentType: 'image/webp', metadata: saveOptions.metadata.metadata };
+  assert.equal(hasCanonicalMetadata(finalMetadata, 'abc123', copy), true);
+});

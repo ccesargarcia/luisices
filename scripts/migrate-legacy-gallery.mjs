@@ -392,7 +392,7 @@ export function hasCanonicalMetadata(metadata, productId, copy) {
   return metadata?.contentType === 'image/webp'
     && metadata?.metadata?.productId === productId
     && metadata?.metadata?.assetId === copy.assetId
-    && Boolean(metadata?.metadata?.userId);
+    && metadata?.metadata?.userId === copy.userId;
 }
 
 /** Stringify estável (chaves ordenadas) pra comparar campos de imagem. */
