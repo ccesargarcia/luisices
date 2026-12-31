@@ -73,7 +73,7 @@ function revisionOf(product) {
  *           newImages, imageUrlAction, photoUrlAction, expectedRevision,
  *           photoUrlAbsorbed }
  */
-export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) {
+export function buildMigrationPlan(product, objectIndex, collectedBuckets = [], primaryBucket = null) {
   const productId = product.id;
   const plan = {
     productId,
@@ -84,6 +84,7 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
     imageUrlAction: null,
     photoUrlAction: 'delete',
     photoUrlAbsorbed: false,
+    dedupedEntries: 0,
     expectedRevision: revisionOf(product),
     source: {
       images: Array.isArray(product.images) ? structuredClone(product.images) : (product.images ?? null),
@@ -96,25 +97,23 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
     plan.skipReasons.push(reason);
   };
 
+  // Identidade completa de uma cópia: caminho + bucket EFETIVAMENTE
+  // resolvido. O mesmo caminho resolvido pra buckets diferentes dentro de
+  // um produto = alvos diferentes sem equivalência comprovada → pula.
   const copyByPath = new Map();
-  const ensureCopy = (legacyPath, classified) => {
+  const resolutionByPath = new Map();
+  const ensureCopy = (legacyPath, resolvedBucket, info, userIdFallback) => {
     if (copyByPath.has(legacyPath)) return copyByPath.get(legacyPath);
-    const info = objectIndex.get(legacyPath);
-    // Fonte da cópia: o bucket nomeado pela referência, quando houver (é a
-    // cópia que a URL realmente serve); senão o primeiro bucket coletado que
-    // tem o objeto (a coleta lista o primário primeiro).
     const assetId = deterministicAssetId(productId, legacyPath);
     const canonicalPath = canonicalPathFor(productId, assetId);
     const copy = {
       legacyPath,
-      sourceBucket: classified?.target?.bucket && info?.buckets?.includes(classified.target.bucket)
-        ? classified.target.bucket
-        : (info?.buckets?.[0] ?? null),
+      sourceBucket: resolvedBucket,
       sourceBuckets: info?.buckets ?? [],
       assetId,
       canonicalPath,
       newUrl: cdnUrlFor(canonicalPath),
-      userId: info?.userId ?? (typeof product.userId === 'string' ? product.userId : null),
+      userId: info?.userId ?? userIdFallback,
     };
     copyByPath.set(legacyPath, copy);
     plan.copies.push(copy);
@@ -144,14 +143,58 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
         return null;
       }
     } else if (!info || info.buckets.length === 0) {
-      // Objeto ausente em qualquer bucket coletado: referência quebrada —
-      // migrar perderia a foto.
       skip(`referência legada quebrada (objeto não encontrado): ${path}`);
       return null;
     }
-    const copy = ensureCopy(path, classified);
+    // Bucket efetivamente resolvido: o nomeado (Firebase) ou, pros alvos de
+    // qualquer bucket (CDN/storagePath), o primário quando tem o objeto —
+    // a mesma ordem de fallback do worker de CDN — senão o primeiro coletado.
+    const resolvedBucket = target?.type === 'firebase' && target.bucket
+      ? target.bucket
+      : (primaryBucket && info.buckets.includes(primaryBucket) ? primaryBucket : info.buckets[0]);
+    if (resolutionByPath.has(path) && resolutionByPath.get(path) !== resolvedBucket) {
+      skip(`mesmo caminho legado resolvido pra buckets diferentes (${resolutionByPath.get(path)} × ${resolvedBucket}): ${path}`);
+      return null;
+    }
+    resolutionByPath.set(path, resolvedBucket);
+    const copy = ensureCopy(path, resolvedBucket, info, typeof product.userId === 'string' ? product.userId : null);
     if (!copy.userId) skip(`sem userId pra metadata canônica da cópia de: ${path}`);
     return copy;
+  };
+
+  // Valida uma referência CANÔNICA que será mantida/convertida: o caminho tem
+  // que ser deste produto, sem divergência url×storagePath, e (quando a
+  // referência vem de um alias e será CONVERTIDA pra URL da CDN de produção)
+  // o alvo de produção tem que estar comprovado no inventário coletado.
+  const canonicalAssetOf = (path) => {
+    const match = typeof path === 'string'
+      ? path.match(/^store\/products\/store_product_([A-Za-z0-9_-]{1,128})_asset-([a-f0-9]{32})\.webp$/)
+      : null;
+    return match ? { ownerId: match[1], assetId: match[2] } : null;
+  };
+  const proveCanonicalTarget = (classified) => {
+    const { path, target } = classified;
+    if (target?.type === 'cdn-dev') {
+      skip(`referência canônica não verificada (cdn-dev, fora do inventário): ${path}`);
+      return false;
+    }
+    const info = objectIndex.get(path);
+    if (target?.type === 'firebase' && target.bucket) {
+      if (!collectedBuckets.includes(target.bucket)) {
+        skip(`referência canônica não verificada (bucket não coletado ${target.bucket}): ${path}`);
+        return false;
+      }
+      if (!info || !info.buckets.includes(target.bucket)) {
+        skip(`referência canônica quebrada no bucket nomeado (${target.bucket}): ${path}`);
+        return false;
+      }
+      return true;
+    }
+    if (!info || info.buckets.length === 0) {
+      skip(`referência canônica quebrada (objeto não encontrado): ${path}`);
+      return false;
+    }
+    return true;
   };
 
   const images = Array.isArray(product.images) ? product.images : [];
@@ -159,15 +202,50 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
   let sawLegacy = false;
 
   for (const entry of images) {
-    const ref = typeof entry === 'string'
+    const isString = typeof entry === 'string';
+    const ref = isString
       ? { url: entry, storagePath: null }
       : { url: typeof entry?.url === 'string' ? entry.url : null, storagePath: typeof entry?.storagePath === 'string' ? entry.storagePath : null };
     const classified = classifyReference(ref);
+    if (classified.divergent) {
+      // Qualquer classe com url×storagePath divergentes: identidade ambígua.
+      sawLegacy = true;
+      skip(`referência com url e storagePath divergentes: ${classified.path ?? ref.url ?? ''}`);
+      newImages.push(entry);
+      continue;
+    }
     if (classified.kind === 'legacy') {
       sawLegacy = true;
       const copy = handleLegacyRef(classified);
       if (copy) newImages.push({ id: copy.assetId, url: copy.newUrl, storagePath: copy.canonicalPath });
-    } else if (classified.kind === 'canonical' || classified.kind === 'external' || classified.kind === 'invalid') {
+    } else if (classified.kind === 'canonical') {
+      // Passa pela galeria, mas conferindo o contrato: caminho DESTE produto
+      // e id da entrada igual ao assetId do caminho (o normalizeGallery
+      // rejeita os dois desvios). Entrada string vira objeto — o formato que
+      // a galeria grava — com o id derivado do próprio caminho.
+      const parsed = canonicalAssetOf(classified.path);
+      if (!parsed || parsed.ownerId !== productId) {
+        sawLegacy = true;
+        skip(`foto canônica de outro produto ou malformada em images: ${classified.path}`);
+        newImages.push(entry);
+        continue;
+      }
+      if (!isString && typeof entry?.id === 'string' && entry.id !== parsed.assetId) {
+        sawLegacy = true;
+        skip(`id da foto canônica difere do assetId do caminho: ${classified.path}`);
+        newImages.push(entry);
+        continue;
+      }
+      newImages.push({ id: parsed.assetId, url: ref.url, storagePath: classified.path });
+    } else if (classified.kind === 'external') {
+      // Externa passa; string vira objeto com id determinístico da URL (o
+      // formato que a galeria grava), sem inventar outro conteúdo.
+      newImages.push(isString
+        ? { id: deterministicExternalId(entry), url: entry, storagePath: null }
+        : entry);
+    } else if (classified.kind === 'invalid') {
+      sawLegacy = true;
+      skip(`entrada de imagem inválida em images (a galeria a rejeitaria): ${ref.url ?? '(sem url)'}`);
       newImages.push(entry);
     } else {
       // managed-unparseable / managed-other-prefix: gerenciada fora do escopo
@@ -181,10 +259,10 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
   // Aliases (imageUrl/photoUrl): o commit da galeria grava imageUrl=images[0]
   // e remove photoUrl — então TODO alias precisa estar representado na
   // galeria resultante, senão a referência se perde em silêncio:
-  // - legado: copiado (validação de alvo antes de deduplicar, como nas
-  //   entradas de images);
-  // - canônico fora de images: entra como entrada canônica (id = assetId do
-  //   próprio caminho; caminho de OUTRO produto = pula pra revisão manual);
+  // - legado: copiado (validação de alvo antes de deduplicar);
+  // - canônico fora de images: entra como entrada canônica, com o alvo de
+  //   produção COMPROVADO antes de converter pra URL da CDN de produção
+  //   (cdn-dev/bucket não coletado/quebrada = pula pra revisão manual);
   // - externo: entra como entrada externa (storagePath null, id
   //   determinístico da URL) — como CAPA (imageUrl) ele só é preservável com
   //   images vazio, onde vira images[0]; com images não vazio, uma imageUrl
@@ -194,7 +272,7 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
   //   o produto é pulado — nunca descartado em silêncio.
   const pathsInImages = new Set(newImages.map((e) => (typeof e === 'object' && e ? e.storagePath : null)).filter(Boolean));
   const urlsInImages = new Set(images.map((e) => (typeof e === 'string' ? e : (typeof e?.url === 'string' ? e.url : null))).filter(Boolean));
-  const aliasEntries = []; // { entry, isCover }
+  const aliasEntries = []; // { entry, isCover, fromPhotoUrl }
   const aliasPaths = new Set();
   const aliasUrls = new Set();
 
@@ -214,14 +292,15 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
     if (classified.kind === 'canonical') {
       const path = classified.path;
       if (pathsInImages.has(path) || aliasPaths.has(path)) return;
-      const match = path.match(/^store\/products\/store_product_([A-Za-z0-9_-]{1,128})_asset-([a-f0-9]{32})\.webp$/);
-      if (!match || match[1] !== productId) {
+      const parsed = canonicalAssetOf(path);
+      if (!parsed || parsed.ownerId !== productId) {
         skip(`alias canônico de outro produto ou malformado: ${path}`);
         return;
       }
+      if (!proveCanonicalTarget(classified)) return;
       aliasPaths.add(path);
       aliasUrls.add(cdnUrlFor(path));
-      aliasEntries.push({ entry: { id: match[2], url: cdnUrlFor(path), storagePath: path }, isCover, fromPhotoUrl: !isCover });
+      aliasEntries.push({ entry: { id: parsed.assetId, url: cdnUrlFor(path), storagePath: path }, isCover, fromPhotoUrl: !isCover });
       return;
     }
     if (classified.kind === 'external') {
@@ -258,13 +337,27 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
     if (fromPhotoUrl) plan.photoUrlAbsorbed = true;
   }
 
-  if (newImages.length > MAX_GALLERY_IMAGES) {
-    skip(`galeria resultante excede o limite de ${MAX_GALLERY_IMAGES} fotos (${newImages.length})`);
+  // Dedupe do RESULTADO: a galeria rejeita storagePath ou URL repetidos —
+  // duas referências à mesma foto (mesmo caminho/URL) viram uma entrada só,
+  // a primeira, e a contagem fica registrada no plano.
+  const seenResult = new Set();
+  const deduped = [];
+  for (const entry of newImages) {
+    const key = (typeof entry === 'object' && entry)
+      ? (entry.storagePath ? `path:${entry.storagePath}` : `url:${entry.url}`)
+      : `raw:${String(entry)}`;
+    if (seenResult.has(key)) { plan.dedupedEntries += 1; continue; }
+    seenResult.add(key);
+    deduped.push(entry);
   }
 
-  plan.newImages = newImages;
-  if (newImages.length > 0) {
-    const first = newImages[0];
+  if (deduped.length > MAX_GALLERY_IMAGES) {
+    skip(`galeria resultante excede o limite de ${MAX_GALLERY_IMAGES} fotos (${deduped.length})`);
+  }
+
+  plan.newImages = deduped;
+  if (deduped.length > 0) {
+    const first = deduped[0];
     plan.imageUrlAction = { type: 'set', url: typeof first === 'string' ? first : first.url };
   } else {
     plan.imageUrlAction = { type: 'delete' };
@@ -300,7 +393,6 @@ export function hasCanonicalMetadata(metadata, productId, copy) {
     && metadata?.metadata?.assetId === copy.assetId
     && Boolean(metadata?.metadata?.userId);
 }
-
 
 /** Stringify estável (chaves ordenadas) pra comparar campos de imagem. */
 export function stableStringify(value) {
@@ -463,7 +555,7 @@ async function main() {
     } catch { info.userId = null; }
   }
 
-  const plans = affected.map((product) => buildMigrationPlan(product, objectIndex, objectsByBucket.map((entry) => entry.bucket)));
+  const plans = affected.map((product) => buildMigrationPlan(product, objectIndex, objectsByBucket.map((entry) => entry.bucket), primaryBucket));
   const totals = {
     products: products.length,
     affectedProducts: affected.length,

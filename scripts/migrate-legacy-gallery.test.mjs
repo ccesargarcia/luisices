@@ -204,7 +204,7 @@ test('achado alias: capa externa + photoUrl legada — capa preservada como imag
 
 test('achado alias: alias canônico exclusivo entra como entrada canônica; o de outro produto pula', () => {
   const own = { id: 'abc123', galleryRevision: 0, images: [], imageUrl: `https://cdn.luisices.com.br/${CANON}`, photoUrl: `https://cdn.luisices.com.br/${LEGACY}` };
-  const plan = buildMigrationPlan(own, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);
+  const plan = buildMigrationPlan(own, indexOf([[LEGACY, [PRIMARY], 'dono1'], [CANON, [PRIMARY], 'dono1']]), COLLECTED);
   assert.equal(plan.status, 'ready');
   assert.deepEqual(plan.newImages[0], { id: '0123456789abcdef0123456789abcdef', url: `https://cdn.luisices.com.br/${CANON}`, storagePath: CANON });
   assert.equal(plan.imageUrlAction.url, `https://cdn.luisices.com.br/${CANON}`);
@@ -220,4 +220,84 @@ test('achado alias: capa externa fora da galeria (images não vazio) pula pra re
   const plan = buildMigrationPlan(product, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);
   assert.equal(plan.status, 'skip');
   assert.match(plan.skipReasons.join(' '), /capa externa fora da galeria/);
+});
+
+const LEGACY_FB_PRIMARY = 'store/products/store_product_abc123_1700000002222.jpg';
+
+test('varredura F1: mesmo caminho em buckets resolvidos diferentes pula; mesma resolução compartilha a cópia', () => {
+  const fb = (bucket, path) => `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path)}?alt=media`;
+  const twoBuckets = {
+    id: 'abc123', galleryRevision: 0,
+    images: [
+      { id: 'a', url: fb(PRIMARY, LEGACY_FB_PRIMARY), storagePath: null },
+      { id: 'b', url: fb(LEGACY_BUCKET, LEGACY_FB_PRIMARY), storagePath: null },
+    ],
+    imageUrl: null, photoUrl: null,
+  };
+  const idx = indexOf([[LEGACY_FB_PRIMARY, [PRIMARY, LEGACY_BUCKET], 'dono1']]);
+  const plan = buildMigrationPlan(twoBuckets, idx, COLLECTED, PRIMARY);
+  assert.equal(plan.status, 'skip');
+  assert.match(plan.skipReasons.join(' '), /buckets diferentes/);
+
+  const sameTwice = {
+    id: 'abc123', galleryRevision: 0,
+    images: [
+      { id: 'a', url: `https://cdn.luisices.com.br/${LEGACY_FB_PRIMARY}`, storagePath: null },
+      { id: 'b', url: `https://cdn.luisices.com.br/${LEGACY_FB_PRIMARY}`, storagePath: null },
+    ],
+    imageUrl: null, photoUrl: null,
+  };
+  const plan2 = buildMigrationPlan(sameTwice, idx, COLLECTED, PRIMARY);
+  assert.equal(plan2.status, 'ready');
+  assert.equal(plan2.copies.length, 1);
+  assert.equal(plan2.copies[0].sourceBucket, PRIMARY);
+  assert.equal(plan2.newImages.length, 1);
+  assert.equal(plan2.dedupedEntries, 1);
+});
+
+test('varredura F2: alias canônico cdn-dev pula; cdn-prod comprovado converte; firebase quebrado pula', () => {
+  const base = { id: 'abc123', galleryRevision: 0, images: [], photoUrl: `https://cdn.luisices.com.br/${LEGACY}` };
+  const idx = indexOf([[LEGACY, [PRIMARY], 'dono1'], [CANON, [PRIMARY], 'dono1']]);
+  const dev = { ...base, imageUrl: `https://cdn-dev.luisices.com.br/${CANON}` };
+  const planDev = buildMigrationPlan(dev, idx, COLLECTED, PRIMARY);
+  assert.equal(planDev.status, 'skip');
+  assert.match(planDev.skipReasons.join(' '), /cdn-dev/);
+
+  const prod = { ...base, imageUrl: `https://cdn.luisices.com.br/${CANON}` };
+  const planProd = buildMigrationPlan(prod, idx, COLLECTED, PRIMARY);
+  assert.equal(planProd.status, 'ready');
+  assert.equal(planProd.newImages[0].storagePath, CANON);
+
+  const fbBroken = { ...base, imageUrl: `https://firebasestorage.googleapis.com/v0/b/${LEGACY_BUCKET}/o/${encodeURIComponent(CANON)}?alt=media` };
+  const planFb = buildMigrationPlan(fbBroken, idx, COLLECTED, PRIMARY);
+  assert.equal(planFb.status, 'skip');
+  assert.match(planFb.skipReasons.join(' '), /bucket nomeado/);
+});
+
+test('varredura images: divergente, canônica de outro produto e id divergente pulam; strings viram objeto; inválida pula', () => {
+  const idx = indexOf([[LEGACY, [PRIMARY], 'dono1'], [CANON, [PRIMARY], 'dono1']]);
+  const withLegacy = (entry) => ({ id: 'abc123', galleryRevision: 0, images: [entry, { id: 'x', url: `https://cdn.luisices.com.br/${LEGACY}`, storagePath: null }], imageUrl: null, photoUrl: null });
+
+  const divergent = withLegacy({ id: '0123456789abcdef0123456789abcdef', url: `https://cdn.luisices.com.br/${LEGACY2}`, storagePath: CANON });
+  assert.equal(buildMigrationPlan(divergent, idx, COLLECTED, PRIMARY).status, 'skip');
+
+  const foreign = withLegacy({ id: '0123456789abcdef0123456789abcdef', url: 'https://cdn.luisices.com.br/store/products/store_product_outro99_asset-0123456789abcdef0123456789abcdef.webp', storagePath: 'store/products/store_product_outro99_asset-0123456789abcdef0123456789abcdef.webp' });
+  assert.equal(buildMigrationPlan(foreign, idx, COLLECTED, PRIMARY).status, 'skip');
+
+  const wrongId = withLegacy({ id: 'ffffffffffffffffffffffffffffffff', url: `https://cdn.luisices.com.br/${CANON}`, storagePath: CANON });
+  assert.equal(buildMigrationPlan(wrongId, idx, COLLECTED, PRIMARY).status, 'skip');
+
+  const stringCanon = withLegacy(`https://cdn.luisices.com.br/${CANON}`);
+  const planStr = buildMigrationPlan(stringCanon, idx, COLLECTED, PRIMARY);
+  assert.equal(planStr.status, 'ready');
+  assert.deepEqual(planStr.newImages[0], { id: '0123456789abcdef0123456789abcdef', url: `https://cdn.luisices.com.br/${CANON}`, storagePath: CANON });
+
+  const stringExternal = withLegacy('https://images.unsplash.com/photo-7');
+  const planExt = buildMigrationPlan(stringExternal, idx, COLLECTED, PRIMARY);
+  assert.equal(planExt.status, 'ready');
+  assert.equal(planExt.newImages[0].storagePath, null);
+  assert.match(planExt.newImages[0].id, /^[a-f0-9]{32}$/);
+
+  const invalid = withLegacy({ id: 'x', url: '::not-a-url::', storagePath: null });
+  assert.equal(buildMigrationPlan(invalid, idx, COLLECTED, PRIMARY).status, 'skip');
 });
