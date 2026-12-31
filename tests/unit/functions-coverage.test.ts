@@ -5,6 +5,7 @@ import {
   CROSS_DOMAIN_CONSUMERS,
   DEV_ONLY_SANDBOX_FUNCTIONS,
   DOMAIN_FUNCTIONS,
+  PROD_ONLY_FUNCTIONS,
   getFallbackChunks,
   resolveDeployPlan,
   resolveFunctionsScope,
@@ -18,8 +19,8 @@ function getIndexExports(): string[] {
 describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', () => {
   const indexExports = getIndexExports();
 
-  it('functions/index.js exporta exatamente 72 Cloud Functions', () => {
-    expect(indexExports.length).toBe(72);
+  it('functions/index.js declara exatamente 75 Cloud Functions entre os gates de ambiente', () => {
+    expect(indexExports.length).toBe(75);
   });
 
   it('tests/fixtures/functions-exports.json reflete 100% dos exports de index.js sem omissões', () => {
@@ -34,21 +35,23 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(extraInFixture, 'Funções no fixture inexistentes em index.js').toEqual([]);
   });
 
-  it('scripts/functions-deploy-map.mjs (Dev): fallback particionado cobre 100% das 72 funções com zero duplicatas', () => {
+  it('scripts/functions-deploy-map.mjs (Dev): fallback cobre 72 exports Dev sem incluir gatilhos exclusivos de produção', () => {
     const chunks = getFallbackChunks('dev');
     const flattened = chunks.flatMap(c => c.functions);
 
     const setFlat = new Set(flattened);
-    const missing = indexExports.filter(fn => !setFlat.has(fn));
+    const expectedDevExports = indexExports.filter(fn => !PROD_ONLY_FUNCTIONS.includes(fn));
+    const missing = expectedDevExports.filter(fn => !setFlat.has(fn));
     const unexpected = flattened.filter(fn => !indexExports.includes(fn));
 
     expect(flattened.length, 'Não deve haver duplicatas nos chunks').toBe(setFlat.size);
     expect(missing, 'Nenhuma função exportada deve ficar de fora do fallback de dev').toEqual([]);
     expect(unexpected, 'Nenhuma função inexistente deve constar no mapa').toEqual([]);
     expect(setFlat.size).toBe(72);
+    expect(flattened.some(fn => PROD_ONLY_FUNCTIONS.includes(fn))).toBe(false);
   });
 
-  it('scripts/functions-deploy-map.mjs (Produção): cobre exatamente as 70 funções elegíveis para prod', () => {
+  it('scripts/functions-deploy-map.mjs (Produção): cobre 73 exports elegíveis e exclusivos de produção', () => {
     const chunks = getFallbackChunks('prod');
     const flattened = chunks.flatMap(c => c.functions);
 
@@ -59,9 +62,10 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     const unexpectedInProd = flattened.filter(fn => DEV_ONLY_SANDBOX_FUNCTIONS.includes(fn));
 
     expect(flattened.length).toBe(setFlat.size);
-    expect(missing, 'Todas as 70 funções elegíveis devem estar no fallback de produção').toEqual([]);
+    expect(missing, 'Todas as 73 funções elegíveis devem estar no fallback de produção').toEqual([]);
     expect(unexpectedInProd, 'Funções Sandbox SuperFrete não devem estar no fallback de produção').toEqual([]);
-    expect(setFlat.size).toBe(70);
+    expect(setFlat.size).toBe(73);
+    expect(PROD_ONLY_FUNCTIONS.every(fn => setFlat.has(fn))).toBe(true);
   });
 
   it('o escopo seletivo do MCP contém as 14 funções do módulo e o escopo de IA inclui IA + MCP sem duplicatas', () => {
@@ -134,6 +138,16 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(resolveFunctionsScope(['functions/mcp/constants.js', 'functions/email/send.js'])).toBe('ai,email,users');
     expect(resolveFunctionsScope(['functions/mcp/tracing.js'])).toBe('ai'); // ai já publica IA + MCP
     expect(resolveFunctionsScope(['functions/alexa/constants.js'])).toBe('ai,alexa');
+  });
+
+  it('bloqueia exports exclusivos de produção em seleções explícitas de Dev, mesmo sem os nomes no export do projeto', () => {
+    expect(() => resolveDeployPlan('queueStoreProductSitemapChange', 'dev'))
+      .toThrow('A integração Google Search Console só pode ser publicada em produção.');
+    expect(() => resolveDeployPlan('queueStorePublicationSitemapChange', 'dev'))
+      .toThrow('A integração Google Search Console só pode ser publicada em produção.');
+    expect(() => resolveDeployPlan('functions:flushStorefrontSitemapSubmission', 'dev'))
+      .toThrow('A integração Google Search Console só pode ser publicada em produção.');
+    expect(resolveDeployPlan('queueStoreProductSitemapChange', 'prod').mode).toBe('Direct');
   });
 
   it('todos os imports cross-domain (diretos e transitivos) em functions/ estão mapeados em CROSS_DOMAIN_CONSUMERS ou cobertos por bundle implícito', () => {

@@ -21,8 +21,8 @@ Revisão estrutural inicial: **10/10/2026**. Fluxos de pedidos e publicação at
    │ FRONTEND (app web)     │                    │  BACKEND — FIREBASE    │   │  GATEWAY WHATSAPP    │
    │ React 19 + Vite + TS   │                    │  Cloud Functions       │   │  Evolution API       │
    │ Tailwind "Ateliê &     │                    │  Node 22               │   │  wa.luisices.com.br  │
-   │ Afeto")                │                    │  61 funções em prod    │   │                      │
-   │ Produção: Cloudflare   │                    │  63 no dev             │   └───────┬──────────────┘
+   │ Afeto")                │                    │  73 funções em prod    │   │                      │
+   │ Produção: Cloudflare   │                    │  72 no dev             │   └───────┬──────────────┘
    │ frontend-worker (dist) │                    └────────────┬───────────┘           │
    │ DEV/Beta: Vercel       │                                 │                       │
    └───────────┬────────────┘                    ┌────────────▼───────────┐           │
