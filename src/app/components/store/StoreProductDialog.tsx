@@ -121,6 +121,7 @@ export interface StoreProductDialogProps {
     productId: string,
     status: 'active' | 'paused' | 'hidden',
   ) => { commit: () => void; finish: () => void };
+  onProductSaved?: (productId: string, productName?: string) => void;
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -136,7 +137,7 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export function StoreProductDialog({ open, onOpenChange, editing, existingCategories, onProductStatusSave }: StoreProductDialogProps) {
+export function StoreProductDialog({ open, onOpenChange, editing, existingCategories, onProductStatusSave, onProductSaved }: StoreProductDialogProps) {
   const { userProfile } = useAuth();
   const isAdmin = userProfile?.role === "admin";
   const canUseAi = isAdmin || userProfile?.permissions?.aiCopilot === true;
@@ -581,6 +582,10 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
       }
 
       statusCoord?.commit();
+      const wroteChanges = !editing || galleryTouched || Object.keys(changedPayload).length > 0;
+      if (wroteChanges && prodId) {
+        onProductSaved?.(prodId, payload.name);
+      }
       toast.success(editing ? "Produto da vitrine atualizado!" : "Produto publicado na vitrine da lojinha!");
       onOpenChange(false);
     } catch (err: any) {

@@ -4,6 +4,15 @@ import { StoreProductDialog } from '../components/store/StoreProductDialog';
 import { CatalogProductImage } from '../components/catalog/CatalogProductImage';
 import { ImportFromAtelierDialog } from '../components/store/ImportFromAtelierDialog';
 import { SingleDeleteStoreProductDialog } from '../components/store/SingleDeleteStoreProductDialog';
+import { CatalogPropagationBadge } from '../components/store/CatalogPropagationBadge';
+import {
+  BULK_PROPAGATION_KEY,
+  createCatalogPropagationController,
+  probeEdgeCatalogVersion,
+  type CatalogPropagationController,
+  type PropagationEntry,
+} from '../utils/catalogPropagationController';
+import { readPublicCatalogVersion } from '../utils/publicCatalogApi';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { cn } from '../components/ui/utils';
 import { formatCurrency } from '../utils/currency';
@@ -117,6 +126,20 @@ export function StoreProducts() {
   const latestStatusTokenRef = useRef<Record<string, number>>({});
   const snapshotStatusByIdRef = useRef<Record<string, 'active' | 'paused' | 'hidden'>>({});
   const snapshotSeqByIdRef = useRef<Record<string, number>>({});
+  const [propagationEntries, setPropagationEntries] = useState<Record<string, PropagationEntry>>({});
+  const propagationControllerRef = useRef<CatalogPropagationController | null>(null);
+  useEffect(() => {
+    const controller = createCatalogPropagationController({
+      readTargetVersion: readPublicCatalogVersion,
+      probeEdgeVersion: probeEdgeCatalogVersion,
+      onChange: (entries) => setPropagationEntries(entries),
+    });
+    propagationControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      propagationControllerRef.current = null;
+    };
+  }, []);
   const [editingProduct, setEditingProduct] = useState<StoreProduct | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StoreProduct | null>(null);
   const isAnyModalOpen = bulkDeleteOpen || bulkOpen || formOpen || importOpen || Boolean(deleteTarget);
@@ -314,6 +337,7 @@ export function StoreProducts() {
       if (commitStatusUpdate(targetIds, status, tokenById)) {
         toast.success(`"${p.name}" ${status === 'active' ? 'ativado' : status === 'paused' ? 'pausado' : 'oculto'}!`);
       }
+      void propagationControllerRef.current?.track(p.id, { kind: 'single', label: p.name });
     } catch {
       toast.error('Erro ao alternar status da publicação');
     } finally {
@@ -343,6 +367,10 @@ export function StoreProducts() {
             : `${targetIds.length} ${targetIds.length === 1 ? 'publicação oculta' : 'publicações ocultas'}.`
         );
       }
+      void propagationControllerRef.current?.track(BULK_PROPAGATION_KEY, {
+        kind: 'bulk',
+        count: targetIds.length,
+      });
       setSelectedProductIds([]);
     } catch (err) {
       console.error('Erro na alteração em lote de status:', err);
@@ -793,6 +821,19 @@ export function StoreProducts() {
         </div>
       )}
 
+      {/* Resumo transitório da propagação de alteração em massa (some sozinho após confirmar) */}
+      {propagationEntries[BULK_PROPAGATION_KEY] && (
+        <div
+          aria-label="Status de propagação da alteração em massa"
+          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-border bg-card/80 shadow-2xs"
+        >
+          <CatalogPropagationBadge
+            entry={propagationEntries[BULK_PROPAGATION_KEY]}
+            onRetry={(key) => void propagationControllerRef.current?.retry(key)}
+          />
+        </div>
+      )}
+
       {/* Grade / Lista de Produtos */}
       {loading ? (
         <div className="py-24 text-center text-muted-foreground text-sm flex flex-col items-center gap-2">
@@ -904,6 +945,14 @@ export function StoreProducts() {
                   <h3 className="text-xs sm:text-sm font-bold text-foreground line-clamp-2 leading-tight break-words" title={prod.name}>
                     {prod.name}
                   </h3>
+                  {propagationEntries[prod.id] && (
+                    <div className="pt-0.5">
+                      <CatalogPropagationBadge
+                        entry={propagationEntries[prod.id]}
+                        onRetry={(key) => void propagationControllerRef.current?.retry(key)}
+                      />
+                    </div>
+                  )}
                   {prod.description && (
                     <p className="text-[11px] text-muted-foreground line-clamp-2 pt-0.5 leading-relaxed break-words">
                       {prod.description}
@@ -1022,6 +1071,12 @@ export function StoreProducts() {
                     <span className="text-[11px] text-muted-foreground">
                       • Até {prod.leadTimeDays} dias úteis{prod.isCustomizable ? ' • Personalizável' : ''}
                     </span>
+                    {propagationEntries[prod.id] && (
+                      <CatalogPropagationBadge
+                        entry={propagationEntries[prod.id]}
+                        onRetry={(key) => void propagationControllerRef.current?.retry(key)}
+                      />
+                    )}
                   </div>
                 </div>
               </div>
@@ -1110,6 +1165,12 @@ export function StoreProducts() {
             commit: () => { commitStatusUpdate(targetIds, status, tokenById); },
             finish: () => clearPendingStatus(targetIds, tokenById),
           };
+        }}
+        onProductSaved={(productId, productName) => {
+          void propagationControllerRef.current?.track(productId, {
+            kind: 'single',
+            label: productName,
+          });
         }}
       />
 
