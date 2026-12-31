@@ -1,5 +1,20 @@
 const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
+const ORDER_EDIT_WIDGET_URI = 'ui://luisices/order-edit/v6.html';
+
+function mapInitialExchangeItems(exchangeItems) {
+  if (!Array.isArray(exchangeItems) || exchangeItems.length === 0) {
+    return [{ name: '', quantity: 1, value: '' }];
+  }
+  return exchangeItems.map((ex) => ({
+    name: ex.name || '',
+    quantity: Number(ex.quantity) || 1,
+    value: ex.value ?? '',
+    ...(ex.status === 'promised' || ex.status === 'received' ? { status: ex.status } : {}),
+    ...(typeof ex.receivedAt === 'string' && ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
+  }));
+}
+
 const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -170,6 +185,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         };
       });
     }
+    ${mapInitialExchangeItems.toString()}
     function readExchangeRows() {
       return Array.from(document.querySelectorAll('#exchange-items-list .item-row')).map((row) => {
         const name = row.querySelector('[data-field="name"]').value.trim();
@@ -356,11 +372,11 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       }];
       const baselineItems = initialItems.map((item) => ({ ...item }));
       const initialIsExchange = Boolean(order.isExchange);
-      const initialExchangeItems = Array.isArray(order.exchangeItems) && order.exchangeItems.length > 0
-        ? order.exchangeItems.map((ex) => ({ name: ex.name || '', quantity: Number(ex.quantity) || 1, value: ex.value ?? '' }))
-        : [{ name: '', quantity: 1, value: '' }];
+      const initialExchangeItems = mapInitialExchangeItems(order.exchangeItems);
       const baselineExchangeItems = (Array.isArray(order.exchangeItems) ? order.exchangeItems : []).map((ex) => ({
         name: ex.name || '', quantity: Number(ex.quantity) || 1, value: ex.value ?? 0,
+        ...(ex.status === 'promised' || ex.status === 'received' ? { status: ex.status } : {}),
+        ...(typeof ex.receivedAt === 'string' && ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
       }));
       const archiveAllowed = canArchiveOrder(order);
       const archiveGateReason = getArchiveIneligibleReason(order);
@@ -413,7 +429,11 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const rows = readExchangeRows();
         if (rows.length >= 20) return showError(new Error('A permuta aceita no máximo 20 itens.'));
         rows.push({ name: '', quantity: 1, unitPrice: null, rawUnitPrice: '' });
-        renderExchangeItems(rows.map((r) => ({ name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice })));
+        renderExchangeItems(rows.map((r) => ({
+          name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,
+          ...(r.status ? { status: r.status } : {}),
+          ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}),
+        })));
         document.querySelector('#exchange-items-list .item-row:last-child [data-field="name"]').focus();
       };
       document.getElementById('is-exchange').addEventListener('change', (e) => {
@@ -635,7 +655,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       }
     });
     rpc('ui/initialize', {
-      appInfo: { name: 'luisices-order-edit', version: '5.0.0' },
+      appInfo: { name: 'luisices-order-edit', version: '6.0.0' },
       appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
       protocolVersion: '2026-01-26',
     }).then(async (initResult) => {
@@ -648,4 +668,8 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
 </body>
 </html>`;
 
-module.exports = { ORDER_EDIT_WIDGET_HTML };
+module.exports = {
+  ORDER_EDIT_WIDGET_HTML,
+  ORDER_EDIT_WIDGET_URI,
+  mapInitialExchangeItems,
+};

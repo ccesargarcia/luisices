@@ -206,6 +206,9 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       const orderDoc = records.get('orders/generated-1');
       const saleDoc = records.get('salesLedger/generated-1');
       expect(orderDoc.isExchange).toBe(true);
+      expect(orderDoc.exchangeItems).toEqual([
+        { name: 'Ensaio Fotográfico', quantity: 1, value: 300, status: 'promised' },
+      ]);
       expect(orderDoc.payment).toMatchObject({
         status: 'paid',
         method: null,
@@ -560,12 +563,12 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       const listTool = tools.find((t) => t.name === 'query_orders_view');
 
       expect(createFormTool._meta).toEqual({
-        ui: { resourceUri: 'ui://luisices/order-create/v5.html' },
-        'openai/outputTemplate': 'ui://luisices/order-create/v5.html',
+        ui: { resourceUri: 'ui://luisices/order-create/v6.html' },
+        'openai/outputTemplate': 'ui://luisices/order-create/v6.html',
       });
       expect(editFormTool._meta).toEqual({
-        ui: { resourceUri: 'ui://luisices/order-edit/v5.html' },
-        'openai/outputTemplate': 'ui://luisices/order-edit/v5.html',
+        ui: { resourceUri: 'ui://luisices/order-edit/v6.html' },
+        'openai/outputTemplate': 'ui://luisices/order-edit/v6.html',
       });
       expect(listTool).toBeUndefined();
     });
@@ -622,11 +625,11 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
       expect(listRes.statusCode).toBe(200);
       const resources = listRes.body.result.resources as Array<any>;
       expect(resources.map((r) => r.uri)).toEqual([
-        'ui://luisices/order-edit/v5.html',
-        'ui://luisices/order-create/v5.html',
+        'ui://luisices/order-edit/v6.html',
+        'ui://luisices/order-create/v6.html',
       ]);
 
-      for (const uri of ['ui://luisices/order-create/v5.html', 'ui://luisices/order-edit/v5.html']) {
+      for (const uri of ['ui://luisices/order-create/v6.html', 'ui://luisices/order-edit/v6.html']) {
         const readRes = createMockRes();
         await endpointWithMockAuth.chatGptToolsEndpoint(
           { method: 'POST', path: '/mcp', headers: {}, body: { jsonrpc: '2.0', id: 12, method: 'resources/read', params: { uri } } },
@@ -652,7 +655,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
           method: 'POST',
           path: '/mcp',
           headers: {},
-          body: { jsonrpc: '2.0', id: 13, method: 'resources/read', params: { uri: 'ui://luisices/order-edit/v5.html' } },
+          body: { jsonrpc: '2.0', id: 13, method: 'resources/read', params: { uri: 'ui://luisices/order-edit/v6.html' } },
         },
         deniedReadRes,
       );

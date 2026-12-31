@@ -336,4 +336,112 @@ describe('widgets MCP — teto de 20 itens (etapa 3, Alternativa B)', () => {
     expect(document.getElementById('message')?.textContent).toBe('Confira os itens recebidos na permuta.');
     dom.window.close();
   });
+
+  it('correção 3 (prova comportamental): edit mantém status/receivedAt no ciclo render → add → read → submit', async () => {
+    const dom = loadWidget(ORDER_EDIT_WIDGET_HTML);
+    const { window } = dom;
+    const { document } = window;
+    const postedCalls: any[] = [];
+    const origPost = window.postMessage.bind(window);
+    window.postMessage = ((msg: any, targetOrigin?: string) => {
+      if (msg?.method === 'tools/call') postedCalls.push(msg);
+      return origPost(msg, targetOrigin as any);
+    }) as any;
+
+    await tick();
+    sendToolResult(dom, {
+      structuredContent: {
+        order: {
+          orderNumber: '#2026-0099',
+          customerName: 'Parceira Teste',
+          customerPhone: '11999999999',
+          deliveryDate: '2027-02-10',
+          theme: '',
+          notes: '',
+          status: 'pending',
+          version: 1,
+          isExchange: true,
+          exchangeItems: [
+            { name: 'Reels prometido', quantity: 1, value: 100, status: 'promised' },
+            { name: 'Papel recebido', quantity: 1, value: 80, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+            { name: 'dinheiro', quantity: 1, value: 300 },
+          ],
+          exchangeNotes: '',
+          totalPrice: 0,
+          quantity: 1,
+          items: makeItems(1),
+        },
+      },
+    });
+    await tick();
+
+    // Clica "+ Adicionar item" para provar que re-render não apaga status/receivedAt das linhas existentes
+    (document.getElementById('add-exchange-item') as HTMLButtonElement).click();
+    const rowsAfterAdd = (window as any).readExchangeRows();
+    expect(rowsAfterAdd[0]).toMatchObject({ name: 'Reels prometido', status: 'promised' });
+    expect(rowsAfterAdd[0].receivedAt).toBeUndefined();
+    expect(rowsAfterAdd[1]).toMatchObject({
+      name: 'Papel recebido',
+      status: 'received',
+      receivedAt: '2026-12-30T20:57:00.000Z',
+    });
+    expect(rowsAfterAdd[2]).toMatchObject({ name: 'dinheiro' });
+    expect(rowsAfterAdd[2].status).toBeUndefined();
+    expect(rowsAfterAdd[2].receivedAt).toBeUndefined();
+
+    // Edita apenas a quantidade da linha promised e submete
+    const firstRowQty = document.querySelector('#exchange-items-list .item-row [data-field="quantity"]') as HTMLInputElement;
+    firstRowQty.value = '2';
+    const form = document.getElementById('edit-form') as HTMLFormElement;
+    form.dispatchEvent(new window.Event('submit', { cancelable: true, bubbles: true }));
+    await tick();
+
+    const updateCall = postedCalls.find((m) => m.params?.name === 'update_order');
+    expect(updateCall).toBeDefined();
+    expect(updateCall.params.arguments.exchangeItems).toEqual([
+      { name: 'Reels prometido', quantity: 2, value: 100, status: 'promised' },
+      { name: 'Papel recebido', quantity: 1, value: 80, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+      { name: 'dinheiro', quantity: 1, value: 300 },
+    ]);
+    dom.window.close();
+  });
+
+  it('correção 3: create envia exchangeItems com status promised explícito no submit', async () => {
+    const dom = await loadCreateWithExchange();
+    const { window } = dom;
+    const { document } = window;
+    const postedCalls: any[] = [];
+    const origPost = window.postMessage.bind(window);
+    window.postMessage = ((msg: any, targetOrigin?: string) => {
+      if (msg?.method === 'tools/call') postedCalls.push(msg);
+      return origPost(msg, targetOrigin as any);
+    }) as any;
+
+    (document.querySelector('[name="customerName"]') as HTMLInputElement).value = 'Parceira Nova';
+    (document.querySelector('[name="deliveryDate"]') as HTMLInputElement).value = '2027-02-20';
+    const prodName = document.querySelector('#items-list .item-row [data-field="name"]') as HTMLInputElement;
+    const prodQty = document.querySelector('#items-list .item-row [data-field="quantity"]') as HTMLInputElement;
+    const prodPrice = document.querySelector('#items-list .item-row [data-field="unitPrice"]') as HTMLInputElement;
+    prodName.value = 'Kit Convite';
+    prodQty.value = '1';
+    prodPrice.value = '100,00';
+
+    const exName = document.querySelector('#exchange-items-list .item-row [data-field="name"]') as HTMLInputElement;
+    const exQty = document.querySelector('#exchange-items-list .item-row [data-field="quantity"]') as HTMLInputElement;
+    const exPrice = document.querySelector('#exchange-items-list .item-row [data-field="unitPrice"]') as HTMLInputElement;
+    exName.value = 'Divulgação Reels';
+    exQty.value = '1';
+    exPrice.value = '150,00';
+
+    const form = document.getElementById('create-form') as HTMLFormElement;
+    form.dispatchEvent(new window.Event('submit', { cancelable: true, bubbles: true }));
+    await tick();
+
+    const createCall = postedCalls.find((m) => m.params?.name === 'create_order');
+    expect(createCall).toBeDefined();
+    expect(createCall.params.arguments.exchangeItems).toEqual([
+      { name: 'Divulgação Reels', quantity: 1, value: 150, status: 'promised' },
+    ]);
+    dom.window.close();
+  });
 });

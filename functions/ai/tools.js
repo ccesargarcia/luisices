@@ -3278,6 +3278,7 @@ class AiToolsExecutor {
           name: exName,
           quantity: exQty,
           ...(hasValue ? { value: roundMoney(exVal) } : {}),
+          status: 'promised',
         };
       });
     }

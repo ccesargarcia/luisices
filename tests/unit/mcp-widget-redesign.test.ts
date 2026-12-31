@@ -15,7 +15,7 @@ const { AiToolsExecutor } = require('../../functions/ai/tools.js');
 const { TOOLS_METADATA } = require('../../functions/mcp/openapi.js');
 const { TOOL_SCOPE_MAP } = require('../../functions/mcp/constants.js');
 const { ORDER_CREATE_WIDGET_HTML, ORDER_CREATE_WIDGET_URI } = require('../../functions/mcp/orderCreateWidget.js');
-const { ORDER_EDIT_WIDGET_HTML } = require('../../functions/mcp/orderEditWidget.js');
+const { ORDER_EDIT_WIDGET_HTML, ORDER_EDIT_WIDGET_URI, mapInitialExchangeItems } = require('../../functions/mcp/orderEditWidget.js');
 const { QUOTE_WIDGET_HTML, QUOTE_WIDGET_URI, buildQuoteDraftModel, buildQuoteTagsFromInput, buildDeliveryDateUpdate } = require('../../functions/mcp/quoteWidget.js');
 const { PAYMENT_WIDGET_HTML, PAYMENT_WIDGET_URI } = require('../../functions/mcp/paymentWidget.js');
 const { ORDER_LIST_WIDGET_HTML, ORDER_LIST_WIDGET_URI } = require('../../functions/mcp/orderListWidget.js');
@@ -109,7 +109,7 @@ describe('widgets MCP Luisices mobile', () => {
     expect(TOOLS_METADATA.find((tool: any) => tool.name === 'get_order_payment_form')).toMatchObject({ scope: 'payments:write' });
     expect(TOOL_SCOPE_MAP.get_quote_form).toBe('quotes:write');
     expect(TOOL_SCOPE_MAP.get_order_payment_form).toBe('payments:write');
-    expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v5.html');
+    expect(ORDER_CREATE_WIDGET_URI).toBe('ui://luisices/order-create/v6.html');
     expect(QUOTE_WIDGET_URI).toBe('ui://luisices/quote-form/v7.html');
     expect(PAYMENT_WIDGET_URI).toBe('ui://luisices/payment-register/v5.html');
     expect(ORDER_LIST_WIDGET_URI).toBe('ui://luisices/order-list/v2.html');
@@ -535,5 +535,31 @@ describe('widgets MCP Luisices mobile', () => {
     expect(schema.paths['/tools/get_order_form'].post.description).toContain('Escopo necessário: orders:create ou orders:draft');
     expect(schema.paths['/tools/create_order']).toBeDefined();
     expect(schema.paths['/tools/convert_catalog_order_to_order']).toBeUndefined();
+  });
+
+  it('correção 2 (P2 Codex): editor MCP preserva status e receivedAt ao inicializar, adicionar linha e reconstruir itens de permuta', () => {
+    expect(ORDER_EDIT_WIDGET_URI).toBe('ui://luisices/order-edit/v6.html');
+    expect(ORDER_EDIT_WIDGET_HTML).toContain("version: '6.0.0'");
+
+    const mapped = mapInitialExchangeItems([
+      { name: 'Reels prometido', quantity: 2, value: 50, status: 'promised' },
+      { name: 'Papel recebido', quantity: 1, value: 80, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+      { name: 'dinheiro', quantity: 1, value: 300 },
+    ]);
+    expect(mapped).toEqual([
+      { name: 'Reels prometido', quantity: 2, value: 50, status: 'promised' },
+      { name: 'Papel recebido', quantity: 1, value: 80, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+      { name: 'dinheiro', quantity: 1, value: 300 },
+    ]);
+    // Legado não ganha status nem receivedAt inventados
+    expect(mapped[2]).not.toHaveProperty('status');
+    expect(mapped[2]).not.toHaveProperty('receivedAt');
+
+    // Inicialização no HTML do widget usa status/receivedAt
+    expect(ORDER_EDIT_WIDGET_HTML).toContain('mapInitialExchangeItems(order.exchangeItems)');
+    // Botão "+ Adicionar item" preserva status e receivedAt das linhas existentes ao re-renderizar
+    expect(ORDER_EDIT_WIDGET_HTML).toContain(
+      "renderExchangeItems(rows.map((r) => ({\n          name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,\n          ...(r.status ? { status: r.status } : {}),\n          ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}),\n        })));",
+    );
   });
 });
