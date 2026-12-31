@@ -1,0 +1,110 @@
+name: Inventário de fotos legadas da galeria (produção, read-only)
+
+# Inventário somente leitura das fotos legadas (pré-galeria canônica) dos
+# produtos da vitrine: classifica as referências de storeProducts, cruza com
+# os objetos do Storage sob store/products/ e lista bloqueados, órfãos e
+# referências quebradas. Nunca escreve: o script recusa --apply e publica
+# apenas contagens e IDs de produto/caminhos de objeto (sem PII).
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_project:
+        description: 'Digite papelaria-dashboard para confirmar o inventário read-only em produção'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-legacy-gallery-prod
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Inventariar fotos legadas (read-only)
+    if: inputs.confirm_project == 'papelaria-dashboard'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      AUDIT_REPORT: inventario-fotos-legadas-prod.json
+    steps:
+      - name: Definir caminho da credencial temporária
+        run: echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-audit-gallery-read-only.json" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Testar o classificador (sem rede)
+        run: node --test scripts/audit-legacy-gallery.test.mjs
+
+      - name: Preparar credencial temporária
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD || secrets.PROD_FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
+          if (!raw) {
+            throw new Error('FIREBASE_SERVICE_ACCOUNT_PROD não está configurado.');
+          }
+          const parsed = JSON.parse(raw);
+          if (parsed.project_id !== 'papelaria-dashboard') {
+            throw new Error(
+              `Credencial é do projeto ${parsed.project_id || '(desconhecido)'}, ` +
+                'mas o inventário exige papelaria-dashboard. Abortando sem ler nada.',
+            );
+          }
+          fs.writeFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, raw, { mode: 0o600 });
+          console.log('Credencial de produção validada (project_id confere).');
+          NODE
+
+      - name: Executar inventário read-only de fotos legadas
+        run: |
+          node scripts/audit-legacy-gallery.mjs \
+            --project=papelaria-dashboard \
+            --confirm-read-only=papelaria-dashboard \
+            --out="$AUDIT_REPORT"
+
+      - name: Resumo do inventário
+        if: always()
+        run: |
+          if [ -f "$AUDIT_REPORT" ]; then
+            {
+              echo '## Inventário de fotos legadas — produção (read-only)'
+              echo ''
+              echo "- Projeto: \`$(jq -r '.projectId' "$AUDIT_REPORT")\`"
+              echo "- Gerado em: $(jq -r '.generatedAt' "$AUDIT_REPORT")"
+              echo "- Produtos: **$(jq -r '.totals.products' "$AUDIT_REPORT")** · com foto legada (bloqueados): **$(jq -r '.totals.productsWithLegacy' "$AUDIT_REPORT")**"
+              echo "- Referências: canônicas $(jq -r '.totals.references.canonical' "$AUDIT_REPORT") · legadas $(jq -r '.totals.references.legacy' "$AUDIT_REPORT") · externas $(jq -r '.totals.references.external' "$AUDIT_REPORT")"
+              echo "- Storage sob store/products/: $(jq -r '.totals.storageObjectsUnderPrefix' "$AUDIT_REPORT") objetos · legados órfãos: **$(jq -r '.totals.orphanLegacyObjects' "$AUDIT_REPORT")** · referências quebradas: **$(jq -r '.totals.brokenLegacyReferences' "$AUDIT_REPORT")**"
+              echo ''
+              echo 'Relatório completo (IDs e caminhos, sem PII) no artefato desta execução.'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## Inventário de fotos legadas — relatório não gerado (erro de execução)' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publicar relatório como artefato
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: inventario-fotos-legadas-prod
+          path: ${{ env.AUDIT_REPORT }}
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Remover credencial temporária
+        if: always()
+        run: rm -f "$GOOGLE_APPLICATION_CREDENTIALS"
