@@ -4,7 +4,7 @@ Guia operacional para organizar o desenvolvimento do **Luisices** com um time de
 
 **Todos os 16 agentes seguem o mesmo padrão de rigor de [`.agents/rules/revisor-rigido.md`](../.agents/rules/revisor-rigido.md):** postura adversarial (trabalham para prevenir/refutar defeitos com poder de veto no seu portão), regra invariante antes dos casos, mapa de ataque e fontes de verdade, classes de defeito reais aprendidas no próprio domínio, matriz de prova *fail-first* célula a célula, contagens apenas com o comando exato que as reproduz, limite de prova declarado e aprendizado contínuo.
 
-A estratégia recomendada é **não acionar todos os 13 agentes em toda tarefa**: mantenha um **núcleo fixo (5 agentes)** no ciclo principal e convoque os **especialistas sob demanda (11 agentes)** conforme o domínio afetado pela demanda.
+A estratégia recomendada é **não acionar todos os 16 agentes em toda tarefa**: mantenha um **núcleo fixo (5 agentes)** no ciclo principal e convoque os **especialistas sob demanda (11 agentes)** conforme o domínio afetado pela demanda.
 
 ---
 
