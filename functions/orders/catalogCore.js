@@ -115,12 +115,12 @@ async function handleGetPublicCatalogProducts(_request, {
   const settings = await db.doc('storeSettings/public').get();
   const settingData = settings.exists ? settings.data() || {} : {};
   const storefrontSettings = selectPublicStorefrontSettings(settingData);
+  const catalogVersion = settingData.catalogVersion ?? settings.updateTime?.toMillis?.() ?? null;
   if (!settings.exists || settingData.storePublished === false) {
     return includeStorefrontSettings
-      ? { products: [], storefrontSettings }
-      : { products: [] };
+      ? { products: [], storefrontSettings, catalogVersion }
+      : { products: [], catalogVersion };
   }
-  const catalogVersion = settingData.catalogVersion ?? settings.updateTime?.toMillis?.() ?? null;
   if (
     !bypassCache &&
     !isEmulator &&
@@ -133,8 +133,9 @@ async function handleGetPublicCatalogProducts(_request, {
       ? {
           products: publicCatalogCache.products,
           storefrontSettings: publicCatalogCache.storefrontSettings || storefrontSettings,
+          catalogVersion,
         }
-      : { products: publicCatalogCache.products };
+      : { products: publicCatalogCache.products, catalogVersion };
   }
   const snapshot = await db.collection('storeProducts')
     .select('name', 'price', 'unitPrice', 'category', 'description', 'imageUrl', 'photoUrl', 'images', 'galleryRevision', 'leadTimeDays', 'badge', 'isCustomizable', 'active', 'status', 'order', 'createdAt')
@@ -178,7 +179,9 @@ async function handleGetPublicCatalogProducts(_request, {
       expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
     };
   }
-  return includeStorefrontSettings ? { products, storefrontSettings } : { products };
+  return includeStorefrontSettings
+    ? { products, storefrontSettings, catalogVersion }
+    : { products, catalogVersion };
 }
 
 module.exports = { handleGetPublicCatalogProducts };

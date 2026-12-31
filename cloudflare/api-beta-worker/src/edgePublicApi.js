@@ -421,13 +421,47 @@ function normalizeCatalogProducts(docs) {
   return products;
 }
 
+function resolveCatalogVersionToken(settings) {
+  const raw = settings?.data?.catalogVersion;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
+  }
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const asNumber = Number(raw);
+    return Number.isFinite(asNumber) ? asNumber : raw.trim();
+  }
+  if (typeof settings?.updateTime === 'string' && settings.updateTime.trim().length > 0) {
+    return settings.updateTime.trim();
+  }
+  return null;
+}
+
 async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
   const serviceAccount = parseServiceAccount(env);
   if (!serviceAccount?.projectId) return null;
 
   const url = new URL(request.url);
   const cache = getEdgeCache();
-  const cacheKey = new Request(`https://${url.hostname}/api/public-catalog-products`, { method: 'GET' });
+  let accessToken = null;
+  let settings = null;
+  let catalogVersion = null;
+  let cacheKeyUrl = `https://${url.hostname}/api/public-catalog-products`;
+
+  try {
+    accessToken = await getGoogleAccessToken(serviceAccount);
+    settings = await firestoreGetDoc(serviceAccount.projectId, accessToken, 'storeSettings/public');
+    catalogVersion = resolveCatalogVersionToken(settings);
+    if (catalogVersion !== null) {
+      cacheKeyUrl = `${cacheKeyUrl}?v=${encodeURIComponent(String(catalogVersion))}`;
+    }
+  } catch {
+    // Degradação segura: falha ao ler settings/versão nunca vira erro de catálogo.
+    // Usa a chave fixa atual no Cache API; em MISS, tenta novamente ou cai para upstream.
+    settings = null;
+    catalogVersion = null;
+  }
+
+  const cacheKey = new Request(cacheKeyUrl, { method: 'GET' });
   if (cache) {
     try {
       const hit = await cache.match(cacheKey);
@@ -439,11 +473,18 @@ async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
     }
   }
 
-  const accessToken = await getGoogleAccessToken(serviceAccount);
-  const settings = await firestoreGetDoc(serviceAccount.projectId, accessToken, 'storeSettings/public');
+  if (!accessToken) {
+    accessToken = await getGoogleAccessToken(serviceAccount);
+  }
+  if (!settings) {
+    settings = await firestoreGetDoc(serviceAccount.projectId, accessToken, 'storeSettings/public');
+    catalogVersion = resolveCatalogVersionToken(settings);
+  }
+
   let bodyPayload = {
     products: [],
     storefrontSettings: selectPublicStorefrontSettings(settings.data),
+    catalogVersion,
   };
   if (settings.exists && settings.data?.storePublished !== false) {
     const productDocs = await firestoreRunQuery(serviceAccount.projectId, accessToken, {
@@ -459,6 +500,7 @@ async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
     bodyPayload = {
       products: normalizeCatalogProducts(productDocs),
       storefrontSettings: selectPublicStorefrontSettings(settings.data),
+      catalogVersion,
     };
   }
 

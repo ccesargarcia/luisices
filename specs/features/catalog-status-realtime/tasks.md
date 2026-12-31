@@ -18,8 +18,18 @@ Atualizado em: `2026-12-31`
 - [x] `firestore.rules`: helpers `canWriteStoreProducts()` + `isCatalogVersionOnlyUpdate()` e duas concessões adicionais em `storeSettings/{docId}` (update restrito e create restrito ao doc `public`), sem tocar na regra ampla existente (+39 linhas, só adição).
 - [ ] Publicação (PR para `develop`) — aguarda aval do Caio; publicação é do orquestrador neste chat.
 
+## Fase 2A — Borda versionada + eco de versão (branch `feat/catalogo-status-tempo-real-fase2a-borda`)
+
+- [x] Leitura de `storeSettings/public` antecipada para antes do `cache.match` em `cloudflare/api-worker/src/edgePublicApi.js` e `cloudflare/api-beta-worker/src/edgePublicApi.js` (diff vazio entre os dois), reutilizando `accessToken` e `settings` no MISS (sem leitura dupla).
+- [x] Chave de cache versionada `?v=<catalogVersion>` (precedente `?hash=` do tracking); headers `Cache-Control` mantidos inalterados (`max-age=60, s-maxage=60, stale-while-revalidate=120`).
+- [x] Eco aditivo `catalogVersion` no payload de topo da borda e paridade em `functions/orders/catalogCore.js` (sem incluir `catalogVersion` na allowlist `PUBLIC_STORE_SETTING_FIELDS`).
+- [x] Degradação segura: falha ao ler `storeSettings/public` não vira erro de catálogo — cai para chave fixa em cache ou fallback upstream. Micro-cache de versão no isolate permanece desligado.
+- [x] Testes fail-first: 2 falhas antes (`cloudflare-edge-public-api.test.ts` e `public-catalog-callable.test.ts`) → 3 arquivos, 23 testes verdes, `functions` lint e `typecheck` limpos.
+- [ ] Publicação (PR para `develop`) — aguarda aval do Caio; publicação é do orquestrador (Muse).
+
 ## Fases seguintes (não iniciadas)
 
-- [ ] Fase 2 — Borda versionada (B1) + lojinha escutando `storeSettings/public` (C1).
+- [ ] Fase 2B — Lojinha escutando `storeSettings/public` (`publicCatalogApi.ts` + `PublicCatalog.tsx`), seed com `catalogVersion`, safety net de `visibilitychange` e Playwright de dois contextos contra preview dev real (prova viva da Cache API do Cloudflare).
 - [ ] Fase 3 — Feedback de propagação no painel (eco de versão, erro com retry).
+- [ ] Follow-up fora desta fase: piso monotônico `Math.max(now, existing + 1)` no writer MCP (`functions/ai/catalogTools.js`).
 - [ ] (Desenho) Trigger `onWrite` em `storeProducts` como rede de segurança para escritores externos/futuros — fora do caminho crítico, nunca como dependência da propagação.
