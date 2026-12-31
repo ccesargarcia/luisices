@@ -1,10 +1,10 @@
 # Time de Agentes Especialistas — Luisices
 
-Guia operacional para organizar o desenvolvimento do **Luisices** com um time de **13 agentes especialistas**, reaproveitando as regras (`.agents/rules/`) e skills (`.agents/skills/`) já versionadas no repositório.
+Guia operacional para organizar o desenvolvimento do **Luisices** com um time de **16 agentes especialistas**, reaproveitando as regras (`.agents/rules/`) e skills (`.agents/skills/`) já versionadas no repositório.
 
-**Todos os 13 agentes seguem o mesmo padrão de rigor de [`.agents/rules/revisor-rigido.md`](../.agents/rules/revisor-rigido.md):** postura adversarial (trabalham para prevenir/refutar defeitos com poder de veto no seu portão), regra invariante antes dos casos, mapa de ataque e fontes de verdade, classes de defeito reais aprendidas no próprio domínio, matriz de prova *fail-first* célula a célula, contagens apenas com o comando exato que as reproduz, limite de prova declarado e aprendizado contínuo.
+**Todos os 16 agentes seguem o mesmo padrão de rigor de [`.agents/rules/revisor-rigido.md`](../.agents/rules/revisor-rigido.md):** postura adversarial (trabalham para prevenir/refutar defeitos com poder de veto no seu portão), regra invariante antes dos casos, mapa de ataque e fontes de verdade, classes de defeito reais aprendidas no próprio domínio, matriz de prova *fail-first* célula a célula, contagens apenas com o comando exato que as reproduz, limite de prova declarado e aprendizado contínuo.
 
-A estratégia recomendada é **não acionar todos os 13 agentes em toda tarefa**: mantenha um **núcleo fixo (5 agentes)** no ciclo principal e convoque os **especialistas sob demanda (8 agentes)** conforme o domínio afetado pela demanda.
+A estratégia recomendada é **não acionar todos os 13 agentes em toda tarefa**: mantenha um **núcleo fixo (5 agentes)** no ciclo principal e convoque os **especialistas sob demanda (11 agentes)** conforme o domínio afetado pela demanda.
 
 ---
 
@@ -22,7 +22,7 @@ Participam da maior parte das entregas:
 
 ---
 
-## 2. Especialistas sob demanda (8 agentes)
+## 2. Especialistas sob demanda (11 agentes)
 
 Acionados apenas quando a demanda toca o respectivo domínio ou etapa:
 
@@ -36,6 +36,9 @@ Acionados apenas quando a demanda toca o respectivo domínio ou etapa:
 | 11 | **QA & Test Engineer** | [11-qa-test-engineer.md](../.agents/agents/11-qa-test-engineer.md) | Fail-first, Vitest, emulador de Rules, Playwright E2E/viewport e roteiro em tela. |
 | 12 | **Release, Edge & SRE** | [12-release-edge-sre.md](../.agents/agents/12-release-edge-sre.md) | Promoção `develop → main`, Cloudflare Workers/DNS, auditorias read-only e rollback. |
 | 13 | **Technical Writer & UX (PT-BR)** | [13-doc-writer-ux.md](../.agents/agents/13-doc-writer-ux.md) | Docs/specs vivas, revisão de copy PT-BR, mensagens ao cliente e vídeos do produto. |
+| 14 | **Realtime & Cache Coherence** | [14-realtime-cache-coherence.md](../.agents/agents/14-realtime-cache-coherence.md) | Propagação de estado em tempo real, atomicidade do sinal de mudança, coordenação de escritores (mesma instância, outro escritor, outra aba), chave/TTL de cache na borda e revalidação das superfícies. |
+| 15 | **Performance Engineer** | [15-performance-engineer.md](../.agents/agents/15-performance-engineer.md) | Orçamentos de latência medidos (p95 com throttling/aparelho modesto), cold start fora do caminho interativo, timeouts de chamadas externas, limites de leitura e peso de bundle. |
+| 16 | **Mobile & Device QA** | [16-mobile-device-qa.md](../.agents/agents/16-mobile-device-qa.md) | Matriz de aparelhos reais × emulação, gestos sobre elementos clicáveis, voltar nativo por camada, teclado virtual e roteiro em aparelho físico. |
 
 ---
 
@@ -54,6 +57,9 @@ Acionados apenas quando a demanda toca o respectivo domínio ou etapa:
 | **Falha de CI / criação de harness de teste** | `05` | `11` (QA) + especialista do arquivo que quebrou |
 | **Promoção `develop → main` / incidente / rollback** | `05` (quando houver hotfix) | `12` (Release/SRE), `10` (se tocar Rules/segredos) |
 | **Copy PT-BR / vídeo explicativo do produto** | `02` (se impactar UI) | `13` (Doc Writer & UX) |
+| **Mudança de estado exibido em outra superfície / tempo real / cache** | `03` e/ou `04`, `05` | `14` (Realtime & Cache), `11` (fail-first das intercalações) |
+| **Fluxo lento / latência / cold start / timeout de provider** | `04`, `05` | `15` (Performance), `12` (se tocar worker/function em produção) |
+| **Bug de gesto, toque ou comportamento em aparelho (iOS/Android/DeX)** | `03`, `05` | `16` (Mobile & Device QA), `11` (QA) |
 
 ---
 
