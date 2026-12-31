@@ -15,7 +15,26 @@ vi.mock('firebase/firestore', () => ({
   collection: vi.fn(), doc: mocks.doc,
   addDoc: vi.fn(), getDoc: mocks.getDoc, deleteDoc: vi.fn(), setDoc: mocks.setDoc, getDocs: vi.fn(),
   updateDoc: mocks.updateDoc, onSnapshot: vi.fn(), query: vi.fn(), orderBy: vi.fn(),
-  Timestamp: { now: () => new Date(0) }, writeBatch: vi.fn(),
+  Timestamp: { now: () => new Date(0) },
+  // Batch funcional como função pura (sobrevive ao resetAllMocks do
+  // beforeEach): delega cada op aos mocks avulsos na hora do commit, para
+  // os testes continuarem enxergando setDoc/updateDoc como antes. Desde a
+  // Fase 1 (status em tempo real), createStoreProduct grava o produto e o
+  // incremento de catalogVersion no mesmo batch.
+  writeBatch: () => {
+    const ops: Array<{ type: 'set' | 'update'; ref: any; data: any; options?: any }> = [];
+    return {
+      set: (ref: any, data: any, options?: any) => ops.push({ type: 'set', ref, data, options }),
+      update: (ref: any, data: any) => ops.push({ type: 'update', ref, data }),
+      commit: async () => {
+        for (const op of ops) {
+          if (op.type === 'set') await mocks.setDoc(op.ref, op.data, op.options);
+          else await mocks.updateDoc(op.ref, op.data);
+        }
+      },
+    };
+  },
+  increment: (n: number) => ({ __incrementSentinel: n }),
 }));
 vi.mock('firebase/functions', () => ({ httpsCallable: mocks.httpsCallable }));
 vi.mock('../../src/services/firebaseStorageService', () => ({

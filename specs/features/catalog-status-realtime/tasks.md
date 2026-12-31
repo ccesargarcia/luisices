@@ -1,0 +1,22 @@
+# Tasks — catalog-status-realtime
+
+Atualizado em: `2026-12-31`
+
+## Fase 1 — Sinal confiável e atômico no cliente (branch `feat/catalogo-status-tempo-real-fase1`)
+
+- [x] Inventário de todos os chamadores de `bumpCatalogVersion()` no cliente e dos escritores irmãos de `storeProducts` (service + chamadores).
+- [x] Teste fail-first novo (`tests/unit/store-product-catalog-version-atomic.test.ts`): 10/13 falhando no código antigo (os 3 verdes eram as guardas de "nenhuma escrita", já verdadeiras).
+- [x] Helper `addCatalogVersionIncrement(batch)` com `FieldValue.increment(1)` em `storeSettings/public` (merge), substituindo `bumpCatalogVersion()` (escrita separada com `Date.now()` e `.catch(() => {})`) — método antigo removido.
+- [x] Migrados: `createStoreProduct` (3 subcaminhos), `updateStoreProduct` (sem foto), `toggleStoreProductActive`, `bulkUpdateStatus` (incremento por chunk), `bulkToggleActive` (incremento por chunk).
+- [x] Conferidos sem alteração (bump já transacional no servidor): commit de galeria, exclusão individual/lote, writers MCP; chamadores que delegam: `createStoreProductWithPhoto`, `updateStoreProductWithPhoto`, `importFromInternalProduct`, `uploadPhoto`.
+- [x] Testes existentes atualizados para o novo mecanismo (mesma intenção, nova prova): `store-product-toggle.test.ts`, `store-product-status-single-save.test.tsx`, `store-product-gallery-upload-retry.test.ts`, `store-product-image-persistence.test.ts` (mock de `increment`).
+- [x] Validação: teste novo 13/13; suíte focada da área 71/71 (a suíte `store-product-dialog-draft-preservation` não roda nesta VM por erro ambiental de coleta `auth/invalid-api-key` — baseline conhecido, ela mocka o service inteiro); `npm run typecheck` limpo.
+- [x] Spec criada (`spec.md`) registrando plano aprovado, restrição anti-cold-start e o desenho do trigger como rede de segurança fora do caminho crítico (fase posterior).
+- [x] `docs/FUNCIONALIDADES.md` revisado: o documento não descreve o mecanismo interno de bump de versão (comportamento visível ao usuário não mudou) — nenhuma atualização necessária.
+- [ ] Publicação (PR para `develop`) — aguarda aval do Caio; publicação é do orquestrador neste chat.
+
+## Fases seguintes (não iniciadas)
+
+- [ ] Fase 2 — Borda versionada (B1) + lojinha escutando `storeSettings/public` (C1).
+- [ ] Fase 3 — Feedback de propagação no painel (eco de versão, erro com retry).
+- [ ] (Desenho) Trigger `onWrite` em `storeProducts` como rede de segurança para escritores externos/futuros — fora do caminho crítico, nunca como dependência da propagação.
