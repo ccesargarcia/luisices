@@ -28,7 +28,7 @@ describe('getPublicCatalogProducts callable', () => {
     await expect(handleGetPublicCatalogProducts({}, {
       getFirestore: mocks.getFirestore,
       isEmulator: true,
-    })).resolves.toEqual({ products: [] });
+    })).resolves.toEqual({ products: [], catalogVersion: null });
     expect(db.collection).not.toHaveBeenCalled();
   });
 
@@ -57,6 +57,7 @@ describe('getPublicCatalogProducts callable', () => {
       getFirestore: mocks.getFirestore,
       isEmulator: true,
     })).resolves.toEqual({
+      catalogVersion: null,
       products: [
         {
           id: 'active-product',
@@ -118,6 +119,26 @@ describe('getPublicCatalogProducts callable', () => {
     expect(result.products[0].imageUrl).toBe(validImages[0].url);
     expect(JSON.stringify(result)).not.toContain('storagePath');
     expect(JSON.stringify(result)).not.toContain('private-');
+  });
+
+  it('expõe catalogVersion como campo irmão aditivo no retorno do catalogCore', async () => {
+    mocks.settings.mockResolvedValue({
+      exists: true,
+      data: () => ({ storePublished: true, catalogVersion: 42 }),
+    });
+    mocks.products.mockResolvedValue({ docs: [] });
+
+    const fresh = await handleGetPublicCatalogProducts({}, { getFirestore: mocks.getFirestore, isEmulator: true });
+    expect(fresh).toEqual({ products: [], catalogVersion: 42 });
+
+    const unpublished = await handleGetPublicCatalogProducts({}, {
+      getFirestore: () => ({
+        doc: () => ({ get: async () => ({ exists: true, data: () => ({ storePublished: false, catalogVersion: 43 }) }) }),
+        collection: db.collection,
+      }),
+      isEmulator: true,
+    });
+    expect(unpublished).toEqual({ products: [], catalogVersion: 43 });
   });
 
   it('does not project HTTP legacy covers as active public images', async () => {
