@@ -18,6 +18,24 @@ As funções existem somente no projeto `papelaria-dashboard`, região
 Dev e Beta não exportam essas funções. A feature não altera o XML servido pelo
 Worker nem os cabeçalhos `noindex` desses ambientes.
 
+## Pré-requisitos IAM de produção
+
+No primeiro deploy, o Firebase CLI exigiu os seguintes vínculos no projeto
+`papelaria-dashboard` para Pub/Sub/Eventarc/Cloud Run:
+
+- `roles/iam.serviceAccountTokenCreator` para
+  `service-789537219751@gcp-sa-pubsub.iam.gserviceaccount.com`;
+- `roles/run.invoker` para
+  `789537219751-compute@developer.gserviceaccount.com`;
+- `roles/eventarc.eventReceiver` para
+  `789537219751-compute@developer.gserviceaccount.com`.
+
+Esses vínculos já foram aplicados para viabilizar este deploy. A reversão das
+Functions não os remove. Mantenha-os durante o rollback: o service account
+padrão também pode servir outras Functions ou integrações do projeto. Só remova
+um vínculo depois de confirmar que nenhum recurso ativo depende dele e de
+registrar a decisão na revisão de IAM do projeto.
+
 ## Sinais para iniciar rollback
 
 Iniciar rollback se o deploy falhar parcialmente, se houver erro persistente de
@@ -78,6 +96,7 @@ firebase functions:list --project papelaria-dashboard
 
 Essa contenção remove os gatilhos Firestore e o agendador; não apaga documentos
 da fila nem altera o sitemap público.
+Ela também não altera os vínculos IAM listados acima.
 
 O Firebase CLI também remove implicitamente, durante `firebase deploy`, funções
 que deixaram de existir nos arquivos de origem. A confirmação explícita do
