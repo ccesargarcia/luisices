@@ -4,7 +4,7 @@ import { normalizeCatalogVersion, type CatalogVersionToken } from './publicCatal
 export const SLOW_THRESHOLD_MS = 2_000;
 export const TIMEOUT_MS = 30_000;
 export const POLL_INTERVAL_MS = 750;
-export const DISMISS_AFTER_MS = 4_000;
+export const DISMISS_AFTER_MS = 6_000;
 export const BULK_PROPAGATION_KEY = '__bulk__';
 
 export type PropagationStatus = 'propagating' | 'slow' | 'confirmed' | 'unconfirmed';
@@ -86,7 +86,7 @@ interface InternalTimers {
  * Pure per-operation state machine for catalog propagation feedback:
  * - Reads storeSettings/public once after write completes to annotate expectedVersion V.
  * - Polls the edge payload (?v=V, cache: 'no-store') until echoed catalogVersion === V (strict equality).
- * - Transitions: propagating -> slow (2s) -> unconfirmed (30s), or confirmed (auto-dismiss after 4s).
+ * - Transitions: propagating -> slow (2s) -> unconfirmed (30s), or confirmed (auto-dismiss 6s after confirmation).
  * - retry(key) performs a single manual probe without rewriting or restarting the polling loop.
  * - Concurrent operations on distinct keys are completely isolated; same-key ops supersede previous timers.
  */
