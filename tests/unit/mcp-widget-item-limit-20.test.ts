@@ -444,4 +444,106 @@ describe('widgets MCP — teto de 20 itens (etapa 3, Alternativa B)', () => {
     ]);
     dom.window.close();
   });
+
+  it('correção 4 (P2 Codex): linhas novas no editor MCP nascem com status promised, preservando ausência só no legado existente', async () => {
+    // Caso 1: pedido com 1 item legado sem status + clique em "Adicionar item"
+    const domLegacy = loadWidget(ORDER_EDIT_WIDGET_HTML);
+    const postedLegacy: any[] = [];
+    const origPostLegacy = domLegacy.window.postMessage.bind(domLegacy.window);
+    domLegacy.window.postMessage = ((msg: any, targetOrigin?: string) => {
+      if (msg?.method === 'tools/call') postedLegacy.push(msg);
+      return origPostLegacy(msg, targetOrigin as any);
+    }) as any;
+
+    await tick();
+    sendToolResult(domLegacy, {
+      structuredContent: {
+        order: {
+          orderNumber: '#2026-0100',
+          customerName: 'Parceira Legado',
+          customerPhone: '11999999999',
+          deliveryDate: '2027-02-15',
+          theme: '',
+          notes: '',
+          status: 'pending',
+          version: 1,
+          isExchange: true,
+          exchangeItems: [{ name: 'dinheiro', quantity: 1, value: 300 }],
+          exchangeNotes: '',
+          totalPrice: 0,
+          quantity: 1,
+          items: makeItems(1),
+        },
+      },
+    });
+    await tick();
+
+    (domLegacy.window.document.getElementById('add-exchange-item') as HTMLButtonElement).click();
+    const exchangeRows = domLegacy.window.document.querySelectorAll('#exchange-items-list .item-row');
+    expect(exchangeRows).toHaveLength(2);
+    (exchangeRows[1].querySelector('[data-field="name"]') as HTMLInputElement).value = 'Nova contrapartida';
+    (exchangeRows[1].querySelector('[data-field="quantity"]') as HTMLInputElement).value = '1';
+    (exchangeRows[1].querySelector('[data-field="unitPrice"]') as HTMLInputElement).value = '50,00';
+
+    (domLegacy.window.document.getElementById('edit-form') as HTMLFormElement)
+      .dispatchEvent(new domLegacy.window.Event('submit', { cancelable: true, bubbles: true }));
+    await tick();
+
+    const updateLegacy = postedLegacy.find((m) => m.params?.name === 'update_order');
+    expect(updateLegacy).toBeDefined();
+    expect(updateLegacy.params.arguments.exchangeItems).toEqual([
+      { name: 'dinheiro', quantity: 1, value: 300 },
+      { name: 'Nova contrapartida', quantity: 1, value: 50, status: 'promised' },
+    ]);
+    expect(updateLegacy.params.arguments.exchangeItems[0]).not.toHaveProperty('status');
+    domLegacy.window.close();
+
+    // Caso 2: pedido sem nenhuma contrapartida — linha inicial nasce como promised
+    const domEmpty = loadWidget(ORDER_EDIT_WIDGET_HTML);
+    const postedEmpty: any[] = [];
+    const origPostEmpty = domEmpty.window.postMessage.bind(domEmpty.window);
+    domEmpty.window.postMessage = ((msg: any, targetOrigin?: string) => {
+      if (msg?.method === 'tools/call') postedEmpty.push(msg);
+      return origPostEmpty(msg, targetOrigin as any);
+    }) as any;
+
+    await tick();
+    sendToolResult(domEmpty, {
+      structuredContent: {
+        order: {
+          orderNumber: '#2026-0101',
+          customerName: 'Parceira Vazia',
+          customerPhone: '11999999999',
+          deliveryDate: '2027-02-16',
+          theme: '',
+          notes: '',
+          status: 'pending',
+          version: 1,
+          isExchange: true,
+          exchangeItems: [],
+          exchangeNotes: '',
+          totalPrice: 0,
+          quantity: 1,
+          items: makeItems(1),
+        },
+      },
+    });
+    await tick();
+
+    const seedRow = domEmpty.window.document.querySelector('#exchange-items-list .item-row') as HTMLElement;
+    (seedRow.querySelector('[data-field="name"]') as HTMLInputElement).value = 'Primeira contrapartida';
+    (seedRow.querySelector('[data-field="quantity"]') as HTMLInputElement).value = '1';
+    (seedRow.querySelector('[data-field="unitPrice"]') as HTMLInputElement).value = '120,00';
+
+    (domEmpty.window.document.getElementById('edit-form') as HTMLFormElement)
+      .dispatchEvent(new domEmpty.window.Event('submit', { cancelable: true, bubbles: true }));
+    await tick();
+
+    const updateEmpty = postedEmpty.find((m) => m.params?.name === 'update_order');
+    expect(updateEmpty).toBeDefined();
+    expect(updateEmpty.params.arguments.exchangeItems).toEqual([
+      { name: 'Primeira contrapartida', quantity: 1, value: 120, status: 'promised' },
+    ]);
+    domEmpty.window.close();
+  });
 });

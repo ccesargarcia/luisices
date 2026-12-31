@@ -4,7 +4,7 @@ const ORDER_EDIT_WIDGET_URI = 'ui://luisices/order-edit/v6.html';
 
 function mapInitialExchangeItems(exchangeItems) {
   if (!Array.isArray(exchangeItems) || exchangeItems.length === 0) {
-    return [{ name: '', quantity: 1, value: '' }];
+    return [{ name: '', quantity: 1, value: '', status: 'promised' }];
   }
   return exchangeItems.map((ex) => ({
     name: ex.name || '',
@@ -428,7 +428,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       document.getElementById('add-exchange-item').onclick = () => {
         const rows = readExchangeRows();
         if (rows.length >= 20) return showError(new Error('A permuta aceita no máximo 20 itens.'));
-        rows.push({ name: '', quantity: 1, unitPrice: null, rawUnitPrice: '' });
+        rows.push({ name: '', quantity: 1, unitPrice: null, rawUnitPrice: '', status: 'promised' });
         renderExchangeItems(rows.map((r) => ({
           name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,
           ...(r.status ? { status: r.status } : {}),
