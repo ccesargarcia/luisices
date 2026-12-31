@@ -85,6 +85,11 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
     photoUrlAction: 'delete',
     photoUrlAbsorbed: false,
     expectedRevision: revisionOf(product),
+    source: {
+      images: Array.isArray(product.images) ? structuredClone(product.images) : (product.images ?? null),
+      imageUrl: product.imageUrl ?? null,
+      photoUrl: product.photoUrl ?? null,
+    },
   };
   const skip = (reason) => {
     plan.status = 'skip';
@@ -174,50 +179,83 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
   }
 
   // Aliases (imageUrl/photoUrl): o commit da galeria grava imageUrl=images[0]
-  // e remove photoUrl. Alias com caminho legado ÚNICO (fora de images) também
-  // é copiado; se for alias de capa fora de images, a cópia entra na galeria
-  // (photoUrl) ou vira a imageUrl canônica (imageUrl com images vazio).
+  // e remove photoUrl — então TODO alias precisa estar representado na
+  // galeria resultante, senão a referência se perde em silêncio:
+  // - legado: copiado (validação de alvo antes de deduplicar, como nas
+  //   entradas de images);
+  // - canônico fora de images: entra como entrada canônica (id = assetId do
+  //   próprio caminho; caminho de OUTRO produto = pula pra revisão manual);
+  // - externo: entra como entrada externa (storagePath null, id
+  //   determinístico da URL) — como CAPA (imageUrl) ele só é preservável com
+  //   images vazio, onde vira images[0]; com images não vazio, uma imageUrl
+  //   externa fora da galeria é inconsistência (capa fora da galeria) e o
+  //   produto é pulado pra revisão manual;
+  // - inválido/gerenciado fora do escopo: representado pela URL em images ou
+  //   o produto é pulado — nunca descartado em silêncio.
   const pathsInImages = new Set(newImages.map((e) => (typeof e === 'object' && e ? e.storagePath : null)).filter(Boolean));
-  const aliasCopies = [];
-  for (const alias of [product.imageUrl, product.photoUrl]) {
-    if (typeof alias !== 'string' || !alias) continue;
+  const urlsInImages = new Set(images.map((e) => (typeof e === 'string' ? e : (typeof e?.url === 'string' ? e.url : null))).filter(Boolean));
+  const aliasEntries = []; // { entry, isCover }
+  const aliasPaths = new Set();
+  const aliasUrls = new Set();
+
+  const handleAlias = (alias, isCover) => {
     const classified = classifyReference({ url: alias, storagePath: null });
-    if (classified.kind !== 'legacy') continue;
-    sawLegacy = true;
-    // TODA referência passa pela validação de alvo ANTES de qualquer
-    // deduplicação: um alias com o mesmo caminho de uma referência válida,
-    // mas com alvo não verificado (cdn-dev, bucket não coletado, divergente),
-    // pula o produto pra revisão manual — a deduplicação vale só pro
-    // trabalho de cópia, nunca pra validação.
-    const isNewCopy = !(classified.path && copyByPath.has(classified.path));
-    const copy = handleLegacyRef(classified);
-    if (copy && isNewCopy) aliasCopies.push(copy);
-  }
+    if (classified.kind === 'legacy') {
+      sawLegacy = true;
+      const isNewCopy = !(classified.path && copyByPath.has(classified.path));
+      const copy = handleLegacyRef(classified);
+      if (copy && isNewCopy && !aliasPaths.has(copy.canonicalPath)) {
+        aliasPaths.add(copy.canonicalPath);
+        aliasUrls.add(copy.newUrl);
+        aliasEntries.push({ entry: { id: copy.assetId, url: copy.newUrl, storagePath: copy.canonicalPath }, isCover, fromPhotoUrl: !isCover });
+      }
+      return;
+    }
+    if (classified.kind === 'canonical') {
+      const path = classified.path;
+      if (pathsInImages.has(path) || aliasPaths.has(path)) return;
+      const match = path.match(/^store\/products\/store_product_([A-Za-z0-9_-]{1,128})_asset-([a-f0-9]{32})\.webp$/);
+      if (!match || match[1] !== productId) {
+        skip(`alias canônico de outro produto ou malformado: ${path}`);
+        return;
+      }
+      aliasPaths.add(path);
+      aliasUrls.add(cdnUrlFor(path));
+      aliasEntries.push({ entry: { id: match[2], url: cdnUrlFor(path), storagePath: path }, isCover, fromPhotoUrl: !isCover });
+      return;
+    }
+    if (classified.kind === 'external') {
+      if (urlsInImages.has(alias) || aliasUrls.has(alias)) return;
+      if (isCover && images.length > 0) {
+        skip(`capa externa fora da galeria (imageUrl não está em images): ${alias}`);
+        return;
+      }
+      aliasUrls.add(alias);
+      aliasEntries.push({ entry: { id: deterministicExternalId(alias), url: alias, storagePath: null }, isCover, fromPhotoUrl: !isCover });
+      return;
+    }
+    // invalid / managed-unparseable / managed-other-prefix
+    if (urlsInImages.has(alias) || aliasUrls.has(alias)) return;
+    skip(`alias não preservável pelo contrato da galeria (${classified.kind}): ${alias}`);
+  };
+
+  if (typeof product.imageUrl === 'string' && product.imageUrl) handleAlias(product.imageUrl, true);
+  if (typeof product.photoUrl === 'string' && product.photoUrl) handleAlias(product.photoUrl, false);
 
   if (!sawLegacy && plan.status === 'ready') {
     plan.status = 'noop';
     return plan;
   }
 
-  // Aliases fora de images: a cópia do alias entra na galeria pra foto não
-  // se perder quando o commit remover os aliases. Com images VAZIO, a cópia
-  // da CAPA (imageUrl) entra PRIMEIRO — ela vira images[0] e continua sendo
-  // a imageUrl; o segundo alias (photoUrl) é absorvido depois dela. As duas
-  // fotos ficam preservadas e a capa original não muda.
-  const imageUrlClass = typeof product.imageUrl === 'string' && product.imageUrl
-    ? classifyReference({ url: product.imageUrl, storagePath: null }) : null;
-  const photoUrlClass = typeof product.photoUrl === 'string' && product.photoUrl
-    ? classifyReference({ url: product.photoUrl, storagePath: null }) : null;
-  const orderedAliasCopies = [...aliasCopies].sort((a, b) => {
-    const aCover = imageUrlClass?.path === a.legacyPath ? 0 : 1;
-    const bCover = imageUrlClass?.path === b.legacyPath ? 0 : 1;
-    return aCover - bCover;
-  });
-  for (const copy of orderedAliasCopies) {
-    if (pathsInImages.has(copy.canonicalPath)) continue;
-    newImages.push({ id: copy.assetId, url: copy.newUrl, storagePath: copy.canonicalPath });
-    pathsInImages.add(copy.canonicalPath);
-    if (photoUrlClass?.path === copy.legacyPath) plan.photoUrlAbsorbed = true;
+  // Montagem: com images VAZIO, a entrada da capa (imageUrl) vai PRIMEIRO —
+  // vira images[0] e continua sendo a imageUrl — e os demais aliases depois.
+  // Com images não vazio, os aliases preservados são anexados ao fim.
+  if (images.length === 0) {
+    aliasEntries.sort((a, b) => (a.isCover === b.isCover ? 0 : a.isCover ? -1 : 1));
+  }
+  for (const { entry, fromPhotoUrl } of aliasEntries) {
+    newImages.push(entry);
+    if (fromPhotoUrl) plan.photoUrlAbsorbed = true;
   }
 
   if (newImages.length > MAX_GALLERY_IMAGES) {
@@ -263,9 +301,48 @@ export function hasCanonicalMetadata(metadata, productId, copy) {
     && Boolean(metadata?.metadata?.userId);
 }
 
+
+/** Stringify estável (chaves ordenadas) pra comparar campos de imagem. */
+export function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value ?? null);
+  if (Array.isArray(value)) return `[${value.map((entry) => stableStringify(entry ?? null)).join(',')}]`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key] ?? null)}`).join(',')}}`;
+}
+
+/** id determinístico de uma entrada externa preservada (charset da galeria). */
+export function deterministicExternalId(url) {
+  return createHash('sha256').update(`external\n${url}`).digest('hex').slice(0, 32);
+}
+
+function normalizedImageFields(source) {
+  return {
+    images: source?.images ?? null,
+    imageUrl: source?.imageUrl ?? null,
+    photoUrl: source?.photoUrl ?? null,
+  };
+}
+
+/** Os campos de imagem atuais são EXATAMENTE os que o plano leu? */
+export function imageFieldsMatch(current, source) {
+  return stableStringify(normalizedImageFields(current)) === stableStringify(normalizedImageFields(source));
+}
+
 /** Decisão pura do commit: revisão atual confere com a esperada? */
 export function decideCommit(currentRevision, expectedRevision) {
   return currentRevision === expectedRevision ? 'commit' : 'skip-conflict';
+}
+
+/**
+ * Guarda completa do commit: além da galleryRevision, os campos de imagem
+ * atuais têm que ser idênticos aos que o plano leu. O caminho legado de
+ * edição (updateStoreProductWithPhoto → updateStoreProduct) grava imageUrl
+ * SEM incrementar galleryRevision — uma edição por ele entre o plano e o
+ * commit muda os campos sem mudar a revisão, e a migração NÃO pode
+ * sobrescrevê-la com o plano velho.
+ */
+export function commitGuard(current, plan) {
+  if (decideCommit(revisionOf(current), plan.expectedRevision) !== 'commit') return 'skip-conflict';
+  return imageFieldsMatch(current, plan.source) ? 'commit' : 'skip-conflict';
 }
 
 /**
@@ -467,7 +544,7 @@ async function main() {
           const [productSnap, settingsSnap] = await Promise.all([transaction.get(productRef), transaction.get(settingsRef)]);
           if (!productSnap.exists) return 'skipped-missing';
           const current = productSnap.data() || {};
-          if (decideCommit(revisionOf(current), currentPlan.expectedRevision) !== 'commit') return 'skipped-conflict';
+          if (commitGuard(current, currentPlan) !== 'commit') return 'skipped-conflict';
           const now = Date.now();
           const settings = settingsSnap.exists ? settingsSnap.data() || {} : {};
           const existingVersion = Number.isSafeInteger(settings.catalogVersion) ? settings.catalogVersion : 0;

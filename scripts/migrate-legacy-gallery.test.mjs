@@ -5,6 +5,7 @@ import {
   buildMigrationPlan,
   canonicalPathFor,
   canonicalSaveOptions,
+  commitGuard,
   decideCommit,
   deterministicAssetId,
   hasCanonicalMetadata,
@@ -169,4 +170,54 @@ test('achado 4: falha de commit vira failed-commit (sem derrubar o run) e o ledg
   assert.equal(persisted[0].entries.length, 1);
   assert.equal(persisted[1].entries.length, 2);
   assert.deepEqual(persisted[1].totals, { attempted: 2, migrated: 1, skippedConflict: 0, failedCopy: 0, failedCommit: 1 });
+});
+
+test('achado guarda: edição pelo caminho sem bump (imageUrl muda, revisão igual) vira skip-conflict', () => {
+  const product = { id: 'abc123', galleryRevision: 2, userId: 'dono1', images: [{ id: 'x1', url: `https://cdn.luisices.com.br/${LEGACY}`, storagePath: null }], imageUrl: `https://cdn.luisices.com.br/${LEGACY}`, photoUrl: null };
+  const plan = buildMigrationPlan(product, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);
+  assert.equal(plan.status, 'ready');
+  // Documento idêntico ao lido pelo plano → commita.
+  assert.equal(commitGuard(structuredClone(product), plan), 'commit');
+  // Edição via updateStoreProductWithPhoto: imageUrl nova, galleryRevision IGUAL.
+  const editedUrl = { ...structuredClone(product), imageUrl: 'https://cdn.luisices.com.br/store/products/store_product_abc123_1799999999999.jpg' };
+  assert.equal(commitGuard(editedUrl, plan), 'skip-conflict');
+  // Mudança em images ou photoUrl (revisão igual) também barra.
+  const editedImages = { ...structuredClone(product), images: [] };
+  assert.equal(commitGuard(editedImages, plan), 'skip-conflict');
+  const editedPhoto = { ...structuredClone(product), photoUrl: 'https://cdn.luisices.com.br/store/products/store_product_abc123_1799999999998.jpg' };
+  assert.equal(commitGuard(editedPhoto, plan), 'skip-conflict');
+  // E o bump de revisão sozinho continua barrando.
+  const bumped = { ...structuredClone(product), galleryRevision: 3 };
+  assert.equal(commitGuard(bumped, plan), 'skip-conflict');
+});
+
+test('achado alias: capa externa + photoUrl legada — capa preservada como images[0]', () => {
+  const product = { id: 'abc123', galleryRevision: 0, images: [], imageUrl: 'https://images.unsplash.com/photo-1', photoUrl: `https://cdn.luisices.com.br/${LEGACY}` };
+  const plan = buildMigrationPlan(product, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.newImages.length, 2);
+  assert.equal(plan.newImages[0].url, 'https://images.unsplash.com/photo-1');
+  assert.equal(plan.newImages[0].storagePath, null);
+  assert.equal(plan.newImages[1].storagePath, canonicalPathFor('abc123', deterministicAssetId('abc123', LEGACY)));
+  assert.equal(plan.imageUrlAction.url, 'https://images.unsplash.com/photo-1');
+});
+
+test('achado alias: alias canônico exclusivo entra como entrada canônica; o de outro produto pula', () => {
+  const own = { id: 'abc123', galleryRevision: 0, images: [], imageUrl: `https://cdn.luisices.com.br/${CANON}`, photoUrl: `https://cdn.luisices.com.br/${LEGACY}` };
+  const plan = buildMigrationPlan(own, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);
+  assert.equal(plan.status, 'ready');
+  assert.deepEqual(plan.newImages[0], { id: '0123456789abcdef0123456789abcdef', url: `https://cdn.luisices.com.br/${CANON}`, storagePath: CANON });
+  assert.equal(plan.imageUrlAction.url, `https://cdn.luisices.com.br/${CANON}`);
+
+  const foreign = { id: 'abc123', galleryRevision: 0, images: [], imageUrl: 'https://cdn.luisices.com.br/store/products/store_product_outro99_asset-0123456789abcdef0123456789abcdef.webp', photoUrl: `https://cdn.luisices.com.br/${LEGACY}` };
+  const plan2 = buildMigrationPlan(foreign, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);
+  assert.equal(plan2.status, 'skip');
+  assert.match(plan2.skipReasons.join(' '), /outro produto/);
+});
+
+test('achado alias: capa externa fora da galeria (images não vazio) pula pra revisão manual', () => {
+  const product = { id: 'abc123', galleryRevision: 0, images: [{ id: 'x1', url: `https://cdn.luisices.com.br/${LEGACY}`, storagePath: null }], imageUrl: 'https://images.unsplash.com/photo-9', photoUrl: null };
+  const plan = buildMigrationPlan(product, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);
+  assert.equal(plan.status, 'skip');
+  assert.match(plan.skipReasons.join(' '), /capa externa fora da galeria/);
 });
