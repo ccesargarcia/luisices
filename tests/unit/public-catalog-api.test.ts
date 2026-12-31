@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getPublicProducts, getPublicSettings, onSnapshotMock } = vi.hoisted(() => ({
+const { getPublicProducts, getPublicProductsWithVersion, getPublicSettings, onSnapshotMock } = vi.hoisted(() => ({
   getPublicProducts: vi.fn(),
+  getPublicProductsWithVersion: vi.fn(),
   getPublicSettings: vi.fn(),
   onSnapshotMock: vi.fn(),
 }));
@@ -11,7 +12,10 @@ vi.mock('../../src/app/utils/betaHost', () => ({
 }));
 
 vi.mock('../../src/services/firebaseCatalogOrderService', () => ({
-  firebaseCatalogOrderService: { getPublicCatalogProducts: getPublicProducts },
+  firebaseCatalogOrderService: {
+    getPublicCatalogProducts: getPublicProducts,
+    getPublicCatalogProductsWithVersion: getPublicProductsWithVersion,
+  },
 }));
 
 vi.mock('firebase/firestore', () => ({
@@ -46,7 +50,7 @@ describe('public catalog snapshot', () => {
 
   it('uses the existing GCP product fallback and public Firestore settings when the edge API fails', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
-    getPublicProducts.mockResolvedValue([{ id: 'fallback-product' }]);
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'fallback-product' }], catalogVersion: null });
     getPublicSettings.mockResolvedValue({
       exists: () => true,
       data: () => ({ catalogBanner: 'https://cdn.test/fallback-banner.jpg' }),
@@ -54,17 +58,18 @@ describe('public catalog snapshot', () => {
     const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
 
     await expect(getPublicCatalogSnapshot()).resolves.toEqual({
+      versionUnconfirmed: true,
       products: [{ id: 'fallback-product' }],
       storefrontSettings: { catalogBanner: 'https://cdn.test/fallback-banner.jpg' },
     });
-    expect(getPublicProducts).toHaveBeenCalledOnce();
+    expect(getPublicProductsWithVersion).toHaveBeenCalledOnce();
     expect(getPublicSettings).toHaveBeenCalledOnce();
   });
 
   it('uses Firebase Emulator fixtures without requesting the Edge API', async () => {
     vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'true');
     vi.stubGlobal('fetch', vi.fn());
-    getPublicProducts.mockResolvedValue([{ id: 'emulator-product' }]);
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'emulator-product' }], catalogVersion: null });
     getPublicSettings.mockResolvedValue({
       exists: () => true,
       data: () => ({ catalogBanner: 'https://cdn.test/emulator-banner.jpg' }),
@@ -72,12 +77,47 @@ describe('public catalog snapshot', () => {
     const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
 
     await expect(getPublicCatalogSnapshot()).resolves.toEqual({
+      versionUnconfirmed: true,
       products: [{ id: 'emulator-product' }],
       storefrontSettings: { catalogBanner: 'https://cdn.test/emulator-banner.jpg' },
     });
     expect(fetch).not.toHaveBeenCalled();
-    expect(getPublicProducts).toHaveBeenCalledOnce();
+    expect(getPublicProductsWithVersion).toHaveBeenCalledOnce();
     expect(getPublicSettings).toHaveBeenCalledOnce();
+  });
+
+  it('(P2 #499) fallback carimba a versão PAREADA aos produtos, nunca a da leitura separada de settings', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    // Produtos respondidos sob a V1; entre as leituras, settings já está na V2.
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'p-v1' }], catalogVersion: 111 });
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogVersion: 222, catalogBanner: 'https://cdn.test/fallback-banner.jpg' }),
+    });
+    const { fetchPublicCatalogSnapshotFresh } = await import('../../src/app/utils/publicCatalogApi');
+
+    const snapshot = await fetchPublicCatalogSnapshotFresh();
+    expect(snapshot.products).toEqual([{ id: 'p-v1' }]);
+    expect(snapshot.catalogVersion).toBe(111);
+    // O conteúdo de settings continua vindo do doc (sem carimbar versão).
+    expect(snapshot.storefrontSettings).toEqual({ catalogVersion: 222, catalogBanner: 'https://cdn.test/fallback-banner.jpg' });
+  });
+
+  it('(P2 #499) sem versão pareada, o snapshot do fallback sai SEM carimbo (recuperação normal assume)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'p-sem-versao' }], catalogVersion: null });
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogVersion: 222 }),
+    });
+    const { fetchPublicCatalogSnapshotFresh } = await import('../../src/app/utils/publicCatalogApi');
+
+    const snapshot = await fetchPublicCatalogSnapshotFresh();
+    expect(snapshot.products).toEqual([{ id: 'p-sem-versao' }]);
+    expect(snapshot).not.toHaveProperty('catalogVersion');
+    // E o snapshot se declara NÃO confirmado: o controlador não pode
+    // carimbar a versão alvo sobre estes produtos (P2 da #502).
+    expect(snapshot.versionUnconfirmed).toBe(true);
   });
 
   it('permite cache HTTP/CDN na leitura da vitrine e extrai bootstrap JSON com segurança', async () => {

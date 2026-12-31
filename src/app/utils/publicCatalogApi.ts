@@ -6,6 +6,14 @@ export interface PublicCatalogSnapshot {
   products: Array<Record<string, unknown> & { id: string }>;
   storefrontSettings?: Record<string, unknown>;
   catalogVersion?: CatalogVersionToken;
+  /**
+   * Marcado SOMENTE pelo fallback (callable/Firestore) quando a resposta
+   * não trouxe a catalogVersion pareada aos produtos: o conteúdo é
+   * exibível, mas nenhuma versão pode ser dada como aplicada a partir
+   * dele (P2 da #502). Payloads da rota primária nunca trazem o marcador
+   * — a degradação legada deles segue intacta no controlador.
+   */
+  versionUnconfirmed?: boolean;
 }
 
 const STORE_BOOTSTRAP_SCRIPT_ID = 'luisices-store-bootstrap';
@@ -86,19 +94,31 @@ export function fetchPublicCatalogSnapshotFresh(
       import('firebase/firestore'),
       import('../../lib/firebase'),
     ]);
-    const [products, settingsSnapshot] = await Promise.all([
-      firebaseCatalogOrderService.getPublicCatalogProducts(),
+    const [paired, settingsSnapshot] = await Promise.all([
+      firebaseCatalogOrderService.getPublicCatalogProductsWithVersion(),
       getDoc(doc(db, 'storeSettings', 'public')),
     ]);
+    const products = paired.products;
     if (!settingsSnapshot.exists() && products.length === 0) throw apiError;
     const settingsData = settingsSnapshot.exists() ? settingsSnapshot.data() : undefined;
-    const catalogVersion = normalizeCatalogVersion(settingsData?.catalogVersion);
     const snapshot: PublicCatalogSnapshot = {
       products: products.map((product) => ({ ...product })),
       storefrontSettings: settingsData,
     };
+    // O carimbo é SOMENTE a versão pareada aos produtos (lida na mesma
+    // resposta). A leitura de settings acima serve ao conteúdo de
+    // storefrontSettings — carimbar a versão DELA nestes produtos marcaria
+    // como aplicada uma versão que eles não refletem (P2 da #499). Sem
+    // versão pareada, o snapshot sai sem carimbo e a recuperação normal
+    // (listener/retry) assume.
+    const catalogVersion = normalizeCatalogVersion(paired.catalogVersion);
     if (catalogVersion !== null) {
       snapshot.catalogVersion = catalogVersion;
+    } else {
+      // Sem versão pareada, o snapshot se declara NÃO confirmado: exibir
+      // pode, carimbar versão alvo não (P2 da #502 — o ramo de degradação
+      // do controlador carimbava a alvo sobre produtos não confirmados).
+      snapshot.versionUnconfirmed = true;
     }
     return snapshot;
   });

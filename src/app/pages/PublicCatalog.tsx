@@ -56,10 +56,12 @@ import { CATALOG_PRODUCTS_CACHE_VERSION, isCurrentCatalogProductsCache, normaliz
 import {
   fetchPublicCatalogSnapshotFresh,
   getPublicCatalogSnapshot,
+  normalizeCatalogVersion,
   readBootstrappedStoreSettings,
   readPublicCatalogVersion,
   subscribeCatalogVersion,
   type CatalogVersionToken,
+  type PublicCatalogSnapshot,
 } from '../utils/publicCatalogApi';
 import {
   createCatalogRefreshController,
@@ -858,10 +860,15 @@ export function PublicCatalog() {
       fetchInitial: getPublicCatalogSnapshot,
       fetchInitialFallback: async () => {
         const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
-        const publicProducts = await firebaseCatalogOrderService.getPublicCatalogProducts();
-        return {
-          products: publicProducts.map((product) => ({ ...product })),
+        const paired = await firebaseCatalogOrderService.getPublicCatalogProductsWithVersion();
+        const snapshot: PublicCatalogSnapshot = {
+          products: paired.products.map((product) => ({ ...product })),
         };
+        const pairedVersion = normalizeCatalogVersion(paired.catalogVersion);
+        if (pairedVersion !== null) {
+          snapshot.catalogVersion = pairedVersion;
+        }
+        return snapshot;
       },
       fetchFresh: (version) => fetchPublicCatalogSnapshotFresh({ version }),
       applySnapshot: (snapshot, appliedVersion) => {

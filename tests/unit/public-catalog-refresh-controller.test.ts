@@ -555,4 +555,56 @@ describe('publicCatalogRefreshController (Fase 2B)', () => {
     expect(onRefreshError).not.toHaveBeenCalled();
     expect(controller.getAppliedVersion()).toBeNull();
   });
+
+  it('(g) (P2 #502) refresh com snapshot NÃO confirmado exibe, mas NÃO aplica a versão alvo nem mata o retry', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    const applySnapshot = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockResolvedValue({
+      products: [{ id: 'p1', name: 'Caderno', status: 'active' }],
+      catalogVersion: 111,
+    });
+    const fetchFresh = vi.fn<(version: unknown) => Promise<PublicCatalogSnapshot>>()
+      .mockResolvedValueOnce({
+        // Fallback sem versão pareada: produtos possivelmente velhos, marcados.
+        products: [{ id: 'p1', name: 'Caderno', status: 'active' }],
+        versionUnconfirmed: true,
+      } as PublicCatalogSnapshot)
+      .mockResolvedValueOnce({
+        products: [{ id: 'p1', name: 'Caderno', status: 'paused' }],
+        catalogVersion: 222,
+      });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      isMounted: () => true,
+    });
+
+    await controller.startInitialLoad();
+    expect(controller.getAppliedVersion()).toBe(111);
+
+    controller.onVersion(111); // baseline
+    controller.onVersion(222); // refresh servido pelo fallback não confirmado
+    await vi.waitFor(() => expect(fetchFresh).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(applySnapshot).toHaveBeenCalledTimes(2));
+
+    // Exibiu os produtos, mas SEM carimbar 222: a versão aplicada segue 111
+    // (o seed recebe 111 e não é regravado como 222).
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ versionUnconfirmed: true }),
+      111,
+    );
+    expect(controller.getAppliedVersion()).toBe(111);
+
+    // A rede de segurança/retry continua capaz de recuperar a 222.
+    controller.onVersion(222, { retryIfUnapplied: true });
+    await vi.waitFor(() => expect(fetchFresh).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(controller.getAppliedVersion()).toBe(222));
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ catalogVersion: 222 }),
+      222,
+    );
+  });
 });

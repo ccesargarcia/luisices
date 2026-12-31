@@ -170,6 +170,18 @@ export function createCatalogRefreshController(
         return;
       }
 
+      if (snapshot.versionUnconfirmed) {
+        // Fallback NÃO confirmado (P2 da #502): os produtos são exibidos,
+        // mas a versão alvo NÃO é dada como aplicada — appliedVersion não
+        // avança, applySnapshot recebe a versão vigente (o seed não é
+        // regravado como a alvo) e listener/retry/safety-net recuperam a
+        // alvo depois. Não confundir com a degradação legada abaixo,
+        // que é dos payloads primários antigos sem versão.
+        finalizeInitialLoadAsApplied();
+        applySnapshot(snapshot, appliedVersion);
+        return;
+      }
+
       // Degradação graciosa (transição pré-Fase 2): sem catalogVersion no payload, vale só a guarda de sequência.
       appliedVersion = targetVersion;
       finalizeInitialLoadAsApplied();

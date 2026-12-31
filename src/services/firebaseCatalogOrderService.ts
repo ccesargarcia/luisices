@@ -23,6 +23,7 @@ import { db, functions } from '../lib/firebase';
 import { CatalogOrder, CatalogOrderOperationalStatus, CatalogOrderStatus, Order } from '../app/types';
 import { executeEdgeOrGcpFallback, executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
 import { getEdgePublicApiUrl, getVercelApiUrl } from '../app/utils/betaHost';
+import { normalizeCatalogVersion, type CatalogVersionToken } from '../app/utils/publicCatalogApi';
 import { firebaseOrderService } from './firebaseOrderService';
 
 const CATALOG_ORDERS_COLLECTION = 'catalogOrders';
@@ -53,10 +54,28 @@ export interface PublicCatalogProduct {
 
 class FirebaseCatalogOrderService {
   async getPublicCatalogProducts(): Promise<PublicCatalogProduct[]> {
+    return (await this.getPublicCatalogProductsWithVersion()).products;
+  }
+
+  /**
+   * Produtos + a catalogVersion lida na MESMA resposta que os trouxe.
+   * A callable/borda já devolvem { products, catalogVersion } — a versão
+   * pareada é a única que pode carimbar um snapshot com estes produtos;
+   * casar produtos com a versão de uma leitura separada de settings
+   * marca como aplicada uma versão que os produtos não refletem
+   * (achado P2 da release #499). Sem versão na resposta: null.
+   */
+  async getPublicCatalogProductsWithVersion(): Promise<{
+    products: PublicCatalogProduct[];
+    catalogVersion: CatalogVersionToken | null;
+  }> {
     const getProductsFromGcp = async () => {
-      const getProducts = httpsCallable<void, { products: PublicCatalogProduct[] }>(functions, 'getPublicCatalogProducts');
+      const getProducts = httpsCallable<void, { products: PublicCatalogProduct[]; catalogVersion?: unknown }>(functions, 'getPublicCatalogProducts');
       const response = await getProducts();
-      return Array.isArray(response.data?.products) ? response.data.products : [];
+      return {
+        products: Array.isArray(response.data?.products) ? response.data.products : [],
+        catalogVersion: normalizeCatalogVersion(response.data?.catalogVersion),
+      };
     };
 
     // Testes e desenvolvimento com Emulator devem usar os dados isolados locais,
@@ -80,13 +99,16 @@ class FirebaseCatalogOrderService {
           Object.assign(err, { status: response.status });
           throw err;
         }
-        let data: { products?: unknown };
+        let data: { products?: unknown; catalogVersion?: unknown };
         try {
           data = await response.json();
         } catch {
           throw new VercelInfraError('Resposta inválida da API pública do catálogo.', response.status);
         }
-        return Array.isArray(data?.products) ? data.products : [];
+        return {
+          products: Array.isArray(data?.products) ? data.products : [],
+          catalogVersion: normalizeCatalogVersion(data?.catalogVersion),
+        };
       },
       async () => {
         try {
@@ -96,7 +118,10 @@ class FirebaseCatalogOrderService {
             const devRes = await fetch('/api/public-catalog-products', { method: 'GET', cache: 'no-store' });
             if (devRes.ok) {
               const devData = await devRes.json();
-              return Array.isArray(devData?.products) ? devData.products : [];
+              return {
+                products: Array.isArray(devData?.products) ? devData.products : [],
+                catalogVersion: normalizeCatalogVersion(devData?.catalogVersion),
+              };
             }
           }
           throw err;
