@@ -89,21 +89,32 @@ jobs:
           NODE
 
       - name: Executar a migração (modo escolhido)
+        env:
+          MIGRATION_MODE: ${{ inputs.mode }}
+          MIGRATION_BATCH_SIZE: ${{ inputs.batch_size }}
         run: |
           mkdir -p "$MIGRATION_OUT_DIR"
-          ARGS="--project=papelaria-dashboard --confirm-project=papelaria-dashboard --mode=${{ inputs.mode }} --out-dir=$MIGRATION_OUT_DIR"
-          if [ "${{ inputs.mode }}" = "apply" ]; then
-            ARGS="$ARGS --batch-size=${{ inputs.batch_size }}"
+          if [ "$MIGRATION_MODE" = "apply" ]; then
+            case "$MIGRATION_BATCH_SIZE" in
+              ''|*[!0-9]*) echo "batch_size inválido: informe um inteiro >= 1." >&2; exit 1 ;;
+            esac
           fi
-          node scripts/migrate-legacy-gallery.mjs $ARGS
+          ARGS=(--project=papelaria-dashboard --confirm-project=papelaria-dashboard --mode="$MIGRATION_MODE" --out-dir="$MIGRATION_OUT_DIR")
+          if [ "$MIGRATION_MODE" = "apply" ]; then
+            ARGS+=(--batch-size="$MIGRATION_BATCH_SIZE")
+          fi
+          node scripts/migrate-legacy-gallery.mjs "${ARGS[@]}"
 
       - name: Resumo da migração
         if: always()
+        env:
+          MIGRATION_MODE: ${{ inputs.mode }}
+          MIGRATION_BATCH_SIZE: ${{ inputs.batch_size }}
         run: |
           {
             echo '## Migração de fotos legadas — produção'
             echo ''
-            echo "- Modo: **${{ inputs.mode }}** · Lote: ${{ inputs.batch_size }}"
+            echo "- Modo: **$MIGRATION_MODE** · Lote: $MIGRATION_BATCH_SIZE"
             if [ -f "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json" ]; then
               echo "- Plano (dry-run): produtos $(jq -r '.totals.products' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json") · afetados $(jq -r '.totals.affectedProducts' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json") · prontos $(jq -r '.totals.ready' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json") · pulados $(jq -r '.totals.skip' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json") · cópias planejadas $(jq -r '.totals.copiesPlanned' "$MIGRATION_OUT_DIR/plano-migracao-fotos-legadas.json")"
             fi
