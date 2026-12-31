@@ -433,4 +433,126 @@ describe('publicCatalogRefreshController (Fase 2B)', () => {
       103,
     );
   });
+
+  it('(Correção 2 - erro de rede) finaliza carga inicial exatamente uma vez quando refresh de reconciliação rejeita e permite retry futuro', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    let resolveInitial!: (value: PublicCatalogSnapshot) => void;
+    const initialPromise = new Promise<PublicCatalogSnapshot>((resolve) => {
+      resolveInitial = resolve;
+    });
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    const onRefreshError = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockReturnValue(initialPromise);
+    const fetchFresh = vi.fn<(version: number | string) => Promise<PublicCatalogSnapshot>>()
+      .mockRejectedValueOnce(new Error('network down during reconciliation'));
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      onRefreshError,
+      isMounted: () => true,
+    });
+
+    const initialLoad = controller.startInitialLoad();
+    controller.onVersion(101);
+    resolveInitial({ products: [{ id: 'p1', status: 'v100-stale' }], catalogVersion: 100 });
+    await initialLoad;
+
+    // A carga inicial DEVE finalizar (sair do skeleton) mesmo com erro de rede na reconciliação
+    await vi.waitFor(() => expect(onInitialError).toHaveBeenCalledTimes(1));
+    expect(applySnapshot).not.toHaveBeenCalled();
+    expect(onRefreshError).not.toHaveBeenCalled();
+    expect(controller.getAppliedVersion()).toBeNull();
+
+    // Retry posterior (ex.: safety net visibilitychange) continua vivo e recupera sem chamar onInitialError de novo
+    fetchFresh.mockResolvedValueOnce({ products: [{ id: 'p1', status: 'v101-recovered' }], catalogVersion: 101 });
+    controller.onVersion(101, { retryIfUnapplied: true });
+    await vi.waitFor(() => expect(applySnapshot).toHaveBeenCalledTimes(1));
+    expect(onInitialError).toHaveBeenCalledTimes(1);
+    expect(controller.getAppliedVersion()).toBe(101);
+  });
+
+  it('(Correção 2 - descarte R6) finaliza carga inicial exatamente uma vez quando refresh de reconciliação devolve versão divergente', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    let resolveInitial!: (value: PublicCatalogSnapshot) => void;
+    const initialPromise = new Promise<PublicCatalogSnapshot>((resolve) => {
+      resolveInitial = resolve;
+    });
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockReturnValue(initialPromise);
+    const fetchFresh = vi.fn<(version: number | string) => Promise<PublicCatalogSnapshot>>().mockResolvedValueOnce({
+      products: [{ id: 'p1', status: 'stale-99' }],
+      catalogVersion: 99,
+    });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      isMounted: () => true,
+    });
+
+    const initialLoad = controller.startInitialLoad();
+    controller.onVersion(101);
+    resolveInitial({ products: [{ id: 'p1', status: 'v100-stale' }], catalogVersion: 100 });
+    await initialLoad;
+
+    await vi.waitFor(() => expect(onInitialError).toHaveBeenCalledTimes(1));
+    expect(applySnapshot).not.toHaveBeenCalled();
+    expect(controller.getAppliedVersion()).toBeNull();
+  });
+
+  it('(Correção 2 - erro após coalescência) finaliza carga inicial apenas uma vez no desfecho da última versão pendente', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    let resolveInitial!: (value: PublicCatalogSnapshot) => void;
+    let rejectFirstRefresh!: (err: unknown) => void;
+    const initialPromise = new Promise<PublicCatalogSnapshot>((resolve) => { resolveInitial = resolve; });
+    const firstRefreshPromise = new Promise<PublicCatalogSnapshot>((_resolve, reject) => { rejectFirstRefresh = reject; });
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    const onRefreshError = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockReturnValue(initialPromise);
+    const fetchFresh = vi.fn<(version: number | string) => Promise<PublicCatalogSnapshot>>()
+      .mockReturnValueOnce(firstRefreshPromise)
+      .mockRejectedValueOnce(new Error('network down on v102'));
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      onRefreshError,
+      isMounted: () => true,
+    });
+
+    const initialLoad = controller.startInitialLoad();
+    controller.onVersion(101);
+    resolveInitial({ products: [{ id: 'p1', status: 'v100' }], catalogVersion: 100 });
+    await initialLoad;
+
+    // Enquanto v101 está em voo, chega v102 (coalescida)
+    await vi.waitFor(() => expect(fetchFresh).toHaveBeenCalledTimes(1));
+    controller.onVersion(102);
+
+    // v101 falha, mas há v102 pendente -> não deve finalizar erro antes de tentar v102
+    rejectFirstRefresh(new Error('network down on v101'));
+
+    // v102 também falha -> agora sim finaliza exatamente uma vez
+    await vi.waitFor(() => expect(fetchFresh).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(onInitialError).toHaveBeenCalledTimes(1));
+    expect(applySnapshot).not.toHaveBeenCalled();
+    expect(onRefreshError).not.toHaveBeenCalled();
+    expect(controller.getAppliedVersion()).toBeNull();
+  });
 });

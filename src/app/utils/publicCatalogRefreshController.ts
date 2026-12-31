@@ -74,10 +74,21 @@ export function createCatalogRefreshController(
   let hasBaselineVersion = false;
   let lastSeenVersion: CatalogVersionToken | null = null;
   let appliedVersion: CatalogVersionToken | null = null;
+  let initialLoadFinalized = false;
   let inFlight = false;
   let hasPending = false;
   let pendingVersion: CatalogVersionToken | null = null;
   let latestSeq = 0;
+
+  const finalizeInitialLoadAsApplied = () => {
+    initialLoadFinalized = true;
+  };
+
+  const finalizeInitialLoadWithError = (error: unknown) => {
+    if (initialLoadFinalized || !isMounted()) return;
+    initialLoadFinalized = true;
+    onInitialError?.(error);
+  };
 
   const flushPending = () => {
     if (!isMounted() || !hasPending) return;
@@ -86,6 +97,12 @@ export function createCatalogRefreshController(
     pendingVersion = null;
     if (nextVersion !== null && nextVersion !== appliedVersion) {
       void runRefresh(nextVersion);
+      return;
+    }
+    if (!initialLoadFinalized) {
+      finalizeInitialLoadWithError(
+        new Error('Carga inicial sem versão aplicável para reconciliação.'),
+      );
     }
   };
 
@@ -98,6 +115,7 @@ export function createCatalogRefreshController(
         hasPending = false;
         pendingVersion = null;
         appliedVersion = responseVersion;
+        finalizeInitialLoadAsApplied();
         applySnapshot(snapshot, responseVersion);
       }
       // Se divergir (ou não tiver versão), descarta para não regredir nem sujar o seed;
@@ -110,6 +128,7 @@ export function createCatalogRefreshController(
       lastSeenVersion = responseVersion;
     }
     appliedVersion = responseVersion;
+    finalizeInitialLoadAsApplied();
     applySnapshot(snapshot, responseVersion);
   };
 
@@ -136,18 +155,35 @@ export function createCatalogRefreshController(
           console.warn(
             `Payload de catálogo descartado: esperado versão ${String(targetVersion)}, recebido ${String(responseVersion)}.`,
           );
+          if (!initialLoadFinalized && !hasPending) {
+            finalizeInitialLoadWithError(
+              new Error(
+                `Versão divergente na reconciliação inicial: esperado ${String(targetVersion)}, recebido ${String(responseVersion)}.`,
+              ),
+            );
+          }
           return;
         }
         appliedVersion = responseVersion;
+        finalizeInitialLoadAsApplied();
         applySnapshot(snapshot, responseVersion);
         return;
       }
 
       // Degradação graciosa (transição pré-Fase 2): sem catalogVersion no payload, vale só a guarda de sequência.
       appliedVersion = targetVersion;
+      finalizeInitialLoadAsApplied();
       applySnapshot(snapshot, targetVersion);
     } catch (error) {
       if (!isMounted()) return;
+      if (!initialLoadFinalized) {
+        // Se não há versão mais nova pendente, finaliza a carga inicial para sair do skeleton
+        // (sem marcar appliedVersion, permitindo nova tentativa via listener/safety net).
+        if (!hasPending) {
+          finalizeInitialLoadWithError(error);
+        }
+        return;
+      }
       onRefreshError?.(error, targetVersion);
     } finally {
       if (seq === latestSeq) {
@@ -177,13 +213,13 @@ export function createCatalogRefreshController(
         } catch (fallbackError) {
           if (!isMounted() || seq !== latestSeq) return;
           if (hasPending) return;
-          onInitialError?.(fallbackError);
+          finalizeInitialLoadWithError(fallbackError);
           return;
         }
       }
 
       if (hasPending) return;
-      onInitialError?.(error);
+      finalizeInitialLoadWithError(error);
     } finally {
       if (seq === latestSeq) {
         inFlight = false;
