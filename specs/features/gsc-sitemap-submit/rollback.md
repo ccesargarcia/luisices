@@ -30,11 +30,20 @@ No primeiro deploy, o Firebase CLI exigiu os seguintes vínculos no projeto
 - `roles/eventarc.eventReceiver` para
   `789537219751-compute@developer.gserviceaccount.com`.
 
+O projeto também precisa ter a API `searchconsole.googleapis.com` habilitada.
+Ela foi habilitada durante a validação de produção; sem ela, o PUT do sitemap
+retornou 403. A identidade runtime é
+`789537219751-compute@developer.gserviceaccount.com` e precisa ter permissão
+Full na propriedade `sc-domain:luisices.com.br` do Search Console.
+
 Esses vínculos já foram aplicados para viabilizar este deploy. A reversão das
 Functions não os remove. Mantenha-os durante o rollback: o service account
 padrão também pode servir outras Functions ou integrações do projeto. Só remova
 um vínculo depois de confirmar que nenhum recurso ativo depende dele e de
 registrar a decisão na revisão de IAM do projeto.
+O rollback das Functions também não desabilita a Search Console API. Mantenha-a
+habilitada, a menos que uma auditoria confirme que nenhum outro recurso do
+projeto a utiliza.
 
 ## Sinais para iniciar rollback
 
