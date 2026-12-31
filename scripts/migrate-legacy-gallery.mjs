@@ -1,0 +1,453 @@
+#!/usr/bin/env node
+/**
+ * Migração das fotos legadas da galeria de produtos da vitrine (produção).
+ *
+ * Para cada produto com referência legada gerenciada (pré-galeria canônica):
+ *  1. COPIA (nunca move/renomeia) o objeto legado pro caminho canônico
+ *     store/products/store_product_<productId>_asset-<assetId>.webp, com
+ *     assetId DETERMINÍSTICO = sha256(productId + '\n' + caminhoLegado)[0:32],
+ *     transcodificando pra WebP real (máx. 2048px, qualidade 0.85 — os mesmos
+ *     parâmetros do otimizador do app) e gravando a metadata completa da
+ *     galeria (productId, assetId, userId), como exige
+ *     functions/orders/storeProductGalleryCore.js (assertStorageObjectsExist).
+ *  2. Commit transacional POR PRODUTO replicando o commit da galeria:
+ *     confere galleryRevision (conflito = produto pulado, sem tocar nos
+ *     outros), images com as cópias canônicas, imageUrl = capa (images[0]),
+ *     photoUrl removido, galleryRevision + 1, catalogVersion bumpado.
+ *     NENHUM tombstone: nenhum caminho canônico é removido por esta migração
+ *     e os objetos legados ficam intactos (a limpeza é etapa separada).
+ *
+ * Modos:
+ *  --mode=dry-run (PADRÃO): só leitura; produz o plano por produto.
+ *  --mode=apply --batch-size=N --confirm-project=<projeto>: executa no máximo
+ *     N produtos prontos, com snapshot pré-apply dos documentos afetados e
+ *     ledger por produto (base do rollback: restaurar os campos de imagem do
+ *     snapshot; os objetos legados nunca são apagados aqui).
+ *
+ * Idempotente: assetId determinístico + produto já canônico sai como 'noop'
+ * + cópia já existente com a metadata certa é reaproveitada.
+ *
+ * Uso (GitHub Actions, credencial via GOOGLE_APPLICATION_CREDENTIALS):
+ *   node scripts/migrate-legacy-gallery.mjs --project=papelaria-dashboard \
+ *     --confirm-project=papelaria-dashboard --mode=dry-run --out-dir=.
+ */
+import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  CANONICAL_PATH_RE,
+  buildInventory,
+  classifyReference,
+  collectStorageObjectNames,
+  coverReference,
+  productReferences,
+} from './audit-legacy-gallery.mjs';
+
+export const MAX_GALLERY_IMAGES = 6;
+export const CDN_PROD_BASE = 'https://cdn.luisices.com.br';
+
+/** assetId determinístico da cópia canônica de uma foto legada. */
+export function deterministicAssetId(productId, legacyPath) {
+  return createHash('sha256').update(`${productId}\n${legacyPath}`).digest('hex').slice(0, 32);
+}
+
+export function canonicalPathFor(productId, assetId) {
+  return `store/products/store_product_${productId}_asset-${assetId}.webp`;
+}
+
+export function cdnUrlFor(canonicalPath) {
+  return `${CDN_PROD_BASE}/${canonicalPath}`;
+}
+
+function revisionOf(product) {
+  return Number.isSafeInteger(product?.galleryRevision) && product.galleryRevision >= 0
+    ? product.galleryRevision
+    : 0;
+}
+
+/**
+ * Plano de migração de UM produto (puro, sem rede).
+ * objectIndex: Map<path, { buckets: string[], userId: string|null }> — onde o
+ * objeto existe (buckets coletados) e o userId da metadata dele.
+ * Retorna { productId, status: 'ready'|'noop'|'skip', skipReasons, copies,
+ *           newImages, imageUrlAction, photoUrlAction, expectedRevision,
+ *           photoUrlAbsorbed }
+ */
+export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) {
+  const productId = product.id;
+  const plan = {
+    productId,
+    status: 'ready',
+    skipReasons: [],
+    copies: [],
+    newImages: null,
+    imageUrlAction: null,
+    photoUrlAction: 'delete',
+    photoUrlAbsorbed: false,
+    expectedRevision: revisionOf(product),
+  };
+  const skip = (reason) => {
+    plan.status = 'skip';
+    plan.skipReasons.push(reason);
+  };
+
+  const copyByPath = new Map();
+  const ensureCopy = (legacyPath, classified) => {
+    if (copyByPath.has(legacyPath)) return copyByPath.get(legacyPath);
+    const info = objectIndex.get(legacyPath);
+    // Fonte da cópia: o bucket nomeado pela referência, quando houver (é a
+    // cópia que a URL realmente serve); senão o primeiro bucket coletado que
+    // tem o objeto (a coleta lista o primário primeiro).
+    const assetId = deterministicAssetId(productId, legacyPath);
+    const canonicalPath = canonicalPathFor(productId, assetId);
+    const copy = {
+      legacyPath,
+      sourceBucket: classified?.target?.bucket && info?.buckets?.includes(classified.target.bucket)
+        ? classified.target.bucket
+        : (info?.buckets?.[0] ?? null),
+      sourceBuckets: info?.buckets ?? [],
+      assetId,
+      canonicalPath,
+      newUrl: cdnUrlFor(canonicalPath),
+      userId: info?.userId ?? (typeof product.userId === 'string' ? product.userId : null),
+    };
+    copyByPath.set(legacyPath, copy);
+    plan.copies.push(copy);
+    return copy;
+  };
+
+  // Classifica uma referência legada gerenciada: devolve a cópia planejada ou
+  // registra o motivo de pulo do produto. null = referência não migrável aqui.
+  const handleLegacyRef = (classified) => {
+    const { path, target } = classified;
+    if (classified.divergent) {
+      skip(`referência legada não verificada (divergência url×storagePath): ${path}`);
+      return null;
+    }
+    if (target?.type === 'cdn-dev') {
+      skip(`referência legada não verificada (cdn-dev, fora do inventário): ${path}`);
+      return null;
+    }
+    const info = objectIndex.get(path);
+    if (target?.type === 'firebase' && target.bucket) {
+      if (!collectedBuckets.includes(target.bucket)) {
+        skip(`referência legada não verificada (bucket não coletado ${target.bucket}): ${path}`);
+        return null;
+      }
+      if (!info || !info.buckets.includes(target.bucket)) {
+        skip(`referência legada quebrada no bucket nomeado (${target.bucket}): ${path}`);
+        return null;
+      }
+    } else if (!info || info.buckets.length === 0) {
+      // Objeto ausente em qualquer bucket coletado: referência quebrada —
+      // migrar perderia a foto.
+      skip(`referência legada quebrada (objeto não encontrado): ${path}`);
+      return null;
+    }
+    const copy = ensureCopy(path, classified);
+    if (!copy.userId) skip(`sem userId pra metadata canônica da cópia de: ${path}`);
+    return copy;
+  };
+
+  const images = Array.isArray(product.images) ? product.images : [];
+  const newImages = [];
+  let sawLegacy = false;
+
+  for (const entry of images) {
+    const ref = typeof entry === 'string'
+      ? { url: entry, storagePath: null }
+      : { url: typeof entry?.url === 'string' ? entry.url : null, storagePath: typeof entry?.storagePath === 'string' ? entry.storagePath : null };
+    const classified = classifyReference(ref);
+    if (classified.kind === 'legacy') {
+      sawLegacy = true;
+      const copy = handleLegacyRef(classified);
+      if (copy) newImages.push({ id: copy.assetId, url: copy.newUrl, storagePath: copy.canonicalPath });
+    } else if (classified.kind === 'canonical' || classified.kind === 'external' || classified.kind === 'invalid') {
+      newImages.push(entry);
+    } else {
+      // managed-unparseable / managed-other-prefix: gerenciada fora do escopo
+      // store/products/ — revisão manual, produto pulado.
+      sawLegacy = true;
+      skip(`referência gerenciada fora do escopo da migração (${classified.kind}): ${classified.path ?? ref.url ?? ''}`);
+      newImages.push(entry);
+    }
+  }
+
+  // Aliases (imageUrl/photoUrl): o commit da galeria grava imageUrl=images[0]
+  // e remove photoUrl. Alias com caminho legado ÚNICO (fora de images) também
+  // é copiado; se for alias de capa fora de images, a cópia entra na galeria
+  // (photoUrl) ou vira a imageUrl canônica (imageUrl com images vazio).
+  const pathsInImages = new Set(newImages.map((e) => (typeof e === 'object' && e ? e.storagePath : null)).filter(Boolean));
+  const aliasCopies = [];
+  for (const alias of [product.imageUrl, product.photoUrl]) {
+    if (typeof alias !== 'string' || !alias) continue;
+    const classified = classifyReference({ url: alias, storagePath: null });
+    if (classified.kind !== 'legacy') continue;
+    sawLegacy = true;
+    if (classified.path && copyByPath.has(classified.path)) continue;
+    const copy = handleLegacyRef(classified);
+    if (copy) aliasCopies.push(copy);
+  }
+
+  if (!sawLegacy && plan.status === 'ready') {
+    plan.status = 'noop';
+    return plan;
+  }
+
+  // imageUrl (alias) com images vazio: a cópia do alias vira a imageUrl.
+  let aliasCoverUrl = null;
+  const imageUrlClass = typeof product.imageUrl === 'string' && product.imageUrl
+    ? classifyReference({ url: product.imageUrl, storagePath: null }) : null;
+  const photoUrlClass = typeof product.photoUrl === 'string' && product.photoUrl
+    ? classifyReference({ url: product.photoUrl, storagePath: null }) : null;
+  for (const copy of aliasCopies) {
+    if (newImages.length === 0 && imageUrlClass?.path === copy.legacyPath) {
+      aliasCoverUrl = copy.newUrl;
+    } else if (!pathsInImages.has(copy.canonicalPath)) {
+      // photoUrl único (ou imageUrl órfã com galeria existente): a foto entra
+      // na galeria pra não se perder quando o alias for removido.
+      newImages.push({ id: copy.assetId, url: copy.newUrl, storagePath: copy.canonicalPath });
+      if (photoUrlClass?.path === copy.legacyPath) plan.photoUrlAbsorbed = true;
+    }
+  }
+
+  if (newImages.length > MAX_GALLERY_IMAGES) {
+    skip(`galeria resultante excede o limite de ${MAX_GALLERY_IMAGES} fotos (${newImages.length})`);
+  }
+
+  plan.newImages = newImages;
+  if (newImages.length > 0) {
+    const first = newImages[0];
+    plan.imageUrlAction = { type: 'set', url: typeof first === 'string' ? first : first.url };
+  } else if (aliasCoverUrl) {
+    plan.imageUrlAction = { type: 'set', url: aliasCoverUrl };
+  } else {
+    plan.imageUrlAction = { type: 'delete' };
+  }
+  if (plan.skipReasons.length > 0) plan.status = 'skip';
+  return plan;
+}
+
+/** Decisão pura do commit: revisão atual confere com a esperada? */
+export function decideCommit(currentRevision, expectedRevision) {
+  return currentRevision === expectedRevision ? 'commit' : 'skip-conflict';
+}
+
+/**
+ * Orquestra a aplicação de UM plano com dependências injetadas (testável sem
+ * rede): deps = { copyObject(copy) -> {copied, alreadyExisted}, commit(plan) ->
+ * 'committed'|'skipped-conflict'|'skipped-missing' }.
+ * Falha de cópia/transcodificação aborta o produto ANTES do commit.
+ */
+export async function applyProductPlan(plan, deps) {
+  const copyResults = [];
+  for (const copy of plan.copies) {
+    try {
+      const result = await deps.copyObject(copy);
+      copyResults.push({ ...copy, copied: result.copied, alreadyExisted: result.alreadyExisted });
+    } catch (error) {
+      return { productId: plan.productId, status: 'failed-copy', error: String(error?.message || error), copies: copyResults };
+    }
+  }
+  const outcome = await deps.commit(plan);
+  if (outcome === 'committed') return { productId: plan.productId, status: 'migrated', copies: copyResults };
+  return { productId: plan.productId, status: outcome, copies: copyResults };
+}
+
+function parseCliArgs(argv) {
+  const args = {};
+  for (const arg of argv) {
+    const match = arg.match(/^--([a-z-]+)(?:=(.*))?$/);
+    if (!match) throw new Error(`Argumento não reconhecido: ${arg}`);
+    args[match[1]] = match[2] ?? 'true';
+  }
+  return args;
+}
+
+function writeJson(path, value) {
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function main() {
+  const args = parseCliArgs(process.argv.slice(2));
+  const project = args.project;
+  const mode = args.mode || 'dry-run';
+  if (!project || args['confirm-project'] !== project) {
+    throw new Error('Uso: --project=<projeto> --confirm-project=<mesmo projeto> [--mode=dry-run|apply] [--batch-size=N] [--out-dir=.]');
+  }
+  if (mode !== 'dry-run' && mode !== 'apply') throw new Error(`--mode inválido: ${mode}`);
+  let batchSize = null;
+  if (mode === 'apply') {
+    batchSize = Number.parseInt(args['batch-size'] ?? '', 10);
+    if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+      throw new Error('O modo apply exige --batch-size=N (N >= 1): quantos produtos migrar nesta execução.');
+    }
+  }
+  const outDir = args['out-dir'] || '.';
+
+  const { initializeApp, getApps } = await import('firebase-admin/app');
+  const { getFirestore, FieldValue } = await import('firebase-admin/firestore');
+  const { getStorage } = await import('firebase-admin/storage');
+  const primaryBucket = args.bucket || `${project}.firebasestorage.app`;
+  if (!getApps().length) initializeApp({ projectId: project, storageBucket: primaryBucket });
+  const db = getFirestore();
+  const storage = getStorage();
+
+  const snap = await db.collection('storeProducts').get();
+  const products = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const { objectsByBucket, buckets } = await collectStorageObjectNames(storage, project, primaryBucket);
+
+  // Índice de objetos: caminho -> buckets onde existe. userId vem da metadata
+  // de cada objeto legado distinto (leitura pontual, só dos caminhos legados).
+  const objectIndex = new Map();
+  for (const { bucket, objects } of objectsByBucket) {
+    for (const name of objects) {
+      if (!objectIndex.has(name)) objectIndex.set(name, { buckets: [], userId: null });
+      objectIndex.get(name).buckets.push(bucket);
+    }
+  }
+  const inventory = buildInventory(products, objectsByBucket);
+  const affectedIds = new Set(inventory.perProduct.map((p) => p.productId));
+  const affected = products.filter((p) => affectedIds.has(p.id));
+
+  const legacyPaths = new Set();
+  for (const product of affected) {
+    for (const ref of productReferences(product)) {
+      const classified = classifyReference(ref);
+      if (classified.kind === 'legacy' && classified.path) legacyPaths.add(classified.path);
+    }
+  }
+  for (const path of legacyPaths) {
+    const info = objectIndex.get(path);
+    if (!info || info.buckets.length === 0) continue;
+    try {
+      const [metadata] = await storage.bucket(info.buckets[0]).file(path).getMetadata();
+      info.userId = metadata?.metadata?.userId || null;
+    } catch { info.userId = null; }
+  }
+
+  const plans = affected.map((product) => buildMigrationPlan(product, objectIndex, objectsByBucket.map((entry) => entry.bucket)));
+  const totals = {
+    products: products.length,
+    affectedProducts: affected.length,
+    ready: plans.filter((p) => p.status === 'ready').length,
+    noop: plans.filter((p) => p.status === 'noop').length,
+    skip: plans.filter((p) => p.status === 'skip').length,
+    copiesPlanned: plans.reduce((sum, p) => sum + p.copies.length, 0),
+  };
+
+  if (mode === 'dry-run') {
+    const plano = { projectId: project, mode, generatedAt: new Date().toISOString(), buckets, totals, plans };
+    writeJson(`${outDir}/plano-migracao-fotos-legadas.json`, plano);
+    console.log(JSON.stringify(totals, null, 2));
+    return;
+  }
+
+  // APPLY — snapshot ANTES de qualquer escrita (base do rollback).
+  const snapshot = {
+    projectId: project,
+    generatedAt: new Date().toISOString(),
+    note: 'Snapshot pré-apply dos documentos afetados. Rollback = restaurar images/imageUrl/photoUrl/galleryRevision destes documentos; objetos legados nunca são apagados nesta migração.',
+    products: affected.map((p) => ({ id: p.id, data: p })),
+  };
+  writeJson(`${outDir}/snapshot-pre-migracao.json`, snapshot);
+
+  let sharp = null;
+  try {
+    sharp = (await import('sharp')).default;
+  } catch {
+    throw new Error('O modo apply exige o pacote "sharp" (transcodificação WebP). Instale com: npm install --no-save sharp');
+  }
+
+  const transcodeToWebp = async (buffer) =>
+    sharp(buffer).rotate().resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
+
+  const ledger = { projectId: project, mode, generatedAt: new Date().toISOString(), batchSize, entries: [] };
+  const readyPlans = plans.filter((p) => p.status === 'ready').slice(0, batchSize);
+  const byId = new Map(products.map((p) => [p.id, p]));
+
+  for (const plan of readyPlans) {
+    const before = byId.get(plan.productId);
+    const entry = {
+      productId: plan.productId,
+      startedAt: new Date().toISOString(),
+      expectedRevision: plan.expectedRevision,
+      before: { images: before.images ?? null, imageUrl: before.imageUrl ?? null, photoUrl: before.photoUrl ?? null, galleryRevision: revisionOf(before) },
+      after: null,
+      status: null,
+      copies: [],
+    };
+    const deps = {
+      copyObject: async (copy) => {
+        const target = storage.bucket(primaryBucket).file(copy.canonicalPath);
+        const [exists] = await target.exists();
+        if (exists) {
+          const [metadata] = await target.getMetadata();
+          if (metadata.contentType === 'image/webp'
+            && metadata.metadata?.productId === plan.productId
+            && metadata.metadata?.assetId === copy.assetId
+            && metadata.metadata?.userId) {
+            return { copied: false, alreadyExisted: true };
+          }
+        }
+        const [buffer] = await storage.bucket(copy.sourceBucket).file(copy.legacyPath).download();
+        const webp = await transcodeToWebp(buffer);
+        await target.save(webp, {
+          contentType: 'image/webp',
+          metadata: { productId: plan.productId, assetId: copy.assetId, userId: copy.userId, migratedFrom: copy.legacyPath },
+        });
+        return { copied: true, alreadyExisted: false };
+      },
+      commit: async (currentPlan) => {
+        const productRef = db.doc(`storeProducts/${currentPlan.productId}`);
+        const settingsRef = db.doc('storeSettings/public');
+        return db.runTransaction(async (transaction) => {
+          const [productSnap, settingsSnap] = await Promise.all([transaction.get(productRef), transaction.get(settingsRef)]);
+          if (!productSnap.exists) return 'skipped-missing';
+          const current = productSnap.data() || {};
+          if (decideCommit(revisionOf(current), currentPlan.expectedRevision) !== 'commit') return 'skipped-conflict';
+          const now = Date.now();
+          const settings = settingsSnap.exists ? settingsSnap.data() || {} : {};
+          const existingVersion = Number.isSafeInteger(settings.catalogVersion) ? settings.catalogVersion : 0;
+          const updates = {
+            images: currentPlan.newImages,
+            galleryRevision: currentPlan.expectedRevision + 1,
+            updatedAt: new Date(now),
+            photoUrl: FieldValue.delete(),
+          };
+          if (currentPlan.imageUrlAction?.type === 'set') updates.imageUrl = currentPlan.imageUrlAction.url;
+          else updates.imageUrl = FieldValue.delete();
+          transaction.update(productRef, updates);
+          transaction.set(settingsRef, { catalogVersion: Math.max(now, existingVersion + 1) }, { merge: true });
+          return 'committed';
+        });
+      },
+    };
+    const result = await applyProductPlan(plan, deps);
+    entry.status = result.status;
+    entry.error = result.error || null;
+    entry.copies = result.copies || [];
+    entry.finishedAt = new Date().toISOString();
+    if (result.status === 'migrated') {
+      entry.after = { images: plan.newImages, imageUrl: plan.imageUrlAction?.type === 'set' ? plan.imageUrlAction.url : null, photoUrl: null, galleryRevision: plan.expectedRevision + 1 };
+    }
+    ledger.entries.push(entry);
+    console.log(`${plan.productId}: ${result.status}`);
+  }
+
+  ledger.totals = {
+    attempted: ledger.entries.length,
+    migrated: ledger.entries.filter((e) => e.status === 'migrated').length,
+    skippedConflict: ledger.entries.filter((e) => e.status === 'skipped-conflict').length,
+    failedCopy: ledger.entries.filter((e) => e.status === 'failed-copy').length,
+  };
+  writeJson(`${outDir}/ledger-migracao-fotos-legadas.json`, ledger);
+  console.log(JSON.stringify({ totals, apply: ledger.totals }, null, 2));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error?.message || error);
+    process.exit(1);
+  });
+}
