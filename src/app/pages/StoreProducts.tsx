@@ -115,6 +115,8 @@ export function StoreProducts() {
   >({});
   const statusRequestSeqRef = useRef(0);
   const latestStatusTokenRef = useRef<Record<string, number>>({});
+  const snapshotStatusByIdRef = useRef<Record<string, 'active' | 'paused' | 'hidden'>>({});
+  const snapshotSeqByIdRef = useRef<Record<string, number>>({});
   const [editingProduct, setEditingProduct] = useState<StoreProduct | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StoreProduct | null>(null);
   const isAnyModalOpen = bulkDeleteOpen || bulkOpen || formOpen || importOpen || Boolean(deleteTarget);
@@ -156,6 +158,13 @@ export function StoreProducts() {
     setLoading(true);
     const unsub = firebaseStoreProductService.subscribeToStoreProducts(
       (list) => {
+        for (const item of list) {
+          const nextStatus: 'active' | 'paused' | 'hidden' = item.status || (item.active === false ? 'hidden' : 'active');
+          if (snapshotStatusByIdRef.current[item.id] !== nextStatus) {
+            snapshotStatusByIdRef.current[item.id] = nextStatus;
+            snapshotSeqByIdRef.current[item.id] = (snapshotSeqByIdRef.current[item.id] ?? 0) + 1;
+          }
+        }
         setStoreProducts(list);
         setLoading(false);
         setPermissionError(false);
@@ -244,24 +253,31 @@ export function StoreProducts() {
 
   
   function beginStatusUpdate(ids: string[], status: 'active' | 'paused' | 'hidden') {
-    const tokenById: Record<string, number> = {};
+    const metaById: Record<string, { token: number; baseSnapshotSeq: number }> = {};
     for (const id of ids) {
       const token = ++statusRequestSeqRef.current;
       latestStatusTokenRef.current[id] = token;
-      tokenById[id] = token;
+      metaById[id] = { token, baseSnapshotSeq: snapshotSeqByIdRef.current[id] ?? 0 };
     }
     setPendingStatusById((prev) => {
       const next = { ...prev };
       for (const id of ids) {
-        next[id] = { status, token: tokenById[id] };
+        next[id] = { status, token: metaById[id].token };
       }
       return next;
     });
-    return tokenById;
+    return metaById;
   }
 
-  function commitStatusUpdate(ids: string[], status: 'active' | 'paused' | 'hidden', tokenById: Record<string, number>) {
-    const winningIds = new Set(ids.filter((id) => latestStatusTokenRef.current[id] === tokenById[id]));
+  function commitStatusUpdate(
+    ids: string[],
+    status: 'active' | 'paused' | 'hidden',
+    metaById: Record<string, { token: number; baseSnapshotSeq: number }>,
+  ) {
+    const winningIds = new Set(ids.filter((id) => (
+      latestStatusTokenRef.current[id] === metaById[id].token
+      && (snapshotSeqByIdRef.current[id] ?? 0) === metaById[id].baseSnapshotSeq
+    )));
     if (winningIds.size === 0) return false;
     setStoreProducts((prev) => prev.map((item) => (
       winningIds.has(item.id) ? { ...item, status, active: status !== 'hidden' } : item
@@ -269,12 +285,15 @@ export function StoreProducts() {
     return true;
   }
 
-  function clearPendingStatus(ids: string[], tokenById: Record<string, number>) {
+  function clearPendingStatus(
+    ids: string[],
+    metaById: Record<string, { token: number; baseSnapshotSeq: number }>,
+  ) {
     setPendingStatusById((prev) => {
       let changed = false;
       const next = { ...prev };
       for (const id of ids) {
-        if (next[id]?.token === tokenById[id]) {
+        if (next[id]?.token === metaById[id].token) {
           delete next[id];
           changed = true;
         }

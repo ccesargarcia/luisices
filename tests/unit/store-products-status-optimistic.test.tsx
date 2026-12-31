@@ -379,4 +379,35 @@ describe('StoreProducts — troca de status otimista no card e na lista', () => 
     });
     expect(getProductStatusSelect().value).toBe('paused');
   });
+
+  it('intercalação entre abas (Codex PRRT_kwDORTbd5s7K5UX0): escrita local (Ativo) em voo → outra aba oculta (snapshot Oculto) → conclusão local preserva Oculto', async () => {
+    const pending: Array<{ ids: string[]; status: string; resolve: () => void }> = [];
+    mocks.bulkUpdateStatus.mockImplementation((ids: string[], status: string) => new Promise<void>((resolve) => {
+      pending.push({ ids, status, resolve });
+    }));
+
+    await act(async () => {
+      root!.render(<StoreProducts />);
+    });
+    await act(async () => {
+      mocks.subscribeCallback!([pausedProduct]);
+    });
+
+    // 1. Nesta aba, usuário ativa pelo seletor (escrita local em voo)
+    await changeSelectValue(getProductStatusSelect(), 'active');
+    expect(getProductStatusSelect().value).toBe('active');
+
+    // 2. Outra aba oculta o mesmo produto; snapshot com Oculto chega nesta aba
+    await act(async () => {
+      mocks.subscribeCallback!([{ ...pausedProduct, status: 'hidden', active: false }]);
+    });
+
+    // 3. Escrita local conclui: NÃO pode sobrescrever o snapshot mais novo de outra aba (Oculto)
+    await act(async () => {
+      pending[0].resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getProductStatusSelect().value).toBe('hidden');
+  });
 });
