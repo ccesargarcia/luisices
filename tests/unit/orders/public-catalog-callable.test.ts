@@ -92,7 +92,7 @@ describe('getPublicCatalogProducts callable', () => {
     });
     expect(db.collection).toHaveBeenCalledWith('storeProducts');
     expect(mocks.select).toHaveBeenCalledWith(
-      'name', 'price', 'unitPrice', 'category', 'description', 'imageUrl', 'photoUrl', 'images',
+      'name', 'price', 'unitPrice', 'category', 'description', 'imageUrl', 'photoUrl', 'images', 'galleryRevision',
       'leadTimeDays', 'badge', 'isCustomizable', 'active', 'status', 'order', 'createdAt',
     );
   });
@@ -127,6 +127,18 @@ describe('getPublicCatalogProducts callable', () => {
     const result = await handleGetPublicCatalogProducts({}, { getFirestore: mocks.getFirestore, isEmulator: true });
     expect(result.products[0].imageUrl).toBe('');
     expect(result.products[0].images).toEqual([]);
+  });
+
+  it('does not restore legacy photoUrl when a canonical gallery is explicitly empty', async () => {
+    mocks.products.mockResolvedValueOnce({
+      docs: [{ id: 'cleared-gallery', data: () => ({
+        name: 'Produto sem fotos', price: 10, status: 'active',
+        photoUrl: 'https://cdn.example/removed-cover.webp', images: [], galleryRevision: 2,
+      }) }],
+    });
+    const result = await handleGetPublicCatalogProducts({}, { getFirestore: mocks.getFirestore, isEmulator: true });
+    expect(result.products[0].images).toEqual([]);
+    expect(result.products[0].imageUrl).toBe('');
   });
 
   it('includes only public storefront presentation fields for the HTTP catalog response', async () => {

@@ -159,6 +159,19 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
               },
             },
           },
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/empty-gallery',
+              fields: {
+                name: { stringValue: 'Galeria removida' },
+                price: { doubleValue: 10 },
+                status: { stringValue: 'active' },
+                photoUrl: { stringValue: 'https://cdn.luisices.com.br/removed.webp' },
+                galleryRevision: { integerValue: '2' },
+                images: { arrayValue: { values: [] } },
+              },
+            },
+          },
         ]), { status: 200 });
       }
       throw new Error(`Unexpected fetch URL: ${url}`);
@@ -179,7 +192,7 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
     expect(res.headers.get('X-Edge-Cache')).toBe('MISS');
     expect(res.headers.get('Cache-Control')).toContain('max-age=60');
     const body = await res.json();
-    expect(body.products).toHaveLength(2);
+    expect(body.products).toHaveLength(3);
     expect(body.products[0]).toMatchObject({
       id: 'prod-1',
       name: 'Caderno Artesanal',
@@ -194,6 +207,7 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
       ],
     });
     expect(body.products[1]).toMatchObject({ id: 'legacy-http', imageUrl: '', images: [] });
+    expect(body.products[2]).toMatchObject({ id: 'empty-gallery', imageUrl: '', images: [] });
     expect(JSON.stringify(body.products)).not.toContain('storagePath');
     expect(JSON.stringify(body.products)).not.toContain('private-');
     expect(body.storefrontSettings).toMatchObject({

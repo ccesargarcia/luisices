@@ -5,10 +5,10 @@ export interface PublicCatalogImage {
   url: string;
 }
 
-export function normalizeCatalogImages(rawImages: unknown, rawCover: unknown): PublicCatalogImage[] {
+export function normalizeCatalogImages(rawImages: unknown, rawCover: unknown, hasCanonicalGallery = false): PublicCatalogImage[] {
   const values = Array.isArray(rawImages) ? rawImages : [];
   const hasCanonicalObjects = values.some((value) => value && typeof value === 'object' && !Array.isArray(value));
-  const candidates = hasCanonicalObjects ? values : [rawCover, ...values];
+  const candidates = hasCanonicalObjects || hasCanonicalGallery ? values : [rawCover, ...values];
   const images: PublicCatalogImage[] = [];
   const seenIds = new Set<string>();
   const seenUrls = new Set<string>();

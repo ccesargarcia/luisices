@@ -767,8 +767,9 @@ export function PublicCatalog() {
           const leadTimeDays = rawLead !== undefined && rawLead !== null && !isNaN(Number(rawLead))
             ? Math.max(0, Number(rawLead))
             : 5;
-          const rawImg = data.imageUrl || data.photoUrl;
-          const images = normalizeCatalogImages(data.images, rawImg);
+          const hasCanonicalGallery = Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0;
+          const rawImg = hasCanonicalGallery ? '' : data.imageUrl || data.photoUrl;
+          const images = normalizeCatalogImages(data.images, rawImg, hasCanonicalGallery);
           storeList.push({
             id: d.id,
             name: data.name,

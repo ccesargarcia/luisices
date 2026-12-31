@@ -17,4 +17,8 @@ describe('normalizeCatalogImages', () => {
       { id: 'legacy-0', url: 'https://cdn.example/cover.webp' },
     ]);
   });
+
+  it('keeps an explicitly empty canonical gallery empty despite a legacy cover', () => {
+    expect(normalizeCatalogImages([], 'https://cdn.example/removed.webp', true)).toEqual([]);
+  });
 });

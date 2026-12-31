@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { ArrowLeft, ArrowRight, ImagePlus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/button';
+import { SafeImg } from '../SafeMedia';
 import { secureRandomId } from '../../utils/random';
 
 export interface StoreProductGalleryDraftImage {
@@ -93,7 +94,7 @@ export function StoreProductGalleryEditor({ images, disabled = false, onChange }
           {images.map((image, index) => (
             <li key={image.key} className="min-w-0 overflow-hidden rounded-xl border border-glass-border bg-card">
               <div className="relative aspect-square bg-muted">
-                <img src={image.url} alt={`${index === 0 ? 'Capa' : 'Foto'} do produto, posição ${index + 1}`} className="size-full object-cover" />
+                <SafeImg src={image.url} alt={`${index === 0 ? 'Capa' : 'Foto'} do produto, posição ${index + 1}`} className="size-full object-cover" />
                 <span className="absolute left-2 top-2 rounded-full bg-background/90 px-2 py-1 text-[10px] font-semibold text-foreground shadow-sm">
                   {index === 0 ? 'Capa' : `Foto ${index + 1}`}
                 </span>

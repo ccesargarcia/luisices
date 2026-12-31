@@ -140,6 +140,13 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   const galleryConflictRef = useRef(false);
   const lastGalleryCommitSignatureRef = useRef('');
   const lastGalleryCommitImagesRef = useRef<Array<{ id: string; url: string; storagePath: string | null }> | null>(null);
+  const lastGalleryCommitPayloadRef = useRef<{
+    signature: string;
+    operationId: string;
+    expectedRevision: number;
+    images: Array<{ id: string; url: string; storagePath: string | null }>;
+    updates: Partial<StoreProduct>;
+  } | null>(null);
   const galleryBaseImagesRef = useRef<Array<{ id: string; url: string; storagePath: string | null }>>([]);
   const wasOpenRef = useRef(false);
   const previousEditingIdRef = useRef<string | null>(null);
@@ -171,6 +178,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
     galleryCommitAttemptedRef.current = false;
     galleryConflictRef.current = false;
     lastGalleryCommitSignatureRef.current = '';
+    lastGalleryCommitPayloadRef.current = null;
     setForm(initial);
     const normalizedImages = currentEditing?.images?.length
       ? currentEditing.images.slice(0, 6).map((image, index) => ({
@@ -410,25 +418,35 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
             storagePath: image.storagePath,
             file: image.file ? { name: image.file.name, size: image.file.size, lastModified: image.file.lastModified, type: image.file.type } : undefined,
           })),
-          updates: commitUpdates,
+          updates: editing ? changedPayload : payload,
         });
-        let operationId = galleryOperationId;
-        if (galleryCommitAttemptedRef.current && lastGalleryCommitSignatureRef.current !== requestSignature) {
+        const retryingSameAttempt = galleryCommitAttemptedRef.current
+          && lastGalleryCommitSignatureRef.current === requestSignature
+          && lastGalleryCommitPayloadRef.current?.signature === requestSignature;
+        let operationId = retryingSameAttempt ? lastGalleryCommitPayloadRef.current!.operationId : galleryOperationId;
+        if (galleryCommitAttemptedRef.current && !retryingSameAttempt) {
           operationId = secureRandomId(32);
           setGalleryOperationId(operationId);
         }
         const finalImages: Array<{ id: string; url: string; storagePath: string | null }> = [];
-        for (let index = 0; index < galleryImages.length; index += 1) {
-          const image = galleryImages[index];
-          setGalleryUploadProgress(`Preparando foto ${index + 1} de ${galleryImages.length}…`);
-          if (image.file) {
-            finalImages.push(await firebaseStoreProductService.stageStoreProductGalleryPhoto(prodId, image.file));
-          } else if (image.id) {
-            finalImages.push({ id: image.id, url: image.url, storagePath: image.storagePath ?? null });
+        if (retryingSameAttempt) {
+          finalImages.push(...lastGalleryCommitPayloadRef.current!.images);
+          commitUpdates = lastGalleryCommitPayloadRef.current!.updates;
+        } else {
+          for (let index = 0; index < galleryImages.length; index += 1) {
+            const image = galleryImages[index];
+            setGalleryUploadProgress(`Preparando foto ${index + 1} de ${galleryImages.length}…`);
+            if (image.file) {
+              finalImages.push(await firebaseStoreProductService.stageStoreProductGalleryPhoto(prodId, image.file));
+            } else if (image.id) {
+              finalImages.push({ id: image.id, url: image.url, storagePath: image.storagePath ?? null });
+            }
           }
         }
-        let expectedGalleryRevision = baseRevisionForCommit;
-        if (galleryCommitAttemptedRef.current && lastGalleryCommitSignatureRef.current !== requestSignature) {
+        let expectedGalleryRevision = retryingSameAttempt
+          ? lastGalleryCommitPayloadRef.current!.expectedRevision
+          : baseRevisionForCommit;
+        if (galleryCommitAttemptedRef.current && !retryingSameAttempt) {
           const latest = await firebaseStoreProductService.getStoreProduct(prodId);
           if (!latest) throw new Error('O produto não existe mais. Reabra a loja e tente novamente.');
           const latestImages = (latest.images || []).map(({ id, url, storagePath }) => ({ id: id || '', url, storagePath: storagePath ?? null }));
@@ -448,6 +466,13 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         galleryCommitAttemptedRef.current = true;
         lastGalleryCommitSignatureRef.current = requestSignature;
         lastGalleryCommitImagesRef.current = finalImages;
+        lastGalleryCommitPayloadRef.current = {
+          signature: requestSignature,
+          operationId,
+          expectedRevision: expectedGalleryRevision,
+          images: finalImages,
+          updates: commitUpdates,
+        };
         await firebaseStoreProductService.commitStoreProductGallery(
           prodId,
           expectedGalleryRevision,

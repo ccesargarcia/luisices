@@ -336,9 +336,12 @@ function legacyGalleryId(url) {
 function normalizePublicGallery(data) {
   const rawImages = Array.isArray(data.images) ? data.images : [];
   const hasCanonicalObjects = rawImages.some((image) => image && typeof image === 'object' && !Array.isArray(image));
+  const hasCanonicalGallery = hasCanonicalObjects || (
+    Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0
+  );
   const imageUrl = typeof data.imageUrl === 'string' ? data.imageUrl.trim() : '';
   const photoUrl = typeof data.photoUrl === 'string' ? data.photoUrl.trim() : '';
-  const candidates = hasCanonicalObjects ? rawImages : [imageUrl, photoUrl, ...rawImages];
+  const candidates = hasCanonicalGallery ? rawImages : [imageUrl, photoUrl, ...rawImages];
   const images = [];
   const seenIds = new Set();
   const seenUrls = new Set();
@@ -396,7 +399,8 @@ function normalizeCatalogProducts(docs) {
       ? Math.max(0, Number(rawLead))
       : 5;
     const images = normalizePublicGallery(data);
-    const imageUrl = images[0]?.url || safePublicCatalogUrl(data.imageUrl) || safePublicCatalogUrl(data.photoUrl);
+    const hasCanonicalGallery = Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0;
+    const imageUrl = images[0]?.url || (hasCanonicalGallery ? '' : safePublicCatalogUrl(data.imageUrl) || safePublicCatalogUrl(data.photoUrl));
     const item = {
       id: doc.id,
       name: String(data.name).slice(0, 200),
@@ -447,7 +451,7 @@ async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
       select: {
         fields: [
           'name', 'price', 'unitPrice', 'category', 'description',
-          'imageUrl', 'photoUrl', 'images', 'leadTimeDays', 'badge',
+          'imageUrl', 'photoUrl', 'images', 'galleryRevision', 'leadTimeDays', 'badge',
           'isCustomizable', 'active', 'status', 'order', 'createdAt',
         ].map((fieldPath) => ({ fieldPath })),
       },

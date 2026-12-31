@@ -85,6 +85,7 @@ beforeEach(async () => {
 describe('transação da galeria e lifecycle de Storage', () => {
   it('commits a galeria com alias/revisão/catalogVersion atômicos e replay idempotente', async () => {
     const storage = makeStorage();
+    await db.doc('storeProducts/p1').update({ photoUrl: 'https://cdn.luisices.com.br/legacy-cover.webp' });
     const data = {
       productId: 'p1', expectedGalleryRevision: 0, operationId: 'op-gallery-0001',
       images: [{ id: ASSET_ID, url: STORAGE_URL, storagePath: STORAGE_PATH }],
@@ -98,6 +99,7 @@ describe('transação da galeria e lifecycle de Storage', () => {
     expect(replay).toEqual(first);
     expect(product?.images).toEqual(data.images);
     expect(product?.imageUrl).toBe(STORAGE_URL);
+    expect(product).not.toHaveProperty('photoUrl');
     expect(product?.galleryRevision).toBe(1);
     expect(product?.description).toBe('Atualização atômica');
     expect(settings?.catalogVersion).toBe(1000);

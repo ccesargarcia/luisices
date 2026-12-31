@@ -69,9 +69,12 @@ function publicGalleryImage(value) {
 function normalizePublicGallery(data) {
   const rawImages = Array.isArray(data.images) ? data.images : [];
   const hasCanonicalObjects = rawImages.some((image) => image && typeof image === 'object' && !Array.isArray(image));
+  const hasCanonicalGallery = hasCanonicalObjects || (
+    Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0
+  );
   const imageUrl = typeof data.imageUrl === 'string' ? data.imageUrl.trim() : '';
   const photoUrl = typeof data.photoUrl === 'string' ? data.photoUrl.trim() : '';
-  const candidates = hasCanonicalObjects
+  const candidates = hasCanonicalGallery
     ? rawImages
     : [imageUrl, photoUrl, ...rawImages];
   const gallery = [];
@@ -134,7 +137,7 @@ async function handleGetPublicCatalogProducts(_request, {
       : { products: publicCatalogCache.products };
   }
   const snapshot = await db.collection('storeProducts')
-    .select('name', 'price', 'unitPrice', 'category', 'description', 'imageUrl', 'photoUrl', 'images', 'leadTimeDays', 'badge', 'isCustomizable', 'active', 'status', 'order', 'createdAt')
+    .select('name', 'price', 'unitPrice', 'category', 'description', 'imageUrl', 'photoUrl', 'images', 'galleryRevision', 'leadTimeDays', 'badge', 'isCustomizable', 'active', 'status', 'order', 'createdAt')
     .get();
 
   const products = snapshot.docs.flatMap((doc) => {
@@ -148,7 +151,8 @@ async function handleGetPublicCatalogProducts(_request, {
       ? Math.max(0, Number(rawLead))
       : 5;
     const images = normalizePublicGallery(data);
-    const legacyCover = publicGalleryImage(data.imageUrl) || publicGalleryImage(data.photoUrl);
+    const hasCanonicalGallery = Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0;
+    const legacyCover = hasCanonicalGallery ? null : publicGalleryImage(data.imageUrl) || publicGalleryImage(data.photoUrl);
     const imageUrl = images[0]?.url || legacyCover?.url || '';
     return [{
       id: doc.id,

@@ -61,7 +61,7 @@ function parseCanonicalStoragePath(storagePath, productId) {
   return { productId: match[1], assetId: match[2] };
 }
 
-function isPublicStorageUrlForPath(value, storagePath) {
+function isPublicStorageUrlForPath(value, storagePath, expectedBucketName) {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.hash) return false;
@@ -69,13 +69,28 @@ function isPublicStorageUrlForPath(value, storagePath) {
       return decodeURIComponent(url.pathname.replace(/^\/+/, '')) === storagePath && !url.search;
     }
     if (url.hostname === 'firebasestorage.googleapis.com') {
-      const match = url.pathname.match(/\/o\/(.+)$/);
-      return Boolean(match && decodeURIComponent(match[1]) === storagePath
+      const match = url.pathname.match(/^\/v0\/b\/([^/]+)\/o\/(.+)$/);
+      return Boolean(match && (!expectedBucketName || decodeURIComponent(match[1]) === expectedBucketName)
+        && decodeURIComponent(match[2]) === storagePath
         && [...url.searchParams.keys()].every((key) => key === 'alt')
         && (url.searchParams.get('alt') === null || url.searchParams.get('alt') === 'media'));
     }
     return false;
   } catch { return false; }
+}
+
+function managedStoragePathFromUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.hostname === 'cdn.luisices.com.br' || url.hostname === 'cdn-dev.luisices.com.br') {
+      return decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+    }
+    if (url.hostname === 'firebasestorage.googleapis.com') {
+      const match = url.pathname.match(/\/o\/(.+)$/);
+      return match ? decodeURIComponent(match[1]) : null;
+    }
+    return null;
+  } catch { return null; }
 }
 
 function normalizeGallery(input, productId) {
@@ -100,14 +115,20 @@ function normalizeGallery(input, productId) {
     if (ids.has(image.id) || urls.has(image.url)) fail('invalid-argument', 'A galeria não pode repetir IDs ou URLs.');
     ids.add(image.id);
     urls.add(image.url);
-    if (image.storagePath !== null) {
-      const parsedPath = parseCanonicalStoragePath(image.storagePath, productId);
-      if (!parsedPath || parsedPath.assetId !== image.id || paths.has(image.storagePath)) {
+    let storagePath = image.storagePath;
+    if (storagePath === null) {
+      const managedPath = managedStoragePathFromUrl(image.url);
+      if (managedPath !== null) storagePath = managedPath;
+    }
+    if (storagePath !== null) {
+      const parsedPath = parseCanonicalStoragePath(storagePath, productId);
+      if (!parsedPath || parsedPath.assetId !== image.id || paths.has(storagePath)
+        || !isPublicStorageUrlForPath(image.url, storagePath)) {
         fail('invalid-argument', 'O caminho da foto não corresponde ao produto e ao identificador do arquivo.');
       }
-      paths.add(image.storagePath);
+      paths.add(storagePath);
     }
-    return { id: image.id, url: image.url, storagePath: image.storagePath };
+    return { id: image.id, url: image.url, storagePath };
   });
 }
 
@@ -173,11 +194,12 @@ async function assertStorageObjectsExist(storage, productId, images) {
   const paths = images.filter((image) => image.storagePath !== null);
   if (!paths.length) return;
   if (!storage?.bucket) fail('failed-precondition', 'O armazenamento de imagens não está disponível.');
+  const bucket = storage.bucket();
   for (const image of paths) {
     const parsedPath = parseCanonicalStoragePath(image.storagePath, productId);
     let metadata;
     try {
-      [metadata] = await storage.bucket().file(image.storagePath).getMetadata();
+      [metadata] = await bucket.file(image.storagePath).getMetadata();
     } catch (error) {
       if (error?.code === 404 || error?.code === 'storage/object-not-found') {
         fail('failed-precondition', 'Uma foto enviada não está disponível no Storage.');
@@ -188,7 +210,7 @@ async function assertStorageObjectsExist(storage, productId, images) {
       || metadata.metadata?.productId !== productId
       || metadata.metadata?.assetId !== parsedPath.assetId
       || !metadata.metadata?.userId
-      || !isPublicStorageUrlForPath(image.url, image.storagePath)) {
+      || !isPublicStorageUrlForPath(image.url, image.storagePath, bucket.name)) {
       fail('failed-precondition', 'Os metadados da foto não correspondem ao produto.');
     }
   }
@@ -299,6 +321,7 @@ async function handleCommitStoreProductGallery(request, firestore, storage, opti
       ...additionalProductUpdates,
       images,
       ...(images.length ? { imageUrl: images[0].url } : { imageUrl: require('firebase-admin/firestore').FieldValue.delete() }),
+      photoUrl: require('firebase-admin/firestore').FieldValue.delete(),
       galleryRevision: revision + 1,
       updatedAt: new Date(now),
     });
@@ -424,6 +447,7 @@ module.exports = {
   handleCommitStoreProductGallery,
   handleDeleteStoreProducts,
   handleProcessStoreProductGalleryTombstones,
+  isPublicStorageUrlForPath,
   normalizeGallery,
   parseCanonicalStoragePath,
   tombstoneId,

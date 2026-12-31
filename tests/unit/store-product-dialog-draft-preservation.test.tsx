@@ -231,6 +231,50 @@ describe('rascunho do produto aberto', () => {
     expect(firebaseStoreProductService.createStoreProduct).toHaveBeenCalledOnce();
   });
 
+  it('repete exatamente o payload de commit após perder a resposta de um produto novo', async () => {
+    const draft = {
+      id: 'draft-product-retry', name: 'Caderno refeito', price: 12, category: 'Papelaria', description: '',
+      leadTimeDays: 5, badge: undefined, isCustomizable: true, active: true, status: 'active',
+      images: [], galleryRevision: 0,
+    } as any;
+    const committed = {
+      ...draft,
+      images: [{ id: 'uploaded', url: 'https://cdn.example/uploaded.webp', storagePath: 'store/products/uploaded.webp' }],
+      galleryRevision: 1,
+    };
+    vi.mocked(firebaseStoreProductService.createStoreProduct).mockResolvedValue(draft);
+    vi.mocked(firebaseStoreProductService.getStoreProductDraft).mockResolvedValue(committed);
+    vi.mocked(firebaseStoreProductService.stageStoreProductGalleryPhoto).mockResolvedValue(committed.images[0]);
+    vi.mocked(firebaseStoreProductService.commitStoreProductGallery)
+      .mockRejectedValueOnce(new Error('resposta perdida'))
+      .mockResolvedValueOnce({ success: true, productId: draft.id, galleryRevision: 1, catalogVersion: 2 });
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:retry-photo'),
+      revokeObjectURL: vi.fn(),
+    });
+    await act(async () => root!.render(<StoreProductDialog open onOpenChange={vi.fn()} existingCategories={['Papelaria']} />));
+    await act(async () => container!.querySelector<HTMLInputElement>('#auto-ai-photo')!.click());
+    const nameInput = container!.querySelector<HTMLInputElement>('#sp-name')!;
+    const priceInput = container!.querySelector<HTMLInputElement>('#sp-price')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'Caderno refeito');
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(priceInput, '12,00');
+      priceInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const input = container!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['photo'], 'photo.webp', { type: 'image/webp' })] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    const saveButton = () => Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.includes('Publicar na Vitrine'))!;
+    await act(async () => saveButton().click());
+    await act(async () => saveButton().click());
+
+    const calls = vi.mocked(firebaseStoreProductService.commitStoreProductGallery).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(calls[0]);
+    expect(firebaseStoreProductService.stageStoreProductGalleryPhoto).toHaveBeenCalledOnce();
+  });
+
   it('preserva o rascunho em conflito externo e permite confirmar a substituição contra a revisão atual', async () => {
     const product = {
       id: 'product-conflict', name: 'Caderno', price: 12, category: 'Papelaria', description: '',

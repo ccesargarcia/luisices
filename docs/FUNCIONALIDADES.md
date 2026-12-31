@@ -104,7 +104,7 @@ Fotos da vitrine aceitam JPEG, PNG, WebP e HEIC/HEIF nativos do iPhone quando o 
 
 O enriquecimento visual por IA sugere textos e campos do produto e consome a imagem normalizada para WebP; a publicação em lote aguarda uma análise em voo para não gravar campos anteriores ao resultado exibido. Se a análise falhar, a publicação manual continua disponível. Prazo, preço, disponibilidade e selos comerciais precisam de conferência humana; uma fotografia não comprova estoque, prazo de fabricação ou popularidade. Copiloto (Gemini) mantém as mesmas ferramentas e contratos; MCP/ChatGPT não ganha operação nem schema novo.
 
-A galeria de até seis fotos tem protótipo local liberado após revisão independente: edição de fotos, capa e ordem; card da Lojinha com contador; carrossel manual na prévia. Rules, commit transacional e projeções públicas preservam o checkout com uma capa. Não houve deploy nem migração.
+A galeria de até seis fotos tem protótipo local liberado após revisão independente: edição de fotos, capa e ordem; card da Lojinha com contador; carrossel manual na prévia. Rules, commit transacional e projeções públicas preservam o checkout com uma capa. Retry repete o payload original do commit; galeria canônica vazia não recupera aliases legados, e URLs gerenciadas por CDN/Storage mantêm seu caminho validado no servidor. Copiloto/Gemini e MCP/ChatGPT não recebem schema nem operação novos; as gravações existentes passam pela mesma validação de galeria. Não houve deploy nem migração.
 
 Fontes: [PublicCatalog](../src/app/pages/PublicCatalog.tsx), [StoreProducts](../src/app/pages/StoreProducts.tsx), [StoreOrders](../src/app/pages/StoreOrders.tsx), [backend](../functions/orders/index.js).
 
