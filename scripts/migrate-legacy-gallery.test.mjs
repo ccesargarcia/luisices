@@ -393,3 +393,36 @@ test('varredura P2 (metadata): cópia existente com OUTRO dono NÃO é reutiliza
   const finalMetadata = { contentType: 'image/webp', metadata: saveOptions.metadata.metadata };
   assert.equal(hasCanonicalMetadata(finalMetadata, 'abc123', copy), true);
 });
+
+test('varredura P1 (alias canônico): bucket nomeado ≠ primário com o caminho TAMBÉM no primário pula (a CDN serviria o objeto errado)', () => {
+  const fb = (bucket, path) => `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path)}?alt=media`;
+  const idx = indexOf([[LEGACY, [PRIMARY], 'dono1'], [CANON, [PRIMARY, LEGACY_BUCKET], 'dono1']]);
+  const product = {
+    id: 'abc123', galleryRevision: 0,
+    images: [],
+    imageUrl: fb(LEGACY_BUCKET, CANON),
+    photoUrl: `https://cdn.luisices.com.br/${LEGACY}`,
+  };
+  const plan = buildMigrationPlan(product, idx, COLLECTED, PRIMARY);
+  assert.equal(plan.status, 'skip');
+  assert.match(plan.skipReasons.join(' '), /primário/);
+});
+
+test('varredura P1 (alias canônico): células seguras convertem — nomeado = primário; nomeado ≠ primário com existência só no nomeado', () => {
+  const fb = (bucket, path) => `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path)}?alt=media`;
+  const base = { id: 'abc123', galleryRevision: 0, images: [], photoUrl: `https://cdn.luisices.com.br/${LEGACY}` };
+
+  const idxPrimary = indexOf([[LEGACY, [PRIMARY], 'dono1'], [CANON, [PRIMARY, LEGACY_BUCKET], 'dono1']]);
+  const namedPrimary = { ...base, imageUrl: fb(PRIMARY, CANON) };
+  const planA = buildMigrationPlan(namedPrimary, idxPrimary, COLLECTED, PRIMARY);
+  assert.equal(planA.status, 'ready');
+  assert.equal(planA.newImages[0].storagePath, CANON);
+  assert.equal(planA.newImages[0].url, `https://cdn.luisices.com.br/${CANON}`);
+
+  const idxOnlyNamed = indexOf([[LEGACY, [PRIMARY], 'dono1'], [CANON, [LEGACY_BUCKET], 'dono1']]);
+  const namedOnly = { ...base, imageUrl: fb(LEGACY_BUCKET, CANON) };
+  const planB = buildMigrationPlan(namedOnly, idxOnlyNamed, COLLECTED, PRIMARY);
+  assert.equal(planB.status, 'ready');
+  assert.equal(planB.newImages[0].storagePath, CANON);
+  assert.equal(planB.newImages[0].url, `https://cdn.luisices.com.br/${CANON}`);
+});

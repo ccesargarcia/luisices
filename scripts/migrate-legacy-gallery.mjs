@@ -189,6 +189,16 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = [], 
         skip(`referência canônica quebrada no bucket nomeado (${target.bucket}): ${path}`);
         return false;
       }
+      // Converter pra URL da CDN só é seguro se a resolução da CDN entregar
+      // ESTE objeto: o worker tenta o primário primeiro e só cai pro legado
+      // em 404. Bucket nomeado ≠ primário com o caminho TAMBÉM no primário
+      // serviria o objeto do primário (possivelmente outra foto) — pula.
+      // Nomeado = primário, ou existência só no nomeado (404 → fallback),
+      // convertem com segurança.
+      if (primaryBucket && target.bucket !== primaryBucket && info.buckets.includes(primaryBucket)) {
+        skip(`referência canônica nomeia o bucket ${target.bucket}, mas o caminho também existe no primário — a CDN serviria o objeto do primário (equivalência não comprovada): ${path}`);
+        return false;
+      }
       return true;
     }
     if (!info || info.buckets.length === 0) {
