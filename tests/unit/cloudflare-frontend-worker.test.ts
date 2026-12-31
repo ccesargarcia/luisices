@@ -111,7 +111,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(shared.assetsFetch).not.toHaveBeenCalled();
   });
 
-  it('limita a espera da API de catálogo que prepara os metadados HTML', async () => {
+  it('dá margem de cold start à API de catálogo de Produção ao preparar metadados HTML', async () => {
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal);
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ products: [] }), { status: 200 })));
     const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
@@ -124,7 +124,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
       { ASSETS: { fetch: assetsFetch } },
     );
 
-    expect(timeoutSpy).toHaveBeenCalledWith(350);
+    expect(timeoutSpy).toHaveBeenCalledWith(1500);
   });
 
   it('dá margem de cold start aos endpoints de catálogo em previews, sem alterar Produção', async () => {
@@ -382,7 +382,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(res.headers.get('X-Robots-Tag')).toBeNull();
   });
 
-  it('envia noindex para URL de produto pausado, mas preserva indexação se a API falhar', async () => {
+  it('envia noindex para produto pausado e preserva a URL do produto quando a API falha', async () => {
     const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
       status: 200,
       headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -397,14 +397,41 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     );
     expect(pausedResponse.status).toBe(200);
     expect(pausedResponse.headers.get('X-Robots-Tag')).toBe('noindex, follow');
+    expect(await pausedResponse.text()).toContain(
+      '<link rel="canonical" href="https://luisices.com.br/loja/produto-pausado--p-paused" data-store-seo="true" />',
+    );
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      products: [{ id: 'outro-produto', name: 'Outro produto', status: 'active' }],
+    }), { status: 200 })));
+    const missingResponse = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/loja/produto-ausente--p-missing'),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+    expect(missingResponse.headers.get('X-Robots-Tag')).toBe('noindex, follow');
+    expect(await missingResponse.text()).toContain(
+      '<link rel="canonical" href="https://luisices.com.br/loja/produto-ausente--p-missing" data-store-seo="true" />',
+    );
 
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('catalog unavailable'); }));
     const unavailableResponse = await frontendWorker.fetch(
-      new Request('https://luisices.com.br/loja/produto-pausado--p-paused'),
+      new Request('https://luisices.com.br/loja/produto-dinamico--p-dynamic'),
       { ASSETS: { fetch: assetsFetch } },
     );
     expect(unavailableResponse.status).toBe(200);
     expect(unavailableResponse.headers.get('X-Robots-Tag')).toBeNull();
+    expect(await unavailableResponse.text()).toContain(
+      '<link rel="canonical" href="https://luisices.com.br/loja/produto-dinamico--p-dynamic" data-store-seo="true" />',
+    );
+
+    const catalogRouteResponse = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/catalogo/produto-dinamico--p-dynamic'),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+    expect(catalogRouteResponse.headers.get('X-Robots-Tag')).toBeNull();
+    expect(await catalogRouteResponse.text()).toContain(
+      '<link rel="canonical" href="https://luisices.com.br/loja/produto-dinamico--p-dynamic" data-store-seo="true" />',
+    );
   });
 
   it('gera sitemap a partir do catálogo atual sem URLs não canônicas nem rotas de autenticação', async () => {
