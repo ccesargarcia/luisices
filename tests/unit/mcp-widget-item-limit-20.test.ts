@@ -399,9 +399,9 @@ describe('widgets MCP — teto de 20 itens (etapa 3, Alternativa B)', () => {
     const updateCall = postedCalls.find((m) => m.params?.name === 'update_order');
     expect(updateCall).toBeDefined();
     expect(updateCall.params.arguments.exchangeItems).toEqual([
-      { name: 'Reels prometido', quantity: 2, value: 100, status: 'promised' },
-      { name: 'Papel recebido', quantity: 1, value: 80, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
-      { name: 'dinheiro', quantity: 1, value: 300 },
+      { existingIndex: 0, name: 'Reels prometido', quantity: 2, value: 100, status: 'promised' },
+      { existingIndex: 1, name: 'Papel recebido', quantity: 1, value: 80, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+      { existingIndex: 2, name: 'dinheiro', quantity: 1, value: 300 },
     ]);
     dom.window.close();
   });
@@ -492,7 +492,7 @@ describe('widgets MCP — teto de 20 itens (etapa 3, Alternativa B)', () => {
     const updateLegacy = postedLegacy.find((m) => m.params?.name === 'update_order');
     expect(updateLegacy).toBeDefined();
     expect(updateLegacy.params.arguments.exchangeItems).toEqual([
-      { name: 'dinheiro', quantity: 1, value: 300 },
+      { existingIndex: 0, name: 'dinheiro', quantity: 1, value: 300 },
       { name: 'Nova contrapartida', quantity: 1, value: 50, status: 'promised' },
     ]);
     expect(updateLegacy.params.arguments.exchangeItems[0]).not.toHaveProperty('status');
@@ -596,12 +596,135 @@ describe('widgets MCP — teto de 20 itens (etapa 3, Alternativa B)', () => {
     const updateCall = postedCalls.find((m) => m.params?.name === 'update_order');
     expect(updateCall).toBeDefined();
     expect(updateCall.params.arguments.exchangeItems).toEqual([
-      { name: 'Item null', quantity: 2, value: 70, status: 'promised' },
-      { name: 'Item typo', quantity: 1, value: 80, status: 'promised' },
-      { name: 'Legado puro', quantity: 1, value: 300 },
-      { name: 'Recebido com data', quantity: 1, value: 90, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+      { existingIndex: 0, name: 'Item null', quantity: 2, value: 70, status: 'promised' },
+      { existingIndex: 1, name: 'Item typo', quantity: 1, value: 80, status: 'promised' },
+      { existingIndex: 2, name: 'Legado puro', quantity: 1, value: 300 },
+      { existingIndex: 3, name: 'Recebido com data', quantity: 1, value: 90, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
     ]);
     expect(updateCall.params.arguments.exchangeItems[2]).not.toHaveProperty('status');
+    dom.window.close();
+  });
+
+  it('correção 8 (regressão Correção 6 × widget): widget preserva existingIndex de ponta a ponta e executor mantém legado sem status e received intacto', async () => {
+    const { AiToolsExecutor } = require('../../functions/ai/tools');
+    const { executeScopedToolByName } = require('../../functions/mcp/endpoint');
+    const { AiDataRepositories } = require('../../functions/ai/repositories');
+
+    const RECEIVED_AT = '2026-12-30T20:57:00.000Z';
+    const orderDoc = {
+      orderNumber: '#2026-0108',
+      userId: 'owner',
+      customerName: 'Parceira Legado',
+      customerPhone: '11999999999',
+      productName: 'Produto 1',
+      deliveryDate: '2027-02-18',
+      theme: '',
+      notes: '',
+      status: 'pending',
+      version: 1,
+      isExchange: true,
+      exchangeItems: [
+        { name: 'Legado dinheiro', quantity: 1, value: 300 },
+        { name: 'Recebido com data', quantity: 1, value: 90, status: 'received', receivedAt: RECEIVED_AT },
+      ],
+      exchangeNotes: '',
+      price: 0,
+      totalPrice: 0,
+      quantity: 1,
+      items: makeItems(1),
+    };
+
+    const records = new Map<string, Record<string, unknown>>([['orders/order-108', orderDoc]]);
+    const snapshot = (id: string, coll = 'orders') => ({
+      id, path: `${coll}/${id}`, exists: records.has(`${coll}/${id}`), data: () => records.get(`${coll}/${id}`),
+    });
+    const db = {
+      collection: (name: string) => ({
+        doc: (id: string) => ({ id, path: `${name}/${id}`, get: async () => snapshot(id, name) }),
+        where: (_field: string, _op: string, value: string) => ({
+          limit: () => ({
+            get: async () => ({
+              docs: [...records.entries()]
+                .filter(([path, data]) => path.startsWith(`${name}/`) && data.orderNumber === value)
+                .map(([path]) => snapshot(path.split('/').at(-1)!, name)),
+            }),
+          }),
+        }),
+      }),
+      runTransaction: async (fn: any) => fn({
+        get: async (ref: any) => snapshot(ref.id, ref.path.split('/')[0]),
+        set: (ref: any, data: any) => records.set(ref.path, data),
+        update: (ref: any, data: any) => records.set(ref.path, { ...(records.get(ref.path) || {}), ...data }),
+      }),
+    };
+    const scope = {
+      uid: 'owner', isAdmin: false, permissions: { orders: { edit: true } }, mcpScopes: ['orders:update'],
+    };
+    const executor = new AiToolsExecutor(new AiDataRepositories(db));
+
+    // Carrega o formulário real do executor (que inclui existingIndex posicional)
+    const editForm = await executeScopedToolByName(
+      executor,
+      'get_order_edit_form',
+      { orderNumber: '#2026-0108' },
+      scope,
+      scope.mcpScopes,
+    );
+
+    const dom = loadWidget(ORDER_EDIT_WIDGET_HTML);
+    const { window } = dom;
+    const { document } = window;
+    const postedCalls: any[] = [];
+    const origPost = window.postMessage.bind(window);
+    window.postMessage = ((msg: any, targetOrigin?: string) => {
+      if (msg?.method === 'tools/call') postedCalls.push(msg);
+      return origPost(msg, targetOrigin as any);
+    }) as any;
+
+    await tick();
+    sendToolResult(dom, { structuredContent: editForm });
+    await tick();
+
+    // Muda quantidade da segunda linha (item recebido) e adiciona uma linha nova
+    const rowsBeforeAdd = document.querySelectorAll('#exchange-items-list .item-row');
+    (rowsBeforeAdd[1].querySelector('[data-field="quantity"]') as HTMLInputElement).value = '2';
+
+    (document.getElementById('add-exchange-item') as HTMLButtonElement).click();
+    const rowsAfterAdd = document.querySelectorAll('#exchange-items-list .item-row');
+    expect(rowsAfterAdd).toHaveLength(3);
+    (rowsAfterAdd[2].querySelector('[data-field="name"]') as HTMLInputElement).value = 'Nova contrapartida';
+    (rowsAfterAdd[2].querySelector('[data-field="quantity"]') as HTMLInputElement).value = '1';
+    (rowsAfterAdd[2].querySelector('[data-field="unitPrice"]') as HTMLInputElement).value = '45,00';
+
+    (document.getElementById('edit-form') as HTMLFormElement)
+      .dispatchEvent(new window.Event('submit', { cancelable: true, bubbles: true }));
+    await tick();
+
+    const updateCall = postedCalls.find((m) => m.params?.name === 'update_order');
+    expect(updateCall).toBeDefined();
+    expect(updateCall.params.arguments.exchangeItems).toEqual([
+      { existingIndex: 0, name: 'Legado dinheiro', quantity: 1, value: 300 },
+      { existingIndex: 1, name: 'Recebido com data', quantity: 2, value: 90, status: 'received', receivedAt: RECEIVED_AT },
+      { name: 'Nova contrapartida', quantity: 1, value: 45, status: 'promised' },
+    ]);
+    expect(updateCall.params.arguments.exchangeItems[0]).not.toHaveProperty('status');
+    expect(updateCall.params.arguments.exchangeItems[2]).not.toHaveProperty('existingIndex');
+
+    // Agora envia o payload EXATO do widget para o executor real
+    const preview = await executeScopedToolByName(
+      executor,
+      'update_order',
+      updateCall.params.arguments,
+      scope,
+      scope.mcpScopes,
+    );
+    expect(preview.status).toBe('preview');
+    expect(preview.preview.changes.exchangeItems).toEqual([
+      { name: 'Legado dinheiro', quantity: 1, value: 300 },
+      { name: 'Recebido com data', quantity: 2, value: 90, status: 'received', receivedAt: RECEIVED_AT },
+      { name: 'Nova contrapartida', quantity: 1, value: 45, status: 'promised' },
+    ]);
+    expect(preview.preview.changes.exchangeItems[0]).not.toHaveProperty('status');
     dom.window.close();
   });
 });

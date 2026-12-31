@@ -547,19 +547,19 @@ describe('widgets MCP Luisices mobile', () => {
       { name: 'dinheiro', quantity: 1, value: 300 },
     ]);
     expect(mapped).toEqual([
-      { name: 'Reels prometido', quantity: 2, value: 50, status: 'promised' },
-      { name: 'Papel recebido', quantity: 1, value: 80, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
-      { name: 'dinheiro', quantity: 1, value: 300 },
+      { existingIndex: 0, name: 'Reels prometido', quantity: 2, value: 50, status: 'promised' },
+      { existingIndex: 1, name: 'Papel recebido', quantity: 1, value: 80, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+      { existingIndex: 2, name: 'dinheiro', quantity: 1, value: 300 },
     ]);
     // Legado não ganha status nem receivedAt inventados
     expect(mapped[2]).not.toHaveProperty('status');
     expect(mapped[2]).not.toHaveProperty('receivedAt');
 
-    // Inicialização no HTML do widget usa status/receivedAt
+    // Inicialização no HTML do widget usa status/receivedAt e existingIndex
     expect(ORDER_EDIT_WIDGET_HTML).toContain('mapInitialExchangeItems(order.exchangeItems)');
-    // Botão "+ Adicionar item" preserva status e receivedAt das linhas existentes ao re-renderizar
+    // Botão "+ Adicionar item" preserva existingIndex, status e receivedAt das linhas existentes ao re-renderizar
     expect(ORDER_EDIT_WIDGET_HTML).toContain(
-      "renderExchangeItems(rows.map((r) => ({\n          name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,\n          ...(r.status ? { status: r.status } : {}),\n          ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}),\n        })));",
+      "renderExchangeItems(rows.map((r) => ({\n          ...(r.existingIndex !== undefined ? { existingIndex: r.existingIndex } : {}),\n          name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,\n          ...(r.status ? { status: r.status } : {}),\n          ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}),\n        })));",
     );
   });
 });

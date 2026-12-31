@@ -11,9 +11,13 @@ function mapInitialExchangeItems(exchangeItems) {
   if (!Array.isArray(exchangeItems) || exchangeItems.length === 0) {
     return [{ name: '', quantity: 1, value: '', status: 'promised' }];
   }
-  return exchangeItems.map((ex) => {
+  return exchangeItems.map((ex, index) => {
     const normalizedStatus = normalizeExchangeItemStatusForEdit(ex.status);
+    const existingIndex = Number.isSafeInteger(ex.existingIndex) && ex.existingIndex >= 0
+      ? ex.existingIndex
+      : index;
     return {
+      existingIndex,
       name: ex.name || '',
       quantity: Number(ex.quantity) || 1,
       value: ex.value ?? '',
@@ -203,7 +207,11 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const unitPrice = rawUnit.trim() === '' ? null : parsePrice(rawUnit);
         const status = row.getAttribute('data-exchange-status') || '';
         const receivedAt = row.getAttribute('data-exchange-received-at') || '';
+        const rawExistingIndex = row.getAttribute('data-exchange-existing-index');
+        const parsedExistingIndex = rawExistingIndex !== null && rawExistingIndex !== '' ? Number(rawExistingIndex) : NaN;
+        const existingIndex = Number.isSafeInteger(parsedExistingIndex) && parsedExistingIndex >= 0 ? parsedExistingIndex : undefined;
         return {
+          ...(existingIndex !== undefined ? { existingIndex } : {}),
           name, quantity, unitPrice, rawUnitPrice: rawUnit,
           ...(status === 'promised' || status === 'received' ? { status } : {}),
           ...(receivedAt ? { receivedAt } : {}),
@@ -223,7 +231,8 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
     function sameExchangeItems(left, right) {
       return left.length === right.length && left.every((item, index) => {
         const other = right[index];
-        return item.name.trim() === (other.name || '').trim() &&
+        return item.existingIndex === other.existingIndex &&
+          item.name.trim() === (other.name || '').trim() &&
           Number(item.quantity) === Number(other.quantity || 1) &&
           Math.round(Number(item.unitPrice || 0) * 100) === Math.round(Number(other.value ?? other.unitPrice ?? 0) * 100);
       });
@@ -280,7 +289,9 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const numVal = parsePrice(val) ?? 0;
         const exStatus = item.status === 'promised' || item.status === 'received' ? item.status : '';
         const exReceivedAt = typeof item.receivedAt === 'string' ? item.receivedAt : '';
+        const exExistingIndex = Number.isSafeInteger(item.existingIndex) && item.existingIndex >= 0 ? item.existingIndex : undefined;
         return '<article class="item-row"' +
+          (exExistingIndex !== undefined ? ' data-exchange-existing-index="' + escapeHtml(exExistingIndex) + '"' : '') +
           (exStatus ? ' data-exchange-status="' + escapeHtml(exStatus) + '"' : '') +
           (exReceivedAt ? ' data-exchange-received-at="' + escapeHtml(exReceivedAt) + '"' : '') + '>' +
           '<div class="item-head"><strong>' + (exStatus === 'received' ? 'Item recebido ' : 'Item combinado ') + (index + 1) + '</strong><button class="ghost remove-exchange-item" type="button">Remover</button></div>' +
@@ -293,6 +304,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         const rows = readExchangeRows();
         rows.splice(Array.from(list.children).indexOf(button.closest('.item-row')), 1);
         renderExchangeItems(rows.map((r) => ({
+          ...(r.existingIndex !== undefined ? { existingIndex: r.existingIndex } : {}),
           name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,
           ...(r.status ? { status: r.status } : {}),
           ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}),
@@ -382,9 +394,13 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       const baselineItems = initialItems.map((item) => ({ ...item }));
       const initialIsExchange = Boolean(order.isExchange);
       const initialExchangeItems = mapInitialExchangeItems(order.exchangeItems);
-      const baselineExchangeItems = (Array.isArray(order.exchangeItems) ? order.exchangeItems : []).map((ex) => {
+      const baselineExchangeItems = (Array.isArray(order.exchangeItems) ? order.exchangeItems : []).map((ex, index) => {
         const normalizedStatus = normalizeExchangeItemStatusForEdit(ex.status);
+        const existingIndex = Number.isSafeInteger(ex.existingIndex) && ex.existingIndex >= 0
+          ? ex.existingIndex
+          : index;
         return {
+          existingIndex,
           name: ex.name || '', quantity: Number(ex.quantity) || 1, value: ex.value ?? 0,
           ...(normalizedStatus ? { status: normalizedStatus } : {}),
           ...(typeof ex.receivedAt === 'string' && ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
@@ -442,6 +458,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         if (rows.length >= 20) return showError(new Error('A permuta aceita no máximo 20 itens.'));
         rows.push({ name: '', quantity: 1, unitPrice: null, rawUnitPrice: '', status: 'promised' });
         renderExchangeItems(rows.map((r) => ({
+          ...(r.existingIndex !== undefined ? { existingIndex: r.existingIndex } : {}),
           name: r.name, quantity: r.quantity || 1, value: r.rawUnitPrice,
           ...(r.status ? { status: r.status } : {}),
           ...(r.receivedAt ? { receivedAt: r.receivedAt } : {}),
@@ -537,6 +554,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
           if (invalidEx || exchangeRows.length > 20) return showError(new Error('Confira os itens recebidos na permuta.'));
           if (!sameExchangeItems(exchangeRows, baselineExchangeItems) || isExchange !== initialIsExchange) {
             args.exchangeItems = exchangeRows.map((ex) => ({
+              ...(ex.existingIndex !== undefined ? { existingIndex: ex.existingIndex } : {}),
               name: ex.name, quantity: ex.quantity,
               ...(ex.unitPrice !== null ? { value: ex.unitPrice } : {}),
               ...(ex.status ? { status: ex.status } : {}),
