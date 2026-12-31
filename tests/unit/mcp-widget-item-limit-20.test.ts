@@ -546,4 +546,62 @@ describe('widgets MCP — teto de 20 itens (etapa 3, Alternativa B)', () => {
     ]);
     domEmpty.window.close();
   });
+
+  it('correção 5 (P2 Codex): status null ou inválido no editor MCP normaliza para promised; legado undefined e received ficam intactos', async () => {
+    const dom = loadWidget(ORDER_EDIT_WIDGET_HTML);
+    const { window } = dom;
+    const { document } = window;
+    const postedCalls: any[] = [];
+    const origPost = window.postMessage.bind(window);
+    window.postMessage = ((msg: any, targetOrigin?: string) => {
+      if (msg?.method === 'tools/call') postedCalls.push(msg);
+      return origPost(msg, targetOrigin as any);
+    }) as any;
+
+    await tick();
+    sendToolResult(dom, {
+      structuredContent: {
+        order: {
+          orderNumber: '#2026-0102',
+          customerName: 'Parceira Null',
+          customerPhone: '11999999999',
+          deliveryDate: '2027-02-17',
+          theme: '',
+          notes: '',
+          status: 'pending',
+          version: 1,
+          isExchange: true,
+          exchangeItems: [
+            { name: 'Item null', quantity: 1, value: 70, status: null },
+            { name: 'Item typo', quantity: 1, value: 80, status: 'recieved' },
+            { name: 'Legado puro', quantity: 1, value: 300 },
+            { name: 'Recebido com data', quantity: 1, value: 90, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+          ],
+          exchangeNotes: '',
+          totalPrice: 0,
+          quantity: 1,
+          items: makeItems(1),
+        },
+      },
+    });
+    await tick();
+
+    // Edita apenas a quantidade do primeiro item (status: null) e submete
+    const firstRowQty = document.querySelector('#exchange-items-list .item-row [data-field="quantity"]') as HTMLInputElement;
+    firstRowQty.value = '2';
+    (document.getElementById('edit-form') as HTMLFormElement)
+      .dispatchEvent(new window.Event('submit', { cancelable: true, bubbles: true }));
+    await tick();
+
+    const updateCall = postedCalls.find((m) => m.params?.name === 'update_order');
+    expect(updateCall).toBeDefined();
+    expect(updateCall.params.arguments.exchangeItems).toEqual([
+      { name: 'Item null', quantity: 2, value: 70, status: 'promised' },
+      { name: 'Item typo', quantity: 1, value: 80, status: 'promised' },
+      { name: 'Legado puro', quantity: 1, value: 300 },
+      { name: 'Recebido com data', quantity: 1, value: 90, status: 'received', receivedAt: '2026-12-30T20:57:00.000Z' },
+    ]);
+    expect(updateCall.params.arguments.exchangeItems[2]).not.toHaveProperty('status');
+    dom.window.close();
+  });
 });

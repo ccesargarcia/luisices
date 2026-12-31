@@ -82,6 +82,19 @@ export function isExchangeItemStatusValid(status: unknown): status is undefined 
 }
 
 /**
+ * Normaliza o `status` de um item de permuta existente ao reconstruir para edição/salvamento.
+ * - `undefined` (legado) → `undefined` (preserva ausência);
+ * - `'received'` → `'received'`;
+ * - qualquer outro valor (`'promised'`, `null`, string inválida) → `'promised'`.
+ */
+export function normalizeExchangeItemStatusForEdit(
+  status: unknown,
+): 'promised' | 'received' | undefined {
+  if (status === undefined) return undefined;
+  return status === 'received' ? 'received' : 'promised';
+}
+
+/**
  * Regra única de recebimento: somente `status === 'received'` ou legado sem `status` (`undefined`).
  * Todo o restante (`'promised'`, `null`, string inválida) é tratado como combinado/promised.
  */

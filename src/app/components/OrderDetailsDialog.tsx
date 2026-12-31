@@ -28,6 +28,7 @@ import { useOrders } from '../../contexts/OrdersContext';
 import { toast } from 'sonner';
 import { parseDecimalMoneyInput } from '../utils/parseDecimalMoneyInput';
 import { formatDecimalMoneyInput } from '../utils/formatDecimalMoneyInput';
+import { normalizeExchangeItemStatusForEdit } from '../utils/exchanges';
 import { reconstructOrderProducts } from '../utils/reconstructOrderProducts';
 import { secureRandomId } from '../utils/random';
 import { formatDate, formatDateShort } from '../utils/date';
@@ -327,7 +328,7 @@ export function OrderDetailsDialog({ order, open, onOpenChange, onUpdateStatus, 
   const [editTags, setEditTags] = useState<Tag[]>([]);
   const [editExchangeItems, setEditExchangeItems] = useState<
     Array<ProductItem & { exchangeStatus?: 'promised' | 'received'; receivedAt?: string | null }>
-  >([{ name: '', quantity: '1', unitPrice: '' }]);
+  >([{ name: '', quantity: '1', unitPrice: '', exchangeStatus: 'promised' }]);
   const [editData, setEditData] = useState<OrderEditState>({
     customerName: '',
     customerPhone: '',
@@ -626,10 +627,10 @@ Equipe ${settings?.businessName || 'Luisices'}`;
             name: i.name,
             quantity: String(i.quantity),
             unitPrice: i.value != null ? String(i.value) : '',
-            exchangeStatus: i.status,
+            exchangeStatus: normalizeExchangeItemStatusForEdit(i.status),
             receivedAt: i.receivedAt ?? null,
           }))
-        : [{ name: '', quantity: '1', unitPrice: '' }]
+        : [{ name: '', quantity: '1', unitPrice: '', exchangeStatus: 'promised' }]
     );
     setEditData({
       customerName: order.customerName,

@@ -17,6 +17,7 @@ import {
   isExchangeItemStatusValid,
   isExchangeManuallySettled,
   mapOrderExchangeItemsToEditable,
+  normalizeExchangeItemStatusForEdit,
   setExchangeSettledMarker,
   stripExchangeSettledMarker,
 } from '../../src/app/utils/exchanges';
@@ -422,5 +423,15 @@ describe('utilitários de permutas (Frente C: P1-4 e P1-5)', () => {
     expect(result.items[2]).toMatchObject({ name: 'Recebido com data', status: 'received', receivedAt: existingIso });
     // (d) item received sem carimbo que já estava recebido -> continua null (sem fabricar data)
     expect(result.items[3]).toMatchObject({ name: 'Recebido sem data', status: 'received', receivedAt: null });
+  });
+
+  it('correção 5 (achados A e B): normalizeExchangeItemStatusForEdit preserva undefined/received e normaliza null/inválido para promised', () => {
+    expect(normalizeExchangeItemStatusForEdit(undefined)).toBeUndefined();
+    expect(normalizeExchangeItemStatusForEdit('received')).toBe('received');
+    expect(normalizeExchangeItemStatusForEdit('promised')).toBe('promised');
+    expect(normalizeExchangeItemStatusForEdit(null)).toBe('promised');
+    expect(normalizeExchangeItemStatusForEdit('recieved')).toBe('promised');
+    expect(normalizeExchangeItemStatusForEdit('')).toBe('promised');
+    expect(normalizeExchangeItemStatusForEdit(123)).toBe('promised');
   });
 });

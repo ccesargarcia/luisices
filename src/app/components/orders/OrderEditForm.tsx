@@ -47,9 +47,13 @@ interface OrderEditFormProps {
   onEditProductsChange: (
     updater: ProductItem[] | ((prev: ProductItem[]) => ProductItem[])
   ) => void;
-  editExchangeItems: ProductItem[];
+  editExchangeItems: Array<ProductItem & { exchangeStatus?: 'promised' | 'received'; receivedAt?: string | null }>;
   onEditExchangeItemsChange: (
-    updater: ProductItem[] | ((prev: ProductItem[]) => ProductItem[])
+    updater:
+      | Array<ProductItem & { exchangeStatus?: 'promised' | 'received'; receivedAt?: string | null }>
+      | ((
+          prev: Array<ProductItem & { exchangeStatus?: 'promised' | 'received'; receivedAt?: string | null }>
+        ) => Array<ProductItem & { exchangeStatus?: 'promised' | 'received'; receivedAt?: string | null }>)
   ) => void;
   editTags: Tag[];
   onEditTagsChange: (tags: Tag[]) => void;
@@ -297,7 +301,7 @@ export function OrderEditForm({
                 onClick={() =>
                   onEditExchangeItemsChange((prev) => [
                     ...prev,
-                    { name: '', quantity: '1', unitPrice: '' },
+                    { name: '', quantity: '1', unitPrice: '', exchangeStatus: 'promised' },
                   ])
                 }
               >

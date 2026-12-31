@@ -2,17 +2,25 @@ const { MCP_WIDGET_THEME_CSS } = require('./widgetTheme');
 
 const ORDER_EDIT_WIDGET_URI = 'ui://luisices/order-edit/v6.html';
 
+function normalizeExchangeItemStatusForEdit(status) {
+  if (status === undefined) return undefined;
+  return status === 'received' ? 'received' : 'promised';
+}
+
 function mapInitialExchangeItems(exchangeItems) {
   if (!Array.isArray(exchangeItems) || exchangeItems.length === 0) {
     return [{ name: '', quantity: 1, value: '', status: 'promised' }];
   }
-  return exchangeItems.map((ex) => ({
-    name: ex.name || '',
-    quantity: Number(ex.quantity) || 1,
-    value: ex.value ?? '',
-    ...(ex.status === 'promised' || ex.status === 'received' ? { status: ex.status } : {}),
-    ...(typeof ex.receivedAt === 'string' && ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
-  }));
+  return exchangeItems.map((ex) => {
+    const normalizedStatus = normalizeExchangeItemStatusForEdit(ex.status);
+    return {
+      name: ex.name || '',
+      quantity: Number(ex.quantity) || 1,
+      value: ex.value ?? '',
+      ...(normalizedStatus ? { status: normalizedStatus } : {}),
+      ...(typeof ex.receivedAt === 'string' && ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
+    };
+  });
 }
 
 const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
@@ -185,6 +193,7 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
         };
       });
     }
+    ${normalizeExchangeItemStatusForEdit.toString()}
     ${mapInitialExchangeItems.toString()}
     function readExchangeRows() {
       return Array.from(document.querySelectorAll('#exchange-items-list .item-row')).map((row) => {
@@ -373,11 +382,14 @@ const ORDER_EDIT_WIDGET_HTML = `<!doctype html>
       const baselineItems = initialItems.map((item) => ({ ...item }));
       const initialIsExchange = Boolean(order.isExchange);
       const initialExchangeItems = mapInitialExchangeItems(order.exchangeItems);
-      const baselineExchangeItems = (Array.isArray(order.exchangeItems) ? order.exchangeItems : []).map((ex) => ({
-        name: ex.name || '', quantity: Number(ex.quantity) || 1, value: ex.value ?? 0,
-        ...(ex.status === 'promised' || ex.status === 'received' ? { status: ex.status } : {}),
-        ...(typeof ex.receivedAt === 'string' && ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
-      }));
+      const baselineExchangeItems = (Array.isArray(order.exchangeItems) ? order.exchangeItems : []).map((ex) => {
+        const normalizedStatus = normalizeExchangeItemStatusForEdit(ex.status);
+        return {
+          name: ex.name || '', quantity: Number(ex.quantity) || 1, value: ex.value ?? 0,
+          ...(normalizedStatus ? { status: normalizedStatus } : {}),
+          ...(typeof ex.receivedAt === 'string' && ex.receivedAt ? { receivedAt: ex.receivedAt } : {}),
+        };
+      });
       const archiveAllowed = canArchiveOrder(order);
       const archiveGateReason = getArchiveIneligibleReason(order);
 
