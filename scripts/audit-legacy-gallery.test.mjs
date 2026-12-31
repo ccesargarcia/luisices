@@ -44,3 +44,50 @@ test('inventário: bloqueados, órfãos, quebradas e capa legada', () => {
   assert.equal(inv.totals.references.external, 1);
   assert.equal(inv.totals.references.canonical, 1);
 });
+
+import { collectStorageObjectNames, isBucketNotFoundError } from './audit-legacy-gallery.mjs';
+
+function fakeStorage(behavior) {
+  return {
+    bucket(name) {
+      return {
+        async getFiles() {
+          const entry = behavior[name];
+          if (!entry) throw Object.assign(new Error('The specified bucket does not exist'), { code: 404 });
+          if (entry.error) throw entry.error;
+          return [entry.files.map((fileName) => ({ name: fileName }))];
+        },
+      };
+    },
+  };
+}
+
+test('buckets: primário ok + legado 404 (ausência) é tolerado', async () => {
+  const storage = fakeStorage({ 'proj.firebasestorage.app': { files: ['store/products/a.jpg'] } });
+  const { names, buckets } = await collectStorageObjectNames(storage, 'proj', 'proj.firebasestorage.app');
+  assert.deepEqual(names, ['store/products/a.jpg']);
+  assert.equal(buckets.length, 2);
+  assert.match(buckets[1].error, /inexistente/);
+});
+
+test('buckets: falha 403 no legado aborta (não diagnostica sobre listagem parcial)', async () => {
+  const storage = fakeStorage({
+    'proj.firebasestorage.app': { files: [] },
+    'proj.appspot.com': { error: Object.assign(new Error('Forbidden'), { code: 403 }) },
+  });
+  await assert.rejects(() => collectStorageObjectNames(storage, 'proj', 'proj.firebasestorage.app'), /Inventário abortado/);
+});
+
+test('buckets: falha no primário aborta sempre', async () => {
+  const storage = fakeStorage({
+    'proj.firebasestorage.app': { error: Object.assign(new Error('The specified bucket does not exist'), { code: 404 }) },
+    'proj.appspot.com': { files: ['store/products/a.jpg'] },
+  });
+  await assert.rejects(() => collectStorageObjectNames(storage, 'proj', 'proj.firebasestorage.app'), /Falha ao listar/);
+});
+
+test('isBucketNotFoundError reconhece 404 e mensagens de ausência', () => {
+  assert.equal(isBucketNotFoundError(Object.assign(new Error('x'), { code: 404 })), true);
+  assert.equal(isBucketNotFoundError(new Error('The specified bucket does not exist')), true);
+  assert.equal(isBucketNotFoundError(Object.assign(new Error('Forbidden'), { code: 403 })), false);
+});

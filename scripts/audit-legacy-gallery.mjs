@@ -169,6 +169,44 @@ export function buildInventory(products, storageObjectNames) {
   };
 }
 
+/** Erro de "bucket inexistente" (única falha tolerável no bucket legado opcional). */
+export function isBucketNotFoundError(error) {
+  if (!error) return false;
+  if (error.code === 404 || error.code === '404') return true;
+  return /not found|does not exist|no such bucket/i.test(String(error.message || error));
+}
+
+/**
+ * Lista os objetos sob store/products/ no bucket primário e no legado.
+ * Primário: qualquer erro aborta. Legado (opcional): só a ausência confirmada
+ * (404) é tolerada; qualquer outro erro aborta — uma listagem parcial faria o
+ * inventário declarar "quebradas" referências cuja existência não foi verificada.
+ * Retorna { names, buckets } com o registro por bucket.
+ */
+export async function collectStorageObjectNames(storage, project, primaryBucket) {
+  const bucketNames = [...new Set([primaryBucket, `${project}.appspot.com`])];
+  const objectNameSet = new Set();
+  const buckets = [];
+  for (const name of bucketNames) {
+    const isPrimary = name === primaryBucket;
+    try {
+      const [files] = await storage.bucket(name).getFiles({ prefix: 'store/products/' });
+      for (const file of files) objectNameSet.add(file.name);
+      buckets.push({ name, objectsUnderPrefix: files.length, error: null });
+    } catch (error) {
+      if (!isPrimary && isBucketNotFoundError(error)) {
+        buckets.push({ name, objectsUnderPrefix: 0, error: 'bucket inexistente (ausência confirmada, tolerada)' });
+        continue;
+      }
+      throw new Error(
+        `Falha ao listar o bucket ${name}: ${error?.message || error}. ` +
+          'Inventário abortado para não diagnosticar sobre listagem incompleta.',
+      );
+    }
+  }
+  return { names: [...objectNameSet], buckets };
+}
+
 function parseCliArgs(argv) {
   const args = {};
   for (const arg of argv) {
@@ -202,24 +240,9 @@ async function main() {
   const snap = await db.collection('storeProducts').select('images', 'imageUrl', 'photoUrl').get();
   const products = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 
-  // Lista o prefixo no bucket primário e, se existir, no bucket legado
-  // (projetos antigos têm os dois nomes; os objetos podem estar em qualquer um).
-  const bucketNames = [...new Set([primaryBucket, `${project}.appspot.com`])];
-  const objectNameSet = new Set();
-  const buckets = [];
-  for (const name of bucketNames) {
-    try {
-      const [files] = await storage.bucket(name).getFiles({ prefix: 'store/products/' });
-      for (const file of files) objectNameSet.add(file.name);
-      buckets.push({ name, objectsUnderPrefix: files.length, error: null });
-    } catch (error) {
-      buckets.push({ name, objectsUnderPrefix: 0, error: String(error?.message || error) });
-    }
-  }
-  if (!buckets.some((bucket) => bucket.error === null)) {
-    throw new Error(`Nenhum bucket pôde ser listado: ${buckets.map((b) => `${b.name}: ${b.error}`).join(' | ')}`);
-  }
-  const storageObjectNames = [...objectNameSet];
+  // Lista o prefixo nos dois nomes de bucket (primário + legado); falha de
+  // listagem aborta, exceto a ausência confirmada do bucket legado opcional.
+  const { names: storageObjectNames, buckets } = await collectStorageObjectNames(storage, project, primaryBucket);
 
   const inventory = buildInventory(products, storageObjectNames);
   const report = { projectId: project, generatedAt: new Date().toISOString(), buckets, ...inventory };
