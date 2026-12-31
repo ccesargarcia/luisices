@@ -1,5 +1,6 @@
 ---
 name: mcp-chatgpt
+aliases: [mcp, chatgpt]
 role: MCP / ChatGPT Integration Specialist
 tier: sob-demanda
 ---

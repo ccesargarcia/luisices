@@ -1,5 +1,6 @@
 ---
 name: integracoes-whatsapp-email-alexa
+aliases: [integracoes, whatsapp, alexa]
 role: WhatsApp, E-mail & Voz (Integrações) Specialist
 tier: sob-demanda
 ---
