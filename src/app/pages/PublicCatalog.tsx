@@ -52,7 +52,7 @@ import type {
 } from '../../services/firebaseSettingsService';
 import { secureRandomId } from '../utils/random';
 import { toCdnUrl } from '../utils/cdnUtils';
-import { normalizeCatalogImages } from '../utils/catalogGallery';
+import { CATALOG_PRODUCTS_CACHE_VERSION, isCurrentCatalogProductsCache, normalizeCatalogImages } from '../utils/catalogGallery';
 import { getPublicCatalogSnapshot, readBootstrappedStoreSettings } from '../utils/publicCatalogApi';
 import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import {
@@ -83,17 +83,19 @@ export interface CatalogProduct {
   createdAt?: string;
 }
 
-const CATALOG_PRODUCTS_CACHE_KEY = 'luisices_public_catalog_products_v1';
+const CATALOG_PRODUCTS_CACHE_KEY = 'luisices_public_catalog_products_v2';
+const LEGACY_CATALOG_PRODUCTS_CACHE_KEY = 'luisices_public_catalog_products_v1';
 const CATALOG_PRODUCTS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 function readCachedCatalogProducts(): CatalogProduct[] {
   try {
+    localStorage.removeItem(LEGACY_CATALOG_PRODUCTS_CACHE_KEY);
     const raw = localStorage.getItem(CATALOG_PRODUCTS_CACHE_KEY);
     if (!raw) return [];
 
     const cached = JSON.parse(raw);
     if (
-      !cached ||
+      !isCurrentCatalogProductsCache(cached) ||
       !Number.isFinite(cached.savedAt) ||
       Date.now() - cached.savedAt > CATALOG_PRODUCTS_CACHE_TTL_MS ||
       !Array.isArray(cached.products)
@@ -102,13 +104,13 @@ function readCachedCatalogProducts(): CatalogProduct[] {
       return [];
     }
 
-    return cached.products.filter((product: CatalogProduct) =>
-      product &&
-      typeof product.id === 'string' &&
-      typeof product.name === 'string' &&
-      typeof product.category === 'string' &&
-      Number.isFinite(product.price) &&
-      (product.imageUrl === undefined || typeof product.imageUrl === 'string')
+    return cached.products.filter((product: unknown): product is CatalogProduct =>
+      Boolean(product && typeof product === 'object' && !Array.isArray(product)) &&
+      typeof (product as CatalogProduct).id === 'string' &&
+      typeof (product as CatalogProduct).name === 'string' &&
+      typeof (product as CatalogProduct).category === 'string' &&
+      Number.isFinite((product as CatalogProduct).price) &&
+      ((product as CatalogProduct).imageUrl === undefined || typeof (product as CatalogProduct).imageUrl === 'string')
     ).map((product: CatalogProduct) => {
       const images = normalizeCatalogImages(product.images, product.imageUrl);
       return { ...product, images, imageUrl: images[0]?.url || normalizeCatalogProductImageUrl(product.imageUrl) };
@@ -804,9 +806,11 @@ export function PublicCatalog() {
       setCatalogLoadError(false);
       try {
         localStorage.setItem(CATALOG_PRODUCTS_CACHE_KEY, JSON.stringify({
+          version: CATALOG_PRODUCTS_CACHE_VERSION,
           savedAt: Date.now(),
           products: storeList,
         }));
+        localStorage.removeItem(LEGACY_CATALOG_PRODUCTS_CACHE_KEY);
       } catch {}
 
       // Sincronizar carrinho: atualizar dados/preços vigentes e remover itens que foram excluídos da vitrine

@@ -85,7 +85,7 @@ test('cache legado de catálogo e sacola remove URL Unsplash quando a API públi
       },
       imageUrl: 'https://images.unsplash.com/photo-legacy-stock-image',
     };
-    localStorage.setItem('luisices_public_catalog_products_v1', JSON.stringify({ savedAt: Date.now(), products: [product] }));
+    localStorage.setItem('luisices_public_catalog_products_v2', JSON.stringify({ version: 2, savedAt: Date.now(), products: [product] }));
     localStorage.setItem('luisices_catalog_cart', JSON.stringify([{ id: 'legacy-cart-item', quantity: 1, product }]));
   });
   await page.route(/\/api\/public-catalog-products(?:\?.*)?$/, (route) => route.abort());
@@ -96,6 +96,24 @@ test('cache legado de catálogo e sacola remove URL Unsplash quando a API públi
   const cart = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
   await expect(cart.getByRole('img', { name: 'Imagem indisponível: Caderno legado' })).toBeVisible();
   await expect(page.locator('img[src*="images.unsplash.com"]')).toHaveCount(0);
+});
+
+test('descarta o cache v1 que não registra a revisão da galeria', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('luisices_public_catalog_products_v1', JSON.stringify({
+      savedAt: Date.now(),
+      products: [{
+        id: 'legacy-product', name: 'Caderno removido', category: 'Papelaria artesanal', price: 44,
+        imageUrl: 'https://cdn.example/removida.webp',
+        images: [{ id: 'old-photo', url: 'https://cdn.example/removida.webp' }],
+      }],
+    }));
+  });
+  await page.route(/\/api\/public-catalog-products(?:\?.*)?$/, (route) => route.abort());
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('luisices_public_catalog_products_v1'))).toBeNull();
+  await expect(page.getByRole('heading', { name: 'Caderno removido' })).toHaveCount(0);
 });
 
 async function openPreview(page: import('@playwright/test').Page) {

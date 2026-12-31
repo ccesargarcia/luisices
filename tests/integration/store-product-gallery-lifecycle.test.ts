@@ -83,9 +83,73 @@ beforeEach(async () => {
 });
 
 describe('transação da galeria e lifecycle de Storage', () => {
+  it('preserva URLs gerenciadas legadas apenas quando a referência já está no produto', async () => {
+    const legacy = { id: 'legacy-cover', url: 'https://cdn.luisices.com.br/store/products/store_product_p1_old.webp', storagePath: null };
+    await expect(handleCommitStoreProductGallery(request('editor', {
+      productId: 'p1', expectedGalleryRevision: 0, operationId: 'op-legacy-new-ref-01', images: [legacy],
+    }), db, makeStorage())).rejects.toMatchObject({ code: 'invalid-argument' });
+
+    await db.doc('storeProducts/p1').update({ images: [legacy], imageUrl: legacy.url });
+    const additional = { id: 'external-photo', url: 'https://images.example/new.webp', storagePath: null };
+    await handleCommitStoreProductGallery(request('editor', {
+      productId: 'p1', expectedGalleryRevision: 0, operationId: 'op-legacy-preserve-01',
+      images: [legacy, additional],
+    }), db, makeStorage());
+
+    const saved = (await db.doc('storeProducts/p1').get()).data();
+    expect(saved?.images).toEqual([legacy, additional]);
+    expect(saved?.galleryRevision).toBe(1);
+  });
+
+  it('recusa remover URL gerenciada legada não canônica antes de migração segura', async () => {
+    const legacyUrl = 'https://cdn.luisices.com.br/store/products/store_product_p1_old.webp';
+    const legacy = { id: 'legacy-cover', url: legacyUrl, storagePath: null };
+    await db.doc('storeProducts/p1').update({ images: [legacy], imageUrl: legacyUrl });
+    await expect(handleCommitStoreProductGallery(request('editor', {
+      productId: 'p1', expectedGalleryRevision: 0, operationId: 'op-legacy-remove-01',
+      images: [{ id: 'external-photo', url: 'https://images.example/new.webp', storagePath: null }],
+    }), db, makeStorage())).rejects.toMatchObject({ code: 'failed-precondition' });
+    expect((await db.doc('storeProducts/p1').get()).data()?.images).toEqual([legacy]);
+    expect((await db.collection('storeProductGalleryTombstones').get()).size).toBe(0);
+  });
+
+  it('recusa excluir produto com URL gerenciada legada sem caminho canônico removível', async () => {
+    const legacyUrl = 'https://cdn.luisices.com.br/store/products/store_product_p1_old.webp';
+    await db.doc('storeProducts/p1').update({ images: [{ id: 'legacy-cover', url: legacyUrl, storagePath: null }] });
+    await expect(handleDeleteStoreProducts(request('editor', {
+      productId: 'p1', operationId: 'op-legacy-product-delete-01',
+    }), db)).rejects.toMatchObject({ code: 'failed-precondition' });
+    expect((await db.doc('storeProducts/p1').get()).exists).toBe(true);
+    expect((await db.collection('storeProductGalleryTombstones').get()).size).toBe(0);
+  });
+
+  it.each(['imageUrl', 'photoUrl'])('recusa excluir produto legado com alias gerenciado %s sem galeria persistida', async (alias) => {
+    await db.doc('storeProducts/p1').update({
+      [alias]: 'https://cdn.luisices.com.br/store/products/store_product_p1_old.webp',
+    });
+    await expect(handleDeleteStoreProducts(request('editor', {
+      productId: 'p1', operationId: `op-legacy-${alias}-delete-01`,
+    }), db)).rejects.toMatchObject({ code: 'failed-precondition' });
+    await expect(handleDeleteStoreProducts(request('editor', {
+      productIds: ['p1'], operationId: `op-legacy-${alias}-bulk-delete-01`,
+    }), db)).rejects.toMatchObject({ code: 'failed-precondition' });
+    expect((await db.doc('storeProducts/p1').get()).exists).toBe(true);
+    expect((await db.collection('storeProductGalleryTombstones').get()).size).toBe(0);
+  });
+
+  it('deriva tombstone de alias canônico quando exclui produto sem array images', async () => {
+    await db.doc('storeProducts/p1').update({ imageUrl: STORAGE_URL });
+    await handleDeleteStoreProducts(request('editor', {
+      productId: 'p1', operationId: 'op-canonical-alias-delete-01',
+    }), db);
+    const tombstoneId = (await import('../../functions/orders/storeProductGalleryCore.js')).tombstoneId(STORAGE_PATH);
+    expect((await db.doc(`storeProductGalleryTombstones/${tombstoneId}`).get()).exists).toBe(true);
+    expect((await db.doc('storeProducts/p1').get()).exists).toBe(false);
+  });
+
   it('commits a galeria com alias/revisão/catalogVersion atômicos e replay idempotente', async () => {
     const storage = makeStorage();
-    await db.doc('storeProducts/p1').update({ photoUrl: 'https://cdn.luisices.com.br/legacy-cover.webp' });
+    await db.doc('storeProducts/p1').update({ photoUrl: 'https://images.example/legacy-cover.webp' });
     const data = {
       productId: 'p1', expectedGalleryRevision: 0, operationId: 'op-gallery-0001',
       images: [{ id: ASSET_ID, url: STORAGE_URL, storagePath: STORAGE_PATH }],

@@ -61,14 +61,19 @@ function parseCanonicalStoragePath(storagePath, productId) {
   return { productId: match[1], assetId: match[2] };
 }
 
+function normalizedHostname(url) {
+  return url.hostname.toLowerCase().replace(/\.+$/, '');
+}
+
 function isPublicStorageUrlForPath(value, storagePath, expectedBucketName) {
   try {
     const url = new URL(value);
+    const hostname = normalizedHostname(url);
     if (url.protocol !== 'https:' || url.username || url.password || url.hash) return false;
-    if (url.hostname === 'cdn.luisices.com.br' || url.hostname === 'cdn-dev.luisices.com.br') {
+    if (hostname === 'cdn.luisices.com.br' || hostname === 'cdn-dev.luisices.com.br') {
       return decodeURIComponent(url.pathname.replace(/^\/+/, '')) === storagePath && !url.search;
     }
-    if (url.hostname === 'firebasestorage.googleapis.com') {
+    if (hostname === 'firebasestorage.googleapis.com') {
       const match = url.pathname.match(/^\/v0\/b\/([^/]+)\/o\/(.+)$/);
       return Boolean(match && (!expectedBucketName || decodeURIComponent(match[1]) === expectedBucketName)
         && decodeURIComponent(match[2]) === storagePath
@@ -82,12 +87,13 @@ function isPublicStorageUrlForPath(value, storagePath, expectedBucketName) {
 function managedStoragePathFromUrl(value) {
   try {
     const url = new URL(value);
-    if (url.hostname === 'cdn.luisices.com.br' || url.hostname === 'cdn-dev.luisices.com.br') {
+    const hostname = normalizedHostname(url);
+    if (hostname === 'cdn.luisices.com.br' || hostname === 'cdn-dev.luisices.com.br') {
       return decodeURIComponent(url.pathname.replace(/^\/+/, ''));
     }
-    if (url.hostname === 'firebasestorage.googleapis.com') {
+    if (hostname === 'firebasestorage.googleapis.com') {
       const match = url.pathname.match(/\/o\/(.+)$/);
-      return match ? decodeURIComponent(match[1]) : null;
+      return match ? decodeURIComponent(match[1]) : '';
     }
     return null;
   } catch { return null; }
@@ -118,7 +124,10 @@ function normalizeGallery(input, productId) {
     let storagePath = image.storagePath;
     if (storagePath === null) {
       const managedPath = managedStoragePathFromUrl(image.url);
-      if (managedPath !== null) storagePath = managedPath;
+      if (managedPath !== null) {
+        const canonicalShape = /^store\/products\/store_product_[A-Za-z0-9_-]{1,128}_asset-[a-f0-9]{32}\.webp$/.test(managedPath);
+        if (canonicalShape) storagePath = managedPath;
+      }
     }
     if (storagePath !== null) {
       const parsedPath = parseCanonicalStoragePath(storagePath, productId);
@@ -130,6 +139,37 @@ function normalizeGallery(input, productId) {
     }
     return { id: image.id, url: image.url, storagePath };
   });
+}
+
+function assertLegacyManagedGalleryImages(images, product) {
+  const existingUrls = new Set();
+  const storedImages = Array.isArray(product?.images) ? product.images : [];
+  for (const image of storedImages) {
+    if (typeof image === 'string') existingUrls.add(image);
+    else if (image && typeof image === 'object' && !Array.isArray(image)
+      && image.storagePath == null && typeof image.url === 'string') existingUrls.add(image.url);
+  }
+  for (const alias of [product?.imageUrl, product?.photoUrl]) {
+    if (typeof alias === 'string') existingUrls.add(alias);
+  }
+  const nextUrls = new Set(images.map((image) => image.url));
+  for (const storedUrl of existingUrls) {
+    const managedPath = managedStoragePathFromUrl(storedUrl);
+    if (managedPath === null) continue;
+    const isCanonicalPath = /^store\/products\/store_product_[A-Za-z0-9_-]{1,128}_asset-[a-f0-9]{32}\.webp$/.test(managedPath);
+    if (!isCanonicalPath && !nextUrls.has(storedUrl)) {
+      fail('failed-precondition', 'Uma foto gerenciada legada precisa ser migrada antes de ser removida.');
+    }
+  }
+  for (const image of images) {
+    if (image.storagePath !== null) continue;
+    const managedPath = managedStoragePathFromUrl(image.url);
+    if (managedPath === null) continue;
+    const isCanonicalPath = /^store\/products\/store_product_[A-Za-z0-9_-]{1,128}_asset-[a-f0-9]{32}\.webp$/.test(managedPath);
+    if (!isCanonicalPath && !existingUrls.has(image.url)) {
+      fail('invalid-argument', 'Uma foto gerenciada legada só pode ser preservada se já pertencer ao produto.');
+    }
+  }
 }
 
 function normalizeProductUpdates(input) {
@@ -162,30 +202,60 @@ function normalizeProductUpdates(input) {
   return result;
 }
 
-function getStoragePathSet(product) {
+function getStoragePathSet(product, { rejectUntrackedManaged = true } = {}) {
   const storedImages = product?.images;
   if (storedImages !== undefined && !Array.isArray(storedImages)) {
     fail('failed-precondition', 'O produto contém uma galeria inválida e precisa de revisão.');
   }
-  const images = Array.isArray(storedImages) ? storedImages : [];
+  const images = Array.isArray(storedImages) ? [...storedImages] : [];
+  const storedUrls = new Set(images.flatMap((image) => [typeof image === 'string' ? image : image?.url])
+    .filter((url) => typeof url === 'string'));
+  for (const alias of [product?.imageUrl, product?.photoUrl]) {
+    if (typeof alias === 'string' && !storedUrls.has(alias)) {
+      images.push(alias);
+      storedUrls.add(alias);
+    }
+  }
   if (images.filter((image) => typeof image !== 'string').length > MAX_GALLERY_IMAGES) {
     fail('failed-precondition', 'O produto excede o limite de fotos permitido.');
   }
   const paths = [];
   const seen = new Set();
   for (const image of images) {
-    if (typeof image === 'string') continue;
+    const imageUrl = typeof image === 'string' ? image : image?.url;
+    if (typeof image === 'string') {
+      const managedPath = managedStoragePathFromUrl(image);
+      if (managedPath === null) continue;
+      if (!parseCanonicalStoragePath(managedPath, product?.id)) {
+        if (rejectUntrackedManaged) fail('failed-precondition', 'Uma foto gerenciada legada precisa ser migrada antes de excluir o produto.');
+        continue;
+      }
+      if (seen.has(managedPath)) fail('failed-precondition', 'O produto contém caminhos de imagem duplicados.');
+      seen.add(managedPath);
+      paths.push(managedPath);
+      continue;
+    }
     if (!image || typeof image !== 'object' || Array.isArray(image)) {
       fail('failed-precondition', 'O produto contém uma entrada de imagem inválida e precisa de revisão.');
     }
-    if (image.storagePath == null) continue;
-    if (typeof image.storagePath !== 'string'
-      || !parseCanonicalStoragePath(image.storagePath, product?.id)) {
+    const managedPath = image.storagePath ?? (typeof imageUrl === 'string' ? managedStoragePathFromUrl(imageUrl) : null);
+    if (managedPath === null) continue;
+    if (!parseCanonicalStoragePath(managedPath, product?.id)) {
+      if (rejectUntrackedManaged && managedStoragePathFromUrl(imageUrl) !== null) {
+        fail('failed-precondition', 'Uma foto gerenciada legada precisa ser migrada antes de excluir o produto.');
+      }
+      continue;
+    }
+    if (typeof image.storagePath === 'string' && image.storagePath !== managedPath) {
       fail('failed-precondition', 'O produto contém um caminho de imagem inválido e precisa de revisão.');
     }
-    if (seen.has(image.storagePath)) fail('failed-precondition', 'O produto contém caminhos de imagem duplicados.');
-    seen.add(image.storagePath);
-    paths.push(image.storagePath);
+    const parsed = parseCanonicalStoragePath(managedPath, product?.id);
+    if (typeof image.id === 'string' && parsed.assetId !== image.id) {
+      fail('failed-precondition', 'O caminho da foto não corresponde ao identificador do arquivo.');
+    }
+    if (seen.has(managedPath)) fail('failed-precondition', 'O produto contém caminhos de imagem duplicados.');
+    seen.add(managedPath);
+    paths.push(managedPath);
   }
   return paths;
 }
@@ -288,6 +358,7 @@ async function handleCommitStoreProductGallery(request, firestore, storage, opti
     assertActiveProfile(profile, uid, request.auth?.token?.auth_time, options.trustedMcpSession === true);
     if (!productSnap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
     const product = productSnap.data() || {};
+    assertLegacyManagedGalleryImages(images, product);
     const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0
       ? product.galleryRevision : 0;
     const canEditGallery = hasPermission(profile, 'edit');
@@ -299,7 +370,7 @@ async function handleCommitStoreProductGallery(request, firestore, storage, opti
     }
     if (revision !== expectedRevision) fail('aborted', 'A galeria mudou em outra sessão. Atualize antes de salvar.');
 
-    const previousPaths = getStoragePathSet({ ...product, id: productId });
+    const previousPaths = getStoragePathSet({ ...product, id: productId }, { rejectUntrackedManaged: false });
     const nextPaths = images.filter((image) => image.storagePath !== null).map((image) => image.storagePath);
     const pathsToTombstone = previousPaths.filter((path) => !nextPaths.includes(path));
     const tombstoneRefs = [...new Set([...previousPaths, ...nextPaths])]
@@ -447,6 +518,7 @@ module.exports = {
   handleCommitStoreProductGallery,
   handleDeleteStoreProducts,
   handleProcessStoreProductGalleryTombstones,
+  assertLegacyManagedGalleryImages,
   isPublicStorageUrlForPath,
   normalizeGallery,
   parseCanonicalStoragePath,

@@ -5,6 +5,17 @@ export interface PublicCatalogImage {
   url: string;
 }
 
+export const CATALOG_PRODUCTS_CACHE_VERSION = 2;
+
+export function isCurrentCatalogProductsCache(value: unknown): value is {
+  version: number;
+  savedAt: number;
+  products: unknown[];
+} {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value)
+    && (value as { version?: unknown }).version === CATALOG_PRODUCTS_CACHE_VERSION);
+}
+
 export function normalizeCatalogImages(rawImages: unknown, rawCover: unknown, hasCanonicalGallery = false): PublicCatalogImage[] {
   const values = Array.isArray(rawImages) ? rawImages : [];
   const hasCanonicalObjects = values.some((value) => value && typeof value === 'object' && !Array.isArray(value));
@@ -24,7 +35,9 @@ export function normalizeCatalogImages(rawImages: unknown, rawCover: unknown, ha
     if (!url || id.length > 128 || url.length > 2048 || seenIds.has(id) || seenUrls.has(url)) return;
     try {
       const parsed = new URL(url);
-      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return;
+      const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password
+        || ['images.unsplash.com', 'source.unsplash.com'].includes(hostname)) return;
     } catch { return; }
     seenIds.add(id);
     seenUrls.add(url);

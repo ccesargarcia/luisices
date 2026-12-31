@@ -69,15 +69,15 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     const executor = new AiToolsExecutor({ db });
     const scope = { uid: 'u', active: true, permissions: { storeProducts: { edit: true } } };
     const updateArgs = {
-      productId: 's1', imageUrl: 'https://cdn.luisices.com.br/new.webp', description: 'Atualizada',
+      productId: 's1', imageUrl: 'https://images.example/new.webp', description: 'Atualizada',
       idempotencyKey: 'mcp-gallery-update-01', confirmed: true,
     };
     await executor.executeUpdateStoreProduct(updateArgs, scope);
     await executor.executeUpdateStoreProduct(updateArgs, scope);
     const product = records.get('storeProducts/s1');
-    expect(product.imageUrl).toBe('https://cdn.luisices.com.br/new.webp');
+    expect(product.imageUrl).toBe('https://images.example/new.webp');
     expect(product.images.map((image) => image.url)).toEqual([
-      'https://cdn.luisices.com.br/new.webp', 'https://cdn.luisices.com.br/first.webp', 'https://cdn.luisices.com.br/second.webp',
+      'https://images.example/new.webp', 'https://cdn.luisices.com.br/first.webp', 'https://cdn.luisices.com.br/second.webp',
     ]);
     expect(product.galleryRevision).toBe(4);
     expect(product.description).toBe('Atualizada');
@@ -114,11 +114,11 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     const scope = { uid: 'u', active: true, permissions: { storeProducts: { edit: true } } };
 
     await executor.executeUpdateStoreProduct({
-      productId: 's1', imageUrl: 'https://cdn.luisices.com.br/new.webp', idempotencyKey: 'legacy-cover-new-1', confirmed: true,
+      productId: 's1', imageUrl: 'https://images.example/new.webp', idempotencyKey: 'legacy-cover-new-1', confirmed: true,
     }, scope);
     const replaced = records.get('storeProducts/s1');
     expect(replaced.images.map((image) => image.url)).toEqual([
-      'https://cdn.luisices.com.br/new.webp', ...legacyImages,
+      'https://images.example/new.webp', ...legacyImages,
     ]);
     expect(replaced.images[1].id).toMatch(/^legacy-/);
 
@@ -155,7 +155,7 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     };
     const executor = new AiToolsExecutor({ db });
     const scope = { uid: 'u', active: true, permissions: { storeProducts: { edit: true } } };
-    const args = { productId: 's1', imageUrl: 'https://cdn.luisices.com.br/new.webp', idempotencyKey: 'mcp-gallery-retry-01', confirmed: true };
+    const args = { productId: 's1', imageUrl: 'https://images.example/new.webp', idempotencyKey: 'mcp-gallery-retry-01', confirmed: true };
     await expect(executor.executeUpdateStoreProduct(args, scope)).rejects.toThrow('simulated lost idempotency receipt write');
     const result = await executor.executeUpdateStoreProduct(args, scope);
     expect(result).toMatchObject({ success: true, productId: 's1' });
