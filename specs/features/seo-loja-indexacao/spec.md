@@ -1,9 +1,9 @@
 # Indexação SEO da Loja Pública no Google (`seo-loja-indexacao`)
 
 - **ID:** `seo-loja-indexacao`
-- **Status:** Concluída
+- **Status:** Em andamento
 - **Responsável:** Engenharia Luisices
-- **Atualizado em:** 2026-12-04
+- **Atualizado em:** 2026-12-31
 - **Referências:** [public/sitemap.xml](../../../public/sitemap.xml), [public/robots.txt](../../../public/robots.txt), [index.html](../../../index.html), [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx)
 
 ## Problema e contexto
@@ -27,8 +27,8 @@ A vitrine pública (`/loja` e `/catalogo`) não estava listada em [public/sitema
 - **RF-2:** Atualizar [public/robots.txt](../../../public/robots.txt) para bloquear também `/acompanhar` e `/oauth/`, preservando o acesso a `/loja` e `/catalogo`.
 - **RF-3:** Adicionar metadados base Open Graph / Twitter em [index.html](../../../index.html).
 - **RF-4:** Atualizar dinamicamente título, descrição, `canonical` (`https://luisices.com.br/loja`), Open Graph e `<script type="application/ld+json">` (`Store` + catálogo de `Product`) quando [PublicCatalog.tsx](../../../src/app/pages/PublicCatalog.tsx) estiver montado, restaurando o título/descrição padrão e removendo tags da loja ao sair da rota.
-- **RF-5:** No Worker de frontend ([cloudflare/frontend-worker/src/index.js](../../../cloudflare/frontend-worker/src/index.js)), interceptar `GET /loja` e `GET /catalogo` para reescrever `title`, `description`, `canonical`, `og:*` e `twitter:*` no HTML bruto via `HTMLRewriter` (com imagem do primeiro produto ativo em `/api/public-catalog-products` e fallback para `/icon-512.png`), garantindo preview rico no WhatsApp, Instagram e Telegram.
-- **RF-6:** Em URLs individuais de produto, emitir `X-Robots-Tag: noindex, follow` quando a API confirmar que o produto está pausado ou não existe; não emitir `noindex` quando a API estiver indisponível, para evitar desindexação temporária de produtos ativos.
+- **RF-5:** No Worker de frontend ([cloudflare/frontend-worker/src/index.js](../../../cloudflare/frontend-worker/src/index.js)), interceptar `GET /loja`, `GET /catalogo` e URLs individuais de produto para reescrever `title`, `description`, `canonical`, `og:*` e `twitter:*` no HTML bruto via `HTMLRewriter` (com imagem do primeiro produto ativo em `/api/public-catalog-products` e fallback para `/icon-512.png`), garantindo previews ricos e metadados de produto para crawlers.
+- **RF-6:** Em URLs individuais de produto, emitir `X-Robots-Tag: noindex, follow` quando uma resposta válida da API confirmar que o produto está pausado ou não existe. Se a API estiver indisponível, manter o canonical específico `https://luisices.com.br/loja/<slug>` e não emitir `noindex`; nunca canonicalizar uma URL de produto para a raiz `/loja`. A busca de metadados em Produção tem timeout de 1500 ms para tolerar cold start da API.
 - **RF-7:** Em todos os hosts Vercel de Dev (`dev`, `loja.dev`, `catalogo.dev`, `lojinha.dev` e `luisices-dev.vercel.app`) e Beta (`beta`, `loja.beta` e o alias padrão `luisices.vercel.app`), enviar `X-Robots-Tag: noindex, nofollow, noarchive` em todas as rotas, inclusive sitemap. Aplicar a regra por `host` em `vercel.json`, preservando os domínios de Produção sem `noindex`. Não bloquear essas rotas no `robots.txt`, para permitir que o Google rastreie o cabeçalho e remova URLs já indexadas.
 
 ## Critérios de aceitação
@@ -36,12 +36,13 @@ A vitrine pública (`/loja` e `/catalogo`) não estava listada em [public/sitema
 - **CA-1 (RF-1/RF-2):** `public/sitemap.xml` contém somente `https://luisices.com.br/loja` como fallback; `GET /sitemap.xml` inclui dinamicamente os produtos ativos recebidos do catálogo público sem exigir deploy por produto; falha temporária da API conserva o último sitemap dinâmico válido no Durable Object do ambiente, e respostas `GET`/`HEAD` usam `no-store`; saturação/falha de Durable Object/storage retorna `503` em vez de escolher o XML estático; o deploy verifica o Worker atualizado e purga o cache das URLs do sitemap depois de confirmar que a versão nova está ativa; `public/robots.txt` mantém `/loja` liberado com `Sitemap: https://luisices.com.br/sitemap.xml`.
 - **CA-2 (RF-4):** Ao renderizar `PublicCatalog`, o documento recebe `canonical` `https://luisices.com.br/loja`, `og:*` preenchidos e `JSON-LD` válido de `Store` com `Product`/`Offer` em `BRL`.
 - **CA-3:** `npm run typecheck` e testes unitários em `tests/unit/store-seo.test.ts` passam sem erros.
-- **CA-4:** O Worker em Produção marca com `noindex, follow` somente uma rota de produto ausente/pausado confirmada por resposta válida do catálogo; produto ativo e falha/timeout da API permanecem sem esse cabeçalho.
+- **CA-4:** O Worker marca com `noindex, follow` somente uma rota de produto ausente/pausado confirmada por resposta válida do catálogo; produto ativo e falha/timeout da API permanecem sem esse cabeçalho. Em URL de produto, a canonical permanece específica sob `/loja/<slug>` tanto com metadados resolvidos como no fallback da API indisponível; `/catalogo/<slug>` canonicaliza para `/loja/<slug>`, e nenhuma falha pode canonicalizar o produto para a raiz `/loja`.
 - **CA-5 (RF-7):** O `vercel.json` contém regras de host para todos os domínios Dev/Beta listados, incluindo o alias padrão `luisices.vercel.app`, retorna `X-Robots-Tag: noindex, nofollow, noarchive` para qualquer caminho nesses hosts e não aplica a regra a `luisices.com.br`/`www.luisices.com.br`. Validar o header por `curl -I` nos hosts Dev e Beta após cada publicação.
 
 ## Otimização de carregamento e acessibilidade (2026-12-03)
 
 - Auditoria local confirmou que o Worker aguardava a API pública por até 800 ms antes de responder HTML com metadados; o limite foi reduzido para 350 ms, mantendo o fallback de metadados e o enriquecimento OG por produto quando a API responde.
+- Em 2026-12-31, o primeiro fetch de uma URL real de produto retornou title/description da loja e canonical `https://luisices.com.br/loja`; após aquecimento da API, o mesmo URL retornou metadados e canonical próprios. O código confirma o mecanismo que produz a canonical errada quando a busca falha: timeout de 350 ms e fallback para `/loja`. O primeiro fetch não registrou motivo de falha, então o cold start é uma causa provável, não uma causa observada em log. A correção eleva o timeout para 1500 ms e mantém a canonical solicitada no fallback.
 - Os três modais da loja agora são carregados sob demanda, e apenas a primeira imagem do catálogo é eager/high priority. Imagens subsequentes usam lazy loading.
 - O HTML permite zoom do navegador, e a busca e a abertura de produtos têm nomes acessíveis e suporte a teclado. Foram removidos preconnects sem uso inicial e incluídos os hosts da API e CDN utilizados pela vitrine.
 - Verificação HTTP em 2026-12-03: `loja.luisices.com.br/` responde 301 em um salto para `luisices.com.br/loja/`; `/loja` e `/loja/` respondem 200. A URL sem barra mantém canonical sem barra. Nenhuma mudança de redirect foi necessária.

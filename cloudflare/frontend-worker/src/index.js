@@ -34,6 +34,7 @@ function resolveStorefrontConfig(env = {}) {
       apiUrl: PUBLIC_CATALOG_API_URL,
       apiOrigin: new URL(PUBLIC_CATALOG_API_URL).origin,
       cdnOrigin: STORE_CDN_ORIGIN,
+      timeoutMs: 1500,
       isPreview: false,
     };
   }
@@ -246,6 +247,9 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
   );
   let preloadImage = '';
   let noindex = false;
+  if (productSlug) {
+    url = `${CANONICAL_STORE_URL}/${productSlug}`;
+  }
   if (Array.isArray(products)) {
     const activeProducts = products.filter((p) => p && p.status !== 'paused');
     const matched = productSlug ? findProductBySlug(activeProducts, productSlug) : null;
