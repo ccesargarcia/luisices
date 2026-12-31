@@ -18,18 +18,28 @@ Atualizado em: `2026-12-31`
 - [x] `firestore.rules`: helpers `canWriteStoreProducts()` + `isCatalogVersionOnlyUpdate()` e duas concessões adicionais em `storeSettings/{docId}` (update restrito e create restrito ao doc `public`), sem tocar na regra ampla existente (+39 linhas, só adição).
 - [ ] Publicação (PR para `develop`) — aguarda aval do Caio; publicação é do orquestrador neste chat.
 
-## Fase 2A — Borda versionada + eco de versão (branch `feat/catalogo-status-tempo-real-fase2a-borda`)
+## Fase 2A — Borda versionada + eco de versão (mergeada na `develop`, PR #491 / commit `1d144da2`)
 
 - [x] Leitura de `storeSettings/public` antecipada para antes do `cache.match` em `cloudflare/api-worker/src/edgePublicApi.js` e `cloudflare/api-beta-worker/src/edgePublicApi.js` (diff vazio entre os dois), reutilizando `accessToken` e `settings` no MISS (sem leitura dupla).
 - [x] Chave de cache versionada `?v=<catalogVersion>` (precedente `?hash=` do tracking); headers `Cache-Control` mantidos inalterados (`max-age=60, s-maxage=60, stale-while-revalidate=120`).
 - [x] Eco aditivo `catalogVersion` no payload de topo da borda e paridade em `functions/orders/catalogCore.js` (sem incluir `catalogVersion` na allowlist `PUBLIC_STORE_SETTING_FIELDS`).
 - [x] Degradação segura: falha ao ler `storeSettings/public` não vira erro de catálogo — cai para chave fixa em cache ou fallback upstream. Micro-cache de versão no isolate permanece desligado.
 - [x] Testes fail-first: 2 falhas antes (`cloudflare-edge-public-api.test.ts` e `public-catalog-callable.test.ts`) → 3 arquivos, 23 testes verdes, `functions` lint e `typecheck` limpos.
-- [ ] Publicação (PR para `develop`) — aguarda aval do Caio; publicação é do orquestrador (Muse).
+- [x] Publicação (PR #491 mergeada em `develop` via `1d144da2`).
+
+## Fase 2B — Lojinha escutando `catalogVersion` + refresh sem reload (branch `feat/catalogo-status-tempo-real-fase2b-lojinha`)
+
+- [x] `src/app/utils/publicCatalogApi.ts`: `fetchPublicCatalogSnapshotFresh()` não memoizado (com `getPublicCatalogSnapshot()` delegando a ele), eco aditivo `catalogVersion` no snapshot, `normalizeCatalogVersion()`, `subscribeCatalogVersion(onVersion, onHeartbeat?)` sobre `storeSettings/public` via SDK Firestore direto (import dinâmico, sem cold start de function, sem tocar em `firestore.rules`), e `readPublicCatalogVersion()` para o safety net.
+- [x] `src/app/utils/publicCatalogRefreshController.ts`: controlador puro com linha de base (primeira emissão do listener não duplica fetch inicial), dedupe por versão, coalescência de no máximo 1 refresh extra pendente em rajada, last-request-wins por sequência + guarda de coerência de versão (R6), degradação graciosa quando o payload não traz `catalogVersion`, `retryIfUnapplied` restrito ao safety net throttled, e `shouldWriteCatalogCacheSeed()`.
+- [x] `src/app/pages/PublicCatalog.tsx`: `processProducts` reutilizado com `appliedVersion` sem ligar `loadingProducts`, sem limpar lista e sem desmontar UI; seed localStorage v2 grava `catalogVersion` apenas quando uma resposta nova é aplicada (não renova TTL de 6h com payload velho/igual); migração transparente de v2 sem `catalogVersion`; safety net `visibilitychange` com throttle > 60s e 1 `getDoc`.
+- [x] `src/app/utils/catalogGallery.ts`: tipo opcional `catalogVersion?: number | string | null` em `isCurrentCatalogProductsCache` (compatível com seed v2 antigo sem o campo).
+- [x] Testes fail-first: 11 falhas / 4 verdes → 35/35 verdes (5 arquivos: `public-catalog-api`, `public-catalog-refresh-controller`, `public-catalog-products-api`, `catalog-gallery-normalization`, `cloudflare-edge-public-api`) e `npm run typecheck` limpo.
+- [x] Spec Playwright de dois contextos pronta para preview dev real (`playwright.catalog-realtime.config.ts` + `tests/e2e/catalog-status-realtime.spec.ts`), sem API stubada, medindo cada troca (pausar → reativar → ocultar → reativar) contra o teto de 30s do P.O. (meta ≤10s) e registrando `X-Edge-Cache`.
+- [ ] Execução viva da spec Playwright contra o preview dev real (pós-merge/deploy da 2B, guiada pelo Muse com credenciais de teste via env vars).
+- [ ] Publicação (PR para `develop`) — sem push/PR local; publicação é do Muse.
 
 ## Fases seguintes (não iniciadas)
 
-- [ ] Fase 2B — Lojinha escutando `storeSettings/public` (`publicCatalogApi.ts` + `PublicCatalog.tsx`), seed com `catalogVersion`, safety net de `visibilitychange` e Playwright de dois contextos contra preview dev real (prova viva da Cache API do Cloudflare).
 - [ ] Fase 3 — Feedback de propagação no painel (eco de versão, erro com retry).
 - [ ] Follow-up fora desta fase: piso monotônico `Math.max(now, existing + 1)` no writer MCP (`functions/ai/catalogTools.js`).
 - [ ] (Desenho) Trigger `onWrite` em `storeProducts` como rede de segurança para escritores externos/futuros — fora do caminho crítico, nunca como dependência da propagação.

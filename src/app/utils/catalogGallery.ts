@@ -11,6 +11,7 @@ export function isCurrentCatalogProductsCache(value: unknown): value is {
   version: number;
   savedAt: number;
   products: unknown[];
+  catalogVersion?: number | string | null;
 } {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value)
     && (value as { version?: unknown }).version === CATALOG_PRODUCTS_CACHE_VERSION);
