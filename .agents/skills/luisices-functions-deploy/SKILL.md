@@ -47,8 +47,8 @@ CI (`deploy-dev.yml`, `deploy-production.yml`, and `deploy-functions-manual.yml`
 **Important:** Whenever a new Cloud Function is added to `functions/index.js`, register it in `scripts/functions-deploy-map.mjs` and `tests/fixtures/functions-exports.json` (verified by `tests/unit/functions-coverage.test.ts`). Scope `all` runs `firebase deploy --only functions` and falls back to `--scope=fallback` (8 partitioned chunks) if Cloud Build concurrency limits are hit.
 
 ### Expected function counts (DEV vs PROD)
-- `functions/index.js` exposes 61 functions in every environment.
-- `calculateSuperfreteShipping` and `createSuperfreteLabel` (SuperFrete sandbox) are exposed **only** when `GCLOUD_PROJECT === 'luisices-dev'` or in the emulator. So DEV = 63 and PROD = 61 — this difference is intentional; never publish them to `papelaria-dashboard`.
+- `functions/index.js` has 75 syntactic lazy exports behind environment gates. Dev publishes 72 functions; production publishes 73 functions.
+- `calculateSuperfreteShipping` and `createSuperfreteLabel` (SuperFrete sandbox) are exposed **only** when `GCLOUD_PROJECT === 'luisices-dev'` or in the emulator. `queueStoreProductSitemapChange`, `queueStorePublicationSitemapChange` and `flushStorefrontSitemapSubmission` (Search Console sitemap queue and delayed flush) are exposed **only** when `GCLOUD_PROJECT === 'papelaria-dashboard'` and outside the emulator. These environment-specific exports must never cross environments.
 - To compare environments, count the `updating Node.js 22` lines in the Functions job logs of each deploy run.
 
 ### Simulating Changes Locally:

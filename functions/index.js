@@ -113,3 +113,16 @@ if (process.env.GCLOUD_PROJECT === 'luisices-dev' || process.env.FUNCTIONS_EMULA
   expose('calculateSuperfreteShipping', () => require('./orders/superfrete').calculateSuperfreteShipping);
   expose('createSuperfreteLabel', () => require('./orders/superfrete').createSuperfreteLabel);
 }
+
+// A submissão ao Google Search Console é um efeito externo exclusivo de produção.
+// Nem Dev nem Beta exportam estes gatilhos; emuladores também ficam sem a integração.
+if (process.env.GCLOUD_PROJECT === 'papelaria-dashboard' && process.env.FUNCTIONS_EMULATOR !== 'true') {
+  let productionGscTriggers;
+  const getProductionGscTriggers = () => {
+    productionGscTriggers ||= require('./orders/gscSitemapSubmission').createProductionGscTriggers();
+    return productionGscTriggers;
+  };
+  expose('queueStoreProductSitemapChange', () => getProductionGscTriggers().queueStoreProductChange);
+  expose('queueStorePublicationSitemapChange', () => getProductionGscTriggers().queueStorePublicationChange);
+  expose('flushStorefrontSitemapSubmission', () => getProductionGscTriggers().flushSitemapSubmission);
+}
