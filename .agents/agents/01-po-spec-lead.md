@@ -1,5 +1,6 @@
 ---
 name: po-spec-lead
+aliases: [po, produto, spec]
 role: Product Owner & Spec Lead
 tier: nucleo-fixo
 ---

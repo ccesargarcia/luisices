@@ -1,5 +1,6 @@
 ---
 name: release-edge-sre
+aliases: [release, sre, edge]
 role: Release, Edge & SRE Engineer
 tier: sob-demanda
 ---

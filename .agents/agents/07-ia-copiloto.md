@@ -1,5 +1,6 @@
 ---
 name: ia-copiloto
+aliases: [copiloto, ia]
 role: IA / Copiloto Engineer (Gemini & Gemma)
 tier: sob-demanda
 ---
