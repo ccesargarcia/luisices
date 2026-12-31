@@ -26,7 +26,7 @@ O `status` gravado no documento do produto é o único fato; painel e lojinha s�
 |---|---|---|
 | **1 — Sinal confiável e atômico no cliente** (esta entrega) | Todo escritor do painel grava o produto e incrementa `catalogVersion` na **mesma operação atômica** (`writeBatch`), com `FieldValue.increment(1)`; as chamadas separadas com erro engolido são removidas. Sem function no caminho. | D1 (nos escritores do cliente) |
 | 2 — Borda + cliente reagem à versão | Chave de cache da borda versionada (B1) e lojinha escutando `storeSettings/public` para refazer o fetch da projeção quando a versão muda (C1). | D2, D3 |
-| 3 — Feedback de propagação no painel | Estados "publicando/erro de propagação com retry" no painel, com eco de versão. | Feedback (spec PO §3) |
+| 3 — Feedback de propagação no painel | Estados "publicando/erro de propagação com retry" no painel, com eco de versão. **Invariante de permanência:** o estado `confirmed` (`na loja em Xs`) permanece visível por no mínimo **6s completos contados a partir da confirmação** (não do início do rastreamento), tanto em confirmação rápida (ex.: `0,5s`) quanto lenta (ex.: `5,9s`) ou via `verificar de novo` após o teto de 30s (`DISMISS_AFTER_MS = 6_000`). | Feedback (spec PO §3) |
 
 **Trigger `onWrite` em `storeProducts`:** registrado apenas como **desenho para fase posterior** — rede de segurança para escritores externos/futuros que escapem dos writers conhecidos, **fora do caminho crítico** (a propagação dos escritores do painel não depende dele, justamente pela restrição anti-cold-start). Não implementado nesta fase.
 

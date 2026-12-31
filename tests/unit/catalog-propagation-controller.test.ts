@@ -386,4 +386,117 @@ describe('catalogPropagationController (Fase 3 — fail-first)', () => {
 
     controller.dispose();
   });
+
+  it('(permanencia-a) confirmação rápida (0,5s) mantém selo confirmado por 6s completos pós-confirmação', async () => {
+    const { createCatalogPropagationController, DISMISS_AFTER_MS } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    let resolveVersion!: (v: CatalogVersionToken | null) => void;
+    let resolveProbe!: (v: CatalogVersionToken | null) => void;
+    const controller = createCatalogPropagationController({
+      readTargetVersion: vi.fn(() => new Promise<CatalogVersionToken | null>((resolve) => {
+        resolveVersion = resolve;
+      })),
+      probeEdgeVersion: vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>(
+        () => new Promise<CatalogVersionToken | null>((resolve) => {
+          resolveProbe = resolve;
+        }),
+      ),
+      onChange: () => {},
+    });
+
+    const trackPromise = controller.track('p1', { kind: 'single', label: 'Chinelo' });
+    // Confirmação rápida total: 200ms read + 300ms probe = 500ms
+    await vi.advanceTimersByTimeAsync(200);
+    resolveVersion(1101);
+    await trackPromise;
+    await vi.advanceTimersByTimeAsync(300);
+    resolveProbe(1101);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(controller.getEntries().p1).toMatchObject({
+      status: 'confirmed',
+      elapsedMs: 500,
+    });
+    expect(DISMISS_AFTER_MS).toBeGreaterThanOrEqual(6_000);
+
+    // Ainda presente aos 5,9s após a confirmação (NÃO pode sumir aos 2s nem aos 4s)
+    await vi.advanceTimersByTimeAsync(5_900);
+    expect(controller.getEntries().p1?.status).toBe('confirmed');
+
+    // Removido somente após completar os 6s pós-confirmação
+    await vi.advanceTimersByTimeAsync(100);
+    expect(controller.getEntries().p1).toBeUndefined();
+
+    controller.dispose();
+  });
+
+  it('(permanencia-b) confirmação lenta (5,9s) ainda mantém selo confirmado por 6s completos pós-confirmação', async () => {
+    const { createCatalogPropagationController } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    let echoed: CatalogVersionToken | null = 1200;
+    const controller = createCatalogPropagationController({
+      readTargetVersion: vi.fn().mockResolvedValue(1201),
+      probeEdgeVersion: vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+        .mockImplementation(async () => echoed),
+      onChange: () => {},
+    });
+
+    await controller.track('p1', { kind: 'single' });
+    // Passa para slow aos 2s e segue stale até perto de 5,9s
+    await vi.advanceTimersByTimeAsync(5_250);
+    expect(controller.getEntries().p1?.status).toBe('slow');
+
+    // Próxima sonda (em t=6000ms, ou ~5,9s+ de espera real) confirma
+    echoed = 1201;
+    await vi.advanceTimersByTimeAsync(750);
+    expect(controller.getEntries().p1?.status).toBe('confirmed');
+    const confirmElapsed = controller.getEntries().p1.elapsedMs;
+    expect(confirmElapsed).toBeGreaterThanOrEqual(5_900);
+
+    // 5,9s APÓS a confirmação (~11,9s desde startedAt): selo ainda visível
+    await vi.advanceTimersByTimeAsync(5_900);
+    expect(controller.getEntries().p1?.status).toBe('confirmed');
+
+    // Completa os 6s pós-confirmação: removido
+    await vi.advanceTimersByTimeAsync(100);
+    expect(controller.getEntries().p1).toBeUndefined();
+
+    controller.dispose();
+  });
+
+  it('(permanencia-c) confirmação via retry manual após teto de 30s também mantém 6s completos pós-confirmação', async () => {
+    const { createCatalogPropagationController, TIMEOUT_MS } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockResolvedValue(1300);
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion: vi.fn().mockResolvedValue(1301),
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    await controller.track('p1', { kind: 'single' });
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(controller.getEntries().p1?.status).toBe('unconfirmed');
+
+    probeEdgeVersion.mockResolvedValueOnce(1301);
+    await controller.retry('p1');
+    expect(controller.getEntries().p1?.status).toBe('confirmed');
+
+    await vi.advanceTimersByTimeAsync(5_900);
+    expect(controller.getEntries().p1?.status).toBe('confirmed');
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(controller.getEntries().p1).toBeUndefined();
+
+    controller.dispose();
+  });
 });
