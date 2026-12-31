@@ -125,7 +125,8 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   const [saving, setSaving] = useState(false);
   const saveLockRef = useRef(false);
   const [analyzingWithAi, setAnalyzingWithAi] = useState(false);
-  const [autoAiOnPhoto, setAutoAiOnPhoto] = useState(true);
+  const aiLockRef = useRef(false);
+  const dialogSessionRef = useRef(0);
   const [descTab, setDescTab] = useState<"editor" | "preview">("editor");
   const [galleryImages, setGalleryImages] = useState<StoreProductGalleryDraftImage[]>([]);
   const [galleryTouched, setGalleryTouched] = useState(false);
@@ -159,6 +160,8 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
+      dialogSessionRef.current += 1;
+      aiLockRef.current = false;
       return;
     }
 
@@ -167,6 +170,8 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
     previousEditingIdRef.current = editingProductId;
     if (!shouldInitialize) return;
 
+    dialogSessionRef.current += 1;
+    aiLockRef.current = false;
     if (editingProductId === null) setCreateDraftProductId(null);
     const currentEditing = editingRef.current;
     const categories = existingCategoriesRef.current;
@@ -219,7 +224,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   }, [open, editingProductId, editing?.galleryRevision, galleryTouched, galleryBaseRevision]);
 
   async function runAiAnalysis(source?: { file?: File | null; url?: string | null }) {
-    if (saving) return;
+    if (saving || aiLockRef.current) return;
     const cover = galleryImages[0];
     const targetFile = source?.file !== undefined ? source.file : cover?.file ?? null;
     const targetUrl = source?.url !== undefined ? source.url : cover?.url ?? null;
@@ -234,6 +239,8 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
       return;
     }
 
+    const session = dialogSessionRef.current;
+    aiLockRef.current = true;
     setAnalyzingWithAi(true);
     try {
       let imageBase64: string | undefined;
@@ -254,6 +261,8 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         currentCategory: form.category,
         currentDescription: form.description,
       });
+
+      if (dialogSessionRef.current !== session) return;
 
       setForm((prev) => {
         const next = { ...prev };
@@ -280,10 +289,14 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
 
       toast.success("Foto analisada e dados preenchidos com IA! ✨");
     } catch (err: any) {
+      if (dialogSessionRef.current !== session) return;
       console.error("Erro na análise por IA:", err);
       toast.error(err?.message || "Não foi possível analisar a foto com IA.");
     } finally {
-      setAnalyzingWithAi(false);
+      if (dialogSessionRef.current === session) {
+        aiLockRef.current = false;
+        setAnalyzingWithAi(false);
+      }
     }
   }
 
@@ -292,10 +305,11 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
     setGalleryTouched(true);
     galleryConflictRef.current = false;
     setGalleryConflict(false);
-    if (!canUseAi || !autoAiOnPhoto) return;
-    const nextKeys = new Set(nextImages.map((image) => image.key));
-    const addedImage = nextImages.find((image) => image.file && !galleryImages.some((current) => current.key === image.key));
-    if (addedImage?.file && nextKeys.has(addedImage.key)) runAiAnalysis({ file: addedImage.file });
+  }
+
+  function handleGalleryCoverChange(newCover: StoreProductGalleryDraftImage) {
+    if (!canUseAi || saving || aiLockRef.current) return;
+    runAiAnalysis({ file: newCover.file ?? null, url: newCover.url });
   }
 
   async function handleResolveGalleryConflict() {
@@ -523,26 +537,12 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         <DialogBody className="p-4 sm:p-6 space-y-4">
           <fieldset disabled={saving} className="contents" aria-label="Campos do produto">
           {/* Galeria de fotos da vitrine */}          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              {canUseAi && (
-                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    id="auto-ai-photo"
-                    checked={autoAiOnPhoto}
-                    onChange={(e) => setAutoAiOnPhoto(e.target.checked)}
-                    className="size-3.5 text-primary rounded cursor-pointer accent-primary shrink-0"
-                  />
-                  <Label htmlFor="auto-ai-photo" className="cursor-pointer text-[11px] font-medium flex items-center gap-1">
-                    <Sparkles size={11} className="text-primary" /> Auto-IA ao carregar
-                  </Label>
-                </div>
-              )}
-            </div>
             <StoreProductGalleryEditor
               images={galleryImages}
               disabled={saving || !canManageStorePhotos}
+              canClose={() => !saveLockRef.current}
               onChange={handleGalleryChange}
+              onCoverChange={handleGalleryCoverChange}
             />
             {galleryUploadProgress && (
               <p className="text-xs text-muted-foreground" role="status" aria-live="polite">{galleryUploadProgress}</p>

@@ -10,6 +10,7 @@ import {
 } from '../../utils/whatsapp';
 import type { CatalogProduct } from '../../pages/PublicCatalog';
 import { CatalogProductImage } from './CatalogProductImage';
+import { GalleryImageLightbox } from './GalleryImageLightbox';
 import {
   ResponsiveDialog,
   ResponsiveDialogClose,
@@ -82,6 +83,7 @@ export function CatalogProductPreviewModal({
   }, []);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [failedImageIds, setFailedImageIds] = useState<Set<string>>(() => new Set());
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const images = product?.images?.length
     ? product.images
@@ -92,6 +94,7 @@ export function CatalogProductPreviewModal({
   useEffect(() => {
     setCurrentImageIndex(0);
     setFailedImageIds(new Set());
+    setLightboxOpen(false);
   }, [product?.id]);
 
   if (!product) return null;
@@ -113,6 +116,7 @@ export function CatalogProductPreviewModal({
   }
 
   return (
+    <>
     <ResponsiveDialog
       open={Boolean(product)}
       onOpenChange={(open) => { if (!open) onClose(); }}
@@ -170,14 +174,21 @@ export function CatalogProductPreviewModal({
           onTouchEnd={handleTouchEnd}
         >
           {currentImage && !failedImageIds.has(currentImage.id) ? (
-            <img
-              src={currentImage.url}
-              alt={`${product.name}, foto ${currentIndex + 1} de ${images.length}`}
-              onError={() => setFailedImageIds((previous) => new Set(previous).add(currentImage.id))}
-              className="size-full object-cover"
-              decoding="async"
-              fetchPriority="high"
-            />
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(true)}
+              aria-label={`Ampliar foto ${currentIndex + 1} de ${images.length} de ${product.name}`}
+              className="block size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              <img
+                src={currentImage.url}
+                alt={`${product.name}, foto ${currentIndex + 1} de ${images.length}`}
+                onError={() => setFailedImageIds((previous) => new Set(previous).add(currentImage.id))}
+                className="size-full object-cover"
+                decoding="async"
+                fetchPriority="high"
+              />
+            </button>
           ) : currentImage ? (
             <div className="flex size-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground" role="img" aria-label={`Não foi possível carregar a foto ${currentIndex + 1} de ${images.length}`}>
               <ImageOff className="size-8" aria-hidden="true" />
@@ -367,5 +378,17 @@ export function CatalogProductPreviewModal({
         </div>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
+    <GalleryImageLightbox
+      open={lightboxOpen}
+      initialIndex={currentIndex}
+      onOpenChange={setLightboxOpen}
+      title={`Fotos de ${product.name}`}
+      images={images.map((image, index) => ({
+        id: image.id,
+        url: image.url,
+        alt: `${product.name}, foto ${index + 1} de ${images.length}`,
+      }))}
+    />
+  </>
   );
 }

@@ -123,6 +123,17 @@ describe('BulkStoreProductsDialog — caminhos de entrada de fotos', () => {
 
     const priceInput = document.body.querySelector('input[placeholder="0,00"]') as HTMLInputElement;
     await setInputValue(priceInput, '42,00');
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.enrichStoreProductWithAi).not.toHaveBeenCalled();
+
+    const analyzeBtn = document.body.querySelector<HTMLButtonElement>('button[title="Analisar foto com IA"]')!;
+    expect(analyzeBtn).toBeTruthy();
+    await act(async () => {
+      analyzeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
     await vi.waitFor(() => expect(mocks.enrichStoreProductWithAi).toHaveBeenCalledTimes(1));
 
     const publish = () => Array.from(document.body.querySelectorAll('button'))
