@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   httpsCallable: vi.fn(() => mocks.commitCallable),
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
   randomCounter: 0,
+  // Sentinela do incremento atômico de catalogVersion (Fase 1 — status em
+  // tempo real): a versão sobe dentro do mesmo batch da escrita do produto.
+  increment: (n: number) => ({ __incrementSentinel: n }),
 }));
 
 vi.mock('../../src/contexts/AuthContext', () => ({
@@ -36,14 +39,19 @@ vi.mock('firebase/firestore', () => ({
   orderBy: vi.fn(),
   onSnapshot: vi.fn(),
   writeBatch: vi.fn(() => {
-    const ops: Array<{ ref: any; data: any }> = [];
+    const ops: Array<{ type: 'update' | 'set'; ref: any; data: any; options?: any }> = [];
     return {
-      update: (ref: any, data: any) => ops.push({ ref, data }),
+      update: (ref: any, data: any) => ops.push({ type: 'update', ref, data }),
+      set: (ref: any, data: any, options?: any) => ops.push({ type: 'set', ref, data, options }),
       commit: async () => {
-        for (const op of ops) await mocks.updateDoc(op.ref, op.data);
+        for (const op of ops) {
+          if (op.type === 'set') await mocks.setDoc(op.ref, op.data, op.options);
+          else await mocks.updateDoc(op.ref, op.data);
+        }
       },
     };
   }),
+  increment: mocks.increment,
   Timestamp: { now: () => ({ seconds: 1700000000, nanoseconds: 0 }) },
 }));
 vi.mock('firebase/functions', () => ({
@@ -168,7 +176,7 @@ describe('Diagnóstico: produto com 4 fotos pausado → ativo em UMA salvada', (
     expect(mocks.commitCallable).not.toHaveBeenCalled();
     expect(mocks.setDoc).toHaveBeenCalledWith(
       { path: 'storeSettings/public', id: 'public' },
-      expect.objectContaining({ catalogVersion: expect.any(Number) }),
+      expect.objectContaining({ catalogVersion: { __incrementSentinel: 1 } }),
       { merge: true },
     );
     expect(onOpenChange).toHaveBeenCalledWith(false);

@@ -64,6 +64,27 @@ service cloud.firestore {
       );
     }
 
+    // União dos perfis que escrevem em storeProducts: admin, store:true e as
+    // permissões granulares storeProducts.create/.edit/.delete. É exatamente o
+    // conjunto autorizado a subir catalogVersion em storeSettings/public
+    // (Fase 1 — status em tempo real): quem não escreve produto não está aqui.
+    function canWriteStoreProducts() {
+      return isAdmin()
+        || getEmployeePermissions().get('store', false) == true
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'create')
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'edit')
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'delete');
+    }
+
+    // Update restrito ao sinal da Fase 1: SOMENTE catalogVersion muda e o novo
+    // valor é exatamente o anterior + 1. O motor de Rules resolve o transform
+    // FieldValue.increment(1) em request.resource.data, então a escrita do
+    // cliente passa; salto arbitrário, regressão e deleteField não passam.
+    function isCatalogVersionOnlyUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['catalogVersion'])
+        && request.resource.data.get('catalogVersion', 0) == resource.data.get('catalogVersion', 0) + 1;
+    }
+
     function canUpdateCatalogOrderStatus() {
       return canManageCatalogOrders()
         && resource.data.get('status', '') != 'converted'
@@ -1025,6 +1046,24 @@ service cloud.firestore {
         || getEmployeePermissions().get('store', false) == true
         || getEmployeePermissions().get('settings', false) == true
       );
+      // Fase 1 (status em tempo real): o incremento de catalogVersion viaja no
+      // MESMO writeBatch da escrita do produto. Perfis granulares de produto
+      // (storeProducts.create/.edit/.delete, sem store/settings) precisam desta
+      // perna — restrita ao documento 'public', SOMENTE ao campo catalogVersion
+      // e ao passo exato de +1. Nenhum outro campo ou documento é alcançado,
+      // e delete continua exclusivo do caminho amplo acima.
+      allow update: if docId == 'public'
+        && isActiveUser()
+        && canWriteStoreProducts()
+        && isCatalogVersionOnlyUpdate();
+      // Documento 'public' ainda inexistente (ambiente novo): a mesma perna
+      // pode criá-lo contendo apenas catalogVersion == 1, que é o resultado
+      // do increment(1) inicial do cliente.
+      allow create: if docId == 'public'
+        && isActiveUser()
+        && canWriteStoreProducts()
+        && request.resource.data.keys().hasOnly(['catalogVersion'])
+        && request.resource.data.get('catalogVersion', 0) == 1;
     }
 
     // Regras para catálogo de produtos da lojinha pública (storeProducts)

@@ -8,11 +8,9 @@
 import {
   collection,
   doc,
-  addDoc,
   getDoc,
-  setDoc,
   getDocs,
-  updateDoc,
+  increment,
   onSnapshot,
   query,
   orderBy,
@@ -209,12 +207,23 @@ class FirebaseStoreProductService {
     }
   }
 
-  private async bumpCatalogVersion(): Promise<void> {
-    await setDoc(
+  /**
+   * Registra o incremento de `catalogVersion` no MESMO batch da escrita do
+   * produto (Fase 1 — status em tempo real). O sinal de invalidação do
+   * catálogo é consequência atômica da gravação: ou os dois pousam juntos,
+   * ou nenhum dos dois pousa — nunca existe produto gravado sem versão
+   * subida, nem versão subida sem o produto. O incremento usa o
+   * `FieldValue.increment(1)` do Firestore (atômico e monotônico sob
+   * concorrência), nunca ler-e-escrever um valor calculado pelo cliente.
+   * Falha do commit se propaga para o chamador: erro de propagação
+   * silencioso é defeito (spec catalog-status-realtime, D1/CA-6).
+   */
+  private addCatalogVersionIncrement(batch: ReturnType<typeof writeBatch>): void {
+    batch.set(
       doc(db, 'storeSettings', 'public'),
-      { catalogVersion: Date.now() },
+      { catalogVersion: increment(1) },
       { merge: true }
-    ).catch(() => {});
+    );
   }
 
   private buildStoreProductPayload(data: Partial<StoreProduct>) {
@@ -306,14 +315,28 @@ class FirebaseStoreProductService {
         if (!sameCreatePayload(existingData, payload)) {
           throw new Error('Este rascunho já criou um produto com dados diferentes. Abra o produto existente para salvar novas alterações.');
         }
-        if (!('images' in existingData) && !('galleryRevision' in existingData)) await this.bumpCatalogVersion();
+        if (!('images' in existingData) && !('galleryRevision' in existingData)) {
+          // Recuperação de uma criação cuja confirmação se perdeu: o produto
+          // já existe, mas foi criado por um caminho que não subiu a versão.
+          // O incremento é a única escrita desta chamada e vai sozinho no
+          // batch — a falha do commit agora é visível, não mais engolida.
+          const batch = writeBatch(db);
+          this.addCatalogVersionIncrement(batch);
+          await batch.commit();
+        }
         return this.mapDoc(productRef.id, existingData);
       }
-      await setDoc(productRef, payload);
+      const batch = writeBatch(db);
+      batch.set(productRef, payload);
+      this.addCatalogVersionIncrement(batch);
+      await batch.commit();
     } else {
-      productRef = await addDoc(collection(db, STORE_PRODUCTS_COLLECTION), payload);
+      productRef = doc(collection(db, STORE_PRODUCTS_COLLECTION));
+      const batch = writeBatch(db);
+      batch.set(productRef, payload);
+      this.addCatalogVersionIncrement(batch);
+      await batch.commit();
     }
-    await this.bumpCatalogVersion();
     return this.mapDoc(productRef.id, payload);
   }
 
@@ -399,8 +422,10 @@ class FirebaseStoreProductService {
     }
     sanitized.updatedAt = Timestamp.now();
     if (imageUrl === undefined && Object.keys(sanitized).length > 1) {
-      await updateDoc(doc(db, STORE_PRODUCTS_COLLECTION, id), sanitized);
-      await this.bumpCatalogVersion();
+      const batch = writeBatch(db);
+      batch.update(doc(db, STORE_PRODUCTS_COLLECTION, id), sanitized);
+      this.addCatalogVersionIncrement(batch);
+      await batch.commit();
     }
     if (imageUrl !== undefined) {
       const productSnapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
@@ -421,12 +446,14 @@ class FirebaseStoreProductService {
   }
 
   async toggleStoreProductActive(id: string, active: boolean): Promise<void> {
-    await updateDoc(doc(db, STORE_PRODUCTS_COLLECTION, id), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, STORE_PRODUCTS_COLLECTION, id), {
       active,
       status: active ? 'active' : 'hidden',
       updatedAt: Timestamp.now(),
     });
-    await this.bumpCatalogVersion();
+    this.addCatalogVersionIncrement(batch);
+    await batch.commit();
   }
 
   
@@ -445,10 +472,13 @@ class FirebaseStoreProductService {
           updatedAt: Timestamp.now(),
         });
       });
+      // Cada chunk carrega o próprio incremento no mesmo commit: nenhuma
+      // escrita de produto pousa sem a versão subir junto, mesmo se um
+      // chunk vizinho falhar depois.
+      this.addCatalogVersionIncrement(b);
       await b.commit();
     });
     await Promise.all(promises);
-    await this.bumpCatalogVersion();
   }
 
   async bulkToggleActive(ids: string[], active: boolean): Promise<void> {
@@ -468,9 +498,9 @@ class FirebaseStoreProductService {
           updatedAt: now,
         });
       }
+      this.addCatalogVersionIncrement(batch);
       await batch.commit();
     }
-    await this.bumpCatalogVersion();
   }
 
   async bulkDeleteStoreProducts(ids: string[]): Promise<void> {

@@ -56,6 +56,7 @@ vi.mock('firebase/firestore', () => ({
   Timestamp: mocks.Timestamp,
   writeBatch: mocks.writeBatch,
   runTransaction: mocks.runTransaction,
+  increment: (n: number) => ({ __incrementSentinel: n }),
 }));
 vi.mock('../../src/services/firebaseStorageService', () => ({
   firebaseStorageService: {
