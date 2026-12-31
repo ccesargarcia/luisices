@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ImagePlus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/button';
 import { SafeImg } from '../SafeMedia';
+import { GalleryImageLightbox } from '../catalog/GalleryImageLightbox';
 import { secureRandomId } from '../../utils/random';
 
 export interface StoreProductGalleryDraftImage {
@@ -16,7 +17,9 @@ export interface StoreProductGalleryDraftImage {
 interface StoreProductGalleryEditorProps {
   images: StoreProductGalleryDraftImage[];
   disabled?: boolean;
+  canClose?: () => boolean;
   onChange: (images: StoreProductGalleryDraftImage[]) => void;
+  onCoverChange?: (newCover: StoreProductGalleryDraftImage) => void;
 }
 
 const MAX_IMAGES = 6;
@@ -27,9 +30,22 @@ const ACCEPTED_TYPES = new Set([
 ]);
 const ACCEPTED_EXTENSIONS = /\.(jpe?g|png|webp|heic|heif)$/i;
 
-export function StoreProductGalleryEditor({ images, disabled = false, onChange }: StoreProductGalleryEditorProps) {
+export function StoreProductGalleryEditor({
+  images,
+  disabled = false,
+  canClose,
+  onChange,
+  onCoverChange,
+}: StoreProductGalleryEditorProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const objectUrlsRef = useRef(new Set<string>());
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    if (images.length === 0) setLightboxIndex(null);
+    else if (lightboxIndex >= images.length) setLightboxIndex(images.length - 1);
+  }, [images.length, lightboxIndex]);
 
   useEffect(() => () => {
     objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
@@ -66,6 +82,9 @@ export function StoreProductGalleryEditor({ images, disabled = false, onChange }
     const next = [...images];
     [next[index], next[target]] = [next[target], next[index]];
     onChange(next);
+    if ((index === 0 || target === 0) && next[0]) {
+      onCoverChange?.(next[0]);
+    }
   }
 
   function remove(index: number) {
@@ -94,8 +113,15 @@ export function StoreProductGalleryEditor({ images, disabled = false, onChange }
           {images.map((image, index) => (
             <li key={image.key} className="min-w-0 overflow-hidden rounded-xl border border-glass-border bg-card">
               <div className="relative aspect-square bg-muted">
-                <SafeImg src={image.url} alt={`${index === 0 ? 'Capa' : 'Foto'} do produto, posição ${index + 1}`} className="size-full object-cover" />
-                <span className="absolute left-2 top-2 rounded-full bg-background/90 px-2 py-1 text-[10px] font-semibold text-foreground shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => setLightboxIndex(index)}
+                  aria-label={`Ampliar foto ${index + 1} de ${images.length}`}
+                  className="block size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <SafeImg src={image.url} alt={`${index === 0 ? 'Capa' : 'Foto'} do produto, posição ${index + 1}`} className="size-full object-cover" />
+                </button>
+                <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-background/90 px-2 py-1 text-[10px] font-semibold text-foreground shadow-sm">
                   {index === 0 ? 'Capa' : `Foto ${index + 1}`}
                 </span>
               </div>
@@ -160,6 +186,19 @@ export function StoreProductGalleryEditor({ images, disabled = false, onChange }
         {images.length ? `Adicionar fotos (${MAX_IMAGES - images.length} restantes)` : 'Adicionar fotos'}
       </Button>
       <p className="text-[11px] text-muted-foreground">JPG, PNG, WebP, HEIC ou HEIF; até 8 MB por foto antes da otimização.</p>
+
+      <GalleryImageLightbox
+        open={lightboxIndex !== null}
+        initialIndex={lightboxIndex ?? 0}
+        canClose={canClose}
+        onOpenChange={(nextOpen) => { if (!nextOpen) setLightboxIndex(null); }}
+        title="Fotos do produto"
+        images={images.map((image, index) => ({
+          id: image.key,
+          url: image.url,
+          alt: `${index === 0 ? 'Capa' : 'Foto'} do produto, posição ${index + 1}`,
+        }))}
+      />
     </section>
   );
 }

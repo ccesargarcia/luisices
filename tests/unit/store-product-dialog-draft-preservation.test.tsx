@@ -120,7 +120,6 @@ describe('rascunho do produto aberto', () => {
       revokeObjectURL: vi.fn(),
     });
     await act(async () => root!.render(<StoreProductDialog open onOpenChange={vi.fn()} editing={product} existingCategories={['Papelaria']} />));
-    await act(async () => container!.querySelector<HTMLInputElement>('#auto-ai-photo')!.click());
 
     const file = new File(['photo'], 'new.webp', { type: 'image/webp' });
     const input = container!.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -170,7 +169,6 @@ describe('rascunho do produto aberto', () => {
       revokeObjectURL: vi.fn(),
     });
     await act(async () => root!.render(<StoreProductDialog open onOpenChange={vi.fn()} editing={product} existingCategories={['Papelaria']} />));
-    await act(async () => container!.querySelector<HTMLInputElement>('#auto-ai-photo')!.click());
     const input = container!.querySelector<HTMLInputElement>('input[type="file"]')!;
     const saveButton = () => Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.includes('Salvar Alterações'))!;
 
@@ -208,7 +206,6 @@ describe('rascunho do produto aberto', () => {
       revokeObjectURL: vi.fn(),
     });
     await act(async () => root!.render(<StoreProductDialog open onOpenChange={vi.fn()} existingCategories={['Papelaria']} />));
-    await act(async () => container!.querySelector<HTMLInputElement>('#auto-ai-photo')!.click());
     const nameInput = container!.querySelector<HTMLInputElement>('#sp-name')!;
     const priceInput = container!.querySelector<HTMLInputElement>('#sp-price')!;
     await act(async () => {
@@ -253,7 +250,6 @@ describe('rascunho do produto aberto', () => {
       revokeObjectURL: vi.fn(),
     });
     await act(async () => root!.render(<StoreProductDialog open onOpenChange={vi.fn()} existingCategories={['Papelaria']} />));
-    await act(async () => container!.querySelector<HTMLInputElement>('#auto-ai-photo')!.click());
     const nameInput = container!.querySelector<HTMLInputElement>('#sp-name')!;
     const priceInput = container!.querySelector<HTMLInputElement>('#sp-price')!;
     await act(async () => {
@@ -296,7 +292,6 @@ describe('rascunho do produto aberto', () => {
       revokeObjectURL: vi.fn(),
     });
     await act(async () => root!.render(<StoreProductDialog open onOpenChange={vi.fn()} editing={product} existingCategories={['Papelaria']} />));
-    await act(async () => container!.querySelector<HTMLInputElement>('#auto-ai-photo')!.click());
     const input = container!.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, 'files', { configurable: true, value: [new File(['local'], 'local.webp', { type: 'image/webp' })] });
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
