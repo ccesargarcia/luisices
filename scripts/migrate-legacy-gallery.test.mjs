@@ -4,8 +4,11 @@ import {
   applyProductPlan,
   buildMigrationPlan,
   canonicalPathFor,
+  canonicalSaveOptions,
   decideCommit,
   deterministicAssetId,
+  hasCanonicalMetadata,
+  recordLedgerEntry,
 } from './migrate-legacy-gallery.mjs';
 
 const PRIMARY = 'papelaria-dashboard.firebasestorage.app';
@@ -112,4 +115,58 @@ test('apply: caminho feliz copia tudo e commita', async () => {
     commit: async () => 'committed',
   });
   assert.equal(result.status, 'migrated');
+});
+
+test('achado 1: save() aninha a metadata em metadata.metadata e a verificação a lê de lá', () => {
+  const copy = { assetId: 'a'.repeat(32), userId: 'dono1', legacyPath: LEGACY };
+  const options = canonicalSaveOptions(copy, 'abc123');
+  assert.equal(options.contentType, 'image/webp');
+  assert.deepEqual(options.metadata, { metadata: { productId: 'abc123', assetId: copy.assetId, userId: 'dono1', migratedFrom: LEGACY } });
+  assert.equal(hasCanonicalMetadata({ contentType: 'image/webp', metadata: { productId: 'abc123', assetId: copy.assetId, userId: 'dono1' } }, 'abc123', copy), true);
+  // Metadata plana (formato errado) NÃO confere:
+  assert.equal(hasCanonicalMetadata({ contentType: 'image/webp', productId: 'abc123', assetId: copy.assetId, userId: 'dono1' }, 'abc123', copy), false);
+  assert.equal(hasCanonicalMetadata({ contentType: 'image/jpeg', metadata: { productId: 'abc123', assetId: copy.assetId, userId: 'dono1' } }, 'abc123', copy), false);
+});
+
+test('achado 2: images vazio com imageUrl=A e photoUrl=B — capa entra primeiro, as duas preservadas', () => {
+  const product = { id: 'abc123', galleryRevision: 1, images: [], imageUrl: `https://cdn.luisices.com.br/${LEGACY}`, photoUrl: `https://cdn.luisices.com.br/${LEGACY2}` };
+  const plan = buildMigrationPlan(product, indexOf([[LEGACY, [PRIMARY], 'dono1'], [LEGACY2, [PRIMARY], 'dono1']]), COLLECTED);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.copies.length, 2);
+  assert.equal(plan.newImages.length, 2);
+  assert.equal(plan.newImages[0].storagePath, canonicalPathFor('abc123', deterministicAssetId('abc123', LEGACY)));
+  assert.equal(plan.newImages[1].storagePath, canonicalPathFor('abc123', deterministicAssetId('abc123', LEGACY2)));
+  assert.equal(plan.imageUrlAction.url, plan.newImages[0].url);
+  assert.equal(plan.photoUrlAbsorbed, true);
+});
+
+test('achado 3: alias não verificado com o mesmo caminho de referência válida pula o produto', () => {
+  const product = {
+    id: 'abc123',
+    images: [{ id: 'x1', url: `https://cdn.luisices.com.br/${LEGACY}`, storagePath: null }],
+    imageUrl: `https://cdn-dev.luisices.com.br/${LEGACY}`,
+    photoUrl: null,
+  };
+  const plan = buildMigrationPlan(product, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);
+  assert.equal(plan.status, 'skip');
+  assert.match(plan.skipReasons.join(' '), /cdn-dev/);
+});
+
+test('achado 4: falha de commit vira failed-commit (sem derrubar o run) e o ledger persiste a cada produto', async () => {
+  const plan = { productId: 'abc123', copies: [{ legacyPath: LEGACY, canonicalPath: CANON }] };
+  const result = await applyProductPlan(plan, {
+    copyObject: async () => ({ copied: true, alreadyExisted: false }),
+    commit: async () => { throw new Error('transaction aborted'); },
+  });
+  assert.equal(result.status, 'failed-commit');
+  assert.match(result.error, /transaction aborted/);
+
+  const persisted = [];
+  const ledger = { entries: [], totals: null };
+  recordLedgerEntry(ledger, { productId: 'p1', status: 'migrated' }, (current) => persisted.push(structuredClone(current)));
+  recordLedgerEntry(ledger, { productId: 'p2', status: 'failed-commit' }, (current) => persisted.push(structuredClone(current)));
+  assert.equal(persisted.length, 2);
+  assert.equal(persisted[0].entries.length, 1);
+  assert.equal(persisted[1].entries.length, 2);
+  assert.deepEqual(persisted[1].totals, { attempted: 2, migrated: 1, skippedConflict: 0, failedCopy: 0, failedCommit: 1 });
 });

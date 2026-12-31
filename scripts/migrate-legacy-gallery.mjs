@@ -184,9 +184,14 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
     const classified = classifyReference({ url: alias, storagePath: null });
     if (classified.kind !== 'legacy') continue;
     sawLegacy = true;
-    if (classified.path && copyByPath.has(classified.path)) continue;
+    // TODA referência passa pela validação de alvo ANTES de qualquer
+    // deduplicação: um alias com o mesmo caminho de uma referência válida,
+    // mas com alvo não verificado (cdn-dev, bucket não coletado, divergente),
+    // pula o produto pra revisão manual — a deduplicação vale só pro
+    // trabalho de cópia, nunca pra validação.
+    const isNewCopy = !(classified.path && copyByPath.has(classified.path));
     const copy = handleLegacyRef(classified);
-    if (copy) aliasCopies.push(copy);
+    if (copy && isNewCopy) aliasCopies.push(copy);
   }
 
   if (!sawLegacy && plan.status === 'ready') {
@@ -194,21 +199,25 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
     return plan;
   }
 
-  // imageUrl (alias) com images vazio: a cópia do alias vira a imageUrl.
-  let aliasCoverUrl = null;
+  // Aliases fora de images: a cópia do alias entra na galeria pra foto não
+  // se perder quando o commit remover os aliases. Com images VAZIO, a cópia
+  // da CAPA (imageUrl) entra PRIMEIRO — ela vira images[0] e continua sendo
+  // a imageUrl; o segundo alias (photoUrl) é absorvido depois dela. As duas
+  // fotos ficam preservadas e a capa original não muda.
   const imageUrlClass = typeof product.imageUrl === 'string' && product.imageUrl
     ? classifyReference({ url: product.imageUrl, storagePath: null }) : null;
   const photoUrlClass = typeof product.photoUrl === 'string' && product.photoUrl
     ? classifyReference({ url: product.photoUrl, storagePath: null }) : null;
-  for (const copy of aliasCopies) {
-    if (newImages.length === 0 && imageUrlClass?.path === copy.legacyPath) {
-      aliasCoverUrl = copy.newUrl;
-    } else if (!pathsInImages.has(copy.canonicalPath)) {
-      // photoUrl único (ou imageUrl órfã com galeria existente): a foto entra
-      // na galeria pra não se perder quando o alias for removido.
-      newImages.push({ id: copy.assetId, url: copy.newUrl, storagePath: copy.canonicalPath });
-      if (photoUrlClass?.path === copy.legacyPath) plan.photoUrlAbsorbed = true;
-    }
+  const orderedAliasCopies = [...aliasCopies].sort((a, b) => {
+    const aCover = imageUrlClass?.path === a.legacyPath ? 0 : 1;
+    const bCover = imageUrlClass?.path === b.legacyPath ? 0 : 1;
+    return aCover - bCover;
+  });
+  for (const copy of orderedAliasCopies) {
+    if (pathsInImages.has(copy.canonicalPath)) continue;
+    newImages.push({ id: copy.assetId, url: copy.newUrl, storagePath: copy.canonicalPath });
+    pathsInImages.add(copy.canonicalPath);
+    if (photoUrlClass?.path === copy.legacyPath) plan.photoUrlAbsorbed = true;
   }
 
   if (newImages.length > MAX_GALLERY_IMAGES) {
@@ -219,13 +228,39 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = []) 
   if (newImages.length > 0) {
     const first = newImages[0];
     plan.imageUrlAction = { type: 'set', url: typeof first === 'string' ? first : first.url };
-  } else if (aliasCoverUrl) {
-    plan.imageUrlAction = { type: 'set', url: aliasCoverUrl };
   } else {
     plan.imageUrlAction = { type: 'delete' };
   }
   if (plan.skipReasons.length > 0) plan.status = 'skip';
   return plan;
+}
+
+
+/**
+ * Opções do save() da cópia canônica: a metadata customizada da galeria vai
+ * ANINHADA em metadata.metadata (é de lá que o assertStorageObjectsExist lê
+ * productId/assetId/userId) — campos de topo do recurso não viram metadata.
+ */
+export function canonicalSaveOptions(copy, productId) {
+  return {
+    contentType: 'image/webp',
+    metadata: {
+      metadata: {
+        productId,
+        assetId: copy.assetId,
+        userId: copy.userId,
+        migratedFrom: copy.legacyPath,
+      },
+    },
+  };
+}
+
+/** A metadata retornada do objeto confere com a canônica esperada? */
+export function hasCanonicalMetadata(metadata, productId, copy) {
+  return metadata?.contentType === 'image/webp'
+    && metadata?.metadata?.productId === productId
+    && metadata?.metadata?.assetId === copy.assetId
+    && Boolean(metadata?.metadata?.userId);
 }
 
 /** Decisão pura do commit: revisão atual confere com a esperada? */
@@ -249,9 +284,34 @@ export async function applyProductPlan(plan, deps) {
       return { productId: plan.productId, status: 'failed-copy', error: String(error?.message || error), copies: copyResults };
     }
   }
-  const outcome = await deps.commit(plan);
+  let outcome;
+  try {
+    outcome = await deps.commit(plan);
+  } catch (error) {
+    // Falha de commit (transação rejeitada, rede) NÃO derruba o run: vira
+    // entrada de ledger failed-commit e os demais produtos continuam.
+    return { productId: plan.productId, status: 'failed-commit', error: String(error?.message || error), copies: copyResults };
+  }
   if (outcome === 'committed') return { productId: plan.productId, status: 'migrated', copies: copyResults };
   return { productId: plan.productId, status: outcome, copies: copyResults };
+}
+
+/**
+ * Registra uma entrada no ledger e PERSISTE na hora (persist = escrita do
+ * ledger inteiro até aqui). Uma rejeição no meio do run ou o timeout do job
+ * não apaga o registro dos produtos já processados.
+ */
+export function recordLedgerEntry(ledger, entry, persist) {
+  ledger.entries.push(entry);
+  ledger.totals = {
+    attempted: ledger.entries.length,
+    migrated: ledger.entries.filter((e) => e.status === 'migrated').length,
+    skippedConflict: ledger.entries.filter((e) => e.status === 'skipped-conflict').length,
+    failedCopy: ledger.entries.filter((e) => e.status === 'failed-copy').length,
+    failedCommit: ledger.entries.filter((e) => e.status === 'failed-commit').length,
+  };
+  persist(ledger);
+  return ledger;
 }
 
 function parseCliArgs(argv) {
@@ -362,7 +422,9 @@ async function main() {
   const transcodeToWebp = async (buffer) =>
     sharp(buffer).rotate().resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
 
-  const ledger = { projectId: project, mode, generatedAt: new Date().toISOString(), batchSize, entries: [] };
+  const ledgerPath = `${outDir}/ledger-migracao-fotos-legadas.json`;
+  const ledger = { projectId: project, mode, generatedAt: new Date().toISOString(), batchSize, entries: [], totals: { attempted: 0, migrated: 0, skippedConflict: 0, failedCopy: 0, failedCommit: 0 } };
+  writeJson(ledgerPath, ledger);
   const readyPlans = plans.filter((p) => p.status === 'ready').slice(0, batchSize);
   const byId = new Map(products.map((p) => [p.id, p]));
 
@@ -383,19 +445,19 @@ async function main() {
         const [exists] = await target.exists();
         if (exists) {
           const [metadata] = await target.getMetadata();
-          if (metadata.contentType === 'image/webp'
-            && metadata.metadata?.productId === plan.productId
-            && metadata.metadata?.assetId === copy.assetId
-            && metadata.metadata?.userId) {
+          if (hasCanonicalMetadata(metadata, plan.productId, copy)) {
             return { copied: false, alreadyExisted: true };
           }
         }
         const [buffer] = await storage.bucket(copy.sourceBucket).file(copy.legacyPath).download();
         const webp = await transcodeToWebp(buffer);
-        await target.save(webp, {
-          contentType: 'image/webp',
-          metadata: { productId: plan.productId, assetId: copy.assetId, userId: copy.userId, migratedFrom: copy.legacyPath },
-        });
+        await target.save(webp, canonicalSaveOptions(copy, plan.productId));
+        // Verificação pós-cópia: sem a metadata canônica conferida no objeto
+        // gravado, o produto NÃO é commitado (a galeria rejeitaria a foto).
+        const [savedMetadata] = await target.getMetadata();
+        if (!hasCanonicalMetadata(savedMetadata, plan.productId, copy)) {
+          throw new Error(`metadata canônica não conferida após a cópia de ${copy.canonicalPath}`);
+        }
         return { copied: true, alreadyExisted: false };
       },
       commit: async (currentPlan) => {
@@ -431,17 +493,10 @@ async function main() {
     if (result.status === 'migrated') {
       entry.after = { images: plan.newImages, imageUrl: plan.imageUrlAction?.type === 'set' ? plan.imageUrlAction.url : null, photoUrl: null, galleryRevision: plan.expectedRevision + 1 };
     }
-    ledger.entries.push(entry);
+    recordLedgerEntry(ledger, entry, (current) => writeJson(ledgerPath, current));
     console.log(`${plan.productId}: ${result.status}`);
   }
 
-  ledger.totals = {
-    attempted: ledger.entries.length,
-    migrated: ledger.entries.filter((e) => e.status === 'migrated').length,
-    skippedConflict: ledger.entries.filter((e) => e.status === 'skipped-conflict').length,
-    failedCopy: ledger.entries.filter((e) => e.status === 'failed-copy').length,
-  };
-  writeJson(`${outDir}/ledger-migracao-fotos-legadas.json`, ledger);
   console.log(JSON.stringify({ totals, apply: ledger.totals }, null, 2));
 }
 
