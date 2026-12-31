@@ -129,6 +129,12 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
                 category: { stringValue: 'Cadernos' },
                 status: { stringValue: 'active' },
                 leadTimeDays: { integerValue: '7' },
+                imageUrl: { stringValue: 'https://old.example/cover.webp' },
+                images: { arrayValue: { values: [
+                  { mapValue: { fields: { id: { stringValue: 'edge-cover' }, url: { stringValue: 'https://cdn.luisices.com.br/cover.webp' }, storagePath: { stringValue: 'store/products/private-cover.webp' } } } },
+                  { mapValue: { fields: { id: { stringValue: 'edge-detail' }, url: { stringValue: 'https://cdn.luisices.com.br/detail.webp' }, storagePath: { stringValue: 'store/products/private-detail.webp' } } } },
+                  { mapValue: { fields: { id: { stringValue: 'edge-http' }, url: { stringValue: 'http://unsafe.example/image.webp' }, storagePath: { nullValue: null } } } },
+                ] } },
               },
             },
           },
@@ -139,6 +145,30 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
                 name: { stringValue: 'Oculto' },
                 price: { doubleValue: 10 },
                 active: { booleanValue: false },
+              },
+            },
+          },
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/legacy-http',
+              fields: {
+                name: { stringValue: 'Capa HTTP antiga' },
+                price: { doubleValue: 10 },
+                status: { stringValue: 'active' },
+                imageUrl: { stringValue: 'http://unsafe.example/old.jpg' },
+              },
+            },
+          },
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/empty-gallery',
+              fields: {
+                name: { stringValue: 'Galeria removida' },
+                price: { doubleValue: 10 },
+                status: { stringValue: 'active' },
+                photoUrl: { stringValue: 'https://cdn.luisices.com.br/removed.webp' },
+                galleryRevision: { integerValue: '2' },
+                images: { arrayValue: { values: [] } },
               },
             },
           },
@@ -162,7 +192,7 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
     expect(res.headers.get('X-Edge-Cache')).toBe('MISS');
     expect(res.headers.get('Cache-Control')).toContain('max-age=60');
     const body = await res.json();
-    expect(body.products).toHaveLength(1);
+    expect(body.products).toHaveLength(3);
     expect(body.products[0]).toMatchObject({
       id: 'prod-1',
       name: 'Caderno Artesanal',
@@ -170,12 +200,32 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
       category: 'Cadernos',
       leadTimeDays: 7,
       status: 'active',
+      imageUrl: 'https://cdn.luisices.com.br/cover.webp',
+      images: [
+        { id: 'edge-cover', url: 'https://cdn.luisices.com.br/cover.webp' },
+        { id: 'edge-detail', url: 'https://cdn.luisices.com.br/detail.webp' },
+      ],
     });
+    expect(body.products[1]).toMatchObject({ id: 'legacy-http', imageUrl: '', images: [] });
+    expect(body.products[2]).toMatchObject({ id: 'empty-gallery', imageUrl: '', images: [] });
+    expect(JSON.stringify(body.products)).not.toContain('storagePath');
+    expect(JSON.stringify(body.products)).not.toContain('private-');
     expect(body.storefrontSettings).toMatchObject({
       storePublished: true,
       catalogBanner: 'https://cdn.luisices.com.br/banner.webp',
     });
     expect(body.storefrontSettings).not.toHaveProperty('privateApiKey');
+
+    const devResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://loja.dev.luisices.com.br' },
+    }), {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+    expect(devResponse.status).toBe(200);
+    const devBody = await devResponse.json();
+    expect(devBody.products[0].images).toEqual(body.products[0].images);
   });
 
   it('faz fallback transparente ao upstream Vercel para /api/public-catalog-products sem Service Account', async () => {

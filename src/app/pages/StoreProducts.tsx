@@ -3,6 +3,7 @@ import { BulkStoreProductsDialog } from '../components/store/BulkStoreProductsDi
 import { StoreProductDialog } from '../components/store/StoreProductDialog';
 import { CatalogProductImage } from '../components/catalog/CatalogProductImage';
 import { ImportFromAtelierDialog } from '../components/store/ImportFromAtelierDialog';
+import { SingleDeleteStoreProductDialog } from '../components/store/SingleDeleteStoreProductDialog';
 import { useState, useEffect, useMemo } from 'react';
 import { cn } from '../components/ui/utils';
 import { formatCurrency } from '../utils/currency';
@@ -22,16 +23,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '../components/ui/alert-dialog';
 import {
   Plus,
   Images,
@@ -145,9 +136,18 @@ export function StoreProducts() {
   const canCreate = userProfile?.role === 'admin' || userProfile?.permissions?.storeProducts?.create || userProfile?.permissions?.store;
   const canEdit = userProfile?.role === 'admin' || userProfile?.permissions?.storeProducts?.edit || userProfile?.permissions?.store;
   const canDelete = userProfile?.role === 'admin' || userProfile?.permissions?.storeProducts?.delete;
+  const canViewProducts = userProfile?.role === 'admin'
+    || userProfile?.permissions?.storeProducts?.view
+    || userProfile?.permissions?.storeProducts?.edit
+    || userProfile?.permissions?.store;
 
   // Escuta produtos da vitrine em tempo real
   useEffect(() => {
+    if (!canViewProducts) {
+      setStoreProducts([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const unsub = firebaseStoreProductService.subscribeToStoreProducts(
       (list) => {
@@ -166,7 +166,7 @@ export function StoreProducts() {
       }
     );
     return unsub;
-  }, []);
+  }, [canViewProducts]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -224,14 +224,8 @@ export function StoreProducts() {
 
   async function handleDeleteConfirm() {
     if (!deleteTarget) return;
-    try {
-      await firebaseStoreProductService.deleteStoreProduct(deleteTarget.id);
-      toast.success('Produto removido da vitrine');
-    } catch {
-      toast.error('Erro ao excluir produto');
-    } finally {
-      setDeleteTarget(null);
-    }
+    await firebaseStoreProductService.deleteStoreProduct(deleteTarget.id);
+    toast.success('Produto removido da vitrine');
   }
 
   
@@ -393,8 +387,14 @@ export function StoreProducts() {
         </div>
       )}
 
+      {!canViewProducts && canCreate && (
+        <div className="rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground" role="status">
+          Seu acesso permite cadastrar produtos. A lista de produtos existentes não fica disponível com esta permissão.
+        </div>
+      )}
+
       {/* Mini Cards de Indicadores Rápidos */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {canViewProducts && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Card className="bg-card/50">
           <CardContent className="p-4 flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
@@ -442,10 +442,10 @@ export function StoreProducts() {
             </div>
           </CardContent>
         </Card>
-      </div>
+      </div>}
 
             {/* Barra de Filtros e Busca */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-card p-3 rounded-2xl border border-border shadow-2xs">
+      {canViewProducts && <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-card p-3 rounded-2xl border border-border shadow-2xs">
         <div className="w-full lg:flex-1 relative min-w-0">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -550,7 +550,7 @@ export function StoreProducts() {
             </button>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Barra de Ações em Massa - Totalmente Adaptativa (Excelente em Retrato/Mobile e Paisagem/Desktop) */}
       {selectedProductIds.length > 0 && (canDelete || canEdit) && !isAnyModalOpen && (
@@ -715,7 +715,7 @@ export function StoreProducts() {
           <Loader2 className="size-6 animate-spin text-primary" />
           <span>Carregando vitrine da lojinha...</span>
         </div>
-      ) : filteredProducts.length === 0 ? (
+      ) : !canViewProducts && canCreate ? null : filteredProducts.length === 0 ? (
         <div className="py-16 text-center text-muted-foreground border border-dashed rounded-3xl p-8 space-y-3 bg-muted/10">
           <Store size={40} className="mx-auto opacity-30 text-primary" />
           <div className="space-y-1">
@@ -1043,23 +1043,12 @@ export function StoreProducts() {
         onImported={() => {}}
       />
 
-      {/* Confirmação de Exclusão */}
-      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remover produto da vitrine?</AlertDialogTitle>
-            <AlertDialogDescription className="text-xs">
-              O produto <strong>{deleteTarget?.name}</strong> deixará de ser exibido na lojinha online pública. Os pedidos anteriores não serão afetados.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDeleteConfirm} className="bg-red-600 hover:bg-red-700 text-white">
-              Sim, remover
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <SingleDeleteStoreProductDialog
+        open={Boolean(deleteTarget)}
+        productName={deleteTarget?.name}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+      />
     </div>
   );
 }

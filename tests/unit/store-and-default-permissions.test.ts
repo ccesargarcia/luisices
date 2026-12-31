@@ -80,6 +80,12 @@ describe('Helpers de permissão da Lojinha Online e WhatsApp alinhados ao Firest
     expect(canAccessStoreModule(storeManager)).toBe(true);
   });
 
+  it('permite entrar na gestão de produtos com edit ou create sem abrir lista para create-only', () => {
+    expect(canAccessStoreProducts({ ...DEFAULT_USER_PERMISSIONS, storeProducts: { view: false, create: false, edit: true, delete: false } })).toBe(true);
+    expect(canAccessStoreProducts({ ...DEFAULT_USER_PERMISSIONS, storeProducts: { view: false, create: true, edit: false, delete: false } })).toBe(true);
+    expect(canAccessStoreProducts({ ...DEFAULT_USER_PERMISSIONS, storeProducts: { view: false, create: false, edit: false, delete: true } })).toBe(false);
+  });
+
   it('não libera personalização da lojinha apenas com settings: true', () => {
     const settingsOnly: Permission = {
       ...DEFAULT_USER_PERMISSIONS,

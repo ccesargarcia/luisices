@@ -1,5 +1,5 @@
-import React, { useEffect, useId, useRef } from 'react';
-import { X, Tag, Clock, ShoppingBag, MessageCircle, Share2 } from 'lucide-react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { X, Tag, Clock, ShoppingBag, MessageCircle, Share2, ChevronLeft, ChevronRight, ImageOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '../../utils/currency';
 import { buildProductStoreUrl, buildWhatsAppProductShareUrl } from '../../utils/productSharing';
@@ -80,7 +80,37 @@ export function CatalogProductPreviewModal({
       });
     };
   }, []);
+  const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [failedImageIds, setFailedImageIds] = useState<Set<string>>(() => new Set());
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const images = product?.images?.length
+    ? product.images
+    : product?.imageUrl ? [{ id: 'cover', url: product.imageUrl }] : [];
+  const currentIndex = Math.min(currentImageIndex, Math.max(0, images.length - 1));
+  const currentImage = images[currentIndex];
+
+  useEffect(() => {
+    setCurrentImageIndex(0);
+    setFailedImageIds(new Set());
+  }, [product?.id]);
+
   if (!product) return null;
+
+  function goToImage(index: number) {
+    if (index < 0 || index >= images.length) return;
+    setCurrentImageIndex(index);
+  }
+
+  function handleTouchEnd(event: React.TouchEvent<HTMLDivElement>) {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    const touch = event.changedTouches[0];
+    if (!start || !touch || images.length < 2) return;
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (Math.abs(deltaX) < 40 || Math.abs(deltaX) < Math.abs(deltaY) * 1.2) return;
+    goToImage(currentIndex + (deltaX < 0 ? 1 : -1));
+  }
 
   return (
     <ResponsiveDialog
@@ -118,12 +148,68 @@ export function CatalogProductPreviewModal({
         <div className="flex w-full flex-col md:flex-1 md:min-h-0 md:flex-row">
 
         {/* Coluna Esquerda (Desktop): Imagem */}
-        <div className="relative h-40 md:h-auto md:w-1/2 bg-muted overflow-hidden shrink-0">
-          <CatalogProductImage
-            src={product.imageUrl}
-            alt={product.name}
-            className="w-full h-full object-cover"
-          />
+        <div
+          className="relative h-[clamp(12rem,38dvh,24rem)] md:h-auto md:min-h-[32rem] md:w-1/2 bg-muted overflow-hidden shrink-0 touch-pan-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          role="region"
+          aria-roledescription="carrossel"
+          aria-label={`Fotos de ${product.name}`}
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget && (event.target as HTMLElement).closest('button, a')) return;
+            if (event.key === 'ArrowLeft') { event.preventDefault(); goToImage(currentIndex - 1); }
+            if (event.key === 'ArrowRight') { event.preventDefault(); goToImage(currentIndex + 1); }
+          }}
+          onTouchStart={(event) => {
+            if ((event.target as HTMLElement).closest('button, a')) {
+              touchStartRef.current = null;
+              return;
+            }
+            const touch = event.touches[0];
+            if (touch) touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+          }}
+          onTouchEnd={handleTouchEnd}
+        >
+          {currentImage && !failedImageIds.has(currentImage.id) ? (
+            <img
+              src={currentImage.url}
+              alt={`${product.name}, foto ${currentIndex + 1} de ${images.length}`}
+              onError={() => setFailedImageIds((previous) => new Set(previous).add(currentImage.id))}
+              className="size-full object-cover"
+              decoding="async"
+              fetchPriority="high"
+            />
+          ) : currentImage ? (
+            <div className="flex size-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground" role="img" aria-label={`Não foi possível carregar a foto ${currentIndex + 1} de ${images.length}`}>
+              <ImageOff className="size-8" aria-hidden="true" />
+              <span className="text-sm font-medium">Não foi possível carregar esta foto.</span>
+            </div>
+          ) : (
+            <div className="flex size-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground" role="img" aria-label="Este produto ainda não tem fotos">
+              <ImageOff className="size-8" aria-hidden="true" />
+              <span className="text-sm font-medium">Este produto ainda não tem fotos.</span>
+            </div>
+          )}
+          {images.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() => goToImage(currentIndex - 1)}
+                disabled={currentIndex === 0}
+                className="absolute left-3 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full border border-glass-border bg-background/90 text-foreground shadow-sm backdrop-blur-sm disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label="Ver foto anterior"
+              ><ChevronLeft size={20} aria-hidden="true" /></button>
+              <button
+                type="button"
+                onClick={() => goToImage(currentIndex + 1)}
+                disabled={currentIndex === images.length - 1}
+                className="absolute right-3 top-1/2 z-10 flex size-11 items-center justify-center rounded-full border border-glass-border bg-background/90 text-foreground shadow-sm backdrop-blur-sm disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label="Ver próxima foto"
+              ><ChevronRight size={20} aria-hidden="true" /></button>
+              <span className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-foreground/80 px-3 py-1.5 text-xs font-semibold text-background backdrop-blur-sm" aria-live="polite" aria-atomic="true">
+                {currentIndex + 1} de {images.length}
+              </span>
+            </>
+          )}
           <div className="absolute top-3 left-3 right-14 z-10 flex flex-wrap items-center gap-2">
             <button
               type="button"

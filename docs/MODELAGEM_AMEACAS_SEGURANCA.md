@@ -219,6 +219,16 @@ Esses controles foram observados em código. A presença no repositório não pr
 - **Prioridade:** média/alta.
 - **Ações:** usar allowlist de campos de log; nunca logar payload/token/headers completos; revisar logs reais por amostragem controlada; limitar retenção e acesso; testar sanitizadores com novos formatos de dado.
 
+### T15 — Corrida entre galeria, Storage e exclusão de produto
+
+- **STRIDE:** adulteração, negação de serviço e consumo inesperado de recursos.
+- **Cenário:** cliente altera diretamente `images`/`imageUrl`, apaga um produto sem registrar os arquivos, reutiliza path após remoção ou dispara delete concorrente com upload/commit. Um Admin writer pode ignorar Rules e reintroduzir um objeto tombstonado.
+- **Controles no código local:** Firestore Rules negam escrita direta da galeria canônica e delete direto de `storeProducts`; Storage exige path/metadata coerentes no upload WebP e nega overwrite/delete direto sob `store/products`. Callables verificam perfil/permissão, revisão, idempotência e tombstones em transação. Deletes individuais e bulk (máximo 60) criam tombstones e removem documentos atomicamente; worker apaga só paths tombstonados e trata 404 como sucesso. MCP atualiza capa via o mesmo core e preserva fotos secundárias; migração Dev→Prod recusa paths tombstonados. Upload que não chega a commit permanece órfão e não entra no worker.
+- **Evidência local:** `tests/integration/store-product-gallery-rules.test.ts`, `tests/integration/store-product-gallery-lifecycle.test.ts` e `tests/unit/mcp-onda3-catalog-tools.test.ts`; os testes exercitam permissões, concorrência, retry, tombstones, Worker, teto bulk e bloqueio de Rules no Emulator.
+- **Risco residual:** a leitura Storage é pública intencionalmente. Uploads órfãos sem quota agregada podem consumir armazenamento; tombstones permanentes crescem sem política de compactação. Admin writers fora do inventário e estado remoto ainda precisam de verificação. A implementação não foi publicada.
+- **Prioridade:** alta para integridade do catálogo e custo de Storage.
+- **Ações:** manter a política sem sweep até existir lease/garantia de segurança; acompanhar quota/custo, auditar todos os writers e validar Rules/Functions publicadas antes de ativar o editor/carrossel.
+
 ## 8. Plano priorizado
 
 ### P0 — Integridade e fronteiras de acesso

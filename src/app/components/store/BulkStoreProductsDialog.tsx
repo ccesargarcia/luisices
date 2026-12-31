@@ -314,7 +314,10 @@ export function BulkStoreProductsDialog({
           description: item.description?.trim() || 'Produto artesanal confeccionado sob encomenda com acabamento refinado.',
         };
 
-        await firebaseStoreProductService.createStoreProductWithPhoto(payload, item.file);
+        // Stable draft ID makes retries idempotent if the response is lost.
+        const created = await firebaseStoreProductService.createStoreProduct(payload, item.id);
+        // A gallery upload is staged first and then committed with a revision token.
+        if (created.id && item.file) await firebaseStoreProductService.uploadPhoto(created.id, item.file);
 
         updateItem(item.id, { status: 'success' });
         successCount++;

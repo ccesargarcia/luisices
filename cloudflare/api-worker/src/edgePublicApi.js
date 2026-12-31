@@ -324,6 +324,60 @@ async function handleEdgeHealth(request, env, corsHeaders) {
   );
 }
 
+function legacyGalleryId(url) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < url.length; index += 1) {
+    hash ^= url.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `legacy-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function normalizePublicGallery(data) {
+  const rawImages = Array.isArray(data.images) ? data.images : [];
+  const hasCanonicalObjects = rawImages.some((image) => image && typeof image === 'object' && !Array.isArray(image));
+  const hasCanonicalGallery = hasCanonicalObjects || (
+    Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0
+  );
+  const imageUrl = typeof data.imageUrl === 'string' ? data.imageUrl.trim() : '';
+  const photoUrl = typeof data.photoUrl === 'string' ? data.photoUrl.trim() : '';
+  const candidates = hasCanonicalGallery ? rawImages : [imageUrl, photoUrl, ...rawImages];
+  const images = [];
+  const seenIds = new Set();
+  const seenUrls = new Set();
+  for (const value of candidates) {
+    const candidate = typeof value === 'string'
+      ? { id: legacyGalleryId(value), url: value }
+      : value && typeof value === 'object' && !Array.isArray(value)
+        ? { id: value.id, url: value.url }
+        : null;
+    if (!candidate) continue;
+    const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
+    const url = typeof candidate.url === 'string' ? candidate.url.trim() : '';
+    if (!id || id.length > 128 || !url || url.length > 2048) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) continue;
+    } catch { continue; }
+    if (seenIds.has(id) || seenUrls.has(url)) continue;
+    seenIds.add(id);
+    seenUrls.add(url);
+    images.push({ id, url });
+    if (images.length === 6) break;
+  }
+  return images;
+}
+
+function safePublicCatalogUrl(value) {
+  if (typeof value !== 'string') return '';
+  const url = value.trim();
+  if (!url || url.length > 2048) return '';
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? url : '';
+  } catch { return ''; }
+}
+
 function normalizeCatalogProducts(docs) {
   const products = [];
   for (const doc of docs) {
@@ -344,8 +398,9 @@ function normalizeCatalogProducts(docs) {
     const leadTimeDays = rawLead !== undefined && rawLead !== null && Number.isFinite(Number(rawLead))
       ? Math.max(0, Number(rawLead))
       : 5;
-    const rawImage = data.imageUrl || data.photoUrl || (Array.isArray(data.images) ? data.images[0] : '');
-    const imageUrl = typeof rawImage === 'string' ? rawImage.trim().slice(0, 2048) : '';
+    const images = normalizePublicGallery(data);
+    const hasCanonicalGallery = Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0;
+    const imageUrl = images[0]?.url || (hasCanonicalGallery ? '' : safePublicCatalogUrl(data.imageUrl) || safePublicCatalogUrl(data.photoUrl));
     const item = {
       id: doc.id,
       name: String(data.name).slice(0, 200),
@@ -353,6 +408,7 @@ function normalizeCatalogProducts(docs) {
       category: typeof data.category === 'string' ? data.category.slice(0, 100) : 'Geral',
       description: typeof data.description === 'string' ? data.description.slice(0, 4000) : '',
       imageUrl,
+      images,
       leadTimeDays,
       isCustomizable: data.isCustomizable !== false,
       status,
@@ -395,7 +451,7 @@ async function handleEdgePublicCatalogProducts(request, env, ctx, corsHeaders) {
       select: {
         fields: [
           'name', 'price', 'unitPrice', 'category', 'description',
-          'imageUrl', 'photoUrl', 'images', 'leadTimeDays', 'badge',
+          'imageUrl', 'photoUrl', 'images', 'galleryRevision', 'leadTimeDays', 'badge',
           'isCustomizable', 'active', 'status', 'order', 'createdAt',
         ].map((fieldPath) => ({ fieldPath })),
       },

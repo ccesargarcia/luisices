@@ -84,7 +84,9 @@ function click(element: Element) {
 describe('StoreProductDialog — salvamento protegido contra corrida', () => {
   it('ignora segundo clique e impede fechar antes da resposta do save', async () => {
     let finishSave!: () => void;
-    mocks.createStoreProduct.mockImplementation(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    mocks.createStoreProduct.mockImplementation(() => new Promise((resolve) => {
+      finishSave = () => resolve({ id: 'created-product', galleryRevision: 0, images: [] });
+    }));
     const onOpenChange = vi.fn();
     root = createRoot(container);
     act(() => root!.render(
@@ -115,7 +117,9 @@ describe('StoreProductDialog — salvamento protegido contra corrida', () => {
 
   it('mantém a entrada de histórico ao pressionar Voltar durante o salvamento', async () => {
     let finishSave!: () => void;
-    mocks.createStoreProduct.mockImplementation(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    mocks.createStoreProduct.mockImplementation(() => new Promise((resolve) => {
+      finishSave = () => resolve({ id: 'created-product', galleryRevision: 0, images: [] });
+    }));
     const onOpenChange = vi.fn();
     const underlyingState = { routeState: 'products' };
     window.history.replaceState(underlyingState, '', window.location.href);

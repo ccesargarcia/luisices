@@ -400,6 +400,8 @@ export interface StoreProduct {
   category: string;
   description: string;
   imageUrl?: string;
+  images?: Array<{ id: string; url: string; storagePath: string | null }>;
+  galleryRevision?: number;
   leadTimeDays: number;
   badge?: string;
   isCustomizable: boolean;

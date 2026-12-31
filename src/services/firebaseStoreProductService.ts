@@ -10,7 +10,6 @@ import {
   doc,
   addDoc,
   getDoc,
-  deleteDoc,
   setDoc,
   getDocs,
   updateDoc,
@@ -27,8 +26,38 @@ import { firebaseStorageService } from './firebaseStorageService';
 import { toPublicCdnUrl } from '../app/utils/cdnUtils';
 import { getVercelApiUrl } from '../app/utils/betaHost';
 import { executeWithGcpFallback, VercelInfraError } from './backendRoutingService';
+import { secureRandomId } from '../app/utils/random';
 
 const STORE_PRODUCTS_COLLECTION = 'storeProducts';
+
+function stableLegacyGalleryId(url: string): string {
+  let hash = 0xcbf29ce484222325n;
+  const mask = 0xffffffffffffffffn;
+  for (let index = 0; index < url.length; index += 1) {
+    hash ^= BigInt(url.charCodeAt(index));
+    hash = (hash * 0x100000001b3n) & mask;
+  }
+  return `legacy-${hash.toString(16).padStart(16, '0')}`;
+}
+
+function sameCreatePayload(existing: Record<string, any>, payload: Record<string, any>): boolean {
+  return Object.entries(payload)
+    .filter(([key]) => !['createdAt', 'updatedAt', 'imageUrl', 'images', 'galleryRevision'].includes(key))
+    .every(([key, value]) => JSON.stringify(existing[key]) === JSON.stringify(value));
+}
+
+export interface StoreProductGalleryImage {
+  id: string;
+  url: string;
+  storagePath: string | null;
+}
+
+export interface StoreProductGalleryCommitResult {
+  success: true;
+  productId: string;
+  galleryRevision: number;
+  catalogVersion: number;
+}
 
 export interface StoreProductAiSuggestion {
   success: boolean;
@@ -50,14 +79,47 @@ export interface EnrichStoreProductParams {
 }
 
 class FirebaseStoreProductService {
+  private pendingDeleteOperations = new Map<string, string>();
+  private createPhotoDraftIds = new WeakMap<File, string>();
+  private createPhotoUploadedUrls = new WeakMap<File, { productId: string; url: string }>();
+  private pendingPhotoOperations = new WeakMap<File, {
+    productId: string;
+    assetId: string;
+    operationId: string;
+    uploaded?: StoreProductGalleryImage;
+    commitInput?: { revision: number; images: StoreProductGalleryImage[] };
+  }>();
+
+  private getDeleteOperationId(ids: string[]): { key: string; operationId: string } {
+    const normalizedIds = [...ids].sort();
+    const key = `${auth.currentUser?.uid || 'anonymous'}:${JSON.stringify(normalizedIds)}`;
+    const storageKey = `luisices:store-product-delete:${key}`;
+    let operationId = this.pendingDeleteOperations.get(key);
+    if (!operationId) {
+      try { operationId = sessionStorage.getItem(storageKey) || undefined; } catch { /* private browsing may disable session storage */ }
+    }
+    operationId ||= secureRandomId(32);
+    this.pendingDeleteOperations.set(key, operationId);
+    try { sessionStorage.setItem(storageKey, operationId); } catch { /* in-memory retry remains available */ }
+    return { key, operationId };
+  }
+
+  private clearDeleteOperation(key: string): void {
+    this.pendingDeleteOperations.delete(key);
+    try { sessionStorage.removeItem(`luisices:store-product-delete:${key}`); } catch { /* ignore unavailable session storage */ }
+  }
+
   private mapDoc(id: string, data: Record<string, any>): StoreProduct {
+    const images = this.normalizeStoredGalleryImages(data);
     return {
       id,
       name: data.name || '',
       price: Number(data.price ?? data.unitPrice ?? 0),
       category: data.category || 'Geral',
       description: data.description || '',
-      imageUrl: toPublicCdnUrl(data.imageUrl || data.photoUrl) || undefined,
+      imageUrl: images[0]?.url || toPublicCdnUrl(data.imageUrl || data.photoUrl) || undefined,
+      images,
+      galleryRevision: Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0 ? data.galleryRevision : 0,
       leadTimeDays: data.leadTimeDays ? Number(data.leadTimeDays) : 5,
       badge: data.badge || undefined,
       isCustomizable: data.isCustomizable !== undefined ? Boolean(data.isCustomizable) : true,
@@ -94,6 +156,21 @@ class FirebaseStoreProductService {
         return [];
       }
     }
+  }
+
+  async getStoreProductDraft(id: string): Promise<StoreProduct | null> {
+    const currentUid = auth.currentUser?.uid || null;
+    if (!currentUid) throw new Error('Sessão necessária para recuperar o rascunho do produto.');
+    const snapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
+    if (!snapshot.exists()) return null;
+    const data = snapshot.data();
+    if (data.userId !== currentUid) throw new Error('Este rascunho não pertence à sessão atual.');
+    return this.mapDoc(id, data);
+  }
+
+  async getStoreProduct(id: string): Promise<StoreProduct | null> {
+    const snapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
+    return snapshot.exists() ? this.mapDoc(id, snapshot.data()) : null;
   }
 
   subscribeToStoreProducts(
@@ -163,20 +240,81 @@ class FirebaseStoreProductService {
     };
   }
 
-  async createStoreProduct(data: Partial<StoreProduct>): Promise<StoreProduct> {
-    const payload = this.buildStoreProductPayload(data);
-    const ref = await addDoc(collection(db, STORE_PRODUCTS_COLLECTION), payload);
-    await this.bumpCatalogVersion();
-    return this.mapDoc(ref.id, payload);
+  private normalizeStoredGalleryImages(product: Record<string, any>): StoreProductGalleryImage[] {
+    const rawImages = Array.isArray(product.images) ? product.images : [];
+    const images: StoreProductGalleryImage[] = [];
+    const seenUrls = new Set<string>();
+    const seenIds = new Set<string>();
+    for (const value of rawImages) {
+      let image: StoreProductGalleryImage | null = null;
+      if (typeof value === 'string') {
+        const url = toPublicCdnUrl(value);
+        image = { id: stableLegacyGalleryId(url), url, storagePath: null };
+      } else if (value && typeof value === 'object' && !Array.isArray(value)
+        && typeof value.id === 'string' && typeof value.url === 'string'
+        && (typeof value.storagePath === 'string' || value.storagePath === null)) {
+        image = { id: value.id, url: value.url, storagePath: value.storagePath };
+      }
+      if (!image || seenIds.has(image.id) || seenUrls.has(image.url)) continue;
+      try { if (new URL(image.url).protocol !== 'https:') continue; } catch { continue; }
+      seenIds.add(image.id);
+      seenUrls.add(image.url);
+      images.push(image);
+      if (images.length === 6) break;
+    }
+    const legacyCover = typeof product.imageUrl === 'string' ? product.imageUrl : product.photoUrl;
+    const hasCanonicalObjects = rawImages.some((value: unknown) => value && typeof value === 'object' && !Array.isArray(value));
+    if (!hasCanonicalObjects && typeof legacyCover === 'string') {
+      const url = toPublicCdnUrl(legacyCover);
+      try {
+        if (new URL(url).protocol === 'https:') {
+          const existingIndex = images.findIndex((image) => image.url === url);
+          const cover = images[existingIndex] || { id: stableLegacyGalleryId(url), url, storagePath: null };
+          if (existingIndex >= 0) images.splice(existingIndex, 1);
+          images.unshift(cover);
+        }
+      } catch { /* invalid legacy cover is omitted */ }
+    }
+    return images;
   }
 
-  private async createStoreProductWithAllocatedId(data: Partial<StoreProduct>, allocatedId: string): Promise<StoreProduct> {
-    const payload = this.buildStoreProductPayload(data);
-    const ref = doc(db, STORE_PRODUCTS_COLLECTION, allocatedId);
-    await setDoc(ref, payload);
+  async stageStoreProductGalleryPhoto(productId: string, file: File): Promise<StoreProductGalleryImage> {
+    let pending = this.pendingPhotoOperations.get(file);
+    if (!pending || pending.productId !== productId) {
+      pending = { productId, assetId: secureRandomId(32).toLowerCase(), operationId: secureRandomId(32) };
+      this.pendingPhotoOperations.set(file, pending);
+    }
+    if (!pending.uploaded) {
+      pending.uploaded = await firebaseStorageService.uploadStoreProductGalleryPhoto(file, productId, pending.assetId);
+    }
+    return pending.uploaded;
+  }
 
+  async createStoreProduct(data: Partial<StoreProduct>, stableDraftId?: string): Promise<StoreProduct> {
+    const payload = this.buildStoreProductPayload(data);
+    const currentUid = auth.currentUser?.uid || null;
+    if (stableDraftId !== undefined && !/^[A-Za-z0-9_-]{8,128}$/.test(stableDraftId)) {
+      throw new Error('Identificador de rascunho inválido.');
+    }
+    let productRef;
+    if (stableDraftId) {
+      productRef = doc(db, STORE_PRODUCTS_COLLECTION, stableDraftId);
+      const existing = await getDoc(productRef);
+      if (existing.exists()) {
+        const existingData = existing.data();
+        if (existingData.userId !== currentUid) throw new Error('O identificador deste rascunho já pertence a outro produto.');
+        if (!sameCreatePayload(existingData, payload)) {
+          throw new Error('Este rascunho já criou um produto com dados diferentes. Abra o produto existente para salvar novas alterações.');
+        }
+        if (!('images' in existingData) && !('galleryRevision' in existingData)) await this.bumpCatalogVersion();
+        return this.mapDoc(productRef.id, existingData);
+      }
+      await setDoc(productRef, payload);
+    } else {
+      productRef = await addDoc(collection(db, STORE_PRODUCTS_COLLECTION), payload);
+    }
     await this.bumpCatalogVersion();
-    return this.mapDoc(ref.id, payload);
+    return this.mapDoc(productRef.id, payload);
   }
 
   private isDefinitiveWriteRejection(error: unknown): boolean {
@@ -195,19 +333,32 @@ class FirebaseStoreProductService {
     }
   }
 
-  async createStoreProductWithPhoto(data: Partial<StoreProduct>, file: File): Promise<StoreProduct> {
+  async createStoreProductWithPhoto(data: Partial<StoreProduct>, file: File, stableDraftId?: string): Promise<StoreProduct> {
     this.validateStoreProductPayload(data, true);
-    const allocatedId = doc(collection(db, STORE_PRODUCTS_COLLECTION)).id;
-    const imageUrl = await firebaseStorageService.uploadStoreProductPhoto(file, allocatedId);
+    if (stableDraftId !== undefined && !/^[A-Za-z0-9_-]{8,128}$/.test(stableDraftId)) {
+      throw new Error('Identificador de rascunho inválido.');
+    }
+    const pendingDraftId = this.createPhotoDraftIds.get(file);
+    if (stableDraftId && pendingDraftId && stableDraftId !== pendingDraftId) {
+      throw new Error('Este arquivo já pertence a outro rascunho de produto em andamento. Reutilize o mesmo identificador para tentar novamente.');
+    }
+    const allocatedId = stableDraftId || pendingDraftId || doc(collection(db, STORE_PRODUCTS_COLLECTION)).id;
+    const confirmedUpload = this.createPhotoUploadedUrls.get(file);
+    if (confirmedUpload && confirmedUpload.productId !== allocatedId) {
+      throw new Error('A foto confirmada pertence a outro rascunho de produto. Reutilize o identificador original para tentar novamente.');
+    }
+    this.createPhotoDraftIds.set(file, allocatedId);
+    const product = await this.createStoreProduct(data, allocatedId);
     try {
-      return await this.createStoreProductWithAllocatedId({ ...data, imageUrl }, allocatedId);
+      const imageUrl = confirmedUpload?.url || await this.uploadPhoto(allocatedId, file);
+      this.createPhotoUploadedUrls.set(file, { productId: allocatedId, url: imageUrl });
+      const saved = await this.getStoreProduct(allocatedId);
+      this.createPhotoDraftIds.delete(file);
+      this.createPhotoUploadedUrls.delete(file);
+      return saved ?? { ...product, imageUrl };
     } catch (error) {
-      if (this.isDefinitiveWriteRejection(error)) {
-        await this.cleanupRejectedPhoto(imageUrl);
-        throw error;
-      }
       throw new Error(
-        'A foto foi enviada, mas não foi possível confirmar se o produto foi salvo. Verifique a lista de produtos antes de tentar novamente.',
+        'Não foi possível confirmar o resultado da criação com foto. Repita a operação com o mesmo rascunho para evitar criar outro produto.',
         { cause: error },
       );
     }
@@ -233,7 +384,7 @@ class FirebaseStoreProductService {
 
   async updateStoreProduct(id: string, changes: Partial<StoreProduct>): Promise<void> {
     this.validateStoreProductPayload(changes, false);
-    const { id: _id, createdAt: _ca, ...rest } = changes as any;
+    const { id: _id, createdAt: _ca, imageUrl, ...rest } = changes as any;
     const sanitized: Record<string, any> = {};
     for (const [k, v] of Object.entries(rest)) {
       if (k === 'name' && typeof v === 'string') {
@@ -247,8 +398,26 @@ class FirebaseStoreProductService {
       }
     }
     sanitized.updatedAt = Timestamp.now();
-    await updateDoc(doc(db, STORE_PRODUCTS_COLLECTION, id), sanitized);
-    await this.bumpCatalogVersion();
+    if (imageUrl === undefined && Object.keys(sanitized).length > 1) {
+      await updateDoc(doc(db, STORE_PRODUCTS_COLLECTION, id), sanitized);
+      await this.bumpCatalogVersion();
+    }
+    if (imageUrl !== undefined) {
+      const productSnapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
+      if (!productSnapshot.exists()) throw new Error('Produto da vitrine não encontrado.');
+      const product = productSnapshot.data();
+      const currentImages = this.normalizeStoredGalleryImages(product);
+      const normalizedCover = typeof imageUrl === 'string' ? toPublicCdnUrl(imageUrl) : null;
+      const images = normalizedCover
+        ? [
+          currentImages.find((image) => image.url === normalizedCover)
+            || { id: `external-${secureRandomId(24)}`, url: normalizedCover, storagePath: null },
+          ...currentImages.filter((image) => image.url !== normalizedCover),
+        ].slice(0, 6)
+        : currentImages.slice(1, 6);
+      const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;
+      await this.commitStoreProductGallery(id, revision, images, secureRandomId(32), sanitized);
+    }
   }
 
   async toggleStoreProductActive(id: string, active: boolean): Promise<void> {
@@ -306,28 +475,65 @@ class FirebaseStoreProductService {
 
   async bulkDeleteStoreProducts(ids: string[]): Promise<void> {
     if (!ids || ids.length === 0) return;
-    const chunks: string[][] = [];
-    for (let i = 0; i < ids.length; i += 400) {
-      chunks.push(ids.slice(i, i + 400));
-    }
-
-    for (const chunk of chunks) {
-      const batch = writeBatch(db);
-      for (const id of chunk) {
-        batch.delete(doc(db, STORE_PRODUCTS_COLLECTION, id));
-      }
-      await batch.commit();
-    }
-    await this.bumpCatalogVersion();
+    if (ids.length > 60) throw new Error('Selecione até 60 produtos por exclusão.');
+    const normalizedIds = [...ids].sort();
+    const { key: operationKey, operationId } = this.getDeleteOperationId(normalizedIds);
+    await httpsCallable(functions, 'deleteStoreProductsWithGallery')({ productIds: normalizedIds, operationId });
+    this.clearDeleteOperation(operationKey);
   }
 
   async deleteStoreProduct(id: string): Promise<void> {
-    await deleteDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
-    await this.bumpCatalogVersion();
+    const { key: operationKey, operationId } = this.getDeleteOperationId([id]);
+    await httpsCallable(functions, 'deleteStoreProductsWithGallery')({ productId: id, operationId });
+    this.clearDeleteOperation(operationKey);
+  }
+
+  async commitStoreProductGallery(
+    productId: string,
+    expectedGalleryRevision: number,
+    images: StoreProductGalleryImage[],
+    operationId = secureRandomId(32),
+    additionalProductUpdates: Partial<StoreProduct> = {},
+  ): Promise<StoreProductGalleryCommitResult> {
+    const callable = httpsCallable<{
+      productId: string;
+      expectedGalleryRevision: number;
+      images: StoreProductGalleryImage[];
+      operationId: string;
+      additionalProductUpdates: Partial<StoreProduct>;
+    }, StoreProductGalleryCommitResult>(functions, 'commitStoreProductGallery');
+    const result = await callable({ productId, expectedGalleryRevision, images, operationId, additionalProductUpdates });
+    return result.data;
   }
 
   async uploadPhoto(productId: string, file: File): Promise<string> {
-    return this.updateStoreProductWithPhoto(productId, {}, file);
+    const uploaded = await this.stageStoreProductGalleryPhoto(productId, file);
+    const pending = this.pendingPhotoOperations.get(file)!;
+    if (!pending.commitInput) {
+      const productRef = doc(db, STORE_PRODUCTS_COLLECTION, productId);
+      const snapshot = await getDoc(productRef);
+      if (!snapshot.exists()) throw new Error('Produto da vitrine não encontrado.');
+      const data = snapshot.data();
+      const legacyUrl = typeof data.imageUrl === 'string' ? data.imageUrl : undefined;
+      const currentImages = this.normalizeStoredGalleryImages({ ...data, imageUrl: legacyUrl });
+      const images = [uploaded, ...currentImages.filter((image) => image.url !== uploaded.url)].slice(0, 6);
+      const revision = Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0 ? data.galleryRevision : 0;
+      pending.commitInput = { revision, images };
+    }
+    const commitInput = pending.commitInput!;
+    try {
+      await this.commitStoreProductGallery(productId, commitInput.revision, commitInput.images, pending.operationId);
+      const url = uploaded.url;
+      this.pendingPhotoOperations.delete(file);
+      return url;
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code === 'aborted' || code === 'functions/aborted') {
+        pending.commitInput = undefined;
+        pending.operationId = secureRandomId(32);
+      }
+      throw error;
+    }
   }
 
   async enrichStoreProductWithAi(params: EnrichStoreProductParams): Promise<StoreProductAiSuggestion> {

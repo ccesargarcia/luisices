@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { sanitizeImagePreviewUrl } from '../../utils/safeMediaUrl';
 import {
   Dialog,
   DialogContent,
@@ -25,8 +24,6 @@ import {
   Store,
   Sparkles,
   Loader2,
-  Upload,
-  X,
   Globe,
   Tag,
   Clock,
@@ -40,6 +37,8 @@ import { firebaseStoreProductService } from '../../../services/firebaseStoreProd
 import { firebaseStorageService } from '../../../services/firebaseStorageService';
 import { FormattedDescription } from '../FormattedDescription';
 import { optimizeImageForAi } from '../../utils/imageOptimizer';
+import { secureRandomId } from '../../utils/random';
+import { StoreProductGalleryEditor, type StoreProductGalleryDraftImage } from './StoreProductGalleryEditor';
 
 function parsePriceInput(raw: string): string {
   const digits = raw.replace(/[^\d]/g, '');
@@ -117,6 +116,10 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   const { userProfile } = useAuth();
   const isAdmin = userProfile?.role === "admin";
   const canUseAi = isAdmin || userProfile?.permissions?.aiCopilot === true;
+  const canManageStorePhotos = isAdmin
+    || userProfile?.permissions?.store === true
+    || userProfile?.permissions?.storeProducts?.edit === true
+    || (!editing && userProfile?.permissions?.storeProducts?.create === true);
 
   const [form, setForm] = useState<StoreProductFormState>(editing ? formFromStoreProduct(editing) : emptyForm());
   const [saving, setSaving] = useState(false);
@@ -124,36 +127,102 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   const [analyzingWithAi, setAnalyzingWithAi] = useState(false);
   const [autoAiOnPhoto, setAutoAiOnPhoto] = useState(true);
   const [descTab, setDescTab] = useState<"editor" | "preview">("editor");
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [galleryImages, setGalleryImages] = useState<StoreProductGalleryDraftImage[]>([]);
+  const [galleryTouched, setGalleryTouched] = useState(false);
+  const [galleryBaseRevision, setGalleryBaseRevision] = useState(0);
+  const [galleryOperationId, setGalleryOperationId] = useState(() => secureRandomId(32));
+  const [galleryConflict, setGalleryConflict] = useState(false);
+  const [galleryUploadProgress, setGalleryUploadProgress] = useState<string | null>(null);
+  const [createDraftProductId, setCreateDraftProductId] = useState<string | null>(null);
   const [isCustomCategory, setIsCustomCategory] = useState<boolean>(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const initialFormRef = useRef<StoreProductFormState>(emptyForm());
+  const galleryCommitAttemptedRef = useRef(false);
+  const galleryConflictRef = useRef(false);
+  const lastGalleryCommitSignatureRef = useRef('');
+  const lastGalleryCommitImagesRef = useRef<Array<{ id: string; url: string; storagePath: string | null }> | null>(null);
+  const lastGalleryCommitPayloadRef = useRef<{
+    signature: string;
+    operationId: string;
+    expectedRevision: number;
+    images: Array<{ id: string; url: string; storagePath: string | null }>;
+    updates: Partial<StoreProduct>;
+  } | null>(null);
+  const galleryBaseImagesRef = useRef<Array<{ id: string; url: string; storagePath: string | null }>>([]);
+  const wasOpenRef = useRef(false);
+  const previousEditingIdRef = useRef<string | null>(null);
+  const editingRef = useRef(editing);
+  const existingCategoriesRef = useRef(existingCategories);
+  editingRef.current = editing;
+  existingCategoriesRef.current = existingCategories;
+  const editingProductId = editing?.id ?? null;
 
   useEffect(() => {
-    if (open) {
-      const initial = editing ? formFromStoreProduct(editing) : emptyForm();
-      if (!editing && existingCategories.length > 0 && !initial.category) {
-        initial.category = existingCategories[0];
-      }
-      setForm(initial);
-      setPhotoFile(null);
-      setPhotoPreview(editing?.imageUrl ?? null);
-      setDescTab("editor");
-      setAnalyzingWithAi(false);
-
-      if (existingCategories.length === 0) {
-        setIsCustomCategory(true);
-      } else if (editing?.category && !existingCategories.includes(editing.category)) {
-        setIsCustomCategory(true);
-      } else {
-        setIsCustomCategory(false);
-      }
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
     }
-  }, [open, editing, existingCategories]);
+
+    const shouldInitialize = !wasOpenRef.current || previousEditingIdRef.current !== editingProductId;
+    wasOpenRef.current = true;
+    previousEditingIdRef.current = editingProductId;
+    if (!shouldInitialize) return;
+
+    if (editingProductId === null) setCreateDraftProductId(null);
+    const currentEditing = editingRef.current;
+    const categories = existingCategoriesRef.current;
+    const initial = currentEditing ? formFromStoreProduct(currentEditing) : emptyForm();
+    if (!currentEditing && categories.length > 0 && !initial.category) {
+      initial.category = categories[0];
+    }
+    initialFormRef.current = { ...initial };
+    galleryCommitAttemptedRef.current = false;
+    galleryConflictRef.current = false;
+    lastGalleryCommitSignatureRef.current = '';
+    lastGalleryCommitPayloadRef.current = null;
+    setForm(initial);
+    const normalizedImages = currentEditing?.images?.length
+      ? currentEditing.images.slice(0, 6).map((image, index) => ({
+        key: image.id || `stored-${index}`,
+        id: image.id,
+        url: image.url,
+        storagePath: image.storagePath,
+      }))
+      : (currentEditing?.imageUrl ? [{
+        key: `legacy-${currentEditing.id}`,
+        id: `legacy-${secureRandomId(16)}`,
+        url: currentEditing.imageUrl,
+        storagePath: null,
+      }] : []);
+    galleryBaseImagesRef.current = normalizedImages.map(({ id, url, storagePath }) => ({ id: id || '', url, storagePath: storagePath ?? null }));
+    lastGalleryCommitImagesRef.current = null;
+    setGalleryImages(normalizedImages);
+    setGalleryTouched(false);
+    setGalleryBaseRevision(currentEditing?.galleryRevision ?? 0);
+    setGalleryOperationId(secureRandomId(32));
+    setGalleryConflict(false);
+    setGalleryUploadProgress(null);
+    setDescTab("editor");
+    setAnalyzingWithAi(false);
+
+    if (categories.length === 0) {
+      setIsCustomCategory(true);
+    } else if (currentEditing?.category && !categories.includes(currentEditing.category)) {
+      setIsCustomCategory(true);
+    } else {
+      setIsCustomCategory(false);
+    }
+  }, [open, editingProductId]);
+
+  useEffect(() => {
+    if (!open || !editingProductId || !galleryTouched) return;
+    if ((editing?.galleryRevision ?? 0) !== galleryBaseRevision) setGalleryConflict(true);
+  }, [open, editingProductId, editing?.galleryRevision, galleryTouched, galleryBaseRevision]);
 
   async function runAiAnalysis(source?: { file?: File | null; url?: string | null }) {
-    const targetFile = source?.file !== undefined ? source.file : photoFile;
-    const targetUrl = source?.url !== undefined ? source.url : photoPreview;
+    if (saving) return;
+    const cover = galleryImages[0];
+    const targetFile = source?.file !== undefined ? source.file : cover?.file ?? null;
+    const targetUrl = source?.url !== undefined ? source.url : cover?.url ?? null;
 
     if (!targetFile && !targetUrl) {
       toast.info("Selecione uma foto primeiro para a IA analisar.");
@@ -218,32 +287,34 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
     }
   }
 
-  function handlePhotoSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    if (saving) return;
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function handleGalleryChange(nextImages: StoreProductGalleryDraftImage[]) {
+    setGalleryImages(nextImages);
+    setGalleryTouched(true);
+    galleryConflictRef.current = false;
+    setGalleryConflict(false);
+    if (!canUseAi || !autoAiOnPhoto) return;
+    const nextKeys = new Set(nextImages.map((image) => image.key));
+    const addedImage = nextImages.find((image) => image.file && !galleryImages.some((current) => current.key === image.key));
+    if (addedImage?.file && nextKeys.has(addedImage.key)) runAiAnalysis({ file: addedImage.file });
+  }
 
-    const allowedTypes = new Set([
-      'image/jpeg', 'image/jpg', 'image/png', 'image/webp',
-      'image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence',
-    ]);
-    if (file.type && !allowedTypes.has(file.type.toLowerCase())) {
-      toast.error("Selecione uma imagem JPEG, PNG, WebP, HEIC ou HEIF válida.");
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      toast.error("Imagem muito grande. Máximo permitido: 8MB");
-      return;
-    }
-
-    setPhotoFile(file);
-    const objectUrl = URL.createObjectURL(file);
-    setPhotoPreview(objectUrl);
-    e.target.value = "";
-
-    // Análise automática por IA se habilitado e com permissão
-    if (canUseAi && autoAiOnPhoto) {
-      runAiAnalysis({ file });
+  async function handleResolveGalleryConflict() {
+    const productId = editing?.id || createDraftProductId;
+    if (!productId) return;
+    try {
+      const latest = await firebaseStoreProductService.getStoreProduct(productId);
+      if (!latest) throw new Error('O produto não existe mais.');
+      galleryBaseImagesRef.current = (latest.images || []).map(({ id, url, storagePath }) => ({ id: id || '', url, storagePath: storagePath ?? null }));
+      setGalleryBaseRevision(latest.galleryRevision ?? 0);
+      galleryCommitAttemptedRef.current = false;
+      lastGalleryCommitSignatureRef.current = '';
+      lastGalleryCommitImagesRef.current = null;
+      setGalleryOperationId(secureRandomId(32));
+      galleryConflictRef.current = false;
+      setGalleryConflict(false);
+      toast.info('Rascunho preservado. Ao salvar, sua galeria substituirá a versão atual do produto.');
+    } catch (error: any) {
+      toast.error(error?.message || 'Não foi possível carregar a versão atual da galeria.');
     }
   }
 
@@ -269,6 +340,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
 
     saveLockRef.current = true;
     setSaving(true);
+    setGalleryUploadProgress(null);
     try {
       const payload: Partial<StoreProduct> = {
         name: form.name.trim(),
@@ -281,27 +353,152 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         active: form.status !== 'hidden',
         status: form.status,
       };
+      const changedPayload: Partial<StoreProduct> = {};
+      const initialForm = initialFormRef.current;
+      if (form.name !== initialForm.name) changedPayload.name = payload.name;
+      if (form.price !== initialForm.price) changedPayload.price = payload.price;
+      if (form.category !== initialForm.category) changedPayload.category = payload.category;
+      if (form.description !== initialForm.description) changedPayload.description = payload.description;
+      if (form.leadTimeDays !== initialForm.leadTimeDays) changedPayload.leadTimeDays = payload.leadTimeDays;
+      if (form.badge !== initialForm.badge) changedPayload.badge = payload.badge;
+      if (form.isCustomizable !== initialForm.isCustomizable) changedPayload.isCustomizable = payload.isCustomizable;
+      if (form.status !== initialForm.status) {
+        changedPayload.status = payload.status;
+        changedPayload.active = payload.active;
+      }
 
+      let prodId = editing?.id;
+      let commitUpdates: Partial<StoreProduct> = {};
+      let baseRevisionForCommit = galleryBaseRevision;
       if (editing) {
-        if (photoFile) {
-          await firebaseStoreProductService.updateStoreProductWithPhoto(editing.id, payload, photoFile);
-        } else {
-          await firebaseStoreProductService.updateStoreProduct(editing.id, payload);
-        }
-      } else if (photoFile) {
-        await firebaseStoreProductService.createStoreProductWithPhoto(payload, photoFile);
+        if (!galleryTouched) await firebaseStoreProductService.updateStoreProduct(editing.id, changedPayload);
       } else {
-        await firebaseStoreProductService.createStoreProduct(payload);
+        if (createDraftProductId) {
+          const recovered = await firebaseStoreProductService.getStoreProductDraft(createDraftProductId);
+          if (recovered) {
+            prodId = recovered.id;
+            const recoveredChanges: Partial<StoreProduct> = {};
+            if (payload.name !== recovered.name) recoveredChanges.name = payload.name;
+            if (payload.price !== recovered.price) recoveredChanges.price = payload.price;
+            if (payload.category !== recovered.category) recoveredChanges.category = payload.category;
+            if ((payload.description || '') !== (recovered.description || '')) recoveredChanges.description = payload.description;
+            if (payload.leadTimeDays !== recovered.leadTimeDays) recoveredChanges.leadTimeDays = payload.leadTimeDays;
+            if ((payload.badge || undefined) !== (recovered.badge || undefined)) recoveredChanges.badge = payload.badge;
+            if (payload.isCustomizable !== recovered.isCustomizable) recoveredChanges.isCustomizable = payload.isCustomizable;
+            if (payload.status !== recovered.status) {
+              recoveredChanges.status = payload.status;
+              recoveredChanges.active = payload.active;
+            }
+            if (galleryTouched) commitUpdates = recoveredChanges;
+            else if (Object.keys(recoveredChanges).length) await firebaseStoreProductService.updateStoreProduct(recovered.id, recoveredChanges);
+            baseRevisionForCommit = recovered.galleryRevision ?? 0;
+            setGalleryBaseRevision(baseRevisionForCommit);
+            galleryBaseImagesRef.current = (recovered.images || []).map(({ id, url, storagePath }) => ({ id, url, storagePath: storagePath ?? null }));
+          }
+        }
+        if (!prodId) {
+          const stableDraftId = createDraftProductId || secureRandomId(24);
+          if (!createDraftProductId) setCreateDraftProductId(stableDraftId);
+          const created = await firebaseStoreProductService.createStoreProduct(payload, stableDraftId);
+          prodId = created.id;
+          baseRevisionForCommit = created.galleryRevision ?? 0;
+          setGalleryBaseRevision(baseRevisionForCommit);
+          galleryBaseImagesRef.current = (created.images || []).map(({ id, url, storagePath }) => ({ id, url, storagePath: storagePath ?? null }));
+        }
+      }
+
+      if (galleryTouched && prodId) {
+        if (galleryConflictRef.current) throw new Error('A galeria mudou em outra sessão. Revise o aviso para confirmar como deseja salvar.');
+        if (editing) commitUpdates = changedPayload;
+        const requestSignature = JSON.stringify({
+          images: galleryImages.map((image) => ({
+            key: image.key,
+            id: image.id,
+            url: image.url,
+            storagePath: image.storagePath,
+            file: image.file ? { name: image.file.name, size: image.file.size, lastModified: image.file.lastModified, type: image.file.type } : undefined,
+          })),
+          updates: editing ? changedPayload : payload,
+        });
+        const retryingSameAttempt = galleryCommitAttemptedRef.current
+          && lastGalleryCommitSignatureRef.current === requestSignature
+          && lastGalleryCommitPayloadRef.current?.signature === requestSignature;
+        let operationId = retryingSameAttempt ? lastGalleryCommitPayloadRef.current!.operationId : galleryOperationId;
+        if (galleryCommitAttemptedRef.current && !retryingSameAttempt) {
+          operationId = secureRandomId(32);
+          setGalleryOperationId(operationId);
+        }
+        const finalImages: Array<{ id: string; url: string; storagePath: string | null }> = [];
+        if (retryingSameAttempt) {
+          finalImages.push(...lastGalleryCommitPayloadRef.current!.images);
+          commitUpdates = lastGalleryCommitPayloadRef.current!.updates;
+        } else {
+          for (let index = 0; index < galleryImages.length; index += 1) {
+            const image = galleryImages[index];
+            setGalleryUploadProgress(`Preparando foto ${index + 1} de ${galleryImages.length}…`);
+            if (image.file) {
+              finalImages.push(await firebaseStoreProductService.stageStoreProductGalleryPhoto(prodId, image.file));
+            } else if (image.id) {
+              finalImages.push({ id: image.id, url: image.url, storagePath: image.storagePath ?? null });
+            }
+          }
+        }
+        let expectedGalleryRevision = retryingSameAttempt
+          ? lastGalleryCommitPayloadRef.current!.expectedRevision
+          : baseRevisionForCommit;
+        if (galleryCommitAttemptedRef.current && !retryingSameAttempt) {
+          const latest = await firebaseStoreProductService.getStoreProduct(prodId);
+          if (!latest) throw new Error('O produto não existe mais. Reabra a loja e tente novamente.');
+          const latestImages = (latest.images || []).map(({ id, url, storagePath }) => ({ id: id || '', url, storagePath: storagePath ?? null }));
+          const normalizeImages = (images: typeof latestImages) => JSON.stringify(images.map(({ id, url, storagePath }) => ({ id, url, storagePath })));
+          const matchesLastAttempt = lastGalleryCommitImagesRef.current && normalizeImages(latestImages) === normalizeImages(lastGalleryCommitImagesRef.current);
+          const matchesBase = normalizeImages(latestImages) === normalizeImages(galleryBaseImagesRef.current);
+          if (!matchesLastAttempt && !matchesBase) {
+            galleryConflictRef.current = true;
+            setGalleryConflict(true);
+            throw new Error('A galeria mudou em outra sessão. Suas fotos continuam no rascunho; atualize o produto antes de tentar salvar.');
+          }
+          expectedGalleryRevision = latest.galleryRevision ?? 0;
+          setGalleryBaseRevision(expectedGalleryRevision);
+          galleryBaseImagesRef.current = latestImages;
+        }
+        setGalleryUploadProgress('Salvando a galeria…');
+        galleryCommitAttemptedRef.current = true;
+        lastGalleryCommitSignatureRef.current = requestSignature;
+        lastGalleryCommitImagesRef.current = finalImages;
+        lastGalleryCommitPayloadRef.current = {
+          signature: requestSignature,
+          operationId,
+          expectedRevision: expectedGalleryRevision,
+          images: finalImages,
+          updates: commitUpdates,
+        };
+        await firebaseStoreProductService.commitStoreProductGallery(
+          prodId,
+          expectedGalleryRevision,
+          finalImages,
+          operationId,
+          commitUpdates,
+        );
+        galleryCommitAttemptedRef.current = false;
       }
 
       toast.success(editing ? "Produto da vitrine atualizado!" : "Produto publicado na vitrine da lojinha!");
       onOpenChange(false);
     } catch (err: any) {
       console.error(err);
-      toast.error(err?.message || "Erro ao salvar produto da lojinha");
+      const errorCode = String(err?.code || '');
+      if (errorCode === 'aborted' || errorCode === 'functions/aborted') {
+        galleryConflictRef.current = true;
+        setGalleryConflict(true);
+        toast.error('Outra sessão alterou a galeria. Seu rascunho continua aberto; revise o aviso para tentar salvar.');
+      } else {
+        toast.error(err?.message || "Erro ao salvar produto da lojinha");
+      }
     } finally {
       saveLockRef.current = false;
       setSaving(false);
+      setGalleryUploadProgress(null);
     }
   }
 
@@ -313,8 +510,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
       }
       onOpenChange(nextOpen);
     }}>
-      <DialogContent size="lg" noPadding hideClose={saving} className="max-h-[90dvh] flex flex-col overflow-hidden">
-        <DialogHeader className="p-4 sm:p-6 pb-3 border-b border-border">
+      <DialogContent size="lg" noPadding hideClose={saving} aria-busy={saving} className="max-h-[90dvh] flex flex-col overflow-hidden">        <DialogHeader className="p-4 sm:p-6 pb-3 border-b border-border">
           <DialogTitle className="flex items-center gap-2">
             <Store className="size-5 text-primary" />
             {editing ? "Editar Produto da Lojinha" : "Novo Produto da Lojinha"}
@@ -325,11 +521,9 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         </DialogHeader>
 
         <DialogBody className="p-4 sm:p-6 space-y-4">
-          <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0 space-y-4">
-          {/* Foto Comercial de Vitrine */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold">Foto de Vitrine</Label>
+          <fieldset disabled={saving} className="contents" aria-label="Campos do produto">
+          {/* Galeria de fotos da vitrine */}          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3">
               {canUseAi && (
                 <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                   <input
@@ -345,47 +539,33 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
                 </div>
               )}
             </div>
-
-            <div className="flex items-center gap-4">
-              <div
-                onClick={() => { if (!saving) fileInputRef.current?.click(); }}
-                className="relative size-24 rounded-2xl border-2 border-dashed border-primary/40 bg-muted/30 hover:bg-primary/5 flex flex-col items-center justify-center cursor-pointer overflow-hidden transition-colors shrink-0 shadow-xs"
-              >
-                {sanitizeImagePreviewUrl(photoPreview) ? (
-                  <>
-                    <img src={sanitizeImagePreviewUrl(photoPreview) ?? undefined} alt="Prévia" className="w-full h-full object-cover" />
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPhotoFile(null);
-                        setPhotoPreview(null);
-                      }}
-                      className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white hover:bg-black/80"
-                      title="Remover foto"
-                    >
-                      <X size={12} />
-                    </button>
-                  </>
-                ) : (
-                  <div className="flex flex-col items-center gap-1 text-muted-foreground p-2 text-center">
-                    <Upload size={18} className="text-primary" />
-                    <span className="text-[10px] font-medium leading-tight">Adicionar foto</span>
-                  </div>
-                )}
+            <StoreProductGalleryEditor
+              images={galleryImages}
+              disabled={saving || !canManageStorePhotos}
+              onChange={handleGalleryChange}
+            />
+            {galleryUploadProgress && (
+              <p className="text-xs text-muted-foreground" role="status" aria-live="polite">{galleryUploadProgress}</p>
+            )}
+            {galleryConflict && (
+              <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive" role="alert">
+                <p>Outra sessão alterou a galeria. Seu rascunho continua aqui. Se prosseguir, sua ordem e seleção substituirão a versão atual.</p>
+                <Button type="button" variant="outline" size="sm" disabled={saving} onClick={handleResolveGalleryConflict} className="min-h-11 border-destructive/40 text-destructive">
+                  Manter meu rascunho e tentar salvar
+                </Button>
               </div>
-
-              <div className="space-y-2 text-xs text-muted-foreground flex-1">
+            )}
+            <div className="space-y-2 text-xs text-muted-foreground">
                 <p className="font-medium text-foreground">Dica para boa conversão:</p>
-                <p className="text-[11px]">Use fotos nítidas, bem iluminadas e em formato quadrado (1:1). Máximo 8MB.</p>
-                
-                {canUseAi && (photoPreview || photoFile) && (
+                <p className="text-[11px]">Use fotos nítidas e bem iluminadas. A primeira foto aparece na vitrine.</p>
+
+                {canUseAi && galleryImages.length > 0 && (
                   <div className="pt-0.5">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={analyzingWithAi}
+                      disabled={saving || analyzingWithAi}
                       onClick={() => runAiAnalysis()}
                       className="h-7 text-[11px] gap-1.5 bg-primary/5 border-primary/20 text-primary hover:bg-primary/10 font-semibold cursor-pointer"
                     >
@@ -404,15 +584,12 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
                   </div>
                 )}
 
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence"
-                  onChange={handlePhotoSelect}
-                  className="hidden"
-                />
-              </div>
             </div>
+            {!canManageStorePhotos && (
+              <p className="text-[11px] text-muted-foreground">
+                Para editar produtos existentes, é necessária permissão de edição. Na criação, a permissão de criação permite enviar a primeira galeria.
+              </p>
+            )}
           </div>
 
           {/* Nome do Produto */}
@@ -673,7 +850,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         </DialogBody>
 
         <DialogFooter className="p-4 sm:p-6 pt-3 border-t border-border">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancelar</Button>
+          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>Cancelar</Button>
           <Button onClick={handleSave} disabled={saving || analyzingWithAi}>
             {saving && <Loader2 className="size-4 mr-2 animate-spin" />}
             {editing ? "Salvar Alterações" : "Publicar na Vitrine"}

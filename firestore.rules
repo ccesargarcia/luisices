@@ -1029,11 +1029,29 @@ service cloud.firestore {
 
     // Regras para catálogo de produtos da lojinha pública (storeProducts)
     match /storeProducts/{productId} {
+      function hasCanonicalGallery() {
+        return 'images' in resource.data || 'galleryRevision' in resource.data;
+      }
+
+      function galleryFieldsUnchanged() {
+        return !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['images', 'galleryRevision', 'imageUrl']);
+      }
+
       // A vitrine pública recebe apenas os campos liberados por getPublicCatalogProducts.
       // Documentos internos podem conter userId e internalProductId.
-      allow read: if isActiveUser() && (
+      allow get: if isActiveUser() && (
         isAdmin()
         || hasPerm(getEmployeePermissions().get('storeProducts', false), 'view')
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'edit')
+        || getEmployeePermissions().get('store', false) == true
+        || (hasPerm(getEmployeePermissions().get('storeProducts', false), 'create')
+          && resource.data.get('userId', '') == request.auth.uid)
+      );
+      allow list: if isActiveUser() && (
+        isAdmin()
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'view')
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'edit')
         || getEmployeePermissions().get('store', false) == true
       );
 
@@ -1042,7 +1060,10 @@ service cloud.firestore {
         isAdmin()
         || ('storeProducts' in getEmployeePermissions() && hasPerm(getEmployeePermissions().storeProducts, 'create'))
         || getEmployeePermissions().get('store', false) == true
-      ) && isValidProduct(request.resource.data);
+      )
+        && !('images' in request.resource.data)
+        && !('galleryRevision' in request.resource.data)
+        && isValidProduct(request.resource.data);
 
       // Atualização permitida para administradores ou usuários ativos com permissão de edição em loja, preservando userId
       allow update: if isActiveUser() && (
@@ -1051,14 +1072,16 @@ service cloud.firestore {
         || getEmployeePermissions().get('store', false) == true
       )
         && (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId)
+        && (
+          (hasCanonicalGallery() && galleryFieldsUnchanged())
+          || (!hasCanonicalGallery()
+            && !('images' in request.resource.data)
+            && !('galleryRevision' in request.resource.data))
+        )
         && isValidProduct(request.resource.data);
 
-      // Exclusão permitida para administradores ou usuários ativos com permissão de exclusão em loja
-      allow delete: if isActiveUser() && (
-        isAdmin()
-        || ('storeProducts' in getEmployeePermissions() && hasPerm(getEmployeePermissions().storeProducts, 'delete'))
-        || getEmployeePermissions().get('store', false) == true
-      );
+      // Deletes passam pela callable, que grava tombstones de Storage atomicamente.
+      allow delete: if false;
     }
 
     // Regras para histórico de pedidos da Lojinha Pública (catalogOrders)

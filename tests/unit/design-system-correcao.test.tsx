@@ -545,6 +545,10 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
       '<Sparkles size={13} className="text-catalog-accent-light dark:text-catalog-accent-dark" />',
     );
     expect(productDialogSrc).not.toContain('<Sparkles size={13} className="text-primary" />');
+    expect(productDialogSrc).toContain('<fieldset disabled={saving}');
+    expect(productDialogSrc).toContain('disabled={saving} onClick={() => onOpenChange(false)}>Cancelar</Button>');
+    expect(productDialogSrc).toContain('const canManageStorePhotos =');
+    expect(productDialogSrc).toContain('disabled={saving || !canManageStorePhotos}');
 
     const cartSrc = fs.readFileSync(
       path.resolve('src/app/components/catalog/CatalogCartDrawer.tsx'),

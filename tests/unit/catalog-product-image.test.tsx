@@ -32,6 +32,11 @@ describe('imagem de produto sem fallback de outro item', () => {
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Imagem indisponível: Caderno floral');
 
+    act(() => root.render(<CatalogProductImage src="https://images.unsplash.com./photo-legacy" alt="Caderno floral" />));
+    expect(container.querySelector('img')).toBeNull();
+    act(() => root.render(<CatalogProductImage src="https://source.unsplash.com./random/800x800" alt="Caderno floral" />));
+    expect(container.querySelector('img')).toBeNull();
+
     act(() => root.render(<CatalogProductImage src="https://cdn.example/inexistente.webp" alt="Caderno floral" />));
     const image = container.querySelector('img')!;
     act(() => image.dispatchEvent(new Event('error')));

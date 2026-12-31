@@ -65,6 +65,9 @@ export const DOMAIN_FUNCTIONS = {
     'queueStoreProductSitemapChange',
     'queueStorePublicationSitemapChange',
     'flushStorefrontSitemapSubmission',
+    'commitStoreProductGallery',
+    'deleteStoreProductsWithGallery',
+    'processStoreProductGalleryTombstones',
   ],
   superfrete: [
     'calculateSuperfreteShipping',
@@ -145,6 +148,8 @@ export const CROSS_DOMAIN_CONSUMERS = {
   'functions/ai/catalogLimits.js': ['orders'],
   'functions/ai/financialMath.js': ['orders'],
   'functions/ai/pricing/pricingCalculator.js': ['orders'],
+  // O writer MCP da galeria usa o core transacional de pedidos; mudança nesse core também pede deploy de IA/MCP.
+  'functions/orders/storeProductGalleryCore.js': ['ai'],
   'functions/mcp/profilePermissions.js': ['users'],
   'functions/mcp/tracing.js': ['ai'],
   'functions/mcp/constants.js': ['ai', 'users'],

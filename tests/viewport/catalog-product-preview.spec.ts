@@ -11,6 +11,10 @@ const PUBLIC_TEST_PRODUCT = {
   description: 'Produto real renderizado por PublicCatalog.',
   leadTimeDays: 5,
   imageUrl: 'https://example.com/caderno.jpg',
+  images: [
+    { id: 'cover', url: 'https://example.com/caderno.jpg' },
+    { id: 'details', url: 'https://example.com/caderno-detail.jpg' },
+  ],
   isCustomizable: true,
   active: true,
 };
@@ -41,7 +45,7 @@ test('PublicCatalog conserva placeholder neutro para foto ausente e quebrada na 
   const placeholderLabel = `Imagem indisponível: ${productName}`;
 
   for (const imageUrl of [undefined, 'https://cdn.example.test/broken-product.webp']) {
-    const product = { ...PUBLIC_TEST_PRODUCT, imageUrl };
+    const product = { ...PUBLIC_TEST_PRODUCT, imageUrl, images: imageUrl ? [{ id: 'cover', url: imageUrl }] : [] };
     if (!imageUrl) delete (product as Partial<typeof PUBLIC_TEST_PRODUCT>).imageUrl;
     await stubPublicCatalogApi(page, [product as typeof PUBLIC_TEST_PRODUCT]);
     if (imageUrl) await page.route(imageUrl, (route) => route.abort());
@@ -50,7 +54,11 @@ test('PublicCatalog conserva placeholder neutro para foto ausente e quebrada na 
     await expect(page.getByRole('img', { name: placeholderLabel })).toHaveCount(1);
     await page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' }).click();
     const preview = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: productName }) });
-    await expect(preview.getByRole('img', { name: placeholderLabel })).toBeVisible();
+    if (imageUrl) {
+      await expect(preview.getByRole('img', { name: 'Não foi possível carregar a foto 1 de 1' })).toBeVisible();
+    } else {
+      await expect(preview.getByRole('img', { name: 'Este produto ainda não tem fotos' })).toBeVisible();
+    }
     await expect(page.locator('img[src*="images.unsplash.com"]')).toHaveCount(0);
 
     await preview.getByRole('button', { name: 'Adicionar à Sacola' }).click();
@@ -77,7 +85,7 @@ test('cache legado de catálogo e sacola remove URL Unsplash quando a API públi
       },
       imageUrl: 'https://images.unsplash.com/photo-legacy-stock-image',
     };
-    localStorage.setItem('luisices_public_catalog_products_v1', JSON.stringify({ savedAt: Date.now(), products: [product] }));
+    localStorage.setItem('luisices_public_catalog_products_v2', JSON.stringify({ version: 2, savedAt: Date.now(), products: [product] }));
     localStorage.setItem('luisices_catalog_cart', JSON.stringify([{ id: 'legacy-cart-item', quantity: 1, product }]));
   });
   await page.route(/\/api\/public-catalog-products(?:\?.*)?$/, (route) => route.abort());
@@ -88,6 +96,24 @@ test('cache legado de catálogo e sacola remove URL Unsplash quando a API públi
   const cart = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
   await expect(cart.getByRole('img', { name: 'Imagem indisponível: Caderno legado' })).toBeVisible();
   await expect(page.locator('img[src*="images.unsplash.com"]')).toHaveCount(0);
+});
+
+test('descarta o cache v1 que não registra a revisão da galeria', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('luisices_public_catalog_products_v1', JSON.stringify({
+      savedAt: Date.now(),
+      products: [{
+        id: 'legacy-product', name: 'Caderno removido', category: 'Papelaria artesanal', price: 44,
+        imageUrl: 'https://cdn.example/removida.webp',
+        images: [{ id: 'old-photo', url: 'https://cdn.example/removida.webp' }],
+      }],
+    }));
+  });
+  await page.route(/\/api\/public-catalog-products(?:\?.*)?$/, (route) => route.abort());
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('luisices_public_catalog_products_v1'))).toBeNull();
+  await expect(page.getByRole('heading', { name: 'Caderno removido' })).toHaveCount(0);
 });
 
 async function openPreview(page: import('@playwright/test').Page) {
@@ -120,8 +146,9 @@ test('desktop mantém Tab e Shift+Tab dentro da prévia aberta por teclado', asy
   await expect(dialog).toBeVisible();
   await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
 
-  const first = dialog.getByRole('button', { name: 'Copiar link do produto' });
-  const last = dialog.getByRole('link', { name: 'Tirar dúvidas deste item no WhatsApp' });
+  const tabbables = dialog.locator('button:visible:not([disabled]), a:visible[href], [tabindex="0"]:visible, input:visible:not([disabled]), select:visible:not([disabled]), textarea:visible:not([disabled])');
+  const first = tabbables.first();
+  const last = tabbables.last();
   await first.focus();
   await page.keyboard.press('Shift+Tab');
   await expect.poll(() => last.evaluate((element) => document.activeElement === element)).toBe(true);
@@ -403,7 +430,7 @@ test('PublicCatalog real restaura foco em todos os fechamentos no mobile e deskt
         await page.goBack();
       }
 
-      await expect(preview).toHaveCount(0);
+      await expect(preview).toBeHidden();
       await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
     }
   }
@@ -431,6 +458,40 @@ test('Adicionar à sacola mantém o foco na sacola quando ela já foi carregada'
     await expect(openedCart).toBeVisible();
     await expect.poll(() => openedCart.evaluate((element) => element.contains(document.activeElement))).toBe(true);
   }
+});
+
+test('Lojinha mostra contador no card e carrossel tocável na prévia sem overflow mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await stubPublicCatalogApi(page);
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+
+  await expect(page.getByRole('button', { name: /2 fotos/ }).first()).toBeVisible();
+  const openPreview = page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' });
+  await openPreview.click();
+  const dialog = page.getByRole('dialog');
+  const carousel = dialog.getByRole('region', { name: 'Fotos de Caderno de teste da rota' });
+  await expect(carousel).toBeVisible();
+  await expect(dialog.getByText('1 de 2')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Ver próxima foto' })).toBeVisible();
+
+  const nextButton = dialog.getByRole('button', { name: 'Ver próxima foto' });
+  const targetBox = await nextButton.boundingBox();
+  expect(targetBox).not.toBeNull();
+  expect(targetBox!.width).toBeGreaterThanOrEqual(44);
+  expect(targetBox!.height).toBeGreaterThanOrEqual(44);
+  await nextButton.click();
+  await expect(dialog.getByText('2 de 2')).toBeVisible();
+  await expect(carousel.locator('img')).toHaveAttribute('src', 'https://example.com/caderno-detail.jpg');
+
+  await carousel.evaluate((element) => {
+    const first = new Touch({ identifier: 1, target: element, clientX: 90, clientY: 120 });
+    const last = new Touch({ identifier: 1, target: element, clientX: 280, clientY: 125 });
+    element.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [first], targetTouches: [first] }));
+    element.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [last], touches: [], targetTouches: [] }));
+  });
+  await expect(dialog.getByText('1 de 2')).toBeVisible();
+  const hasHorizontalOverflow = await dialog.evaluate((element) => element.scrollWidth > element.clientWidth);
+  expect(hasHorizontalOverflow).toBe(false);
 });
 
 test('BannerCarousel mantém a arte livre no mobile e controles acessíveis no desktop', async ({ page }) => {
@@ -465,6 +526,11 @@ test('BannerCarousel mantém a arte livre no mobile e controles acessíveis no d
     element.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [end], touches: [], targetTouches: [] }));
   });
   await expect(indicators.getByRole('button', { name: 'Ir para o banner 1' })).toHaveAttribute('aria-current', 'true');
+  await page.context().route('https://example.com/banner-1', (route) => route.fulfill({
+    status: 200,
+    contentType: 'text/html',
+    body: '<title>Destino do banner</title>',
+  }));
   const [bannerPopup] = await Promise.all([
     page.waitForEvent('popup'),
     media.locator('a[href$="banner-1"]').click(),
