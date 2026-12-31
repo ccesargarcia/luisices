@@ -4,7 +4,7 @@ import { StoreProductDialog } from '../components/store/StoreProductDialog';
 import { CatalogProductImage } from '../components/catalog/CatalogProductImage';
 import { ImportFromAtelierDialog } from '../components/store/ImportFromAtelierDialog';
 import { SingleDeleteStoreProductDialog } from '../components/store/SingleDeleteStoreProductDialog';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { cn } from '../components/ui/utils';
 import { formatCurrency } from '../utils/currency';
 import { StoreProduct } from '../types';
@@ -110,6 +110,11 @@ export function StoreProducts() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [isBulkStatusUpdating, setIsBulkStatusUpdating] = useState(false);
+  const [pendingStatusById, setPendingStatusById] = useState<
+    Record<string, { status: 'active' | 'paused' | 'hidden'; token: number }>
+  >({});
+  const statusRequestSeqRef = useRef(0);
+  const latestStatusTokenRef = useRef<Record<string, number>>({});
   const [editingProduct, setEditingProduct] = useState<StoreProduct | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StoreProduct | null>(null);
   const isAnyModalOpen = bulkDeleteOpen || bulkOpen || formOpen || importOpen || Boolean(deleteTarget);
@@ -168,16 +173,25 @@ export function StoreProducts() {
     return unsub;
   }, [canViewProducts]);
 
+  const displayProducts = useMemo(() => {
+    if (Object.keys(pendingStatusById).length === 0) return storeProducts;
+    return storeProducts.map((p) => {
+      const pending = pendingStatusById[p.id];
+      if (!pending) return p;
+      return { ...p, status: pending.status, active: pending.status !== 'hidden' };
+    });
+  }, [storeProducts, pendingStatusById]);
+
   const categories = useMemo(() => {
     const set = new Set<string>();
-    storeProducts.forEach((p) => {
+    displayProducts.forEach((p) => {
       if (p.category) set.add(p.category);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [storeProducts]);
+  }, [displayProducts]);
 
   const filteredProducts = useMemo(() => {
-    return storeProducts.filter((p) => {
+    return displayProducts.filter((p) => {
       const matchesSearch =
         !search.trim() ||
         p.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -196,7 +210,7 @@ export function StoreProducts() {
 
       return matchesSearch && matchesCat && matchesStatus;
     });
-  }, [storeProducts, search, filterCategory, filterStatus]);
+  }, [displayProducts, search, filterCategory, filterStatus]);
 
   // Reset de pagina ao filtrar ou alterar tamanho da pagina
   useEffect(() => {
@@ -234,11 +248,26 @@ export function StoreProducts() {
       toast.error('Você não tem permissão para alterar produtos da vitrine');
       return;
     }
+    const token = ++statusRequestSeqRef.current;
+    latestStatusTokenRef.current[p.id] = token;
+    setPendingStatusById((prev) => ({ ...prev, [p.id]: { status, token } }));
     try {
       await firebaseStoreProductService.bulkUpdateStatus([p.id], status);
+      if (latestStatusTokenRef.current[p.id] === token) {
+        setStoreProducts((prev) => prev.map((item) => (
+          item.id === p.id ? { ...item, status, active: status !== 'hidden' } : item
+        )));
+      }
       toast.success(`"${p.name}" ${status === 'active' ? 'ativado' : status === 'paused' ? 'pausado' : 'oculto'}!`);
     } catch {
       toast.error('Erro ao alternar status da publicação');
+    } finally {
+      setPendingStatusById((prev) => {
+        if (prev[p.id]?.token !== token) return prev;
+        const next = { ...prev };
+        delete next[p.id];
+        return next;
+      });
     }
   }
 
@@ -271,9 +300,9 @@ export function StoreProducts() {
 
 
   
-  const activeCount = storeProducts.filter((p) => p.status === 'active' || (!p.status && p.active !== false)).length;
-  const pausedCount = storeProducts.filter((p) => p.status === 'paused').length;
-  const hiddenCount = storeProducts.filter((p) => p.status === 'hidden' || (!p.status && p.active === false)).length;
+  const activeCount = displayProducts.filter((p) => p.status === 'active' || (!p.status && p.active !== false)).length;
+  const pausedCount = displayProducts.filter((p) => p.status === 'paused').length;
+  const hiddenCount = displayProducts.filter((p) => p.status === 'hidden' || (!p.status && p.active === false)).length;
 
 
   return (

@@ -20,6 +20,7 @@ vi.mock('../../src/app/components/ui/dialog', () => ({
 }));
 vi.mock('../../src/app/components/ui/button', () => ({
   Button: ({ children, ...props }: any) => <button {...props}>{children}</button>,
+  buttonVariants: () => '',
 }));
 vi.mock('../../src/app/components/ui/input', () => ({ Input: (props: any) => <input {...props} /> }));
 vi.mock('../../src/app/components/ui/label', () => ({ Label: (props: any) => <label {...props} /> }));

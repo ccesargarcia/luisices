@@ -104,8 +104,23 @@ function findButtonByText(text: string) {
     .find((button) => button.textContent?.includes(text));
 }
 
-describe('StoreProductDialog — IA não automática e sem empilhamento', () => {
-  it('não dispara análise de IA automaticamente ao adicionar foto(s) à galeria', async () => {
+describe('StoreProductDialog — pergunta antes de (re)analisar com IA', () => {
+  const sampleProduct = {
+    id: 'prod-ai-1',
+    name: 'Caixa',
+    price: 15,
+    category: 'Papelaria',
+    description: 'Desc',
+    leadTimeDays: 5,
+    active: true,
+    galleryRevision: 1,
+    images: [
+      { id: 'img-1', url: 'https://cdn.example/1.webp', storagePath: null },
+      { id: 'img-2', url: 'https://cdn.example/2.webp', storagePath: null },
+    ],
+  } as any;
+
+  it('ao incluir várias fotos de uma vez faz UMA pergunta; recusar exibe aviso manual e não chama a IA', async () => {
     await act(async () => {
       root!.render(
         <StoreProductDialog open onOpenChange={vi.fn()} editing={null} existingCategories={['Papelaria']} />,
@@ -124,52 +139,47 @@ describe('StoreProductDialog — IA não automática e sem empilhamento', () => 
 
     expect(mocks.enrichStoreProductWithAi).not.toHaveBeenCalled();
     expect(document.body.querySelector('#auto-ai-photo')).toBeNull();
+    const dialogs = document.body.querySelectorAll('[data-slot="alert-dialog-content"]');
+    expect(dialogs).toHaveLength(1);
+
+    const declineBtn = findButtonByText('Não, preencher manualmente')!;
+    expect(declineBtn).toBeTruthy();
+    await act(async () => { declineBtn.click(); });
+
+    expect(mocks.enrichStoreProductWithAi).not.toHaveBeenCalled();
+    expect(mocks.toast.info).toHaveBeenCalledWith('O preenchimento será realizado manualmente.');
+    expect(document.body.querySelector('[role="status"]')?.textContent).toContain('O preenchimento será realizado manualmente.');
+    expect(document.body.querySelector('[data-slot="alert-dialog-content"]')).toBeNull();
   });
 
-  it('dispara análise de IA apenas no botão explícito ou na troca de capa', async () => {
-    const product = {
-      id: 'prod-ai-1',
-      name: 'Caixa',
-      price: 15,
-      category: 'Papelaria',
-      description: 'Desc',
-      leadTimeDays: 5,
-      active: true,
-      galleryRevision: 1,
-      images: [
-        { id: 'img-1', url: 'https://cdn.example/1.webp', storagePath: null },
-        { id: 'img-2', url: 'https://cdn.example/2.webp', storagePath: null },
-      ],
-    } as any;
-
+  it('trocar a capa pergunta antes; aceitar chama a IA uma vez; erro exibe motivo e aviso manual', async () => {
     await act(async () => {
       root!.render(
-        <StoreProductDialog open onOpenChange={vi.fn()} editing={product} existingCategories={['Papelaria']} />,
+        <StoreProductDialog open onOpenChange={vi.fn()} editing={sampleProduct} existingCategories={['Papelaria']} />,
       );
     });
 
-    // Adicionar foto secundária não chama IA
-    chooseFiles([new File(['foto-3'], 'foto-3.webp', { type: 'image/webp' })]);
-    await act(async () => { await Promise.resolve(); });
-    expect(mocks.enrichStoreProductWithAi).not.toHaveBeenCalled();
-
-    // Botão explícito chama IA para a capa atual
+    // Botão explícito chama direto, sem perguntar
     const analyzeBtn = findButtonByText('Analisar foto e preencher com IA')!;
-    expect(analyzeBtn).toBeTruthy();
     await act(async () => {
       analyzeBtn.click();
       await Promise.resolve();
       await Promise.resolve();
     });
+    expect(document.body.querySelector('[data-slot="alert-dialog-content"]')).toBeNull();
     expect(mocks.enrichStoreProductWithAi).toHaveBeenCalledTimes(1);
-    expect(mocks.enrichStoreProductWithAi).toHaveBeenLastCalledWith(
-      expect.objectContaining({ imageUrl: 'https://cdn.example/1.webp' }),
-    );
 
-    // Troca de capa (mover foto 2 para antes) chama IA para a nova capa
+    // Trocar a capa NÃO chama direto — abre pergunta
     const promoteBtn = document.body.querySelector<HTMLButtonElement>('[aria-label="Mover foto 2 para antes e definir como capa"]')!;
+    await act(async () => { promoteBtn.click(); });
+    expect(mocks.enrichStoreProductWithAi).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelectorAll('[data-slot="alert-dialog-content"]')).toHaveLength(1);
+
+    // Aceitar dispara análise para a nova capa (simulando erro deadline-exceeded)
+    mocks.enrichStoreProductWithAi.mockRejectedValueOnce(new Error('Tempo limite excedido (deadline-exceeded).'));
+    const confirmBtn = findButtonByText('Sim, analisar com IA')!;
     await act(async () => {
-      promoteBtn.click();
+      confirmBtn.click();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -177,41 +187,52 @@ describe('StoreProductDialog — IA não automática e sem empilhamento', () => 
     expect(mocks.enrichStoreProductWithAi).toHaveBeenLastCalledWith(
       expect.objectContaining({ imageUrl: 'https://cdn.example/2.webp' }),
     );
+    expect(mocks.toast.error).toHaveBeenCalledWith(
+      'Tempo limite excedido (deadline-exceeded). O preenchimento será realizado manualmente.',
+    );
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+      'Tempo limite excedido (deadline-exceeded). O preenchimento será realizado manualmente.',
+    );
 
-    // Remover a capa NÃO dispara análise de IA (evento semântico distinto de troca explícita de capa)
+    // Remover a capa NÃO pergunta nem chama IA
     const removeBtn = document.body.querySelector<HTMLButtonElement>('[aria-label="Remover foto 1 e usar a próxima como capa"]')!;
     await act(async () => {
       removeBtn.click();
       await Promise.resolve();
-      await Promise.resolve();
     });
+    expect(document.body.querySelector('[data-slot="alert-dialog-content"]')).toBeNull();
     expect(mocks.enrichStoreProductWithAi).toHaveBeenCalledTimes(2);
   });
 
-  it('não empilha uma segunda chamada de IA quando já existe análise em voo', async () => {
+  it('recusar a pergunta de troca de capa não re-pergunta para a mesma capa na sessão', async () => {
+    await act(async () => {
+      root!.render(
+        <StoreProductDialog open onOpenChange={vi.fn()} editing={sampleProduct} existingCategories={['Papelaria']} />,
+      );
+    });
+
+    const getPromoteBtn = () => document.body.querySelector<HTMLButtonElement>('[aria-label="Mover foto 2 para antes e definir como capa"]')!;
+    await act(async () => { getPromoteBtn().click(); });
+    await act(async () => { findButtonByText('Não, preencher manualmente')!.click(); });
+    expect(mocks.enrichStoreProductWithAi).not.toHaveBeenCalled();
+
+    // Volta para foto 1 como capa (pergunta para img-1) e recusa; depois volta para img-2 (já recusada) → não re-pergunta
+    await act(async () => { getPromoteBtn().click(); });
+    await act(async () => { findButtonByText('Não, preencher manualmente')!.click(); });
+    await act(async () => { getPromoteBtn().click(); });
+    expect(document.body.querySelector('[data-slot="alert-dialog-content"]')).toBeNull();
+    expect(mocks.enrichStoreProductWithAi).not.toHaveBeenCalled();
+  });
+
+  it('não empilha pergunta nem segunda chamada de IA quando já existe análise em voo', async () => {
     let resolveAi!: (val: { name: string }) => void;
     mocks.enrichStoreProductWithAi.mockImplementation(() => new Promise((resolve) => {
       resolveAi = resolve;
     }));
 
-    const product = {
-      id: 'prod-ai-lock',
-      name: 'Caixa',
-      price: 15,
-      category: 'Papelaria',
-      description: 'Desc',
-      leadTimeDays: 5,
-      active: true,
-      galleryRevision: 1,
-      images: [
-        { id: 'img-1', url: 'https://cdn.example/1.webp', storagePath: null },
-        { id: 'img-2', url: 'https://cdn.example/2.webp', storagePath: null },
-      ],
-    } as any;
-
     await act(async () => {
       root!.render(
-        <StoreProductDialog open onOpenChange={vi.fn()} editing={product} existingCategories={['Papelaria']} />,
+        <StoreProductDialog open onOpenChange={vi.fn()} editing={sampleProduct} existingCategories={['Papelaria']} />,
       );
     });
 
@@ -220,12 +241,12 @@ describe('StoreProductDialog — IA não automática e sem empilhamento', () => 
 
     await act(async () => {
       analyzeBtn.click();
-      // Disparo imediato durante chamada em voo (antes mesmo do re-render)
       promoteBtn.click();
       analyzeBtn.click();
     });
 
     expect(mocks.enrichStoreProductWithAi).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('[data-slot="alert-dialog-content"]')).toBeNull();
 
     await act(async () => {
       resolveAi({ name: 'Nome final' });
