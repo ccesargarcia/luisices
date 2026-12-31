@@ -13,6 +13,9 @@ Atualizado em: `2026-12-31`
 - [x] Validação: teste novo 13/13; suíte focada da área 71/71 (a suíte `store-product-dialog-draft-preservation` não roda nesta VM por erro ambiental de coleta `auth/invalid-api-key` — baseline conhecido, ela mocka o service inteiro); `npm run typecheck` limpo.
 - [x] Spec criada (`spec.md`) registrando plano aprovado, restrição anti-cold-start e o desenho do trigger como rede de segurança fora do caminho crítico (fase posterior).
 - [x] `docs/FUNCIONALIDADES.md` revisado: o documento não descreve o mecanismo interno de bump de versão (comportamento visível ao usuário não mudou) — nenhuma atualização necessária.
+- [x] Correção do P1 da PR #489 (Codex): inventário de escritores refeito na dimensão função × perfil de permissão — perfis granulares `storeProducts.create`/`.edit` (sem `store`/`settings`) tinham o batch atômico inteiro negado pela Rule ampla de `storeSettings/public`.
+- [x] Teste fail-first de Rules (`tests/integration/store-settings-catalog-version-rules.test.ts`, Emulator de Firestore): 3/10 falhando nas Rules antigas (batch granular, incremento isolado granular, create do doc public só com a versão) → 10/10 após a correção; matriz cobre união granular × campo único × passo +1 × doc `public`, negações (outro campo, salto/regressão/deleteField, outro docId, view-only, sem permissão, inativo, anônimo, delete do doc) e controles (admin/store/settings no caminho amplo; paridade create×edit no produto).
+- [x] `firestore.rules`: helpers `canWriteStoreProducts()` + `isCatalogVersionOnlyUpdate()` e duas concessões adicionais em `storeSettings/{docId}` (update restrito e create restrito ao doc `public`), sem tocar na regra ampla existente (+39 linhas, só adição).
 - [ ] Publicação (PR para `develop`) — aguarda aval do Caio; publicação é do orquestrador neste chat.
 
 ## Fases seguintes (não iniciadas)
