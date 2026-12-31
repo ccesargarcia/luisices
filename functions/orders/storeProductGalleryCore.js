@@ -85,18 +85,18 @@ function isPublicStorageUrlForPath(value, storagePath, expectedBucketName) {
 }
 
 function managedStoragePathFromUrl(value) {
-  try {
-    const url = new URL(value);
-    const hostname = normalizedHostname(url);
-    if (hostname === 'cdn.luisices.com.br' || hostname === 'cdn-dev.luisices.com.br') {
-      return decodeURIComponent(url.pathname.replace(/^\/+/, ''));
-    }
-    if (hostname === 'firebasestorage.googleapis.com') {
-      const match = url.pathname.match(/\/o\/(.+)$/);
-      return match ? decodeURIComponent(match[1]) : '';
-    }
-    return null;
-  } catch { return null; }
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  const hostname = normalizedHostname(url);
+  if (hostname === 'cdn.luisices.com.br' || hostname === 'cdn-dev.luisices.com.br') {
+    try { return decodeURIComponent(url.pathname.replace(/^\/+/, '')); } catch { return ''; }
+  }
+  if (hostname === 'firebasestorage.googleapis.com') {
+    const match = url.pathname.match(/\/o\/(.+)$/);
+    if (!match) return '';
+    try { return decodeURIComponent(match[1]); } catch { return ''; }
+  }
+  return null;
 }
 
 function normalizeGallery(input, productId) {
@@ -520,6 +520,7 @@ module.exports = {
   handleProcessStoreProductGalleryTombstones,
   assertLegacyManagedGalleryImages,
   isPublicStorageUrlForPath,
+  managedStoragePathFromUrl,
   normalizeGallery,
   parseCanonicalStoragePath,
   tombstoneId,

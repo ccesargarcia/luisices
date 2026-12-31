@@ -1,7 +1,13 @@
 const crypto = require('crypto');
 const { CATALOG_PRODUCTS_RAW_LIMIT, CATALOG_LIST_LIMIT, STORE_PRODUCTS_RAW_LIMIT } = require('./catalogLimits');
 const { MAX_ORDER_ITEMS } = require('./repositories');
-const { handleCommitStoreProductGallery } = require('../orders/storeProductGalleryCore');
+const {
+  handleCommitStoreProductGallery,
+  isPublicStorageUrlForPath,
+  managedStoragePathFromUrl,
+  parseCanonicalStoragePath,
+  tombstoneId,
+} = require('../orders/storeProductGalleryCore');
 function getMcpIdempotencyContext(db, scope, toolName, key, args) {
   const idempotencyKey = typeof key === 'string' ? key.trim() : '';
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) fail('invalid-argument', 'Informe uma chave de idempotência válida.');
@@ -265,11 +271,39 @@ async function createStoreProduct(repos, args, scope) {
   if (!status) fail('invalid-argument', 'Status deve ser active, paused ou hidden.');
   const now = new Date();
   const imageUrl = cleanImageUrl(args.imageUrl);
-  const images = imageUrl ? [{
-    id: `mcp-${crypto.createHash('sha256').update(imageUrl).digest('hex').slice(0, 24)}`,
-    url: imageUrl,
-    storagePath: null,
-  }] : [];
+  if (!Number.isSafeInteger(args.leadTimeDays === undefined ? 5 : args.leadTimeDays)
+    || (args.leadTimeDays !== undefined && (args.leadTimeDays < 0 || args.leadTimeDays > 3650))) {
+    fail('invalid-argument', 'Prazo de produção inválido.');
+  }
+  const db = repos.db;
+  const ref = db.collection('storeProducts').doc();
+  const managedPath = imageUrl ? managedStoragePathFromUrl(imageUrl) : null;
+  let imageEntry = null;
+  if (imageUrl) {
+    if (managedPath === null) {
+      imageEntry = {
+        id: `mcp-${crypto.createHash('sha256').update(imageUrl).digest('hex').slice(0, 24)}`,
+        url: imageUrl,
+        storagePath: null,
+      };
+    } else {
+      const parsedPath = parseCanonicalStoragePath(managedPath, ref.id);
+      if (!parsedPath) {
+        fail('invalid-argument', 'URL gerenciada não pertence ao produto sendo criado.');
+      }
+      const expectedBucketName = repos.storageBucketName
+        || (typeof repos.storage?.bucket === 'function' ? repos.storage.bucket().name : undefined);
+      if (!isPublicStorageUrlForPath(imageUrl, managedPath, expectedBucketName)) {
+        fail('invalid-argument', 'URL gerenciada inválida para o bucket ou caminho do produto.');
+      }
+      imageEntry = {
+        id: parsedPath.assetId,
+        url: imageUrl,
+        storagePath: managedPath,
+      };
+    }
+  }
+  const images = imageEntry ? [imageEntry] : [];
   const payload = {
     name,
     price: price / 100,
@@ -289,14 +323,21 @@ async function createStoreProduct(repos, args, scope) {
     createdAt: now,
     updatedAt: now,
   };
-  if (!Number.isSafeInteger(payload.leadTimeDays) || payload.leadTimeDays < 0 || payload.leadTimeDays > 3650) fail('invalid-argument', 'Prazo de produção inválido.');
-  const db = repos.db;
-  const ref = db.collection('storeProducts').doc();
   const idempotency = getMcpIdempotencyContext(db, scope, 'create_store_product', args.idempotencyKey, { ...args, confirmed: true });
   return db.runTransaction(async (tx) => {
     const previous = await tx.get(idempotency.ref);
     const replay = readIdempotentResult(previous, idempotency.payloadHash);
     if (replay) return replay;
+    if (managedPath !== null) {
+      const tombstoneDocId = tombstoneId(managedPath);
+      const tombstoneRef = typeof db.doc === 'function'
+        ? db.doc(`storeProductGalleryTombstones/${tombstoneDocId}`)
+        : db.collection('storeProductGalleryTombstones').doc(tombstoneDocId);
+      const tombstoneSnap = await tx.get(tombstoneRef);
+      if (tombstoneSnap.exists) {
+        fail('failed-precondition', 'Esta foto já foi removida e não pode voltar à galeria.');
+      }
+    }
     tx.set(ref, payload);
     bumpCatalogVersion(db, tx);
     const result = { success: true, productId: ref.id, status, active: payload.active };

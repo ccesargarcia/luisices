@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-const { assertLegacyManagedGalleryImages, isPublicStorageUrlForPath, normalizeGallery } = require('../../../functions/orders/storeProductGalleryCore.js');
+const { assertLegacyManagedGalleryImages, isPublicStorageUrlForPath, managedStoragePathFromUrl, normalizeGallery } = require('../../../functions/orders/storeProductGalleryCore.js');
 
 describe('normalizeGallery Storage URL ownership', () => {
   it('derives a canonical managed Storage path when the client sends null', () => {
@@ -57,5 +57,11 @@ describe('normalizeGallery Storage URL ownership', () => {
     const url = `https://firebasestorage.googleapis.com/v0/b/luisices-dev.appspot.com/o/${encodeURIComponent(path)}?alt=media`;
     expect(isPublicStorageUrlForPath(url, path, 'luisices-dev.appspot.com')).toBe(true);
     expect(isPublicStorageUrlForPath(url, path, 'other-project.appspot.com')).toBe(false);
+  });
+
+  it('never classifies managed hostnames with malformed percent-encoding as external', () => {
+    expect(managedStoragePathFromUrl('https://cdn.luisices.com.br/%E0%A4%A.webp')).toBe('');
+    expect(managedStoragePathFromUrl('https://firebasestorage.googleapis.com/v0/b/luisices-dev.appspot.com/o/%E0%A4%A.webp')).toBe('');
+    expect(managedStoragePathFromUrl('https://images.example/photo.webp')).toBeNull();
   });
 });

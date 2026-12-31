@@ -361,4 +361,105 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     await expect(executor.executeUpdateCatalogOrderStatus({ catalogOrderId: 'c1', status: 'cancelled', idempotencyKey: 'catalog-status-1', confirmed: true }, { uid: 'u', active: true, permissions: { store: true } })).rejects.toMatchObject({ code: 'failed-precondition' });
   });
 
+  describe('create_store_product — guarda contra URL gerenciada como externa (P2 PR #480)', () => {
+    const assetId = '0123456789abcdef0123456789abcdef';
+    const otherProductPath = `store/products/store_product_other-prod_asset-${assetId}.webp`;
+    const newProductPath = `store/products/store_product_new-prod-1_asset-${assetId}.webp`;
+    const scope = { uid: 'u', active: true, permissions: { store: true } };
+
+    function makeSpyDb({ docId = 'new-prod-1', initialRecords = new Map() } = {}) {
+      const writes = [];
+      let transactionCalls = 0;
+      const makeRef = (path, id) => ({ path, id: id ?? path.split('/').pop() });
+      const db = {
+        doc: (path) => makeRef(path),
+        collection: (name) => ({
+          doc: (id) => makeRef(`${name}/${id || docId}`, id || docId),
+        }),
+        runTransaction: async (fn) => {
+          transactionCalls += 1;
+          return fn({
+            get: async (r) => ({ exists: initialRecords.has(r.path), data: () => initialRecords.get(r.path) }),
+            set: (r, data) => writes.push({ type: 'set', path: r.path, data }),
+            update: (r, data) => writes.push({ type: 'update', path: r.path, data }),
+            create: (r, data) => writes.push({ type: 'create', path: r.path, data }),
+          });
+        },
+      };
+      return { db, writes, getTransactionCalls: () => transactionCalls };
+    }
+
+    it('aceita URL externa HTTPS válida como galeria singleton', async () => {
+      const { db, writes } = makeSpyDb();
+      const executor = new AiToolsExecutor({ db });
+      const url = 'https://images.example.com/produtos/caixa.webp';
+      const result = await executor.executeCreateStoreProduct({
+        name: 'Caixa Externa', price: 25, imageUrl: url, idempotencyKey: 'create-ext-001', confirmed: true,
+      }, scope);
+      expect(result).toMatchObject({ success: true, productId: 'new-prod-1' });
+      const created = writes.find((entry) => entry.path === 'storeProducts/new-prod-1')?.data;
+      expect(created.imageUrl).toBe(url);
+      expect(created.images).toEqual([{
+        id: expect.stringMatching(/^mcp-[a-f0-9]{24}$/),
+        url,
+        storagePath: null,
+      }]);
+    });
+
+    it.each([
+      ['CDN prod de outro produto', `https://cdn.luisices.com.br/${otherProductPath}`],
+      ['CDN dev de outro produto', `https://cdn-dev.luisices.com.br/${otherProductPath}`],
+      ['CDN prod com ponto final', `https://cdn.luisices.com.br./${otherProductPath}`],
+      ['CDN dev com ponto final', `https://cdn-dev.luisices.com.br./${otherProductPath}`],
+      ['CDN prod não canônica', 'https://cdn.luisices.com.br/legacy/foto.webp'],
+      ['CDN prod com percent-encoding malformado', 'https://cdn.luisices.com.br/%E0%A4%A.webp'],
+      [
+        'Firebase Storage codificado de outro produto',
+        `https://firebasestorage.googleapis.com/v0/b/luisices-dev.appspot.com/o/${encodeURIComponent(otherProductPath)}?alt=media`,
+      ],
+      [
+        'Firebase Storage com ponto final e path codificado',
+        `https://firebasestorage.googleapis.com./v0/b/luisices-dev.appspot.com/o/${encodeURIComponent(otherProductPath)}?alt=media`,
+      ],
+      [
+        'Firebase Storage sem /o/ válido',
+        'https://firebasestorage.googleapis.com/v0/b/luisices-dev.appspot.com/o',
+      ],
+    ])('rejeita %s sem gravar nada no Firestore', async (_label, url) => {
+      const { db, writes, getTransactionCalls } = makeSpyDb();
+      const executor = new AiToolsExecutor({ db });
+      await expect(executor.executeCreateStoreProduct({
+        name: 'Produto Inválido', price: 15, imageUrl: url, idempotencyKey: 'create-bad-001', confirmed: true,
+      }, scope)).rejects.toMatchObject({ code: 'invalid-argument' });
+      expect(getTransactionCalls()).toBe(0);
+      expect(writes).toHaveLength(0);
+    });
+
+    it('rejeita path canônico tombstonado sem criar documento, recibo nem alterar catalogVersion', async () => {
+      const { tombstoneId } = require('../../functions/orders/storeProductGalleryCore.js');
+      const tombPath = `storeProductGalleryTombstones/${tombstoneId(newProductPath)}`;
+      const { db, writes } = makeSpyDb({
+        docId: 'new-prod-1',
+        initialRecords: new Map([[tombPath, { storagePath: newProductPath, status: 'pending' }]]),
+      });
+      const executor = new AiToolsExecutor({ db });
+      const url = `https://cdn.luisices.com.br/${newProductPath}`;
+      await expect(executor.executeCreateStoreProduct({
+        name: 'Produto Tombstone', price: 15, imageUrl: url, idempotencyKey: 'create-tomb-001', confirmed: true,
+      }, scope)).rejects.toMatchObject({ code: 'failed-precondition' });
+      expect(writes).toHaveLength(0);
+    });
+
+    it('rejeita URL Firebase Storage de bucket divergente sem gravar nada', async () => {
+      const { db, writes, getTransactionCalls } = makeSpyDb({ docId: 'new-prod-1' });
+      const executor = new AiToolsExecutor({ db, storageBucketName: 'luisices-prod.appspot.com' });
+      const url = `https://firebasestorage.googleapis.com/v0/b/other-bucket.appspot.com/o/${encodeURIComponent(newProductPath)}?alt=media`;
+      await expect(executor.executeCreateStoreProduct({
+        name: 'Produto Bucket Errado', price: 15, imageUrl: url, idempotencyKey: 'create-bkt-001', confirmed: true,
+      }, scope)).rejects.toMatchObject({ code: 'invalid-argument' });
+      expect(getTransactionCalls()).toBe(0);
+      expect(writes).toHaveLength(0);
+    });
+  });
+
 });
