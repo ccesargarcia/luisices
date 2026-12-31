@@ -243,31 +243,62 @@ export function StoreProducts() {
   }
 
   
+  function beginStatusUpdate(ids: string[], status: 'active' | 'paused' | 'hidden') {
+    const tokenById: Record<string, number> = {};
+    for (const id of ids) {
+      const token = ++statusRequestSeqRef.current;
+      latestStatusTokenRef.current[id] = token;
+      tokenById[id] = token;
+    }
+    setPendingStatusById((prev) => {
+      const next = { ...prev };
+      for (const id of ids) {
+        next[id] = { status, token: tokenById[id] };
+      }
+      return next;
+    });
+    return tokenById;
+  }
+
+  function commitStatusUpdate(ids: string[], status: 'active' | 'paused' | 'hidden', tokenById: Record<string, number>) {
+    const winningIds = new Set(ids.filter((id) => latestStatusTokenRef.current[id] === tokenById[id]));
+    if (winningIds.size === 0) return false;
+    setStoreProducts((prev) => prev.map((item) => (
+      winningIds.has(item.id) ? { ...item, status, active: status !== 'hidden' } : item
+    )));
+    return true;
+  }
+
+  function clearPendingStatus(ids: string[], tokenById: Record<string, number>) {
+    setPendingStatusById((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of ids) {
+        if (next[id]?.token === tokenById[id]) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }
+
   async function handleStatusChange(p: StoreProduct, status: 'active' | 'paused' | 'hidden') {
     if (!canEdit) {
       toast.error('Você não tem permissão para alterar produtos da vitrine');
       return;
     }
-    const token = ++statusRequestSeqRef.current;
-    latestStatusTokenRef.current[p.id] = token;
-    setPendingStatusById((prev) => ({ ...prev, [p.id]: { status, token } }));
+    const targetIds = [p.id];
+    const tokenById = beginStatusUpdate(targetIds, status);
     try {
-      await firebaseStoreProductService.bulkUpdateStatus([p.id], status);
-      if (latestStatusTokenRef.current[p.id] === token) {
-        setStoreProducts((prev) => prev.map((item) => (
-          item.id === p.id ? { ...item, status, active: status !== 'hidden' } : item
-        )));
+      await firebaseStoreProductService.bulkUpdateStatus(targetIds, status);
+      if (commitStatusUpdate(targetIds, status, tokenById)) {
+        toast.success(`"${p.name}" ${status === 'active' ? 'ativado' : status === 'paused' ? 'pausado' : 'oculto'}!`);
       }
-      toast.success(`"${p.name}" ${status === 'active' ? 'ativado' : status === 'paused' ? 'pausado' : 'oculto'}!`);
     } catch {
       toast.error('Erro ao alternar status da publicação');
     } finally {
-      setPendingStatusById((prev) => {
-        if (prev[p.id]?.token !== token) return prev;
-        const next = { ...prev };
-        delete next[p.id];
-        return next;
-      });
+      clearPendingStatus(targetIds, tokenById);
     }
   }
 
@@ -279,21 +310,26 @@ export function StoreProducts() {
       toast.error('Você não tem permissão para alterar produtos da vitrine.');
       return;
     }
+    const targetIds = [...selectedProductIds];
+    const tokenById = beginStatusUpdate(targetIds, status);
     setIsBulkStatusUpdating(true);
     try {
-      await firebaseStoreProductService.bulkUpdateStatus(selectedProductIds, status);
-      toast.success(
-        status === 'active'
-          ? `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação ativada' : 'publicações ativadas'} no catálogo.`
-          : status === 'paused'
-          ? `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação pausada' : 'publicações pausadas'} no catálogo.`
-          : `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação oculta' : 'publicações ocultas'}.`
-      );
+      await firebaseStoreProductService.bulkUpdateStatus(targetIds, status);
+      if (commitStatusUpdate(targetIds, status, tokenById)) {
+        toast.success(
+          status === 'active'
+            ? `${targetIds.length} ${targetIds.length === 1 ? 'publicação ativada' : 'publicações ativadas'} no catálogo.`
+            : status === 'paused'
+            ? `${targetIds.length} ${targetIds.length === 1 ? 'publicação pausada' : 'publicações pausadas'} no catálogo.`
+            : `${targetIds.length} ${targetIds.length === 1 ? 'publicação oculta' : 'publicações ocultas'}.`
+        );
+      }
       setSelectedProductIds([]);
     } catch (err) {
       console.error('Erro na alteração em lote de status:', err);
       toast.error('Ocorreu um erro ao atualizar o status das publicações selecionadas.');
     } finally {
+      clearPendingStatus(targetIds, tokenById);
       setIsBulkStatusUpdating(false);
     }
   }

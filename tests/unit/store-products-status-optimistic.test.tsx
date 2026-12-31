@@ -211,4 +211,98 @@ describe('StoreProducts — troca de status otimista no card e na lista', () => 
     });
     expect(getProductStatusSelect().value).toBe('active');
   });
+
+  it('intercalação Codex: individual (Ativo) em voo → lote (Ocultar) no mesmo produto → individual conclui depois sem sobrescrever Oculto', async () => {
+    const pending: Array<{ ids: string[]; status: string; resolve: () => void; reject: (err: Error) => void }> = [];
+    mocks.bulkUpdateStatus.mockImplementation((ids: string[], status: string) => new Promise<void>((resolve, reject) => {
+      pending.push({ ids, status, resolve, reject });
+    }));
+
+    await act(async () => {
+      root!.render(<StoreProducts />);
+    });
+    await act(async () => {
+      mocks.subscribeCallback!([pausedProduct]);
+    });
+
+    // 1. Ativa pelo seletor do card (escrita individual em voo)
+    await changeSelectValue(getProductStatusSelect(), 'active');
+    expect(getProductStatusSelect().value).toBe('active');
+    expect(pending[0]).toMatchObject({ ids: ['p1'], status: 'active' });
+
+    // 2. Seleciona o mesmo produto e oculta pela barra de ações em massa antes da 1ª concluir
+    const selectBtn = document.body.querySelector<HTMLButtonElement>('button[title="Selecionar para ações em lote"], button[title="Selecionar"]')
+      ?? Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.includes('Selecionar todos'))!;
+    expect(selectBtn).toBeTruthy();
+    await act(async () => { selectBtn.click(); });
+    const hideBulkBtn = document.body.querySelector<HTMLButtonElement>('button[title="Ocultar publicações da vitrine"]')!;
+    expect(hideBulkBtn).toBeTruthy();
+    await act(async () => { hideBulkBtn.click(); });
+    expect(pending[1]).toMatchObject({ ids: ['p1'], status: 'hidden' });
+    expect(getProductStatusSelect().value).toBe('hidden');
+
+    // 3. Snapshot do lote chega antes da individual resolver
+    await act(async () => {
+      mocks.subscribeCallback!([{ ...pausedProduct, status: 'hidden', active: false }]);
+    });
+    expect(getProductStatusSelect().value).toBe('hidden');
+
+    // 4. Conclusão tardia da escrita individual NÃO pode sobrescrever o snapshot mais novo (Oculto)
+    await act(async () => {
+      pending[0].resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getProductStatusSelect().value).toBe('hidden');
+
+    // 5. Conclusão do lote mantém Oculto
+    await act(async () => {
+      pending[1].resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getProductStatusSelect().value).toBe('hidden');
+  });
+
+  it('intercalação inversa: lote (Ocultar) em voo → individual (Ativo) no mesmo produto → lote conclui depois sem sobrescrever Ativo', async () => {
+    const pending: Array<{ ids: string[]; status: string; resolve: () => void; reject: (err: Error) => void }> = [];
+    mocks.bulkUpdateStatus.mockImplementation((ids: string[], status: string) => new Promise<void>((resolve, reject) => {
+      pending.push({ ids, status, resolve, reject });
+    }));
+
+    await act(async () => {
+      root!.render(<StoreProducts />);
+    });
+    await act(async () => {
+      mocks.subscribeCallback!([pausedProduct]);
+    });
+
+    // 1. Oculta pela barra de ações em massa (em voo)
+    const selectBtn = document.body.querySelector<HTMLButtonElement>('button[title="Selecionar para ações em lote"], button[title="Selecionar"]')
+      ?? Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.includes('Selecionar todos'))!;
+    await act(async () => { selectBtn.click(); });
+    const hideBulkBtn = document.body.querySelector<HTMLButtonElement>('button[title="Ocultar publicações da vitrine"]')!;
+    await act(async () => { hideBulkBtn.click(); });
+    expect(getProductStatusSelect().value).toBe('hidden');
+
+    // 2. Ativa pelo seletor individual antes do lote concluir
+    await changeSelectValue(getProductStatusSelect(), 'active');
+    expect(getProductStatusSelect().value).toBe('active');
+
+    // 3. Conclusão tardia do lote NÃO pode sobrescrever o status mais novo (Ativo)
+    await act(async () => {
+      pending[0].resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getProductStatusSelect().value).toBe('active');
+
+    // 4. Conclusão da individual mantém Ativo
+    await act(async () => {
+      pending[1].resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getProductStatusSelect().value).toBe('active');
+  });
 });
