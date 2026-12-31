@@ -4,7 +4,7 @@ import { StoreProductDialog } from '../components/store/StoreProductDialog';
 import { CatalogProductImage } from '../components/catalog/CatalogProductImage';
 import { ImportFromAtelierDialog } from '../components/store/ImportFromAtelierDialog';
 import { SingleDeleteStoreProductDialog } from '../components/store/SingleDeleteStoreProductDialog';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { cn } from '../components/ui/utils';
 import { formatCurrency } from '../utils/currency';
 import { StoreProduct } from '../types';
@@ -110,6 +110,13 @@ export function StoreProducts() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [isBulkStatusUpdating, setIsBulkStatusUpdating] = useState(false);
+  const [pendingStatusById, setPendingStatusById] = useState<
+    Record<string, { status: 'active' | 'paused' | 'hidden'; token: number }>
+  >({});
+  const statusRequestSeqRef = useRef(0);
+  const latestStatusTokenRef = useRef<Record<string, number>>({});
+  const snapshotStatusByIdRef = useRef<Record<string, 'active' | 'paused' | 'hidden'>>({});
+  const snapshotSeqByIdRef = useRef<Record<string, number>>({});
   const [editingProduct, setEditingProduct] = useState<StoreProduct | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StoreProduct | null>(null);
   const isAnyModalOpen = bulkDeleteOpen || bulkOpen || formOpen || importOpen || Boolean(deleteTarget);
@@ -151,6 +158,13 @@ export function StoreProducts() {
     setLoading(true);
     const unsub = firebaseStoreProductService.subscribeToStoreProducts(
       (list) => {
+        for (const item of list) {
+          const nextStatus: 'active' | 'paused' | 'hidden' = item.status || (item.active === false ? 'hidden' : 'active');
+          if (snapshotStatusByIdRef.current[item.id] !== nextStatus) {
+            snapshotStatusByIdRef.current[item.id] = nextStatus;
+            snapshotSeqByIdRef.current[item.id] = (snapshotSeqByIdRef.current[item.id] ?? 0) + 1;
+          }
+        }
         setStoreProducts(list);
         setLoading(false);
         setPermissionError(false);
@@ -168,16 +182,25 @@ export function StoreProducts() {
     return unsub;
   }, [canViewProducts]);
 
+  const displayProducts = useMemo(() => {
+    if (Object.keys(pendingStatusById).length === 0) return storeProducts;
+    return storeProducts.map((p) => {
+      const pending = pendingStatusById[p.id];
+      if (!pending) return p;
+      return { ...p, status: pending.status, active: pending.status !== 'hidden' };
+    });
+  }, [storeProducts, pendingStatusById]);
+
   const categories = useMemo(() => {
     const set = new Set<string>();
-    storeProducts.forEach((p) => {
+    displayProducts.forEach((p) => {
       if (p.category) set.add(p.category);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [storeProducts]);
+  }, [displayProducts]);
 
   const filteredProducts = useMemo(() => {
-    return storeProducts.filter((p) => {
+    return displayProducts.filter((p) => {
       const matchesSearch =
         !search.trim() ||
         p.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -196,7 +219,7 @@ export function StoreProducts() {
 
       return matchesSearch && matchesCat && matchesStatus;
     });
-  }, [storeProducts, search, filterCategory, filterStatus]);
+  }, [displayProducts, search, filterCategory, filterStatus]);
 
   // Reset de pagina ao filtrar ou alterar tamanho da pagina
   useEffect(() => {
@@ -229,16 +252,72 @@ export function StoreProducts() {
   }
 
   
+  function beginStatusUpdate(ids: string[], status: 'active' | 'paused' | 'hidden') {
+    const metaById: Record<string, { token: number; baseSnapshotSeq: number }> = {};
+    for (const id of ids) {
+      const token = ++statusRequestSeqRef.current;
+      latestStatusTokenRef.current[id] = token;
+      metaById[id] = { token, baseSnapshotSeq: snapshotSeqByIdRef.current[id] ?? 0 };
+    }
+    setPendingStatusById((prev) => {
+      const next = { ...prev };
+      for (const id of ids) {
+        next[id] = { status, token: metaById[id].token };
+      }
+      return next;
+    });
+    return metaById;
+  }
+
+  function commitStatusUpdate(
+    ids: string[],
+    status: 'active' | 'paused' | 'hidden',
+    metaById: Record<string, { token: number; baseSnapshotSeq: number }>,
+  ) {
+    const winningIds = new Set(ids.filter((id) => (
+      latestStatusTokenRef.current[id] === metaById[id].token
+      && (snapshotSeqByIdRef.current[id] ?? 0) === metaById[id].baseSnapshotSeq
+    )));
+    if (winningIds.size === 0) return false;
+    setStoreProducts((prev) => prev.map((item) => (
+      winningIds.has(item.id) ? { ...item, status, active: status !== 'hidden' } : item
+    )));
+    return true;
+  }
+
+  function clearPendingStatus(
+    ids: string[],
+    metaById: Record<string, { token: number; baseSnapshotSeq: number }>,
+  ) {
+    setPendingStatusById((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of ids) {
+        if (next[id]?.token === metaById[id].token) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }
+
   async function handleStatusChange(p: StoreProduct, status: 'active' | 'paused' | 'hidden') {
     if (!canEdit) {
       toast.error('Você não tem permissão para alterar produtos da vitrine');
       return;
     }
+    const targetIds = [p.id];
+    const tokenById = beginStatusUpdate(targetIds, status);
     try {
-      await firebaseStoreProductService.bulkUpdateStatus([p.id], status);
-      toast.success(`"${p.name}" ${status === 'active' ? 'ativado' : status === 'paused' ? 'pausado' : 'oculto'}!`);
+      await firebaseStoreProductService.bulkUpdateStatus(targetIds, status);
+      if (commitStatusUpdate(targetIds, status, tokenById)) {
+        toast.success(`"${p.name}" ${status === 'active' ? 'ativado' : status === 'paused' ? 'pausado' : 'oculto'}!`);
+      }
     } catch {
       toast.error('Erro ao alternar status da publicação');
+    } finally {
+      clearPendingStatus(targetIds, tokenById);
     }
   }
 
@@ -250,30 +329,35 @@ export function StoreProducts() {
       toast.error('Você não tem permissão para alterar produtos da vitrine.');
       return;
     }
+    const targetIds = [...selectedProductIds];
+    const tokenById = beginStatusUpdate(targetIds, status);
     setIsBulkStatusUpdating(true);
     try {
-      await firebaseStoreProductService.bulkUpdateStatus(selectedProductIds, status);
-      toast.success(
-        status === 'active'
-          ? `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação ativada' : 'publicações ativadas'} no catálogo.`
-          : status === 'paused'
-          ? `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação pausada' : 'publicações pausadas'} no catálogo.`
-          : `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação oculta' : 'publicações ocultas'}.`
-      );
+      await firebaseStoreProductService.bulkUpdateStatus(targetIds, status);
+      if (commitStatusUpdate(targetIds, status, tokenById)) {
+        toast.success(
+          status === 'active'
+            ? `${targetIds.length} ${targetIds.length === 1 ? 'publicação ativada' : 'publicações ativadas'} no catálogo.`
+            : status === 'paused'
+            ? `${targetIds.length} ${targetIds.length === 1 ? 'publicação pausada' : 'publicações pausadas'} no catálogo.`
+            : `${targetIds.length} ${targetIds.length === 1 ? 'publicação oculta' : 'publicações ocultas'}.`
+        );
+      }
       setSelectedProductIds([]);
     } catch (err) {
       console.error('Erro na alteração em lote de status:', err);
       toast.error('Ocorreu um erro ao atualizar o status das publicações selecionadas.');
     } finally {
+      clearPendingStatus(targetIds, tokenById);
       setIsBulkStatusUpdating(false);
     }
   }
 
 
   
-  const activeCount = storeProducts.filter((p) => p.status === 'active' || (!p.status && p.active !== false)).length;
-  const pausedCount = storeProducts.filter((p) => p.status === 'paused').length;
-  const hiddenCount = storeProducts.filter((p) => p.status === 'hidden' || (!p.status && p.active === false)).length;
+  const activeCount = displayProducts.filter((p) => p.status === 'active' || (!p.status && p.active !== false)).length;
+  const pausedCount = displayProducts.filter((p) => p.status === 'paused').length;
+  const hiddenCount = displayProducts.filter((p) => p.status === 'hidden' || (!p.status && p.active === false)).length;
 
 
   return (
@@ -1019,6 +1103,14 @@ export function StoreProducts() {
         onOpenChange={setFormOpen}
         editing={editingProduct}
         existingCategories={categories}
+        onProductStatusSave={(productId, status) => {
+          const targetIds = [productId];
+          const tokenById = beginStatusUpdate(targetIds, status);
+          return {
+            commit: () => { commitStatusUpdate(targetIds, status, tokenById); },
+            finish: () => clearPendingStatus(targetIds, tokenById),
+          };
+        }}
       />
 
       {/* Modal de Exclusão em Massa */}

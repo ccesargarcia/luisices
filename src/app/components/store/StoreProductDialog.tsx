@@ -8,6 +8,16 @@ import {
   DialogFooter,
   DialogDescription,
 } from '../ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../ui/alert-dialog';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -39,6 +49,16 @@ import { FormattedDescription } from '../FormattedDescription';
 import { optimizeImageForAi } from '../../utils/imageOptimizer';
 import { secureRandomId } from '../../utils/random';
 import { StoreProductGalleryEditor, type StoreProductGalleryDraftImage } from './StoreProductGalleryEditor';
+
+const MANUAL_FILL_MESSAGE = 'O preenchimento será realizado manualmente.';
+
+interface PendingAiPrompt {
+  reason: 'add' | 'cover';
+  targetKey: string;
+  file: File | null;
+  url: string;
+  addedCount?: number;
+}
 
 function parsePriceInput(raw: string): string {
   const digits = raw.replace(/[^\d]/g, '');
@@ -97,6 +117,10 @@ export interface StoreProductDialogProps {
   onOpenChange: (o: boolean) => void;
   editing?: StoreProduct | null;
   existingCategories: string[];
+  onProductStatusSave?: (
+    productId: string,
+    status: 'active' | 'paused' | 'hidden',
+  ) => { commit: () => void; finish: () => void };
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -112,7 +136,7 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export function StoreProductDialog({ open, onOpenChange, editing, existingCategories }: StoreProductDialogProps) {
+export function StoreProductDialog({ open, onOpenChange, editing, existingCategories, onProductStatusSave }: StoreProductDialogProps) {
   const { userProfile } = useAuth();
   const isAdmin = userProfile?.role === "admin";
   const canUseAi = isAdmin || userProfile?.permissions?.aiCopilot === true;
@@ -125,8 +149,12 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   const [saving, setSaving] = useState(false);
   const saveLockRef = useRef(false);
   const [analyzingWithAi, setAnalyzingWithAi] = useState(false);
+  const [pendingAiPrompt, setPendingAiPrompt] = useState<PendingAiPrompt | null>(null);
+  const [manualFillNotice, setManualFillNotice] = useState<{ kind: 'info' | 'error'; message: string } | null>(null);
   const aiLockRef = useRef(false);
   const dialogSessionRef = useRef(0);
+  const declinedPromptKeysRef = useRef(new Set<string>());
+  const aiPromptActionTakenRef = useRef(false);
   const [descTab, setDescTab] = useState<"editor" | "preview">("editor");
   const [galleryImages, setGalleryImages] = useState<StoreProductGalleryDraftImage[]>([]);
   const [galleryTouched, setGalleryTouched] = useState(false);
@@ -162,6 +190,9 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
       wasOpenRef.current = false;
       dialogSessionRef.current += 1;
       aiLockRef.current = false;
+      setPendingAiPrompt(null);
+      setManualFillNotice(null);
+      declinedPromptKeysRef.current.clear();
       return;
     }
 
@@ -172,6 +203,9 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
 
     dialogSessionRef.current += 1;
     aiLockRef.current = false;
+    setPendingAiPrompt(null);
+    setManualFillNotice(null);
+    declinedPromptKeysRef.current.clear();
     if (editingProductId === null) setCreateDraftProductId(null);
     const currentEditing = editingRef.current;
     const categories = existingCategoriesRef.current;
@@ -241,6 +275,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
 
     const session = dialogSessionRef.current;
     aiLockRef.current = true;
+    setManualFillNotice(null);
     setAnalyzingWithAi(true);
     try {
       let imageBase64: string | undefined;
@@ -291,7 +326,10 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
     } catch (err: any) {
       if (dialogSessionRef.current !== session) return;
       console.error("Erro na análise por IA:", err);
-      toast.error(err?.message || "Não foi possível analisar a foto com IA.");
+      const reason = err?.message || "Não foi possível analisar a foto com IA.";
+      const message = `${reason} ${MANUAL_FILL_MESSAGE}`;
+      setManualFillNotice({ kind: 'error', message });
+      toast.error(message);
     } finally {
       if (dialogSessionRef.current === session) {
         aiLockRef.current = false;
@@ -300,16 +338,57 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
     }
   }
 
+  function requestAiPrompt(prompt: PendingAiPrompt) {
+    if (!canUseAi || saving || aiLockRef.current) return;
+    const dedupeKey = `${prompt.reason}:${prompt.targetKey}`;
+    if (declinedPromptKeysRef.current.has(dedupeKey)) return;
+    aiPromptActionTakenRef.current = false;
+    setPendingAiPrompt(prompt);
+  }
+
+  function handleConfirmAiPrompt() {
+    if (!pendingAiPrompt || aiPromptActionTakenRef.current) return;
+    aiPromptActionTakenRef.current = true;
+    const target = pendingAiPrompt;
+    setPendingAiPrompt(null);
+    runAiAnalysis({ file: target.file, url: target.url });
+  }
+
+  function handleDeclineAiPrompt() {
+    if (!pendingAiPrompt || aiPromptActionTakenRef.current) return;
+    aiPromptActionTakenRef.current = true;
+    declinedPromptKeysRef.current.add(`${pendingAiPrompt.reason}:${pendingAiPrompt.targetKey}`);
+    setPendingAiPrompt(null);
+    setManualFillNotice({ kind: 'info', message: MANUAL_FILL_MESSAGE });
+    toast.info(MANUAL_FILL_MESSAGE);
+  }
+
   function handleGalleryChange(nextImages: StoreProductGalleryDraftImage[]) {
+    const prevKeys = new Set(galleryImages.map((image) => image.key));
+    const addedImages = nextImages.filter((image) => !prevKeys.has(image.key));
     setGalleryImages(nextImages);
     setGalleryTouched(true);
     galleryConflictRef.current = false;
     setGalleryConflict(false);
+    if (addedImages.length > 0) {
+      const target = addedImages[0];
+      requestAiPrompt({
+        reason: 'add',
+        targetKey: target.key,
+        file: target.file ?? null,
+        url: target.url,
+        addedCount: addedImages.length,
+      });
+    }
   }
 
   function handleGalleryCoverChange(newCover: StoreProductGalleryDraftImage) {
-    if (!canUseAi || saving || aiLockRef.current) return;
-    runAiAnalysis({ file: newCover.file ?? null, url: newCover.url });
+    requestAiPrompt({
+      reason: 'cover',
+      targetKey: newCover.key,
+      file: newCover.file ?? null,
+      url: newCover.url,
+    });
   }
 
   async function handleResolveGalleryConflict() {
@@ -355,6 +434,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
     saveLockRef.current = true;
     setSaving(true);
     setGalleryUploadProgress(null);
+    let statusCoord: { commit: () => void; finish: () => void } | undefined;
     try {
       const payload: Partial<StoreProduct> = {
         name: form.name.trim(),
@@ -381,6 +461,9 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         changedPayload.active = payload.active;
       }
 
+      if (editing && changedPayload.status !== undefined) {
+        statusCoord = onProductStatusSave?.(editing.id, changedPayload.status);
+      }
       let prodId = editing?.id;
       let commitUpdates: Partial<StoreProduct> = {};
       let baseRevisionForCommit = galleryBaseRevision;
@@ -497,6 +580,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         galleryCommitAttemptedRef.current = false;
       }
 
+      statusCoord?.commit();
       toast.success(editing ? "Produto da vitrine atualizado!" : "Produto publicado na vitrine da lojinha!");
       onOpenChange(false);
     } catch (err: any) {
@@ -510,6 +594,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         toast.error(err?.message || "Erro ao salvar produto da lojinha");
       }
     } finally {
+      statusCoord?.finish();
       saveLockRef.current = false;
       setSaving(false);
       setGalleryUploadProgress(null);
@@ -517,6 +602,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   }
 
   return (
+    <>
     <Dialog open={open} canClose={() => !saveLockRef.current} onOpenChange={(nextOpen) => {
       if (saveLockRef.current && !nextOpen) {
         toast.warning('Aguarde o salvamento do produto terminar.');
@@ -553,6 +639,19 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
                 <Button type="button" variant="outline" size="sm" disabled={saving} onClick={handleResolveGalleryConflict} className="min-h-11 border-destructive/40 text-destructive">
                   Manter meu rascunho e tentar salvar
                 </Button>
+              </div>
+            )}
+            {manualFillNotice && (
+              <div
+                role={manualFillNotice.kind === 'error' ? 'alert' : 'status'}
+                aria-live="polite"
+                className={
+                  manualFillNotice.kind === 'error'
+                    ? 'rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive'
+                    : 'rounded-lg border border-border bg-muted/60 p-3 text-xs text-muted-foreground'
+                }
+              >
+                {manualFillNotice.message}
               </div>
             )}
             <div className="space-y-2 text-xs text-muted-foreground">
@@ -858,6 +957,39 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <AlertDialog
+      open={Boolean(pendingAiPrompt)}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) handleDeclineAiPrompt();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {pendingAiPrompt?.reason === 'cover'
+              ? 'Deseja reanalisar a nova capa com IA?'
+              : (pendingAiPrompt?.addedCount ?? 1) > 1
+                ? 'Deseja analisar as novas fotos com IA?'
+                : 'Deseja analisar a nova foto com IA?'}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {pendingAiPrompt?.reason === 'cover'
+              ? 'Como geralmente é o mesmo produto, você pode manter os dados atuais ou pedir para a IA preencher novamente a partir da nova capa.'
+              : 'Como geralmente é o mesmo produto, você pode continuar preenchendo manualmente ou pedir para a IA analisar agora.'}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel onClick={handleDeclineAiPrompt}>
+            Não, preencher manualmente
+          </AlertDialogCancel>
+          <AlertDialogAction onClick={handleConfirmAiPrompt}>
+            Sim, analisar com IA
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }
 
