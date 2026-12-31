@@ -53,7 +53,18 @@ import type {
 import { secureRandomId } from '../utils/random';
 import { toCdnUrl } from '../utils/cdnUtils';
 import { CATALOG_PRODUCTS_CACHE_VERSION, isCurrentCatalogProductsCache, normalizeCatalogImages } from '../utils/catalogGallery';
-import { getPublicCatalogSnapshot, readBootstrappedStoreSettings } from '../utils/publicCatalogApi';
+import {
+  fetchPublicCatalogSnapshotFresh,
+  getPublicCatalogSnapshot,
+  readBootstrappedStoreSettings,
+  readPublicCatalogVersion,
+  subscribeCatalogVersion,
+  type CatalogVersionToken,
+} from '../utils/publicCatalogApi';
+import {
+  createCatalogRefreshController,
+  shouldWriteCatalogCacheSeed,
+} from '../utils/publicCatalogRefreshController';
 import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import {
   Select,
@@ -86,6 +97,7 @@ export interface CatalogProduct {
 const CATALOG_PRODUCTS_CACHE_KEY = 'luisices_public_catalog_products_v2';
 const LEGACY_CATALOG_PRODUCTS_CACHE_KEY = 'luisices_public_catalog_products_v1';
 const CATALOG_PRODUCTS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CATALOG_VERSION_SAFETY_NET_STALE_MS = 60_000;
 
 function readCachedCatalogProducts(): CatalogProduct[] {
   try {
@@ -755,11 +767,16 @@ export function PublicCatalog() {
     };
   }, [initialStoreSnapshot.settings]);
 
-  // Carregar apenas a projeção pública filtrada pelo backend.
+  // Carregar apenas a projeção pública filtrada pelo backend e reagir a catalogVersion em tempo real.
   useEffect(() => {
     let isMounted = true;
+    let lastListenerSnapshotAt = Date.now();
+    let lastSafetyNetCheckAt = 0;
 
-    const processProducts = (docs: Array<{ id: string; data: () => any }>) => {
+    const processProducts = (
+      docs: Array<{ id: string; data: () => any }>,
+      appliedVersion?: CatalogVersionToken | null,
+    ) => {
       const storeList: CatalogProduct[] = [];
       docs.forEach((d) => {
         const data = d.data();
@@ -805,11 +822,18 @@ export function PublicCatalog() {
       setLoadingProducts(false);
       setCatalogLoadError(false);
       try {
-        localStorage.setItem(CATALOG_PRODUCTS_CACHE_KEY, JSON.stringify({
-          version: CATALOG_PRODUCTS_CACHE_VERSION,
-          savedAt: Date.now(),
-          products: storeList,
-        }));
+        const existingRaw = localStorage.getItem(CATALOG_PRODUCTS_CACHE_KEY);
+        if (shouldWriteCatalogCacheSeed(existingRaw, appliedVersion)) {
+          const cacheRecord: Record<string, unknown> = {
+            version: CATALOG_PRODUCTS_CACHE_VERSION,
+            savedAt: Date.now(),
+            products: storeList,
+          };
+          if (appliedVersion !== null && appliedVersion !== undefined) {
+            cacheRecord.catalogVersion = appliedVersion;
+          }
+          localStorage.setItem(CATALOG_PRODUCTS_CACHE_KEY, JSON.stringify(cacheRecord));
+        }
         localStorage.removeItem(LEGACY_CATALOG_PRODUCTS_CACHE_KEY);
       } catch {}
 
@@ -830,31 +854,63 @@ export function PublicCatalog() {
       });
     };
 
-    getPublicCatalogSnapshot()
-      .then(({ products: publicProducts }) => {
-        if (!isMounted) return;
-        processProducts(publicProducts.map((product) => ({ id: product.id, data: () => product })));
-      })
-      .catch(async (err) => {
-        console.warn('Erro ao carregar produtos da vitrine pública:', err);
-        try {
-          const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
-          const publicProducts = await firebaseCatalogOrderService.getPublicCatalogProducts();
-          if (isMounted) {
-            processProducts(publicProducts.map((product) => ({ id: product.id, data: () => product })));
-            return;
-          }
-        } catch (fallbackErr) {
-          console.warn('Fallback de produtos da vitrine indisponível:', fallbackErr);
-        }
-        if (isMounted) {
-          setCatalogLoadError(true);
-          setLoadingProducts(false);
-        }
+    const controller = createCatalogRefreshController({
+      fetchInitial: getPublicCatalogSnapshot,
+      fetchInitialFallback: async () => {
+        const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
+        const publicProducts = await firebaseCatalogOrderService.getPublicCatalogProducts();
+        return {
+          products: publicProducts.map((product) => ({ ...product })),
+        };
+      },
+      fetchFresh: (version) => fetchPublicCatalogSnapshotFresh({ version }),
+      applySnapshot: (snapshot, appliedVersion) => {
+        processProducts(
+          snapshot.products.map((product) => ({ id: product.id, data: () => product })),
+          appliedVersion,
+        );
+      },
+      onInitialError: (err) => {
+        console.warn('Erro ao carregar produtos da vitrine pública (inicial e fallback):', err);
+        setCatalogLoadError(true);
+        setLoadingProducts(false);
+      },
+      onRefreshError: (err, version) => {
+        console.warn(`Erro ao atualizar vitrine para catalogVersion ${String(version)}; mantendo lista atual:`, err);
+      },
+      isMounted: () => isMounted,
+    });
+
+    void controller.startInitialLoad();
+
+    const unsubscribeVersion = subscribeCatalogVersion(
+      (version) => {
+        controller.onVersion(version);
+      },
+      () => {
+        lastListenerSnapshotAt = Date.now();
+      },
+    );
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastListenerSnapshotAt <= CATALOG_VERSION_SAFETY_NET_STALE_MS) return;
+      if (now - lastSafetyNetCheckAt <= CATALOG_VERSION_SAFETY_NET_STALE_MS) return;
+      lastSafetyNetCheckAt = now;
+      void readPublicCatalogVersion().then((version) => {
+        if (!isMounted || version === null) return;
+        lastListenerSnapshotAt = Date.now();
+        controller.onVersion(version, { retryIfUnapplied: true });
       });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       isMounted = false;
+      unsubscribeVersion();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 

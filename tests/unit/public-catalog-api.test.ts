@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getPublicProducts, getPublicSettings } = vi.hoisted(() => ({
+const { getPublicProducts, getPublicSettings, onSnapshotMock } = vi.hoisted(() => ({
   getPublicProducts: vi.fn(),
   getPublicSettings: vi.fn(),
+  onSnapshotMock: vi.fn(),
 }));
 
 vi.mock('../../src/app/utils/betaHost', () => ({
@@ -16,6 +17,7 @@ vi.mock('../../src/services/firebaseCatalogOrderService', () => ({
 vi.mock('firebase/firestore', () => ({
   doc: (...args: unknown[]) => args,
   getDoc: getPublicSettings,
+  onSnapshot: onSnapshotMock,
 }));
 
 vi.mock('../../src/lib/firebase', () => ({ db: {} }));
@@ -109,5 +111,84 @@ describe('public catalog snapshot', () => {
     });
     expect(readBootstrappedStoreSettings()).toBeNull();
     vi.unstubAllGlobals();
+  });
+
+  it('fetchPublicCatalogSnapshotFresh não memoiza e propaga catalogVersion do payload', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ products: [{ id: 'p1' }], catalogVersion: 100 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ products: [{ id: 'p2' }], catalogVersion: 101 }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+
+    const first = await mod.fetchPublicCatalogSnapshotFresh();
+    const second = await mod.fetchPublicCatalogSnapshotFresh();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(first).toEqual({ products: [{ id: 'p1' }], catalogVersion: 100 });
+    expect(second).toEqual({ products: [{ id: 'p2' }], catalogVersion: 101 });
+  });
+
+  it('(P1) refresh por versão fura cache HTTP do navegador com ?v=<versão> e cache: no-store', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ products: [{ id: 'p1', status: 'paused' }], catalogVersion: 101 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+
+    await mod.fetchPublicCatalogSnapshotFresh({ version: 101 });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.test/api/public-catalog-products?v=101',
+      { method: 'GET', cache: 'no-store' },
+    );
+  });
+
+  it('subscribeCatalogVersion emite só quando catalogVersion muda e silencia escritas de outros campos', async () => {
+    let snapshotCallback: ((snap: { exists: () => boolean; data: () => Record<string, unknown>; metadata?: { fromCache?: boolean } }) => void) | null = null;
+    const unsubscribeMock = vi.fn();
+    onSnapshotMock.mockImplementation((_ref: unknown, onNext: typeof snapshotCallback) => {
+      snapshotCallback = onNext;
+      return unsubscribeMock;
+    });
+
+    const onVersion = vi.fn();
+    const onHeartbeat = vi.fn();
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+    const unsubscribe = mod.subscribeCatalogVersion(onVersion, onHeartbeat);
+
+    await vi.waitFor(() => expect(onSnapshotMock).toHaveBeenCalledTimes(1));
+
+    // Primeira emissão fixa versão 10
+    snapshotCallback!({ exists: () => true, data: () => ({ catalogVersion: 10, catalogStoreName: 'A' }), metadata: { fromCache: false } });
+    // Escrita de outro campo sem mudar versão -> silêncio (mas conta heartbeat)
+    snapshotCallback!({ exists: () => true, data: () => ({ catalogVersion: 10, catalogStoreName: 'B' }), metadata: { fromCache: false } });
+    // Snapshot de cache local não conta como heartbeat
+    snapshotCallback!({ exists: () => true, data: () => ({ catalogVersion: 10, catalogStoreName: 'C' }), metadata: { fromCache: true } });
+    // Mudança real de versão -> emite 11
+    snapshotCallback!({ exists: () => true, data: () => ({ catalogVersion: 11, catalogStoreName: 'B' }), metadata: { fromCache: false } });
+
+    expect(onVersion).toHaveBeenCalledTimes(2);
+    expect(onVersion).toHaveBeenNthCalledWith(1, 10);
+    expect(onVersion).toHaveBeenNthCalledWith(2, 11);
+    expect(onHeartbeat).toHaveBeenCalledTimes(3);
+
+    unsubscribe();
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('readPublicCatalogVersion lê a versão do doc público via getDoc', async () => {
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogVersion: 555 }),
+    });
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+    await expect(mod.readPublicCatalogVersion()).resolves.toBe(555);
   });
 });
