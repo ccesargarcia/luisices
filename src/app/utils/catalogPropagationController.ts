@@ -106,8 +106,10 @@ export function createCatalogPropagationController(
 
   let disposed = false;
   let seq = 0;
+  let cycleSeq = 0;
   const entries = new Map<string, PropagationEntry>();
   const opIds = new Map<string, number>();
+  const pollCyclesByKey = new Map<string, number>();
   const timersByKey = new Map<string, InternalTimers>();
 
   const snapshot = (): Record<string, PropagationEntry> => {
@@ -137,10 +139,17 @@ export function createCatalogPropagationController(
     !disposed && opIds.get(key) === opId && entries.has(key)
   );
 
+  const isCurrentPollCycle = (key: string, opId: number, cycleId: number): boolean => {
+    if (!isCurrentOp(key, opId) || pollCyclesByKey.get(key) !== cycleId) return false;
+    const entry = entries.get(key);
+    return Boolean(entry && (entry.status === 'propagating' || entry.status === 'slow'));
+  };
+
   const confirmEntry = (key: string, opId: number) => {
     if (!isCurrentOp(key, opId)) return;
     const entry = entries.get(key)!;
     clearKeyTimers(key);
+    pollCyclesByKey.delete(key);
     const elapsedMs = Math.max(0, now() - entry.startedAt);
     entries.set(key, {
       ...entry,
@@ -153,6 +162,7 @@ export function createCatalogPropagationController(
       clearKeyTimers(key);
       entries.delete(key);
       opIds.delete(key);
+      pollCyclesByKey.delete(key);
       emit();
     }, dismissAfterMs);
     timersByKey.set(key, {
@@ -168,6 +178,7 @@ export function createCatalogPropagationController(
     if (!isCurrentOp(key, opId)) return;
     const entry = entries.get(key)!;
     clearKeyTimers(key);
+    pollCyclesByKey.delete(key);
     entries.set(key, {
       ...entry,
       status: 'unconfirmed',
@@ -177,28 +188,34 @@ export function createCatalogPropagationController(
     emit();
   };
 
-  const scheduleNextPoll = (key: string, opId: number, expectedVersion: CatalogVersionToken) => {
-    if (!isCurrentOp(key, opId)) return;
-    const entry = entries.get(key)!;
-    if (entry.status !== 'propagating' && entry.status !== 'slow') return;
+  const scheduleNextPoll = (
+    key: string,
+    opId: number,
+    cycleId: number,
+    expectedVersion: CatalogVersionToken,
+  ) => {
+    if (!isCurrentPollCycle(key, opId, cycleId)) return;
 
     const timers = timersByKey.get(key);
     if (!timers) return;
     if (timers.pollTimer !== null) clearTimeout(timers.pollTimer);
 
     timers.pollTimer = setTimeout(() => {
-      void runPoll(key, opId, expectedVersion);
+      void runPoll(key, opId, cycleId, expectedVersion);
     }, pollIntervalMs);
   };
 
-  const runPoll = async (key: string, opId: number, expectedVersion: CatalogVersionToken) => {
-    if (!isCurrentOp(key, opId)) return;
-    const entry = entries.get(key);
-    if (!entry || (entry.status !== 'propagating' && entry.status !== 'slow')) return;
+  const runPoll = async (
+    key: string,
+    opId: number,
+    cycleId: number,
+    expectedVersion: CatalogVersionToken,
+  ) => {
+    if (!isCurrentPollCycle(key, opId, cycleId)) return;
 
     try {
       const echoed = normalizeCatalogVersion(await probeEdgeVersion(expectedVersion));
-      if (!isCurrentOp(key, opId)) return;
+      if (!isCurrentPollCycle(key, opId, cycleId)) return;
       // Strict token equality: never compare magnitude.
       if (echoed !== null && echoed === expectedVersion) {
         confirmEntry(key, opId);
@@ -206,10 +223,10 @@ export function createCatalogPropagationController(
       }
     } catch {
       // Transient error during polling keeps waiting until the 30s ceiling.
-      if (!isCurrentOp(key, opId)) return;
+      if (!isCurrentPollCycle(key, opId, cycleId)) return;
     }
 
-    scheduleNextPoll(key, opId, expectedVersion);
+    scheduleNextPoll(key, opId, cycleId, expectedVersion);
   };
 
   const track = async (
@@ -254,15 +271,31 @@ export function createCatalogPropagationController(
       return;
     }
 
+    // Align slow/timeout deadlines with startedAt even if readTargetVersion took time.
+    const readElapsedMs = Math.max(0, now() - startedAt);
+    if (readElapsedMs >= timeoutMs) {
+      const current = entries.get(key)!;
+      entries.set(key, { ...current, expectedVersion });
+      markUnconfirmed(key, opId);
+      return;
+    }
+
+    const cycleId = ++cycleSeq;
+    pollCyclesByKey.set(key, cycleId);
+
+    const remainingSlowMs = Math.max(0, slowThresholdMs - readElapsedMs);
+    const remainingTimeoutMs = Math.max(0, timeoutMs - readElapsedMs);
     const current = entries.get(key)!;
     entries.set(key, {
       ...current,
       expectedVersion,
+      status: remainingSlowMs === 0 ? 'slow' : 'propagating',
+      elapsedMs: readElapsedMs,
     });
 
     const timers: InternalTimers = {
-      slowTimer: setTimeout(() => {
-        if (!isCurrentOp(key, opId)) return;
+      slowTimer: remainingSlowMs === 0 ? null : setTimeout(() => {
+        if (!isCurrentPollCycle(key, opId, cycleId)) return;
         const entry = entries.get(key);
         if (!entry || entry.status !== 'propagating') return;
         entries.set(key, {
@@ -271,13 +304,11 @@ export function createCatalogPropagationController(
           elapsedMs: Math.max(0, now() - entry.startedAt),
         });
         emit();
-      }, slowThresholdMs),
+      }, remainingSlowMs),
       timeoutTimer: setTimeout(() => {
-        if (!isCurrentOp(key, opId)) return;
-        const entry = entries.get(key);
-        if (!entry || (entry.status !== 'propagating' && entry.status !== 'slow')) return;
+        if (!isCurrentPollCycle(key, opId, cycleId)) return;
         markUnconfirmed(key, opId);
-      }, timeoutMs),
+      }, remainingTimeoutMs),
       pollTimer: null,
       dismissTimer: null,
     };
@@ -285,7 +316,7 @@ export function createCatalogPropagationController(
     emit();
 
     // First probe right away (fast feedback when edge already refreshed).
-    void runPoll(key, opId, expectedVersion);
+    void runPoll(key, opId, cycleId, expectedVersion);
   };
 
   const retry = async (key: string): Promise<void> => {
@@ -301,6 +332,8 @@ export function createCatalogPropagationController(
     try {
       const echoed = normalizeCatalogVersion(await probeEdgeVersion(entry.expectedVersion));
       if (!isCurrentOp(key, opId)) return;
+      const after = entries.get(key);
+      if (!after || after.status !== 'unconfirmed' || !after.retrying) return;
       if (echoed !== null && echoed === entry.expectedVersion) {
         confirmEntry(key, opId);
         return;
@@ -310,7 +343,7 @@ export function createCatalogPropagationController(
     }
 
     const latest = entries.get(key);
-    if (!latest || opIds.get(key) !== opId) return;
+    if (!latest || opIds.get(key) !== opId || latest.status !== 'unconfirmed' || !latest.retrying) return;
     entries.set(key, {
       ...latest,
       status: 'unconfirmed',
@@ -323,6 +356,7 @@ export function createCatalogPropagationController(
   const cancel = (key: string) => {
     clearKeyTimers(key);
     opIds.delete(key);
+    pollCyclesByKey.delete(key);
     if (entries.delete(key)) {
       emit();
     }
@@ -336,6 +370,7 @@ export function createCatalogPropagationController(
     }
     entries.clear();
     opIds.clear();
+    pollCyclesByKey.clear();
   };
 
   return {

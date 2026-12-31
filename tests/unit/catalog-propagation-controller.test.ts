@@ -243,4 +243,147 @@ describe('catalogPropagationController (Fase 3 — fail-first)', () => {
     expect(formatPropagationElapsed(3049)).toBe('3,0s');
     expect(formatPropagationElapsed(0)).toBe('0,0s');
   });
+
+  it('(PR493-1) eco tardio de sonda já em voo após o teto de 30s NÃO reverte "unconfirmed" para "confirmed"', async () => {
+    const { createCatalogPropagationController, TIMEOUT_MS } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    let resolveLateProbe!: (v: CatalogVersionToken | null) => void;
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLateProbe = resolve; }));
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion: vi.fn().mockResolvedValue(801),
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    await controller.track('p1', { kind: 'single' });
+    // Teto de 30s dispara enquanto a sonda ainda está em voo
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(controller.getEntries().p1.status).toBe('unconfirmed');
+
+    // A sonda tardia finalmente resolve com a versão esperada 801
+    resolveLateProbe(801);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Deve permanecer em "unconfirmed" — nunca reverter após o teto
+    expect(controller.getEntries().p1.status).toBe('unconfirmed');
+    controller.dispose();
+  });
+
+  it('(PR493-1b) prazos de 2s/30s são contados a partir de startedAt mesmo se readTargetVersion demorar', async () => {
+    const { createCatalogPropagationController, SLOW_THRESHOLD_MS, TIMEOUT_MS } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    let resolveVersion!: (v: CatalogVersionToken | null) => void;
+    const readTargetVersion = vi.fn<() => Promise<CatalogVersionToken | null>>()
+      .mockImplementation(() => new Promise((resolve) => { resolveVersion = resolve; }));
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockResolvedValue(810);
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion,
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    const trackPromise = controller.track('p1', { kind: 'single' });
+    // Leitura de storeSettings/public leva 1,5s
+    await vi.advanceTimersByTimeAsync(1500);
+    resolveVersion(811);
+    await trackPromise;
+
+    // Faltam apenas 500ms para o teto de 2s desde startedAt
+    await vi.advanceTimersByTimeAsync(SLOW_THRESHOLD_MS - 1500);
+    expect(controller.getEntries().p1.status).toBe('slow');
+
+    // Faltam 28s para o teto de 30s desde startedAt (não 30s inteiros após o read)
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - SLOW_THRESHOLD_MS);
+    expect(controller.getEntries().p1.status).toBe('unconfirmed');
+
+    controller.dispose();
+  });
+
+  it('(PR493-2) nova tentativa (track) na mesma chave após erro reinicia startedAt e concede os 30s inteiros', async () => {
+    const { createCatalogPropagationController, TIMEOUT_MS } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    const readTargetVersion = vi.fn()
+      .mockResolvedValueOnce(901)
+      .mockResolvedValueOnce(902);
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockRejectedValue(new Error('network down'));
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion,
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    await controller.track('p1', { kind: 'single' });
+    const firstStartedAt = controller.getEntries().p1.startedAt;
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(controller.getEntries().p1.status).toBe('unconfirmed');
+
+    // 5s depois, nova gravação/track na mesma chave
+    await vi.advanceTimersByTimeAsync(5_000);
+    await controller.track('p1', { kind: 'single' });
+    expect(controller.getEntries().p1.status).toBe('propagating');
+    expect(controller.getEntries().p1.expectedVersion).toBe(902);
+    expect(controller.getEntries().p1.startedAt).toBe(firstStartedAt + TIMEOUT_MS + 5_000);
+
+    // Após 29s ainda deve estar em slow (não herdou o startedAt original)
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1_000);
+    expect(controller.getEntries().p1.status).toBe('slow');
+
+    // Aos 30s da NOVA tentativa vira unconfirmed
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(controller.getEntries().p1.status).toBe('unconfirmed');
+    controller.dispose();
+  });
+
+  it('(PR493-classe) eco tardio de track anterior ou retry antiga na mesma chave não afeta nova operação', async () => {
+    const { createCatalogPropagationController, TIMEOUT_MS } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    let resolveOldRetry!: (v: CatalogVersionToken | null) => void;
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockResolvedValueOnce(1000) // track 1 sonda inicial
+      .mockImplementation(() => Promise.resolve(1000));
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion: vi.fn()
+        .mockResolvedValueOnce(1001)
+        .mockResolvedValueOnce(1002),
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    await controller.track('p1', { kind: 'single' });
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(controller.getEntries().p1.status).toBe('unconfirmed');
+
+    // Dispara retry manual que fica pendente
+    probeEdgeVersion.mockImplementationOnce(() => new Promise((resolve) => { resolveOldRetry = resolve; }));
+    const retryPromise = controller.retry('p1');
+
+    // Antes da retry responder, nova operação começa na mesma chave (versão 1002)
+    await controller.track('p1', { kind: 'single' });
+    expect(controller.getEntries().p1.expectedVersion).toBe(1002);
+    expect(controller.getEntries().p1.status).toBe('propagating');
+
+    // Retry antiga resolve com 1001 -> NÃO pode confirmar a operação nova (1002)
+    resolveOldRetry(1001);
+    await retryPromise;
+    expect(controller.getEntries().p1.status).toBe('propagating');
+    expect(controller.getEntries().p1.expectedVersion).toBe(1002);
+
+    controller.dispose();
+  });
 });
