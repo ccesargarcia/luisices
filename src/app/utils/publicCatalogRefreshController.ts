@@ -6,7 +6,8 @@ import {
 
 export interface CatalogRefreshControllerOptions {
   fetchInitial: () => Promise<PublicCatalogSnapshot>;
-  fetchFresh: () => Promise<PublicCatalogSnapshot>;
+  fetchInitialFallback?: () => Promise<PublicCatalogSnapshot>;
+  fetchFresh: (version: CatalogVersionToken) => Promise<PublicCatalogSnapshot>;
   applySnapshot: (snapshot: PublicCatalogSnapshot, appliedVersion: CatalogVersionToken | null) => void;
   onInitialError?: (error: unknown) => void;
   onRefreshError?: (error: unknown, targetVersion: CatalogVersionToken) => void;
@@ -62,6 +63,7 @@ export function createCatalogRefreshController(
 ): CatalogRefreshController {
   const {
     fetchInitial,
+    fetchInitialFallback,
     fetchFresh,
     applySnapshot,
     onInitialError,
@@ -87,12 +89,36 @@ export function createCatalogRefreshController(
     }
   };
 
+  const applyInitialOrFallbackSnapshot = (snapshot: PublicCatalogSnapshot) => {
+    const responseVersion = normalizeCatalogVersion(snapshot.catalogVersion);
+
+    // Reconciliação com versão já observada durante carga inicial ou fallback em voo (P2-a / P2-b).
+    if (hasPending && pendingVersion !== null) {
+      if (responseVersion !== null && responseVersion === pendingVersion) {
+        hasPending = false;
+        pendingVersion = null;
+        appliedVersion = responseVersion;
+        applySnapshot(snapshot, responseVersion);
+      }
+      // Se divergir (ou não tiver versão), descarta para não regredir nem sujar o seed;
+      // o flushPending() no finally buscará pendingVersion.
+      return;
+    }
+
+    if (!hasBaselineVersion && responseVersion !== null) {
+      hasBaselineVersion = true;
+      lastSeenVersion = responseVersion;
+    }
+    appliedVersion = responseVersion;
+    applySnapshot(snapshot, responseVersion);
+  };
+
   const runRefresh = async (targetVersion: CatalogVersionToken): Promise<void> => {
     const seq = ++latestSeq;
     inFlight = true;
 
     try {
-      const snapshot = await fetchFresh();
+      const snapshot = await fetchFresh(targetVersion);
       if (!isMounted()) return;
 
       // Last-request-wins: resposta de sequência superada é descartada sem tocar UI nem seed.
@@ -137,21 +163,27 @@ export function createCatalogRefreshController(
 
     try {
       const snapshot = await fetchInitial();
-      if (!isMounted()) return;
-      if (seq !== latestSeq) return;
-
-      const responseVersion = normalizeCatalogVersion(snapshot.catalogVersion);
-      if (!hasBaselineVersion && responseVersion !== null) {
-        hasBaselineVersion = true;
-        lastSeenVersion = responseVersion;
-      }
-      appliedVersion = responseVersion;
-      applySnapshot(snapshot, responseVersion);
+      if (!isMounted() || seq !== latestSeq) return;
+      applyInitialOrFallbackSnapshot(snapshot);
     } catch (error) {
-      if (!isMounted()) return;
-      if (seq === latestSeq) {
-        onInitialError?.(error);
+      if (!isMounted() || seq !== latestSeq) return;
+
+      if (fetchInitialFallback) {
+        try {
+          const fallbackSnapshot = await fetchInitialFallback();
+          if (!isMounted() || seq !== latestSeq) return;
+          applyInitialOrFallbackSnapshot(fallbackSnapshot);
+          return;
+        } catch (fallbackError) {
+          if (!isMounted() || seq !== latestSeq) return;
+          if (hasPending) return;
+          onInitialError?.(fallbackError);
+          return;
+        }
       }
+
+      if (hasPending) return;
+      onInitialError?.(error);
     } finally {
       if (seq === latestSeq) {
         inFlight = false;
@@ -168,8 +200,13 @@ export function createCatalogRefreshController(
     if (!hasBaselineVersion) {
       hasBaselineVersion = true;
       lastSeenVersion = normalized;
-      // Se o fetch inicial já concluiu com outra versão, precisa atualizar.
-      if (!inFlight && appliedVersion !== null && appliedVersion !== normalized) {
+      if (inFlight) {
+        // Reconcilia quando startInitialLoad/fallback resolver (evita perder versão mais nova).
+        hasPending = true;
+        pendingVersion = normalized;
+        return;
+      }
+      if (appliedVersion !== null && appliedVersion !== normalized) {
         void runRefresh(normalized);
       }
       return;

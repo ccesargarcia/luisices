@@ -134,6 +134,22 @@ describe('public catalog snapshot', () => {
     expect(second).toEqual({ products: [{ id: 'p2' }], catalogVersion: 101 });
   });
 
+  it('(P1) refresh por versão fura cache HTTP do navegador com ?v=<versão> e cache: no-store', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ products: [{ id: 'p1', status: 'paused' }], catalogVersion: 101 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+
+    await mod.fetchPublicCatalogSnapshotFresh({ version: 101 });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.test/api/public-catalog-products?v=101',
+      { method: 'GET', cache: 'no-store' },
+    );
+  });
+
   it('subscribeCatalogVersion emite só quando catalogVersion muda e silencia escritas de outros campos', async () => {
     let snapshotCallback: ((snap: { exists: () => boolean; data: () => Record<string, unknown>; metadata?: { fromCache?: boolean } }) => void) | null = null;
     const unsubscribeMock = vi.fn();

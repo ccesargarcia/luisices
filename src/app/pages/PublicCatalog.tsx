@@ -856,29 +856,24 @@ export function PublicCatalog() {
 
     const controller = createCatalogRefreshController({
       fetchInitial: getPublicCatalogSnapshot,
-      fetchFresh: fetchPublicCatalogSnapshotFresh,
+      fetchInitialFallback: async () => {
+        const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
+        const publicProducts = await firebaseCatalogOrderService.getPublicCatalogProducts();
+        return {
+          products: publicProducts.map((product) => ({ ...product })),
+        };
+      },
+      fetchFresh: (version) => fetchPublicCatalogSnapshotFresh({ version }),
       applySnapshot: (snapshot, appliedVersion) => {
         processProducts(
           snapshot.products.map((product) => ({ id: product.id, data: () => product })),
           appliedVersion,
         );
       },
-      onInitialError: async (err) => {
-        console.warn('Erro ao carregar produtos da vitrine pública:', err);
-        try {
-          const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
-          const publicProducts = await firebaseCatalogOrderService.getPublicCatalogProducts();
-          if (isMounted) {
-            processProducts(publicProducts.map((product) => ({ id: product.id, data: () => product })));
-            return;
-          }
-        } catch (fallbackErr) {
-          console.warn('Fallback de produtos da vitrine indisponível:', fallbackErr);
-        }
-        if (isMounted) {
-          setCatalogLoadError(true);
-          setLoadingProducts(false);
-        }
+      onInitialError: (err) => {
+        console.warn('Erro ao carregar produtos da vitrine pública (inicial e fallback):', err);
+        setCatalogLoadError(true);
+        setLoadingProducts(false);
       },
       onRefreshError: (err, version) => {
         console.warn(`Erro ao atualizar vitrine para catalogVersion ${String(version)}; mantendo lista atual:`, err);

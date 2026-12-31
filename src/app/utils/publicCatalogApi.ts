@@ -42,13 +42,26 @@ export function readBootstrappedStoreSettings(): Record<string, unknown> | null 
   }
 }
 
+export interface FetchPublicCatalogOptions {
+  /** Requested catalogVersion for refreshes; bypasses browser HTTP cache with ?v= and cache: 'no-store'. */
+  version?: CatalogVersionToken | null;
+}
+
 /** Fetches a fresh, unmemoized public catalog snapshot (edge API -> GCP/Firestore fallback). */
-export function fetchPublicCatalogSnapshotFresh(): Promise<PublicCatalogSnapshot> {
+export function fetchPublicCatalogSnapshotFresh(
+  options?: FetchPublicCatalogOptions,
+): Promise<PublicCatalogSnapshot> {
+  const requestedVersion = normalizeCatalogVersion(options?.version);
+  const path = requestedVersion !== null
+    ? `/api/public-catalog-products?v=${encodeURIComponent(String(requestedVersion))}`
+    : '/api/public-catalog-products';
+  const fetchInit: RequestInit = requestedVersion !== null
+    ? { method: 'GET', cache: 'no-store' }
+    : { method: 'GET' };
+
   const apiRequest = import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true'
     ? Promise.reject(new Error('Catálogo de teste deve usar o Firebase Emulator.'))
-    : fetch(getEdgePublicApiUrl('/api/public-catalog-products'), {
-        method: 'GET',
-      }).then(async (response) => {
+    : fetch(getEdgePublicApiUrl(path), fetchInit).then(async (response) => {
         if (!response.ok) {
           throw new Error(`Falha ao carregar a vitrine (${response.status}).`);
         }

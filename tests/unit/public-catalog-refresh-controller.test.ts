@@ -302,4 +302,135 @@ describe('publicCatalogRefreshController (Fase 2B)', () => {
       11,
     );
   });
+
+  it('(P2-a) primeira versão emitida durante a carga inicial reconcilia sem regredir e aplica a mais nova', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    let resolveInitial!: (value: PublicCatalogSnapshot) => void;
+    const initialPromise = new Promise<PublicCatalogSnapshot>((resolve) => {
+      resolveInitial = resolve;
+    });
+
+    const applySnapshot = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockReturnValue(initialPromise);
+    const fetchFresh = vi.fn<(version: number | string) => Promise<PublicCatalogSnapshot>>().mockResolvedValue({
+      products: [{ id: 'p1', status: 'v101-fresh' }],
+      catalogVersion: 101,
+    });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      isMounted: () => true,
+    });
+
+    const initialLoad = controller.startInitialLoad();
+
+    // Listener emite v101 enquanto a carga inicial (que vai trazer v100) ainda está em voo
+    controller.onVersion(101);
+
+    // Carga inicial resolve com v100 atrasada -> não deve aplicar v100 nem perder v101
+    resolveInitial({
+      products: [{ id: 'p1', status: 'v100-stale' }],
+      catalogVersion: 100,
+    });
+    await initialLoad;
+
+    await vi.waitFor(() => expect(applySnapshot).toHaveBeenCalledTimes(1));
+    expect(fetchFresh).toHaveBeenCalledTimes(1);
+    expect(fetchFresh).toHaveBeenCalledWith(101);
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ catalogVersion: 101, products: [expect.objectContaining({ status: 'v101-fresh' })] }),
+      101,
+    );
+  });
+
+  it('(P2-b) fallback inicial tardio não sobrescreve v102 já aplicada nem marca erro após recuperação', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    let resolveFallback!: (value: PublicCatalogSnapshot) => void;
+    const fallbackPromise = new Promise<PublicCatalogSnapshot>((resolve) => {
+      resolveFallback = resolve;
+    });
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockRejectedValue(new Error('edge down'));
+    const fetchInitialFallback = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockReturnValue(fallbackPromise);
+    const fetchFresh = vi.fn<(version: number | string) => Promise<PublicCatalogSnapshot>>().mockResolvedValue({
+      products: [{ id: 'p1', status: 'v102-fresh' }],
+      catalogVersion: 102,
+    });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchInitialFallback,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      isMounted: () => true,
+    });
+
+    const initialLoad = controller.startInitialLoad();
+    await vi.waitFor(() => expect(fetchInitialFallback).toHaveBeenCalledTimes(1));
+
+    // Listener emite v102 enquanto o fallback inicial ainda está pendente
+    controller.onVersion(102);
+
+    // Fallback resolve com dados velhos (v100) -> não deve sobrescrever nem bloquear v102
+    resolveFallback({
+      products: [{ id: 'p1', status: 'v100-fallback' }],
+      catalogVersion: 100,
+    });
+    await initialLoad;
+
+    await vi.waitFor(() => expect(applySnapshot).toHaveBeenCalledTimes(1));
+    expect(onInitialError).not.toHaveBeenCalled();
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ catalogVersion: 102, products: [expect.objectContaining({ status: 'v102-fresh' })] }),
+      102,
+    );
+  });
+
+  it('(P2-b2) erro tardio do fallback inicial não marca erro quando existe versão mais nova pendente', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    let rejectFallback!: (err: unknown) => void;
+    const fallbackPromise = new Promise<PublicCatalogSnapshot>((_resolve, reject) => {
+      rejectFallback = reject;
+    });
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockRejectedValue(new Error('edge down'));
+    const fetchInitialFallback = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockReturnValue(fallbackPromise);
+    const fetchFresh = vi.fn<(version: number | string) => Promise<PublicCatalogSnapshot>>().mockResolvedValue({
+      products: [{ id: 'p1', status: 'v103-recovered' }],
+      catalogVersion: 103,
+    });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchInitialFallback,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      isMounted: () => true,
+    });
+
+    const initialLoad = controller.startInitialLoad();
+    await vi.waitFor(() => expect(fetchInitialFallback).toHaveBeenCalledTimes(1));
+
+    controller.onVersion(103);
+    rejectFallback(new Error('fallback down'));
+    await initialLoad;
+
+    await vi.waitFor(() => expect(applySnapshot).toHaveBeenCalledTimes(1));
+    expect(onInitialError).not.toHaveBeenCalled();
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ catalogVersion: 103 }),
+      103,
+    );
+  });
 });
