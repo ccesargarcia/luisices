@@ -499,4 +499,92 @@ describe('catalogPropagationController (Fase 3 — fail-first)', () => {
 
     controller.dispose();
   });
+
+  it('(9a) (P2 #499) leitura da versão falha no track: unconfirmed SEM versão se recupera no retry relendo a alvo', async () => {
+    const { createCatalogPropagationController } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    const readTargetVersion = vi.fn()
+      .mockRejectedValueOnce(new Error('Firestore indisponível'))
+      .mockResolvedValue(555);
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockImplementation(async (v) => v);
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion,
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    await controller.track('p9', { kind: 'single', label: 'Caneca' });
+    expect(controller.getEntries().p9).toMatchObject({ status: 'unconfirmed', expectedVersion: null });
+
+    await controller.retry('p9');
+    expect(readTargetVersion).toHaveBeenCalledTimes(2);
+    expect(probeEdgeVersion).toHaveBeenCalledWith(555);
+    expect(controller.getEntries().p9).toMatchObject({ status: 'confirmed', expectedVersion: 555 });
+
+    controller.dispose();
+  });
+
+  it('(9b) (P2 #499) releitura falha de novo no retry: segue unconfirmed recuperável, retrying resetado', async () => {
+    const { createCatalogPropagationController } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    const readTargetVersion = vi.fn()
+      .mockRejectedValueOnce(new Error('falha 1'))
+      .mockRejectedValueOnce(new Error('falha 2'))
+      .mockResolvedValue(777);
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockImplementation(async (v) => v);
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion,
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    await controller.track('p10', { kind: 'single', label: 'Garrafa' });
+    expect(controller.getEntries().p10).toMatchObject({ status: 'unconfirmed', expectedVersion: null });
+
+    await controller.retry('p10');
+    expect(controller.getEntries().p10).toMatchObject({
+      status: 'unconfirmed',
+      expectedVersion: null,
+      retrying: false,
+    });
+    expect(probeEdgeVersion).not.toHaveBeenCalled();
+
+    // E a recuperação continua disponível depois da falha repetida.
+    await controller.retry('p10');
+    expect(controller.getEntries().p10).toMatchObject({ status: 'confirmed', expectedVersion: 777 });
+
+    controller.dispose();
+  });
+
+  it('(9c) (P2 #499) track com knownVersion explicitamente nulo cai no mesmo estado — e o retry também recupera', async () => {
+    const { createCatalogPropagationController } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    const readTargetVersion = vi.fn().mockResolvedValue(888);
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockImplementation(async (v) => v);
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion,
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    await controller.track('p11', { kind: 'single', label: 'Mochila' }, null);
+    expect(controller.getEntries().p11).toMatchObject({ status: 'unconfirmed', expectedVersion: null });
+
+    await controller.retry('p11');
+    expect(controller.getEntries().p11).toMatchObject({ status: 'confirmed', expectedVersion: 888 });
+
+    controller.dispose();
+  });
 });

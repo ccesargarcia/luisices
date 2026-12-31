@@ -324,19 +324,36 @@ export function createCatalogPropagationController(
     const entry = entries.get(key);
     const opId = opIds.get(key);
     if (!entry || opId === undefined || entry.status !== 'unconfirmed' || entry.retrying) return;
-    if (entry.expectedVersion === null) return;
 
     entries.set(key, { ...entry, retrying: true });
     emit();
 
     try {
-      const echoed = normalizeCatalogVersion(await probeEdgeVersion(entry.expectedVersion));
-      if (!isCurrentOp(key, opId)) return;
-      const after = entries.get(key);
-      if (!after || after.status !== 'unconfirmed' || !after.retrying) return;
-      if (echoed !== null && echoed === entry.expectedVersion) {
-        confirmEntry(key, opId);
-        return;
+      let expectedVersion = entry.expectedVersion;
+      if (expectedVersion === null) {
+        // Recuperação do estado morto (P2 da #499): a versão alvo nunca foi
+        // conhecida — a leitura pós-save falhou ou track() recebeu
+        // knownVersion nulo. O retry primeiro RELÊ a alvo; recuperada, ela
+        // fica gravada na entry e a sonda da borda decide. Sem recuperar,
+        // cai no reset abaixo e o botão segue disponível pra nova tentativa.
+        expectedVersion = normalizeCatalogVersion(await readTargetVersion());
+        if (!isCurrentOp(key, opId)) return;
+        const current = entries.get(key);
+        if (!current || current.status !== 'unconfirmed' || !current.retrying) return;
+        if (expectedVersion !== null) {
+          entries.set(key, { ...current, expectedVersion });
+          emit();
+        }
+      }
+      if (expectedVersion !== null) {
+        const echoed = normalizeCatalogVersion(await probeEdgeVersion(expectedVersion));
+        if (!isCurrentOp(key, opId)) return;
+        const after = entries.get(key);
+        if (!after || after.status !== 'unconfirmed' || !after.retrying) return;
+        if (echoed !== null && echoed === expectedVersion) {
+          confirmEntry(key, opId);
+          return;
+        }
       }
     } catch {
       if (!isCurrentOp(key, opId)) return;

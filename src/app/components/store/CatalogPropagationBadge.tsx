@@ -93,7 +93,7 @@ export function CatalogPropagationBadge({
     >
       <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
       <span className="break-words">{prefix}não confirmou</span>
-      {onRetry && entry.expectedVersion !== null && (
+      {onRetry && (
         <button
           type="button"
           disabled={entry.retrying}

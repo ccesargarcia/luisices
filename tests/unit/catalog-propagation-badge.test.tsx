@@ -89,4 +89,25 @@ describe('CatalogPropagationBadge (Fase 3)', () => {
     });
     expect(container.textContent).toContain('3 produtos · na loja em 0,9s');
   });
+
+  it('(P2 #499) unconfirmed SEM versão conhecida também mostra "verificar de novo"', async () => {
+    const onRetry = vi.fn();
+    await act(async () => {
+      root!.render(
+        <CatalogPropagationBadge
+          entry={{ ...baseEntry, status: 'unconfirmed', expectedVersion: null, elapsedMs: 30000 }}
+          onRetry={onRetry}
+        />,
+      );
+    });
+    const el = container.querySelector('[role="status"]')!;
+    expect(el.textContent).toContain('não confirmou');
+    const retryBtn = el.querySelector('button');
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn!.textContent).toContain('verificar de novo');
+    await act(async () => {
+      retryBtn!.click();
+    });
+    expect(onRetry).toHaveBeenCalledWith('p1');
+  });
 });
