@@ -46,4 +46,8 @@ Gatilhos Firestore de produção observam mudanças em `storeProducts/{productId
 
 ## Reversão
 
-Remover os dois exports condicionais de `functions/index.js` e os alvos associados do mapa/fixture. Não há escrita em dados do Firestore nem mudança no sitemap em si.
+O procedimento operacional completo está em
+[`rollback.md`](./rollback.md). Ele cobre a PR de reversão, o deploy normal pelo
+workflow de produção, a contenção emergencial com remoção seletiva dos três
+gatilhos e a verificação de que a fila privada não precisa ser apagada. Não há
+alteração nos produtos, pedidos, no XML do sitemap ou nos cabeçalhos noindex.
