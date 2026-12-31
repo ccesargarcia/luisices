@@ -45,27 +45,45 @@ export function managedStoragePathFromUrl(value) {
 }
 
 /**
+ * Bucket nomeado numa URL do Firebase Storage (/v0/b/<bucket>/o/<path>).
+ * Retorna o nome do bucket, ou null quando a URL não nomeia bucket
+ * (CDN, storagePath cru) — nesses casos vale a semântica do worker de CDN,
+ * que resolve o objeto com fallback primário→legado (qualquer bucket serve).
+ */
+export function managedBucketFromUrl(value) {
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (normalizedHostname(url) !== 'firebasestorage.googleapis.com') return null;
+  const match = url.pathname.match(/^\/v0\/b\/([^/]+)\/o\//);
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch { return null; }
+}
+
+/**
  * Classifica UMA referência de foto.
  * ref = { url?: string|null, storagePath?: string|null }
- * Retorna { kind: 'canonical'|'legacy'|'external'|'managed-unparseable'|'managed-other-prefix'|'invalid', path: string|null }
+ * Retorna { kind, path, bucket }: bucket é o bucket nomeado na URL Firebase
+ * (a existência confere SÓ nele) ou null (CDN/storagePath: qualquer bucket,
+ * espelhando o fallback do worker).
  */
 export function classifyReference(ref) {
   if (ref && typeof ref.storagePath === 'string' && ref.storagePath) {
     return CANONICAL_PATH_RE.test(ref.storagePath)
-      ? { kind: 'canonical', path: ref.storagePath }
-      : { kind: 'legacy', path: ref.storagePath };
+      ? { kind: 'canonical', path: ref.storagePath, bucket: null }
+      : { kind: 'legacy', path: ref.storagePath, bucket: null };
   }
   const url = ref?.url;
-  if (typeof url !== 'string' || !url) return { kind: 'invalid', path: null };
+  if (typeof url !== 'string' || !url) return { kind: 'invalid', path: null, bucket: null };
   const managedPath = managedStoragePathFromUrl(url);
   if (managedPath === null) {
-    try { new URL(url); return { kind: 'external', path: null }; }
-    catch { return { kind: 'invalid', path: null }; }
+    try { new URL(url); return { kind: 'external', path: null, bucket: null }; }
+    catch { return { kind: 'invalid', path: null, bucket: null }; }
   }
-  if (managedPath === '') return { kind: 'managed-unparseable', path: null };
-  if (CANONICAL_PATH_RE.test(managedPath)) return { kind: 'canonical', path: managedPath };
-  if (!managedPath.startsWith('store/products/')) return { kind: 'managed-other-prefix', path: managedPath };
-  return { kind: 'legacy', path: managedPath };
+  if (managedPath === '') return { kind: 'managed-unparseable', path: null, bucket: null };
+  const bucket = managedBucketFromUrl(url);
+  if (CANONICAL_PATH_RE.test(managedPath)) return { kind: 'canonical', path: managedPath, bucket };
+  if (!managedPath.startsWith('store/products/')) return { kind: 'managed-other-prefix', path: managedPath, bucket };
+  return { kind: 'legacy', path: managedPath, bucket };
 }
 
 /** Extrai as referências de um produto (images em string ou objeto, imageUrl, photoUrl), sem duplicar. */
@@ -108,12 +126,41 @@ export function coverReference(product) {
 
 /**
  * Monta o inventário a partir de dados já lidos (puro, testável sem rede).
- * products: [{ id, images, imageUrl, photoUrl }] · storageObjectNames: string[]
+ * products: [{ id, images, imageUrl, photoUrl }] · objectsByBucket: [{ bucket, objects: string[] }]
  */
-export function buildInventory(products, storageObjectNames) {
-  const objectSet = new Set(storageObjectNames);
+export function buildInventory(products, objectsByBucket) {
+  const setsByBucket = new Map();
+  const unionSet = new Set();
+  const pathBucketCount = new Map();
+  let totalObjects = 0;
+  let canonicalObjects = 0;
+  const storageObjectsByBucket = {};
+  for (const { bucket, objects } of objectsByBucket) {
+    const set = new Set(objects);
+    setsByBucket.set(bucket, set);
+    storageObjectsByBucket[bucket] = objects.length;
+    totalObjects += objects.length;
+    for (const name of objects) {
+      unionSet.add(name);
+      pathBucketCount.set(name, (pathBucketCount.get(name) ?? 0) + 1);
+      if (CANONICAL_PATH_RE.test(name)) canonicalObjects += 1;
+    }
+  }
+  const duplicatePathsAcrossBuckets = [...pathBucketCount.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([name]) => name)
+    .sort();
+
+  // Existência com identidade de bucket: referência que nomeia o bucket
+  // (URL Firebase /v0/b/<bucket>/o/...) só é saudável se o objeto existir
+  // NAQUELE bucket; referência CDN/storagePath resolve em qualquer bucket
+  // (fallback primário→legado do worker de CDN).
+  const existsFor = (path, bucket) =>
+    bucket ? (setsByBucket.get(bucket)?.has(path) ?? false) : unionSet.has(path);
+
   const counts = { canonical: 0, legacy: 0, external: 0, 'managed-unparseable': 0, 'managed-other-prefix': 0, invalid: 0 };
-  const referencedLegacyPaths = new Set();
+  const referencedQualified = new Set(); // `${bucket}|${path}` de refs que nomeiam bucket
+  const referencedAnyBucket = new Set(); // paths de refs CDN/storagePath
   const blockedProductIds = [];
   const perProduct = [];
   const brokenLegacyRefs = [];
@@ -123,13 +170,16 @@ export function buildInventory(products, storageObjectNames) {
     let legacyCount = 0;
     const legacyPaths = [];
     for (const ref of refs) {
-      const { kind, path } = classifyReference(ref);
+      const { kind, path, bucket } = classifyReference(ref);
       counts[kind] = (counts[kind] ?? 0) + 1;
+      if (path) {
+        if (bucket) referencedQualified.add(`${bucket}|${path}`);
+        else referencedAnyBucket.add(path);
+      }
       if (kind === 'legacy' && path) {
         legacyCount += 1;
         legacyPaths.push(path);
-        referencedLegacyPaths.add(path);
-        if (!objectSet.has(path)) brokenLegacyRefs.push({ productId: product.id, path });
+        if (!existsFor(path, bucket)) brokenLegacyRefs.push({ productId: product.id, path, bucket });
       }
     }
     if (legacyCount > 0) {
@@ -145,26 +195,35 @@ export function buildInventory(products, storageObjectNames) {
     }
   }
 
-  const storageLegacyObjects = storageObjectNames.filter(
-    (name) => name.startsWith('store/products/') && !CANONICAL_PATH_RE.test(name),
-  );
-  const storageCanonicalObjects = storageObjectNames.filter((name) => CANONICAL_PATH_RE.test(name)).length;
-  const orphanLegacyPaths = storageLegacyObjects.filter((name) => !referencedLegacyPaths.has(name));
+  const orphanLegacyObjects = [];
+  let storageLegacyObjects = 0;
+  for (const { bucket, objects } of objectsByBucket) {
+    for (const name of objects) {
+      if (!name.startsWith('store/products/') || CANONICAL_PATH_RE.test(name)) continue;
+      storageLegacyObjects += 1;
+      const referenced = referencedQualified.has(`${bucket}|${name}`) || referencedAnyBucket.has(name);
+      if (!referenced) orphanLegacyObjects.push({ bucket, path: name });
+    }
+  }
+  orphanLegacyObjects.sort((a, b) => `${a.bucket}|${a.path}`.localeCompare(`${b.bucket}|${b.path}`));
 
   return {
     totals: {
       products: products.length,
       productsWithLegacy: blockedProductIds.length,
       references: counts,
-      storageObjectsUnderPrefix: storageObjectNames.length,
-      storageCanonicalObjects,
-      storageLegacyObjects: storageLegacyObjects.length,
-      orphanLegacyObjects: orphanLegacyPaths.length,
+      storageObjectsUnderPrefix: totalObjects,
+      storageObjectsByBucket,
+      storageCanonicalObjects: canonicalObjects,
+      storageLegacyObjects,
+      orphanLegacyObjects: orphanLegacyObjects.length,
       brokenLegacyReferences: brokenLegacyRefs.length,
+      duplicatePathsAcrossBuckets: duplicatePathsAcrossBuckets.length,
     },
     blockedProductIds,
-    orphanLegacyPaths,
+    orphanLegacyObjects,
     brokenLegacyRefs,
+    duplicatePathsAcrossBuckets,
     perProduct,
   };
 }
@@ -181,17 +240,20 @@ export function isBucketNotFoundError(error) {
  * Primário: qualquer erro aborta. Legado (opcional): só a ausência confirmada
  * (404) é tolerada; qualquer outro erro aborta — uma listagem parcial faria o
  * inventário declarar "quebradas" referências cuja existência não foi verificada.
- * Retorna { names, buckets } com o registro por bucket.
+ * Retorna { objectsByBucket, buckets } com o registro por bucket.
  */
 export async function collectStorageObjectNames(storage, project, primaryBucket) {
   const bucketNames = [...new Set([primaryBucket, `${project}.appspot.com`])];
-  const objectNameSet = new Set();
+  const objectsByBucket = [];
   const buckets = [];
   for (const name of bucketNames) {
     const isPrimary = name === primaryBucket;
     try {
       const [files] = await storage.bucket(name).getFiles({ prefix: 'store/products/' });
-      for (const file of files) objectNameSet.add(file.name);
+      // Identidade por bucket preservada: nada de unir os caminhos num
+      // conjunto só — a reconciliação precisa saber de qual bucket veio
+      // cada objeto (achado da review na PR #494).
+      objectsByBucket.push({ bucket: name, objects: files.map((file) => file.name) });
       buckets.push({ name, objectsUnderPrefix: files.length, error: null });
     } catch (error) {
       if (!isPrimary && isBucketNotFoundError(error)) {
@@ -204,7 +266,7 @@ export async function collectStorageObjectNames(storage, project, primaryBucket)
       );
     }
   }
-  return { names: [...objectNameSet], buckets };
+  return { objectsByBucket, buckets };
 }
 
 function parseCliArgs(argv) {
@@ -242,9 +304,9 @@ async function main() {
 
   // Lista o prefixo nos dois nomes de bucket (primário + legado); falha de
   // listagem aborta, exceto a ausência confirmada do bucket legado opcional.
-  const { names: storageObjectNames, buckets } = await collectStorageObjectNames(storage, project, primaryBucket);
+  const { objectsByBucket, buckets } = await collectStorageObjectNames(storage, project, primaryBucket);
 
-  const inventory = buildInventory(products, storageObjectNames);
+  const inventory = buildInventory(products, objectsByBucket);
   const report = { projectId: project, generatedAt: new Date().toISOString(), buckets, ...inventory };
   const out = args.out;
   if (out) writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
