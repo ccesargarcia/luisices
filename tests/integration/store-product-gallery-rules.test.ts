@@ -6,7 +6,7 @@ import {
   assertSucceeds,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, increment, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage';
 
 let env: RulesTestEnvironment;
@@ -136,6 +136,61 @@ describe('Firestore Rules — store product gallery direct writes', () => {
     await assertSucceeds(getDoc(doc(createOnly, 'storeProducts/owned-draft')));
     await assertFails(getDoc(doc(createOnly, 'storeProducts/canonical')));
     await assertFails(getDocs(collection(createOnly, 'storeProducts')));
+  });
+});
+
+describe('Correção #499 P1 — perfil só-criação × checagem de existência (stableDraftId)', () => {
+  const createOnlyDb = () => env.authenticatedContext('create-only', { auth_time: 100 }).firestore();
+
+  it('(a) cria produto NOVO com draft id estável no mesmo batch do incremento de catalogVersion', async () => {
+    const db = createOnlyDb();
+    // Contrato que o cliente tolera: pra este perfil, a LEITURA de um
+    // documento inexistente é negada (a regra de leitura exige resource) —
+    // é por isso que o createStoreProduct trata permission-denied da
+    // checagem de existência como "a tentativa de criação decide".
+    await assertFails(getDoc(doc(db, 'storeProducts/draft-novo-499')));
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'storeProducts/draft-novo-499'), {
+      name: 'Produto do rascunho', price: 10, userId: 'create-only',
+    });
+    batch.set(doc(db, 'storeSettings/public'), { catalogVersion: increment(1) }, { merge: true });
+    await assertSucceeds(batch.commit());
+
+    // Depois de criado, o PRÓPRIO produto é legível pelo perfil (idempotência).
+    await assertSucceeds(getDoc(doc(db, 'storeProducts/draft-novo-499')));
+  });
+
+  it('(b) o mesmo perfil continua SEM ler produto existente de outro usuário', async () => {
+    const db = createOnlyDb();
+    await assertSucceeds(setDoc(doc(editorDb(), 'storeProducts/produto-do-editor'), {
+      name: 'Do editor', price: 10, userId: 'editor',
+    }));
+    await assertFails(getDoc(doc(db, 'storeProducts/produto-do-editor')));
+  });
+
+  it('(c) colisão de draft id com produto alheio falha sem vazar nem sobrescrever', async () => {
+    const db = createOnlyDb();
+    await assertSucceeds(setDoc(doc(editorDb(), 'storeProducts/draft-colidido'), {
+      name: 'Original do editor', price: 10, userId: 'editor',
+    }));
+    // A tentativa de criação sobre o id colidido é um UPDATE disfarçado:
+    // negada pelas Rules — e o documento original permanece intacto.
+    await assertFails(setDoc(doc(db, 'storeProducts/draft-colidido'), {
+      name: 'Invasor', price: 1, userId: 'create-only',
+    }));
+    const after = await getDoc(doc(editorDb(), 'storeProducts/draft-colidido'));
+    expect(after.data()?.name).toBe('Original do editor');
+    expect(after.data()?.userId).toBe('editor');
+  });
+
+  it('(d) perfis que leem (view/edit/store) seguem lendo qualquer produto — a idempotência por leitura continua de pé', async () => {
+    const editProfile = env.authenticatedContext('editor-no-delete', { auth_time: 100 }).firestore();
+    await assertSucceeds(getDoc(doc(editProfile, 'storeProducts/create-only-owned')));
+    await assertSucceeds(getDoc(doc(editProfile, 'storeProducts/canonical')));
+    await assertSucceeds(getDoc(doc(editorDb(), 'storeProducts/create-only-owned')));
+    const storeOnly = env.authenticatedContext('store-only', { auth_time: 100 }).firestore();
+    await assertSucceeds(getDoc(doc(storeOnly, 'storeProducts/create-only-owned')));
   });
 });
 
