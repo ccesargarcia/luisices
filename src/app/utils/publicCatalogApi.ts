@@ -86,17 +86,24 @@ export function fetchPublicCatalogSnapshotFresh(
       import('firebase/firestore'),
       import('../../lib/firebase'),
     ]);
-    const [products, settingsSnapshot] = await Promise.all([
-      firebaseCatalogOrderService.getPublicCatalogProducts(),
+    const [paired, settingsSnapshot] = await Promise.all([
+      firebaseCatalogOrderService.getPublicCatalogProductsWithVersion(),
       getDoc(doc(db, 'storeSettings', 'public')),
     ]);
+    const products = paired.products;
     if (!settingsSnapshot.exists() && products.length === 0) throw apiError;
     const settingsData = settingsSnapshot.exists() ? settingsSnapshot.data() : undefined;
-    const catalogVersion = normalizeCatalogVersion(settingsData?.catalogVersion);
     const snapshot: PublicCatalogSnapshot = {
       products: products.map((product) => ({ ...product })),
       storefrontSettings: settingsData,
     };
+    // O carimbo é SOMENTE a versão pareada aos produtos (lida na mesma
+    // resposta). A leitura de settings acima serve ao conteúdo de
+    // storefrontSettings — carimbar a versão DELA nestes produtos marcaria
+    // como aplicada uma versão que eles não refletem (P2 da #499). Sem
+    // versão pareada, o snapshot sai sem carimbo e a recuperação normal
+    // (listener/retry) assume.
+    const catalogVersion = normalizeCatalogVersion(paired.catalogVersion);
     if (catalogVersion !== null) {
       snapshot.catalogVersion = catalogVersion;
     }
