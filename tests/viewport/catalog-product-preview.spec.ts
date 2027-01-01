@@ -504,6 +504,11 @@ test('Adicionar à sacola mantém o foco na sacola quando ela já foi carregada'
 
 test('Lojinha mostra contador no card e carrossel tocável na prévia sem overflow mobile', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
+  await page.route('https://example.com/caderno*.jpg', (route) => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="480" viewBox="0 0 320 480"><rect width="320" height="480" fill="pink"/></svg>',
+  }));
   await stubPublicCatalogApi(page);
   await page.goto(PUBLIC_CATALOG_FIXTURE);
 
@@ -803,6 +808,26 @@ test('StoreIdentityTab bloqueia reabrir o seletor de arquivo durante upload de b
   await expect(saveButton).toBeDisabled();
   await saveButton.evaluate((button: HTMLButtonElement) => button.click());
   await expect(page.getByTestId('save-count')).toHaveText('0');
+});
+
+test('StoreIdentityTab salva a legenda do segundo banner e mantém após recarregar', async ({ page }) => {
+  await page.goto(STORE_BANNER_UPLOAD_FIXTURE);
+  const title = page.getByLabel('Legenda / Título do banner 2');
+  await title.fill('Volta às Aulas');
+
+  await page.getByRole('button', { name: 'Salvar legenda e link do banner 2' }).click();
+  await expect(page.getByTestId('metadata-saving')).toHaveText('true');
+  await expect(title).toBeDisabled();
+  await expect(page.locator('#store-banner-upload-multi')).toBeDisabled();
+  const globalSaveButton = page.getByRole('button', { name: 'Salvando' });
+  await expect(globalSaveButton).toBeDisabled();
+  await expect(page.getByTitle('Subir posição (exibir antes)').nth(1)).toBeDisabled();
+  await expect(page.getByTitle('Remover este banner').nth(1)).toBeDisabled();
+  await expect(page.getByTestId('persisted-banner-title')).toHaveText('Volta às Aulas');
+  await expect(title).toBeEnabled();
+
+  await page.getByRole('button', { name: 'Simular recarga' }).click();
+  await expect(title).toHaveValue('Volta às Aulas');
 });
 
 test('PublicCatalog fecha a sacola por Escape/backdrop e preserva a rota base', async ({ page }) => {

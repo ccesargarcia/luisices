@@ -53,8 +53,11 @@ export interface StoreIdentityTabProps {
   setCatalogBannerAutoPlay: (val: boolean) => void;
   catalogBannerInterval: number;
   setCatalogBannerInterval: (val: number) => void;
+  saving: boolean;
   uploadingBanner: boolean;
   handleAddBanner: (file: File) => Promise<void>;
+  handleSaveBannerDetails: (index: number) => Promise<void>;
+  savingBannerIndex: number | null;
   handleRemoveBanner: (index: number) => Promise<void>;
   handleUpdateBannerField: (index: number, field: 'title' | 'linkUrl', value: string) => void;
   handleMoveBanner: (index: number, dir: 'up' | 'down') => void;
@@ -78,8 +81,11 @@ export function StoreIdentityTab({
   setCatalogBannerAutoPlay,
   catalogBannerInterval,
   setCatalogBannerInterval,
+  saving,
   uploadingBanner,
   handleAddBanner,
+  handleSaveBannerDetails,
+  savingBannerIndex,
   handleRemoveBanner,
   handleUpdateBannerField,
   handleMoveBanner,
@@ -94,7 +100,7 @@ export function StoreIdentityTab({
 }: StoreIdentityTabProps) {
   return (
     <div className="space-y-5">
-              {/* Card de Gestão dos Banners Rotativos (Vitrine / Propaganda 4:1) */}
+              {/* Card de Gestão dos Banners Rotativos (Vitrine / Propaganda 3:1) */}
               <Card className="border-primary/25 shadow-xs">
                 <CardHeader>
                   <div className="flex items-center justify-between gap-2">
@@ -175,17 +181,17 @@ export function StoreIdentityTab({
                           banners={catalogBanners}
                           intervalSeconds={catalogBannerInterval}
                           autoPlay={catalogBannerAutoPlay}
-                          aspectRatioClass="aspect-[4/1]"
+                          aspectRatioClass="aspect-[3/1]"
                           roundedClass="rounded-2xl"
                           storeName={formData.catalogStoreName || 'Ateliê'}
                         />
                       </div>
                     ) : (
-                      <div className="relative w-full aspect-[4/1] rounded-2xl border-2 border-dashed border-border/80 bg-muted/20 flex flex-col items-center justify-center p-4 text-center text-muted-foreground gap-1.5">
+                      <div className="relative w-full aspect-[3/1] rounded-2xl border-2 border-dashed border-border/80 bg-muted/20 flex flex-col items-center justify-center p-4 text-center text-muted-foreground gap-1.5">
                         <ImageIcon className="size-7 opacity-40 text-primary" />
                         <p className="text-xs font-semibold text-foreground/80">Nenhum banner cadastrado</p>
                         <p className="text-[10px] opacity-75 max-w-md">
-                          Adicione banners no formato panorâmico 4:1 (recomendado: 1584 x 396 px) para criar o carrossel de propaganda.
+                          Adicione banners no formato 3:1. Tamanho recomendado: 1600 × 533 px.
                         </p>
                       </div>
                     )}
@@ -198,7 +204,7 @@ export function StoreIdentityTab({
                         type="button"
                         variant="default"
                         size="sm"
-                        disabled={uploadingBanner}
+                        disabled={uploadingBanner || saving || savingBannerIndex !== null}
                         className="gap-2 shadow-xs"
                         asChild
                       >
@@ -222,7 +228,7 @@ export function StoreIdentityTab({
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
                       className="hidden"
-                      disabled={uploadingBanner}
+                      disabled={uploadingBanner || saving || savingBannerIndex !== null}
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         e.target.value = '';
@@ -230,7 +236,7 @@ export function StoreIdentityTab({
                       }}
                     />
                     <span className="text-[11px] text-muted-foreground">
-                      JPG, PNG ou WebP até 5MB • Formato Panorâmico 4:1
+                      JPG, PNG ou WebP até 5 MB • proporção obrigatória 3:1 (1600 × 533 px recomendado)
                     </span>
                   </div>
 
@@ -252,7 +258,7 @@ export function StoreIdentityTab({
                               <span className="flex items-center justify-center size-6 rounded-full bg-primary/10 text-primary text-xs font-bold">
                                 {index + 1}
                               </span>
-                              <div className="w-28 sm:w-32 aspect-[4/1] rounded-lg overflow-hidden border border-border/80 bg-muted shrink-0 shadow-2xs">
+                              <div className="w-28 sm:w-32 aspect-[3/1] rounded-lg overflow-hidden border border-border/80 bg-muted shrink-0 shadow-2xs">
                                 <img
                                   src={banner.imageUrl}
                                   alt={banner.title || `Banner ${index + 1}`}
@@ -264,26 +270,45 @@ export function StoreIdentityTab({
                             {/* Título e Link */}
                             <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2 w-full min-w-0">
                               <div className="space-y-1">
-                                <Label className="text-[10px] text-muted-foreground">Legenda / Título (opcional)</Label>
+                                <Label htmlFor={`catalog-banner-${banner.id || index}-title`} className="text-[10px] text-muted-foreground">
+                                  Legenda / Título do banner {index + 1} (opcional)
+                                </Label>
                                 <Input
+                                  id={`catalog-banner-${banner.id || index}-title`}
                                   placeholder="Ex: Volta às Aulas com 15% OFF"
                                   value={banner.title || ''}
-                                  disabled={uploadingBanner}
+                                  disabled={uploadingBanner || saving || savingBannerIndex !== null}
                                   onChange={(e) => handleUpdateBannerField(index, 'title', e.target.value)}
                                   className="h-8 text-xs bg-background/80"
                                 />
                               </div>
                               <div className="space-y-1">
-                                <Label className="text-[10px] text-muted-foreground">Link de Clique (opcional)</Label>
+                                <Label htmlFor={`catalog-banner-${banner.id || index}-link`} className="text-[10px] text-muted-foreground">
+                                  Link de clique do banner {index + 1} (opcional)
+                                </Label>
                                 <Input
+                                  id={`catalog-banner-${banner.id || index}-link`}
                                   placeholder="Ex: https://instagram.com/... ou link promocional"
                                   value={banner.linkUrl || ''}
-                                  disabled={uploadingBanner}
+                                  disabled={uploadingBanner || saving || savingBannerIndex !== null}
                                   onChange={(e) => handleUpdateBannerField(index, 'linkUrl', e.target.value)}
                                   className="h-8 text-xs bg-background/80"
                                 />
                               </div>
                             </div>
+
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={uploadingBanner || saving || savingBannerIndex !== null}
+                              onClick={() => void handleSaveBannerDetails(index)}
+                              aria-label={`Salvar legenda e link do banner ${index + 1}`}
+                              className="min-h-9 gap-1.5 self-end sm:self-center"
+                            >
+                              {savingBannerIndex === index ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                              {savingBannerIndex === index ? 'Salvando...' : 'Salvar texto'}
+                            </Button>
 
                             {/* Controles de Ordenação e Remoção */}
                             <div className="flex items-center gap-1 shrink-0 self-end sm:self-center">
@@ -291,7 +316,7 @@ export function StoreIdentityTab({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                disabled={uploadingBanner || index === 0}
+                                disabled={uploadingBanner || saving || savingBannerIndex !== null || index === 0}
                                 onClick={() => handleMoveBanner(index, 'up')}
                                 title="Subir posição (exibir antes)"
                                 className="size-8 text-muted-foreground hover:text-foreground"
@@ -302,7 +327,7 @@ export function StoreIdentityTab({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                disabled={uploadingBanner || index === catalogBanners.length - 1}
+                                disabled={uploadingBanner || saving || savingBannerIndex !== null || index === catalogBanners.length - 1}
                                 onClick={() => handleMoveBanner(index, 'down')}
                                 title="Descer posição (exibir depois)"
                                 className="size-8 text-muted-foreground hover:text-foreground"
@@ -313,7 +338,7 @@ export function StoreIdentityTab({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                disabled={uploadingBanner}
+                                disabled={uploadingBanner || saving || savingBannerIndex !== null}
                                 onClick={() => handleRemoveBanner(index)}
                                 title="Remover este banner"
                                 className="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"

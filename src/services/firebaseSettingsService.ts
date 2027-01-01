@@ -189,7 +189,7 @@ export interface UserSettings {
   catalogStoreTagline?: string;              // Slogan/Subtítulo exclusivo da lojinha pública online (desacoplado do painel)
   catalogWhatsappPhone?: string;             // WhatsApp exclusivo de recebimento de pedidos da Lojinha (segregado do ateliê)
   catalogLogo?: string;                      // Logo exclusivo da lojinha pública online (independente do painel)
-  catalogBanner?: string;                    // Banner de capa exclusivo da lojinha pública online (formato LinkedIn / 4:1)
+  catalogBanner?: string;                    // Banner de capa exclusivo da lojinha pública online (formato 3:1)
   catalogBanners?: CatalogBannerItem[];       // Lista de banners rotativos (estilo propaganda)
   catalogBannerInterval?: number;            // Tempo de transição em segundos (ex: 3, 5, 7, 10)
   catalogBannerAutoPlay?: boolean;           // Rotação automática ativa (autoplay)
@@ -455,7 +455,7 @@ export class FirebaseSettingsService {
         }
       }
 
-      // Banner exclusivo da lojinha pública online (formato LinkedIn / 4:1)
+      // Banner exclusivo da lojinha pública online (formato 3:1)
       if (settings.catalogBanner !== undefined) {
         if (settings.catalogBanner && settings.catalogBanner.trim() !== '') {
           publicData.catalogBanner = settings.catalogBanner;
@@ -654,7 +654,7 @@ export class FirebaseSettingsService {
   }
 
   /**
-   * Atualizar banner exclusivo do catálogo / lojinha pública online (formato LinkedIn / 4:1)
+   * Atualizar banner exclusivo do catálogo / lojinha pública online (formato 3:1)
    */
   async updateCatalogBanner(userId: string, catalogBannerUrl: string | null): Promise<void> {
     const docRef = doc(db, 'users', userId, 'settings', 'profile');

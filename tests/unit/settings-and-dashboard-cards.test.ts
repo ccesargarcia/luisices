@@ -83,6 +83,26 @@ describe('Funcionalidade: Configurações, Dashboard Cards e Sistema de Cores', 
       expect(mockBatchCommit).toHaveBeenCalledTimes(1);
     });
 
+    it('updateSettings preserva legenda e link dos banners no perfil e na configuração pública', async () => {
+      const catalogBanners = [
+        { id: 'banner-1', imageUrl: 'https://cdn.test/banner-1.webp', title: 'Volta às Aulas', linkUrl: 'https://luisices.com.br/loja' },
+        { id: 'banner-2', imageUrl: 'https://cdn.test/banner-2.webp', title: 'Novidades', linkUrl: '' },
+      ];
+
+      await firebaseSettingsService.updateSettings('user-1', { catalogBanners });
+
+      expect(mockBatchSet).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'users/user-1/settings/profile' }),
+        expect.objectContaining({ catalogBanners }),
+        { merge: true }
+      );
+      expect(mockBatchSet).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'storeSettings/public' }),
+        expect.objectContaining({ catalogBanners }),
+        { merge: true }
+      );
+    });
+
     it('não informa sucesso se uma gravação do lote de configurações falhar', async () => {
       mockBatchCommit.mockRejectedValueOnce(new Error('write denied'));
       await expect(firebaseSettingsService.updateSettings('user-1', {

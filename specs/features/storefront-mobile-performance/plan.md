@@ -6,5 +6,6 @@
 4. **H4:** localizar configuração de GTM, revisar política de carregamento Sentry e medir CSS; otimizar apenas oportunidades confirmadas.
 5. **H5:** reproduzir e atribuir 404/timeouts no build e rota atuais antes de alterar; cobrir as causas confirmadas.
 6. **H6:** repetir Lighthouse e testes de interação sob condições documentadas; comparação e revisão rígida independente integral.
+7. **H7:** definir 3:1 como contrato de upload no serviço e na tela de personalização; recusar proporções divergentes antes do Storage sem recortar a arte; oferecer salvamento explícito de legenda/link por banner usando o lote privado/público existente. Cobrir dimensões aceitas/rejeitadas, gravação nos dois documentos, concorrência com upload/save geral e reload do editor/carrossel.
 
 Cada história será revisada e validada antes da seguinte. Alterações de código incluem `npm run typecheck`, testes focados e documentação revisada. Nenhuma história autoriza deploy.

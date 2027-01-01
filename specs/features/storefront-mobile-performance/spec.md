@@ -1,7 +1,7 @@
 # Desempenho e experiência da loja pública
 
 - **ID:** `storefront-mobile-performance`
-- **Status:** H1–H3 mergeadas em `develop` e publicadas em Dev; H4/H5 auditadas; correção visual reaberta após Dev confirmar letterbox residual; PR #509 aberta, Codex/PR Fast Checks/CodeQL passaram no HEAD `eda0931`; merge e verificação visual pós-merge pendentes; PSI de produção pendente
+- **Status:** H1–H3 mergeadas em `develop`; PR #509 mergeada e workflows de publicação Dev passaram em `0893475`; T8 (padrão 3:1 no upload e persistência explícita de legenda/link) em andamento; validação visual final e PSI de produção pendentes
 - **Atualizado em:** 2027-01-01
 - **Referências:** [BannerCarousel](../../../src/app/components/catalog/BannerCarousel.tsx), [PublicCatalog](../../../src/app/pages/PublicCatalog.tsx), [PageSpeed Insights mobile](https://pagespeed.web.dev/analysis/https-loja-luisices-com-br/kmf0ql5q497x47lfpnrs1t?hl=pt_BR&form_factor=mobile)
 
@@ -26,6 +26,19 @@ Critérios verificáveis:
 5. Teste de viewport prova seleção por breakpoint, ausência de corte, compatibilidade legada e preenchimento ligado ao mesmo asset sem transferência duplicada.
 6. Durante upload, não é possível abrir outro seletor, alterar/remover/reordenar banners nem salvar uma lista desatualizada; as operações ficam serializadas.
 7. A moldura permanece 3:1 ao carregar e alternar slides; os grupos de fundo/imagem nítida fazem fade juntos e a prévia do editor conserva a proporção definida pelo chamador. O título de banner único permanece acima da imagem.
+
+### H7 — Padronizar proporção e persistir legenda/link do banner
+
+Como administradora da loja, quero que os banners sigam a proporção 3:1 e que legenda/link permaneçam salvos, para não publicar faixas inesperadas nem perder os textos ao recarregar a configuração.
+
+Critérios verificáveis:
+
+1. A interface de configuração e miniaturas indicam 3:1 (1600 × 533 px recomendado), alinhadas à moldura pública 3:1.
+2. Upload fora da proporção 3:1 é recusado antes de qualquer gravação no Storage, com mensagem clara. O sistema não corta, estica nem adapta a arte silenciosamente.
+3. Arquivos próximos de 3:1, incluindo 1600 × 533, são aceitos; a variante mobile mantém a mesma proporção.
+4. Campos de legenda e link têm rótulos acessíveis e uma ação explícita de salvar junto ao banner. O salvamento grava o conjunto de banners nos documentos privado e público; erro de gravação não mostra sucesso nem atualiza cache como se tivesse persistido.
+5. Depois de salvar e recarregar o estado a partir da fonte persistida, os campos e o título exibido no carrossel continuam iguais.
+6. Nenhum fluxo de IA (Copiloto/Gemini ou MCP/ChatGPT) é afetado; são metadados visuais da loja pública, sem mudança de schema de ferramenta ou contrato de API.
 
 ### H2 — Reduzir trabalho do Firebase na rota pública sem perder atualização do catálogo
 

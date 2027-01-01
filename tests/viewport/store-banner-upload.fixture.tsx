@@ -8,19 +8,40 @@ function Fixture() {
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [uploadCount, setUploadCount] = useState(0);
   const [saveCount, setSaveCount] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [savingBannerIndex, setSavingBannerIndex] = useState<number | null>(null);
+  const [catalogBanners, setCatalogBanners] = useState([
+    { id: 'banner-1', imageUrl: '/banner-one.svg', title: '', linkUrl: '' },
+    { id: 'banner-2', imageUrl: '/banner-two.svg', title: '', linkUrl: '' },
+  ]);
+  const [persistedBanners, setPersistedBanners] = useState(catalogBanners);
   const holdUpload = async () => {
     setUploadCount((count) => count + 1);
     setUploadingBanner(true);
     await new Promise((resolve) => window.setTimeout(resolve, 1500));
     setUploadingBanner(false);
   };
+  const handleUpdateBannerField = (index: number, field: 'title' | 'linkUrl', value: string) => {
+    setCatalogBanners((current) => current.map((banner, i) => i === index ? { ...banner, [field]: value } : banner));
+  };
+  const saveBannerDetails = async (index: number) => {
+    setSaving(true);
+    setSavingBannerIndex(index);
+    await new Promise((resolve) => window.setTimeout(resolve, 2500));
+    setPersistedBanners(catalogBanners.map((banner) => ({ ...banner })));
+    setSavingBannerIndex(null);
+    setSaving(false);
+  };
 
   return (
     <main className="mx-auto max-w-5xl p-4">
       <output data-testid="upload-count">{uploadCount}</output>
       <output data-testid="save-count">{saveCount}</output>
+      <output data-testid="metadata-saving">{savingBannerIndex !== null ? 'true' : 'false'}</output>
+      <output data-testid="persisted-banner-title">{persistedBanners[1]?.title}</output>
+      <button type="button" onClick={() => setCatalogBanners(persistedBanners.map((banner) => ({ ...banner })))}>Simular recarga</button>
       <StoreSettingsSaveButton
-        saving={false}
+        saving={saving || savingBannerIndex !== null}
         uploadingBanner={uploadingBanner}
         onClick={() => setSaveCount((count) => count + 1)}
         label="Salvar todas as configurações"
@@ -29,15 +50,18 @@ function Fixture() {
       <StoreIdentityTab
         formData={{ catalogStoreName: 'Luisices', catalogHeaderBgColor: 'white' } as any}
         handleChange={() => {}}
-        catalogBanners={[]}
+        catalogBanners={catalogBanners}
         catalogBannerAutoPlay
         setCatalogBannerAutoPlay={() => {}}
         catalogBannerInterval={5}
         setCatalogBannerInterval={() => {}}
+        saving={saving}
         uploadingBanner={uploadingBanner}
         handleAddBanner={holdUpload}
         handleRemoveBanner={async () => {}}
-        handleUpdateBannerField={() => {}}
+        handleUpdateBannerField={handleUpdateBannerField}
+        handleSaveBannerDetails={saveBannerDetails}
+        savingBannerIndex={savingBannerIndex}
         handleMoveBanner={() => {}}
         currentCatalogLogo={null}
         uploadingLogo={false}
