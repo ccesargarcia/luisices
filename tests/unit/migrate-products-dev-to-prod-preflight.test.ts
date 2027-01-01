@@ -55,12 +55,17 @@ vi.mock('firebase-admin/firestore', () => ({
         if (collectionName === 'storeSettings') {
           return {
             doc: () => ({
+              path: 'storeSettings/public',
               get: async () => ({
                 exists: migrationState.settings[environment].exists,
                 data: () => migrationState.settings[environment].data,
               }),
-              set: async (data: unknown) => {
+              set: async (data: Record<string, unknown>) => {
                 migrationState.writes.push({ kind: 'firestore-document-set', detail: data });
+                migrationState.settings[environment] = {
+                  exists: true,
+                  data: { ...migrationState.settings[environment].data, ...data },
+                };
               },
             }),
           };
@@ -76,6 +81,29 @@ vi.mock('firebase-admin/firestore', () => ({
           migrationState.writes.push({ kind: 'firestore-batch-commit' });
         },
       }),
+      runTransaction: async (updateFunction: (tx: unknown) => Promise<unknown>) => {
+        const tx = {
+          get: async (reference: { path?: string }) => {
+            if (reference?.path === 'storeSettings/public') {
+              return {
+                exists: migrationState.settings[environment].exists,
+                data: () => migrationState.settings[environment].data,
+              };
+            }
+            throw new Error(`Referência inesperada na transação: ${String(reference?.path)}`);
+          },
+          set: (reference: { path?: string }, data: Record<string, unknown>) => {
+            migrationState.writes.push({ kind: 'firestore-transaction-set', detail: data });
+            if (reference?.path === 'storeSettings/public') {
+              migrationState.settings[environment] = {
+                exists: true,
+                data: { ...migrationState.settings[environment].data, ...data },
+              };
+            }
+          },
+        };
+        return updateFunction(tx);
+      },
     };
   },
 }));
@@ -159,4 +187,100 @@ describe('preflight da migração Dev → Prod da galeria', () => {
         .toEqual({ preflightRejected: true, writes: [] });
     },
   );
+
+  // Item 21, outro lado da trava (re-review da PR #505): a cópia omite a
+  // versão de dev, mas a migração precisa PUBLICAR um incremento
+  // monotônico calculado do valor atual do DESTINO ao concluir — senão a
+  // borda e as vitrines abertas seguem no token antigo pra sempre.
+  describe('publicação da catalogVersion do destino', () => {
+    const publishedVersion = () => {
+      const write = migrationState.writes.find(({ kind }) => kind === 'firestore-transaction-set');
+      return (write?.detail as { catalogVersion?: number } | undefined)?.catalogVersion;
+    };
+    const transactionWrites = () => migrationState.writes.filter(({ kind }) => kind === 'firestore-transaction-set');
+
+    it('destino com 500 e dev com versão MENOR: publica derivada do destino, nunca a de dev', async () => {
+      migrationState.settings.dev = { exists: true, data: { catalogStoreName: 'Ateliê Dev', catalogVersion: 5 } };
+      migrationState.settings.prod = { exists: true, data: { catalogVersion: 500 } };
+
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+
+      const published = publishedVersion();
+      expect(published).toBeGreaterThan(500);
+      expect(published).not.toBe(5);
+      expect(migrationState.settings.prod.data.catalogVersion).toBe(published);
+      // A trava original segue: a cópia de settings NÃO carrega a versão de dev.
+      const settingsCopy = migrationState.writes.find(({ kind }) => kind === 'firestore-document-set');
+      expect(settingsCopy?.detail as Record<string, unknown>).not.toHaveProperty('catalogVersion');
+      expect(transactionWrites()).toHaveLength(1);
+    });
+
+    it('destino com 500 e dev com versão MAIOR: publica derivada do destino, nunca a de dev', async () => {
+      const devVersion = Date.now() + 1_000_000_000_000;
+      migrationState.settings.dev = { exists: true, data: { catalogStoreName: 'Ateliê Dev', catalogVersion: devVersion } };
+      migrationState.settings.prod = { exists: true, data: { catalogVersion: 500 } };
+
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+
+      const published = publishedVersion();
+      expect(published).toBeGreaterThan(500);
+      expect(published).toBeLessThan(devVersion);
+      expect(published).toBeLessThanOrEqual(Date.now());
+      expect(migrationState.settings.prod.data.catalogVersion).toBe(published);
+    });
+
+    it('destino sem versão: nasce válida pela fórmula dos escritores (max(now, 1))', async () => {
+      const before = Date.now();
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+      const after = Date.now();
+
+      const published = publishedVersion();
+      expect(published).toBeGreaterThanOrEqual(before);
+      expect(published).toBeLessThanOrEqual(after);
+    });
+
+    it('só settings (sem produtos da vitrine): publica igual', async () => {
+      vi.stubEnv('MIGRATE_STORE_PRODUCTS', 'false');
+      migrationState.settings.prod = { exists: true, data: { catalogVersion: 500 } };
+
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+
+      expect(publishedVersion()).toBeGreaterThan(500);
+      expect(transactionWrites()).toHaveLength(1);
+    });
+
+    it('só produtos da vitrine (sem settings): publica igual', async () => {
+      vi.stubEnv('MIGRATE_STORE_SETTINGS', 'false');
+      migrationState.settings.prod = { exists: true, data: { catalogVersion: 500 } };
+
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+
+      expect(publishedVersion()).toBeGreaterThan(500);
+      expect(transactionWrites()).toHaveLength(1);
+    });
+
+    it('dry-run: não publica (e não grava nada)', async () => {
+      vi.stubEnv('DRY_RUN', 'true');
+      migrationState.settings.prod = { exists: true, data: { catalogVersion: 500 } };
+
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+
+      expect(transactionWrites()).toHaveLength(0);
+      expect(migrationState.writes).toEqual([]);
+      expect(migrationState.settings.prod.data.catalogVersion).toBe(500);
+    });
+
+    it('trava original segue: galleryRevision e catalogVersion de dev fora da cópia dos produtos', async () => {
+      migrationState.storeProducts.dev = [{
+        id: 'product-1',
+        data: { name: 'Produto', images: [], galleryRevision: 9, catalogVersion: 7 },
+      }];
+
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+
+      const productCopy = migrationState.writes.find(({ kind }) => kind === 'firestore-batch-set');
+      expect(productCopy?.detail as Record<string, unknown>).not.toHaveProperty('galleryRevision');
+      expect(productCopy?.detail as Record<string, unknown>).not.toHaveProperty('catalogVersion');
+    });
+  });
 });

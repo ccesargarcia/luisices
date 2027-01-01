@@ -15,7 +15,11 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import sharp from 'sharp';
 import { findTombstonedGalleryPath, normalizeObjectUrls } from './store-product-gallery-migration.mjs';
-import { omitDestinationVersionFields } from './migrate-products-sanitize.mjs';
+import {
+  nextDestinationCatalogVersion,
+  omitDestinationVersionFields,
+  shouldPublishCatalogVersion,
+} from './migrate-products-sanitize.mjs';
 
 function parseServiceAccount(raw, name) {
   if (!raw) {
@@ -133,6 +137,10 @@ for (const productDoc of internalProductsPreflight?.docs || []) {
 }
 
 let totalMigrated = 0;
+// Gravações reais de catálogo (fora de dry-run): decidem a publicação
+// da catalogVersion ao fim da migração (item 21, outro lado da trava).
+let wroteStoreSettings = false;
+let wroteStoreProducts = false;
 
 try {
   // ─── 2. Transferir e Otimizar Arquivos Binários do Storage em WebP ─────────────
@@ -233,6 +241,7 @@ try {
 
       if (!isDryRun) {
         await prodDb.collection('storeSettings').doc('public').set(data, { merge: true });
+        wroteStoreSettings = true;
         console.log('✅ Configurações completas (Banners, Rodapé, Header, URLs normalizadas) salvas em Produção!');
       } else {
         console.log('🟡 [Simulação] storeSettings/public NÃO foi gravado.');
@@ -278,6 +287,7 @@ try {
 
       if (!isDryRun) {
         await batch.commit();
+        wroteStoreProducts = true;
         console.log(`\n✅ Sucesso! ${snap.size} produtos da vitrine copiados para Produção (papelaria-dashboard).`);
       } else {
         console.log(`\n🟡 [Simulação] ${snap.size} produtos da vitrine listados. Nenhum produto foi gravado no banco.`);
@@ -318,6 +328,27 @@ try {
       }
       totalMigrated += internalSnap.size;
     }
+  }
+
+  // ─── 6. Publicar catalogVersion monotônica do destino ─────────────────────
+  // Outro lado da trava do item 21 (re-review da PR #505): a cópia omite
+  // a versão de dev, mas sem publicar uma versão NOVA a borda segue na
+  // mesma chave de cache e as vitrines abertas ignoram o token já
+  // aplicado — o catálogo migrado ficaria invisível até outra escrita
+  // qualquer bumpar. O incremento é calculado do valor atual DO
+  // DESTINO, lido numa transação AGORA (estado final, já com todas as
+  // gravações da migração e qualquer escrita concorrente), com a mesma
+  // fórmula dos escritores do core/MCP. Uma única publicação, ao fim, e
+  // só quando houve gravação real de catálogo; dry-run não publica.
+  if (shouldPublishCatalogVersion({ isDryRun, wroteSettings: wroteStoreSettings, wroteStoreProducts: wroteStoreProducts })) {
+    const settingsRef = prodDb.collection('storeSettings').doc('public');
+    const publishedCatalogVersion = await prodDb.runTransaction(async (tx) => {
+      const current = await tx.get(settingsRef);
+      const next = nextDestinationCatalogVersion(current.data()?.catalogVersion, Date.now());
+      tx.set(settingsRef, { catalogVersion: next }, { merge: true });
+      return next;
+    });
+    console.log(`\n🔖 catalogVersion de Produção publicada: ${publishedCatalogVersion} (incremento monotônico calculado do destino).`);
   }
 
   console.log('\n====================================================');
