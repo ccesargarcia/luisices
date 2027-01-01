@@ -93,7 +93,7 @@ export function BulkStoreProductsDialog({
   const [items, setItems] = useState<BulkItemState[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [progressCount, setProgressCount] = useState(0);
-  const [autoAiEnrich, setAutoAiEnrich] = useState(true);
+  const aiLockRef = useRef(false);
   const [expandedDescIds, setExpandedDescIds] = useState<Set<string>>(new Set());
 
   // Estados para replicação em lote (Barra Superior Rápida)
@@ -126,8 +126,9 @@ export function BulkStoreProductsDialog({
   };
 
   async function analyzeItemWithAi(itemId: string, file: File) {
-    if (!canUseAi) return;
+    if (!canUseAi || aiLockRef.current) return;
 
+    aiLockRef.current = true;
     updateItem(itemId, { isAiAnalyzing: true });
     try {
       const normalized = await firebaseStorageService.prepareStoreProductPhoto(file);
@@ -150,6 +151,8 @@ export function BulkStoreProductsDialog({
     } catch (err: any) {
       console.warn('Erro ao analisar item com IA:', err);
       updateItem(itemId, { isAiAnalyzing: false });
+    } finally {
+      aiLockRef.current = false;
     }
   }
 
@@ -193,13 +196,6 @@ export function BulkStoreProductsDialog({
 
     setItems(prev => [...prev, ...newItems]);
     toast.success(`${validFiles.length} foto(s) adicionada(s)!`);
-
-    // Dispara análise por IA em segundo plano se habilitado
-    if (canUseAi && autoAiEnrich) {
-      newItems.forEach((item) => {
-        analyzeItemWithAi(item.id, item.file);
-      });
-    }
   }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -314,7 +310,10 @@ export function BulkStoreProductsDialog({
           description: item.description?.trim() || 'Produto artesanal confeccionado sob encomenda com acabamento refinado.',
         };
 
-        await firebaseStoreProductService.createStoreProductWithPhoto(payload, item.file);
+        // Stable draft ID makes retries idempotent if the response is lost.
+        const created = await firebaseStoreProductService.createStoreProduct(payload, item.id);
+        // A gallery upload is staged first and then committed with a revision token.
+        if (created.id && item.file) await firebaseStoreProductService.uploadPhoto(created.id, item.file);
 
         updateItem(item.id, { status: 'success' });
         successCount++;
@@ -371,22 +370,6 @@ export function BulkStoreProductsDialog({
 
             {/* Ações Rápidas do Header */}
             <div className="flex items-center gap-2 w-full sm:w-auto">
-              {canUseAi && (
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-foreground text-[11px] font-medium">
-                  <input
-                    type="checkbox"
-                    id="bulk-auto-ai"
-                    checked={autoAiEnrich}
-                    onChange={(e) => setAutoAiEnrich(e.target.checked)}
-                    className="size-3.5 text-amber-600 rounded cursor-pointer accent-amber-500 shrink-0"
-                  />
-                  <Label htmlFor="bulk-auto-ai" className="cursor-pointer flex items-center gap-1 text-[11px]">
-                    <Sparkles size={11} className="text-amber-500" />
-                    Auto-IA ✨
-                  </Label>
-                </div>
-              )}
-
               <Button
                 type="button"
                 variant="outline"

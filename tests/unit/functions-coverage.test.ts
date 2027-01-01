@@ -19,8 +19,8 @@ function getIndexExports(): string[] {
 describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', () => {
   const indexExports = getIndexExports();
 
-  it('functions/index.js declara exatamente 75 Cloud Functions entre os gates de ambiente', () => {
-    expect(indexExports.length).toBe(75);
+  it('functions/index.js exporta as 78 Cloud Functions atuais', () => {
+    expect(indexExports.length).toBe(78);
   });
 
   it('tests/fixtures/functions-exports.json reflete 100% dos exports de index.js sem omissões', () => {
@@ -35,7 +35,7 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(extraInFixture, 'Funções no fixture inexistentes em index.js').toEqual([]);
   });
 
-  it('scripts/functions-deploy-map.mjs (Dev): fallback cobre 72 exports Dev sem incluir gatilhos exclusivos de produção', () => {
+  it('scripts/functions-deploy-map.mjs (Dev): fallback cobre todos os exports elegíveis sem gatilhos exclusivos de produção', () => {
     const chunks = getFallbackChunks('dev');
     const flattened = chunks.flatMap(c => c.functions);
 
@@ -47,11 +47,11 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     expect(flattened.length, 'Não deve haver duplicatas nos chunks').toBe(setFlat.size);
     expect(missing, 'Nenhuma função exportada deve ficar de fora do fallback de dev').toEqual([]);
     expect(unexpected, 'Nenhuma função inexistente deve constar no mapa').toEqual([]);
-    expect(setFlat.size).toBe(72);
+    expect(setFlat.size).toBe(expectedDevExports.length);
     expect(flattened.some(fn => PROD_ONLY_FUNCTIONS.includes(fn))).toBe(false);
   });
 
-  it('scripts/functions-deploy-map.mjs (Produção): cobre 73 exports elegíveis e exclusivos de produção', () => {
+  it('scripts/functions-deploy-map.mjs (Produção): cobre todos os exports elegíveis e exclusivos de produção', () => {
     const chunks = getFallbackChunks('prod');
     const flattened = chunks.flatMap(c => c.functions);
 
@@ -62,9 +62,9 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
     const unexpectedInProd = flattened.filter(fn => DEV_ONLY_SANDBOX_FUNCTIONS.includes(fn));
 
     expect(flattened.length).toBe(setFlat.size);
-    expect(missing, 'Todas as 73 funções elegíveis devem estar no fallback de produção').toEqual([]);
+    expect(missing, 'Todas as funções elegíveis devem estar no fallback de produção').toEqual([]);
     expect(unexpectedInProd, 'Funções Sandbox SuperFrete não devem estar no fallback de produção').toEqual([]);
-    expect(setFlat.size).toBe(73);
+    expect(setFlat.size).toBe(expectedProdExports.length);
     expect(PROD_ONLY_FUNCTIONS.every(fn => setFlat.has(fn))).toBe(true);
   });
 
@@ -232,5 +232,16 @@ describe('Cobertura e integridade das Cloud Functions nos workflows de deploy', 
 
     // Em produção, a regex de cloudflare_cache deve incluir ai
     expect(prodWorkflow).toMatch(/\^functions\/\(mcp\|ai\)\//);
+  });
+
+  it('firestore.indexes.json cobre a query ordenada do worker de tombstones e é o arquivo ligado pelo Firebase CLI', () => {
+    const firebaseConfig = JSON.parse(fs.readFileSync(path.resolve('firebase.json'), 'utf8'));
+    const indexesConfig = JSON.parse(fs.readFileSync(path.resolve(firebaseConfig.firestore.indexes), 'utf8'));
+    const tombstoneIndex = indexesConfig.indexes.find((index: any) => index.collectionGroup === 'storeProductGalleryTombstones');
+    expect(firebaseConfig.firestore.indexes).toBe('firestore.indexes.json');
+    expect(tombstoneIndex?.fields).toEqual([
+      { fieldPath: 'status', order: 'ASCENDING' },
+      { fieldPath: 'createdAt', order: 'ASCENDING' },
+    ]);
   });
 });

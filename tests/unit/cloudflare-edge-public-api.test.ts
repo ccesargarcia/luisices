@@ -129,6 +129,12 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
                 category: { stringValue: 'Cadernos' },
                 status: { stringValue: 'active' },
                 leadTimeDays: { integerValue: '7' },
+                imageUrl: { stringValue: 'https://old.example/cover.webp' },
+                images: { arrayValue: { values: [
+                  { mapValue: { fields: { id: { stringValue: 'edge-cover' }, url: { stringValue: 'https://cdn.luisices.com.br/cover.webp' }, storagePath: { stringValue: 'store/products/private-cover.webp' } } } },
+                  { mapValue: { fields: { id: { stringValue: 'edge-detail' }, url: { stringValue: 'https://cdn.luisices.com.br/detail.webp' }, storagePath: { stringValue: 'store/products/private-detail.webp' } } } },
+                  { mapValue: { fields: { id: { stringValue: 'edge-http' }, url: { stringValue: 'http://unsafe.example/image.webp' }, storagePath: { nullValue: null } } } },
+                ] } },
               },
             },
           },
@@ -139,6 +145,30 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
                 name: { stringValue: 'Oculto' },
                 price: { doubleValue: 10 },
                 active: { booleanValue: false },
+              },
+            },
+          },
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/legacy-http',
+              fields: {
+                name: { stringValue: 'Capa HTTP antiga' },
+                price: { doubleValue: 10 },
+                status: { stringValue: 'active' },
+                imageUrl: { stringValue: 'http://unsafe.example/old.jpg' },
+              },
+            },
+          },
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/empty-gallery',
+              fields: {
+                name: { stringValue: 'Galeria removida' },
+                price: { doubleValue: 10 },
+                status: { stringValue: 'active' },
+                photoUrl: { stringValue: 'https://cdn.luisices.com.br/removed.webp' },
+                galleryRevision: { integerValue: '2' },
+                images: { arrayValue: { values: [] } },
               },
             },
           },
@@ -162,7 +192,7 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
     expect(res.headers.get('X-Edge-Cache')).toBe('MISS');
     expect(res.headers.get('Cache-Control')).toContain('max-age=60');
     const body = await res.json();
-    expect(body.products).toHaveLength(1);
+    expect(body.products).toHaveLength(3);
     expect(body.products[0]).toMatchObject({
       id: 'prod-1',
       name: 'Caderno Artesanal',
@@ -170,12 +200,32 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
       category: 'Cadernos',
       leadTimeDays: 7,
       status: 'active',
+      imageUrl: 'https://cdn.luisices.com.br/cover.webp',
+      images: [
+        { id: 'edge-cover', url: 'https://cdn.luisices.com.br/cover.webp' },
+        { id: 'edge-detail', url: 'https://cdn.luisices.com.br/detail.webp' },
+      ],
     });
+    expect(body.products[1]).toMatchObject({ id: 'legacy-http', imageUrl: '', images: [] });
+    expect(body.products[2]).toMatchObject({ id: 'empty-gallery', imageUrl: '', images: [] });
+    expect(JSON.stringify(body.products)).not.toContain('storagePath');
+    expect(JSON.stringify(body.products)).not.toContain('private-');
     expect(body.storefrontSettings).toMatchObject({
       storePublished: true,
       catalogBanner: 'https://cdn.luisices.com.br/banner.webp',
     });
     expect(body.storefrontSettings).not.toHaveProperty('privateApiKey');
+
+    const devResponse = await apiWorker.fetch(new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+      method: 'GET',
+      headers: { Origin: 'https://loja.dev.luisices.com.br' },
+    }), {
+      ENVIRONMENT: 'dev',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    }, {});
+    expect(devResponse.status).toBe(200);
+    const devBody = await devResponse.json();
+    expect(devBody.products[0].images).toEqual(body.products[0].images);
   });
 
   it('faz fallback transparente ao upstream Vercel para /api/public-catalog-products sem Service Account', async () => {
@@ -601,5 +651,122 @@ describe('Cloudflare Workers Fase 1 — Edge-native Public API', () => {
     expect(betaHeadHit.headers.get('X-Edge-Cache')).toBe('HIT');
     expect(await betaHeadHit.text()).toBe('');
     expect(runQueryCount).toBe(2);
+  });
+
+  it('usa chave de cache versionada ?v=<catalogVersion>, expõe catalogVersion no payload, evita leitura dupla e degrada sem erro', async () => {
+    const serviceAccountJson = createEphemeralServiceAccountJson('luisices-dev');
+    const cacheStore = new Map<string, Response>();
+    vi.stubGlobal('caches', {
+      default: {
+        match: vi.fn(async (req: Request) => cacheStore.get(req.url)?.clone()),
+        put: vi.fn(async (req: Request, res: Response) => { cacheStore.set(req.url, res.clone()); }),
+      },
+    });
+
+    let currentVersion = 100;
+    let currentStatus = 'active';
+    let settingsReadCount = 0;
+    let runQueryCount = 0;
+    let failSettings = false;
+
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok-v-test', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.endsWith('/documents/storeSettings/public')) {
+        settingsReadCount += 1;
+        if (failSettings) throw new Error('Firestore settings unavailable');
+        return new Response(JSON.stringify({
+          fields: {
+            storePublished: { booleanValue: true },
+            catalogVersion: { integerValue: String(currentVersion) },
+          },
+        }), { status: 200 });
+      }
+      if (url.endsWith('/documents:runQuery')) {
+        runQueryCount += 1;
+        return new Response(JSON.stringify([
+          {
+            document: {
+              name: 'projects/luisices-dev/databases/(default)/documents/storeProducts/p-v',
+              fields: {
+                name: { stringValue: 'Caixa Versionada' },
+                price: { doubleValue: 40 },
+                status: { stringValue: currentStatus },
+              },
+            },
+          },
+        ]), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }));
+
+    const env = {
+      ENVIRONMENT: 'dev',
+      VERCEL_API_ROUTING_ENABLED: 'true',
+      VERCEL_API_ROUTING_ORIGINS: 'https://dev.luisices.com.br',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    };
+    const ctx = { waitUntil: vi.fn((promise: Promise<unknown>) => promise) };
+    const makeReq = (method = 'GET') => new Request('https://api.dev.luisices.com.br/api/public-catalog-products', {
+      method,
+      headers: { Origin: 'https://dev.luisices.com.br' },
+    });
+
+    // 1. MISS na versão 100 — apenas 1 leitura de settings e 1 runQuery
+    const res1 = await apiWorker.fetch(makeReq(), env, ctx);
+    expect(res1.status).toBe(200);
+    expect(res1.headers.get('X-Edge-Cache')).toBe('MISS');
+    expect(res1.headers.get('Cache-Control')).toBe('public, max-age=60, s-maxage=60, stale-while-revalidate=120');
+    const body1 = await res1.json();
+    expect(body1.catalogVersion).toBe(100);
+    expect(body1.storefrontSettings).not.toHaveProperty('catalogVersion');
+    expect(body1.products[0].status).toBe('active');
+    expect(settingsReadCount).toBe(1);
+    expect(runQueryCount).toBe(1);
+    expect(cacheStore.has('https://api.dev.luisices.com.br/api/public-catalog-products?v=100')).toBe(true);
+
+    // 2. Mesma versão 100 -> HIT (sem segunda runQuery)
+    const res2 = await apiWorker.fetch(makeReq(), env, ctx);
+    expect(res2.status).toBe(200);
+    expect(res2.headers.get('X-Edge-Cache')).toBe('HIT');
+    expect((await res2.json()).catalogVersion).toBe(100);
+    expect(settingsReadCount).toBe(2);
+    expect(runQueryCount).toBe(1);
+
+    // 3. HEAD sobre entrada versionada -> HIT sem corpo
+    const headHit = await apiWorker.fetch(makeReq('HEAD'), env, ctx);
+    expect(headHit.status).toBe(200);
+    expect(headHit.headers.get('X-Edge-Cache')).toBe('HIT');
+    expect(await headHit.text()).toBe('');
+    expect(runQueryCount).toBe(1);
+
+    // 4. Versão sobe para 101 -> MISS imediato com status novo (sem esperar TTL)
+    currentVersion = 101;
+    currentStatus = 'paused';
+    const res3 = await apiWorker.fetch(makeReq(), env, ctx);
+    expect(res3.status).toBe(200);
+    expect(res3.headers.get('X-Edge-Cache')).toBe('MISS');
+    const body3 = await res3.json();
+    expect(body3.catalogVersion).toBe(101);
+    expect(body3.products[0].status).toBe('paused');
+    expect(settingsReadCount).toBe(4);
+    expect(runQueryCount).toBe(2);
+    expect(cacheStore.has('https://api.dev.luisices.com.br/api/public-catalog-products?v=101')).toBe(true);
+
+    // 5. Falha na leitura de settings degrada para chave fixa em cache sem erro 500
+    cacheStore.set(
+      'https://api.dev.luisices.com.br/api/public-catalog-products',
+      new Response(JSON.stringify({ products: [{ id: 'fallback' }], storefrontSettings: {} }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    failSettings = true;
+    const degraded = await apiWorker.fetch(makeReq(), env, ctx);
+    expect(degraded.status).toBe(200);
+    expect(degraded.headers.get('X-Edge-Cache')).toBe('HIT');
+    expect((await degraded.json()).products[0].id).toBe('fallback');
   });
 });

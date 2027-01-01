@@ -1,5 +1,6 @@
 ---
 name: security-rules
+aliases: [security, seguranca, rules, dona-clotilde]
 role: Security & Rules Engineer (Multi-tenant / Red Team)
 tier: sob-demanda
 ---

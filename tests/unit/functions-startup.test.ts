@@ -624,6 +624,22 @@ describe('inicialização das Functions com SDK real', () => {
     `, { GCLOUD_PROJECT: project, FUNCTIONS_EMULATOR: emulator });
   });
 
+  it('galeria da lojinha carrega no domínio orders sem inicializar domínios não relacionados', () => {
+    checkStartup(`
+      const gallery = require('./orders/storeProductGallery');
+      assert.equal(functions.commitStoreProductGallery, gallery.commitStoreProductGallery);
+      assert.equal(functions.deleteStoreProductsWithGallery, gallery.deleteStoreProductsWithGallery);
+      assert.equal(functions.processStoreProductGalleryTombstones, gallery.processStoreProductGalleryTombstones);
+      assert.equal(functions.processStoreProductGalleryTombstones.__endpoint.scheduleTrigger.schedule, 'every 5 minutes');
+      assert.equal(functions.processStoreProductGalleryTombstones.__endpoint.maxInstances, 1);
+      assert.equal(require.cache[require.resolve('./orders/index')], undefined,
+        'lifecycle da galeria não deve carregar o módulo amplo de pedidos');
+      for (const modulePath of ['./email/send', './whatsapp/send', './ai/index', './alexa/index']) {
+        assert.equal(require.cache[require.resolve(modulePath)], undefined, modulePath + ' carregado indevidamente');
+      }
+    `);
+  });
+
   it.each(['createOrder', 'updateComplexOrder'])('%s continua negando origem inválida', (target) => {
     checkStartup(`
       (async () => {

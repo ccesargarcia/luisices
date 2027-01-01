@@ -26,6 +26,7 @@ import {
   SlidersHorizontal,
   HelpCircle,
   Percent,
+  Images,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '../utils/currency';
@@ -51,7 +52,21 @@ import type {
 } from '../../services/firebaseSettingsService';
 import { secureRandomId } from '../utils/random';
 import { toCdnUrl } from '../utils/cdnUtils';
-import { getPublicCatalogSnapshot, readBootstrappedStoreSettings } from '../utils/publicCatalogApi';
+import { CATALOG_PRODUCTS_CACHE_VERSION, isCurrentCatalogProductsCache, normalizeCatalogImages } from '../utils/catalogGallery';
+import {
+  fetchPublicCatalogSnapshotFresh,
+  getPublicCatalogSnapshot,
+  normalizeCatalogVersion,
+  readBootstrappedStoreSettings,
+  readPublicCatalogVersion,
+  subscribeCatalogVersion,
+  type CatalogVersionToken,
+  type PublicCatalogSnapshot,
+} from '../utils/publicCatalogApi';
+import {
+  createCatalogRefreshController,
+  shouldWriteCatalogCacheSeed,
+} from '../utils/publicCatalogRefreshController';
 import { isBetaDashboardRedesignEnabled } from '../utils/betaHost';
 import {
   Select,
@@ -73,6 +88,7 @@ export interface CatalogProduct {
   description: string;
   leadTimeDays: number;
   imageUrl?: string;
+  images: Array<{ id: string; url: string }>;
   badge?: string;
   isCustomizable?: boolean;
   order?: number;
@@ -80,17 +96,20 @@ export interface CatalogProduct {
   createdAt?: string;
 }
 
-const CATALOG_PRODUCTS_CACHE_KEY = 'luisices_public_catalog_products_v1';
+const CATALOG_PRODUCTS_CACHE_KEY = 'luisices_public_catalog_products_v2';
+const LEGACY_CATALOG_PRODUCTS_CACHE_KEY = 'luisices_public_catalog_products_v1';
 const CATALOG_PRODUCTS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CATALOG_VERSION_SAFETY_NET_STALE_MS = 60_000;
 
 function readCachedCatalogProducts(): CatalogProduct[] {
   try {
+    localStorage.removeItem(LEGACY_CATALOG_PRODUCTS_CACHE_KEY);
     const raw = localStorage.getItem(CATALOG_PRODUCTS_CACHE_KEY);
     if (!raw) return [];
 
     const cached = JSON.parse(raw);
     if (
-      !cached ||
+      !isCurrentCatalogProductsCache(cached) ||
       !Number.isFinite(cached.savedAt) ||
       Date.now() - cached.savedAt > CATALOG_PRODUCTS_CACHE_TTL_MS ||
       !Array.isArray(cached.products)
@@ -99,17 +118,17 @@ function readCachedCatalogProducts(): CatalogProduct[] {
       return [];
     }
 
-    return cached.products.filter((product: CatalogProduct) =>
-      product &&
-      typeof product.id === 'string' &&
-      typeof product.name === 'string' &&
-      typeof product.category === 'string' &&
-      Number.isFinite(product.price) &&
-      (product.imageUrl === undefined || typeof product.imageUrl === 'string')
-    ).map((product: CatalogProduct) => ({
-      ...product,
-      imageUrl: normalizeCatalogProductImageUrl(product.imageUrl),
-    }));
+    return cached.products.filter((product: unknown): product is CatalogProduct =>
+      Boolean(product && typeof product === 'object' && !Array.isArray(product)) &&
+      typeof (product as CatalogProduct).id === 'string' &&
+      typeof (product as CatalogProduct).name === 'string' &&
+      typeof (product as CatalogProduct).category === 'string' &&
+      Number.isFinite((product as CatalogProduct).price) &&
+      ((product as CatalogProduct).imageUrl === undefined || typeof (product as CatalogProduct).imageUrl === 'string')
+    ).map((product: CatalogProduct) => {
+      const images = normalizeCatalogImages(product.images, product.imageUrl);
+      return { ...product, images, imageUrl: images[0]?.url || normalizeCatalogProductImageUrl(product.imageUrl) };
+    });
   } catch {
     return [];
   }
@@ -266,6 +285,9 @@ export function PublicCatalog() {
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [loadingSettings, setLoadingSettings] = useState<boolean>(() => !initialStoreSnapshot.hasInitial);
   const [catalogLoadError, setCatalogLoadError] = useState(false);
+  // Retry da carga do catálogo (Núcleo A, item 18): o controlador vive
+  // dentro do efeito de carga; o botão "tentar de novo" chama por esta ref.
+  const catalogRetryRef = useRef<(() => void) | null>(null);
 
   // Limpeza de caches obsoletos de produtos no localStorage
   useEffect(() => {
@@ -750,11 +772,16 @@ export function PublicCatalog() {
     };
   }, [initialStoreSnapshot.settings]);
 
-  // Carregar apenas a projeção pública filtrada pelo backend.
+  // Carregar apenas a projeção pública filtrada pelo backend e reagir a catalogVersion em tempo real.
   useEffect(() => {
     let isMounted = true;
+    let lastListenerSnapshotAt = Date.now();
+    let lastSafetyNetCheckAt = 0;
 
-    const processProducts = (docs: Array<{ id: string; data: () => any }>) => {
+    const processProducts = (
+      docs: Array<{ id: string; data: () => any }>,
+      appliedVersion?: CatalogVersionToken | null,
+    ) => {
       const storeList: CatalogProduct[] = [];
       docs.forEach((d) => {
         const data = d.data();
@@ -764,7 +791,9 @@ export function PublicCatalog() {
           const leadTimeDays = rawLead !== undefined && rawLead !== null && !isNaN(Number(rawLead))
             ? Math.max(0, Number(rawLead))
             : 5;
-          const rawImg = data.imageUrl || data.photoUrl || (data.images && data.images[0]);
+          const hasCanonicalGallery = Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0;
+          const rawImg = hasCanonicalGallery ? '' : data.imageUrl || data.photoUrl;
+          const images = normalizeCatalogImages(data.images, rawImg, hasCanonicalGallery);
           storeList.push({
             id: d.id,
             name: data.name,
@@ -772,7 +801,8 @@ export function PublicCatalog() {
             price: Number(data.price ?? data.unitPrice) || 0,
             description: data.description || 'Produto artesanal confeccionado com carinho sob encomenda.',
             leadTimeDays,
-            imageUrl: normalizeCatalogProductImageUrl(toCdnUrl(rawImg)),
+            imageUrl: images[0]?.url || normalizeCatalogProductImageUrl(toCdnUrl(rawImg)),
+            images,
             badge: data.badge || undefined,
             isCustomizable: data.isCustomizable ?? true,
             order: data.order !== undefined ? Number(data.order) : undefined,
@@ -797,10 +827,19 @@ export function PublicCatalog() {
       setLoadingProducts(false);
       setCatalogLoadError(false);
       try {
-        localStorage.setItem(CATALOG_PRODUCTS_CACHE_KEY, JSON.stringify({
-          savedAt: Date.now(),
-          products: storeList,
-        }));
+        const existingRaw = localStorage.getItem(CATALOG_PRODUCTS_CACHE_KEY);
+        if (shouldWriteCatalogCacheSeed(existingRaw, appliedVersion)) {
+          const cacheRecord: Record<string, unknown> = {
+            version: CATALOG_PRODUCTS_CACHE_VERSION,
+            savedAt: Date.now(),
+            products: storeList,
+          };
+          if (appliedVersion !== null && appliedVersion !== undefined) {
+            cacheRecord.catalogVersion = appliedVersion;
+          }
+          localStorage.setItem(CATALOG_PRODUCTS_CACHE_KEY, JSON.stringify(cacheRecord));
+        }
+        localStorage.removeItem(LEGACY_CATALOG_PRODUCTS_CACHE_KEY);
       } catch {}
 
       // Sincronizar carrinho: atualizar dados/preços vigentes e remover itens que foram excluídos da vitrine
@@ -820,31 +859,78 @@ export function PublicCatalog() {
       });
     };
 
-    getPublicCatalogSnapshot()
-      .then(({ products: publicProducts }) => {
-        if (!isMounted) return;
-        processProducts(publicProducts.map((product) => ({ id: product.id, data: () => product })));
-      })
-      .catch(async (err) => {
-        console.warn('Erro ao carregar produtos da vitrine pública:', err);
-        try {
-          const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
-          const publicProducts = await firebaseCatalogOrderService.getPublicCatalogProducts();
-          if (isMounted) {
-            processProducts(publicProducts.map((product) => ({ id: product.id, data: () => product })));
-            return;
-          }
-        } catch (fallbackErr) {
-          console.warn('Fallback de produtos da vitrine indisponível:', fallbackErr);
+    const controller = createCatalogRefreshController({
+      fetchInitial: getPublicCatalogSnapshot,
+      // Retry manual ("tentar de novo") NÃO pode reusar a promise
+      // memoizada de getPublicCatalogSnapshot: ela retém a rejeição e a
+      // nova tentativa nem contataria a borda restaurada (Codex #505).
+      fetchInitialRetry: () => fetchPublicCatalogSnapshotFresh(),
+      fetchInitialFallback: async () => {
+        const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
+        const paired = await firebaseCatalogOrderService.getPublicCatalogProductsWithVersion();
+        const snapshot: PublicCatalogSnapshot = {
+          products: paired.products.map((product) => ({ ...product })),
+        };
+        const pairedVersion = normalizeCatalogVersion(paired.catalogVersion);
+        if (pairedVersion !== null) {
+          snapshot.catalogVersion = pairedVersion;
         }
-        if (isMounted) {
-          setCatalogLoadError(true);
-          setLoadingProducts(false);
-        }
+        return snapshot;
+      },
+      fetchFresh: (version) => fetchPublicCatalogSnapshotFresh({ version }),
+      applySnapshot: (snapshot, appliedVersion) => {
+        processProducts(
+          snapshot.products.map((product) => ({ id: product.id, data: () => product })),
+          appliedVersion,
+        );
+      },
+      onInitialError: (err) => {
+        console.warn('Erro ao carregar produtos da vitrine pública (inicial e fallback):', err);
+        setCatalogLoadError(true);
+        setLoadingProducts(false);
+      },
+      onRefreshError: (err, version) => {
+        console.warn(`Erro ao atualizar vitrine para catalogVersion ${String(version)}; mantendo lista atual:`, err);
+      },
+      isMounted: () => isMounted,
+    });
+
+    catalogRetryRef.current = () => {
+      setCatalogLoadError(false);
+      setLoadingProducts(true);
+      void controller.retryInitialLoad();
+    };
+    void controller.startInitialLoad();
+
+    const unsubscribeVersion = subscribeCatalogVersion(
+      (version) => {
+        controller.onVersion(version);
+      },
+      () => {
+        lastListenerSnapshotAt = Date.now();
+      },
+    );
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastListenerSnapshotAt <= CATALOG_VERSION_SAFETY_NET_STALE_MS) return;
+      if (now - lastSafetyNetCheckAt <= CATALOG_VERSION_SAFETY_NET_STALE_MS) return;
+      lastSafetyNetCheckAt = now;
+      void readPublicCatalogVersion().then((version) => {
+        if (!isMounted || version === null) return;
+        lastListenerSnapshotAt = Date.now();
+        controller.onVersion(version, { retryIfUnapplied: true });
       });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       isMounted = false;
+      catalogRetryRef.current = null;
+      unsubscribeVersion();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -2031,7 +2117,14 @@ export function PublicCatalog() {
           }>
             {catalogLoadError && products.length > 0 && (
               <div className="col-span-full rounded-xl border border-amber-300/70 bg-amber-50/90 px-4 py-3 text-sm text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100" role="status">
-                Exibindo os produtos carregados anteriormente. Aguarde alguns instantes e atualize a página para tentar novamente.
+                Exibindo os produtos carregados anteriormente.
+                <button
+                  type="button"
+                  onClick={() => catalogRetryRef.current?.()}
+                  className="ml-2 font-semibold underline underline-offset-2 cursor-pointer"
+                >
+                  Tentar de novo
+                </button>
               </div>
             )}
             {loadingProducts && products.length === 0 ? (
@@ -2074,7 +2167,7 @@ export function PublicCatalog() {
                     tabIndex={0}
                     data-catalog-product-trigger={prod.id}
                     data-catalog-product-trigger-kind="image"
-                    aria-label={`Ver detalhes${prod.badge ? ` ${prod.badge}` : ''} ${formatCurrency(prod.price)}: ${prod.name}${prod.status === 'paused' ? ', Pausado' : ''}`}
+                    aria-label={`Ver detalhes${prod.badge ? ` ${prod.badge}` : ''} ${formatCurrency(prod.price)}: ${prod.name}${prod.images.length > 1 ? `, ${prod.images.length} fotos` : ''}${prod.status === 'paused' ? ', Pausado' : ''}`}
                     aria-disabled={prod.status === 'paused'}
                     onClick={(event) => prod.status !== 'paused' && handleOpenPreview(prod, event.currentTarget)}
                     onKeyDown={(event) => {
@@ -2111,6 +2204,17 @@ export function PublicCatalog() {
                     {prod.badge && (businessInfo.showBadgeBestSeller || businessInfo.showBadgeNew) && (
                       <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[var(--store-primary,#613d3e)]/90 dark:bg-catalog-accent-dark/90 text-white dark:text-catalog-accent-dark-foreground backdrop-blur-xs shadow-xs">
                         {prod.badge}
+                      </span>
+                    )}
+
+                    {prod.images.length > 1 && (
+                      <span
+                        className="absolute top-2 right-2 inline-flex min-h-8 items-center gap-1 rounded-full border border-glass-border bg-background/90 px-2.5 text-[10px] font-semibold text-foreground shadow-sm backdrop-blur-sm"
+                        aria-hidden="true"
+                        title={`${prod.images.length} fotos`}
+                      >
+                        <Images size={13} aria-hidden="true" />
+                        <span>{prod.images.length} fotos</span>
                       </span>
                     )}
 
@@ -2299,11 +2403,20 @@ export function PublicCatalog() {
               </p>
               <p className="text-xs text-stone-400 mt-1">
                 {catalogLoadError && products.length === 0
-                  ? 'A conexão pode estar temporariamente limitada. Aguarde um pouco e atualize a página.'
+                  ? 'A conexão pode estar temporariamente limitada.'
                   : products.length === 0
                   ? 'Os produtos marcados como públicos no painel aparecerão aqui.'
                   : 'Tente buscar por outros termos ou selecione "Todos os produtos".'}
               </p>
+              {catalogLoadError && products.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => catalogRetryRef.current?.()}
+                  className="mt-4 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--store-primary,#613d3e)] text-white cursor-pointer"
+                >
+                  Tentar de novo
+                </button>
+              )}
               {products.length > 0 && (searchQuery || !isAllCategories) && (
                 <button
                   onClick={() => { setSearchQuery(''); clearCategories(); }}

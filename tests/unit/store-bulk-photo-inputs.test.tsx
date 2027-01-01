@@ -4,7 +4,8 @@ import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  createStoreProductWithPhoto: vi.fn(),
+  createStoreProduct: vi.fn(),
+  uploadPhoto: vi.fn(),
   prepareStoreProductPhoto: vi.fn(),
   enrichStoreProductWithAi: vi.fn(),
   userProfile: null as null | { role: string },
@@ -14,7 +15,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/contexts/AuthContext', () => ({ useAuth: () => ({ userProfile: mocks.userProfile }) }));
 vi.mock('../../src/services/firebaseStoreProductService', () => ({
   firebaseStoreProductService: {
-    createStoreProductWithPhoto: mocks.createStoreProductWithPhoto,
+    createStoreProduct: mocks.createStoreProduct,
+    uploadPhoto: mocks.uploadPhoto,
     enrichStoreProductWithAi: mocks.enrichStoreProductWithAi,
   },
 }));
@@ -45,7 +47,8 @@ beforeEach(() => {
   mocks.userProfile = null;
   vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:test-photo'), revokeObjectURL: vi.fn() });
   mocks.prepareStoreProductPhoto.mockImplementation(async (file: File) => file);
-  mocks.createStoreProductWithPhoto.mockResolvedValue({ id: 'created-product' });
+  mocks.createStoreProduct.mockResolvedValue({ id: 'created-product' });
+  mocks.uploadPhoto.mockResolvedValue('https://cdn.example/photo.webp');
   document.body.innerHTML = '<div id="root"></div>';
   container = document.getElementById('root')!;
 });
@@ -67,7 +70,7 @@ async function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 describe('BulkStoreProductsDialog — caminhos de entrada de fotos', () => {
-  it.each(['seletor de arquivos', 'arrastar e soltar'] as const)('%s usa a mesma persistência de produto com foto', async (path) => {
+  it.each(['seletor de arquivos', 'arrastar e soltar'] as const)('%s cria um rascunho estável e depois envia a foto para a galeria', async (path) => {
     root = createRoot(container);
     act(() => root!.render(
       <BulkStoreProductsDialog open onOpenChange={vi.fn()} existingCategories={['Papelaria']} />,
@@ -94,11 +97,12 @@ describe('BulkStoreProductsDialog — caminhos de entrada de fotos', () => {
       await Promise.resolve();
     });
 
-    expect(mocks.createStoreProductWithPhoto).toHaveBeenCalledTimes(1);
-    expect(mocks.createStoreProductWithPhoto).toHaveBeenCalledWith(
+    expect(mocks.createStoreProduct).toHaveBeenCalledTimes(1);
+    expect(mocks.createStoreProduct).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Caderno Heic', price: 42, category: 'Papelaria' }),
-      file,
+      expect.stringMatching(/^[A-Za-z0-9_-]{8,128}$/),
     );
+    expect(mocks.uploadPhoto).toHaveBeenCalledWith('created-product', file);
   });
 
   it('bloqueia publicar enquanto a análise por IA está em voo e publica os dados analisados depois', async () => {
@@ -119,13 +123,24 @@ describe('BulkStoreProductsDialog — caminhos de entrada de fotos', () => {
 
     const priceInput = document.body.querySelector('input[placeholder="0,00"]') as HTMLInputElement;
     await setInputValue(priceInput, '42,00');
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.enrichStoreProductWithAi).not.toHaveBeenCalled();
+
+    const analyzeBtn = document.body.querySelector<HTMLButtonElement>('button[title="Analisar foto com IA"]')!;
+    expect(analyzeBtn).toBeTruthy();
+    await act(async () => {
+      analyzeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
     await vi.waitFor(() => expect(mocks.enrichStoreProductWithAi).toHaveBeenCalledTimes(1));
 
     const publish = () => Array.from(document.body.querySelectorAll('button'))
       .find((button) => button.textContent?.includes('Publicar (1)'))!;
     await act(async () => publish().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
 
-    expect(mocks.createStoreProductWithPhoto).not.toHaveBeenCalled();
+    expect(mocks.createStoreProduct).not.toHaveBeenCalled();
 
     await act(async () => resolveAnalysis({
       name: 'Caderno identificado pela IA',
@@ -136,10 +151,11 @@ describe('BulkStoreProductsDialog — caminhos de entrada de fotos', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Caderno identificado pela IA'));
     await act(async () => publish().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
 
-    expect(mocks.createStoreProductWithPhoto).toHaveBeenCalledTimes(1);
-    expect(mocks.createStoreProductWithPhoto).toHaveBeenCalledWith(
+    expect(mocks.createStoreProduct).toHaveBeenCalledTimes(1);
+    expect(mocks.createStoreProduct).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Caderno identificado pela IA', description: 'Descrição analisada' }),
-      file,
+      expect.stringMatching(/^[A-Za-z0-9_-]{8,128}$/),
     );
+    expect(mocks.uploadPhoto).toHaveBeenCalledWith('created-product', file);
   });
 });

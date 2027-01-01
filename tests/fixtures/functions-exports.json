@@ -81,6 +81,11 @@
   "./orders/catalog": [
     "getPublicCatalogProducts"
   ],
+  "./orders/storeProductGallery": [
+    "commitStoreProductGallery",
+    "deleteStoreProductsWithGallery",
+    "processStoreProductGalleryTombstones"
+  ],
   "./orders/superfrete": [
     "calculateSuperfreteShipping",
     "createSuperfreteLabel"

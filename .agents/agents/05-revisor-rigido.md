@@ -1,5 +1,6 @@
 ---
 name: revisor-rigido
+aliases: [revisor, gatekeeper, seu-barriga]
 role: Revisor Rígido (Gatekeeper Adversarial)
 tier: nucleo-fixo
 ---

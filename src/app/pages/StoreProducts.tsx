@@ -3,7 +3,17 @@ import { BulkStoreProductsDialog } from '../components/store/BulkStoreProductsDi
 import { StoreProductDialog } from '../components/store/StoreProductDialog';
 import { CatalogProductImage } from '../components/catalog/CatalogProductImage';
 import { ImportFromAtelierDialog } from '../components/store/ImportFromAtelierDialog';
-import { useState, useEffect, useMemo } from 'react';
+import { SingleDeleteStoreProductDialog } from '../components/store/SingleDeleteStoreProductDialog';
+import { CatalogPropagationBadge } from '../components/store/CatalogPropagationBadge';
+import {
+  BULK_PROPAGATION_KEY,
+  createCatalogPropagationController,
+  probeEdgeCatalogVersion,
+  type CatalogPropagationController,
+  type PropagationEntry,
+} from '../utils/catalogPropagationController';
+import { readPublicCatalogVersion } from '../utils/publicCatalogApi';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { cn } from '../components/ui/utils';
 import { formatCurrency } from '../utils/currency';
 import { StoreProduct } from '../types';
@@ -22,16 +32,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '../components/ui/alert-dialog';
 import {
   Plus,
   Images,
@@ -119,6 +119,27 @@ export function StoreProducts() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [isBulkStatusUpdating, setIsBulkStatusUpdating] = useState(false);
+  const [pendingStatusById, setPendingStatusById] = useState<
+    Record<string, { status: 'active' | 'paused' | 'hidden'; token: number }>
+  >({});
+  const statusRequestSeqRef = useRef(0);
+  const latestStatusTokenRef = useRef<Record<string, number>>({});
+  const snapshotStatusByIdRef = useRef<Record<string, 'active' | 'paused' | 'hidden'>>({});
+  const snapshotSeqByIdRef = useRef<Record<string, number>>({});
+  const [propagationEntries, setPropagationEntries] = useState<Record<string, PropagationEntry>>({});
+  const propagationControllerRef = useRef<CatalogPropagationController | null>(null);
+  useEffect(() => {
+    const controller = createCatalogPropagationController({
+      readTargetVersion: readPublicCatalogVersion,
+      probeEdgeVersion: probeEdgeCatalogVersion,
+      onChange: (entries) => setPropagationEntries(entries),
+    });
+    propagationControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      propagationControllerRef.current = null;
+    };
+  }, []);
   const [editingProduct, setEditingProduct] = useState<StoreProduct | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StoreProduct | null>(null);
   const isAnyModalOpen = bulkDeleteOpen || bulkOpen || formOpen || importOpen || Boolean(deleteTarget);
@@ -145,12 +166,28 @@ export function StoreProducts() {
   const canCreate = userProfile?.role === 'admin' || userProfile?.permissions?.storeProducts?.create || userProfile?.permissions?.store;
   const canEdit = userProfile?.role === 'admin' || userProfile?.permissions?.storeProducts?.edit || userProfile?.permissions?.store;
   const canDelete = userProfile?.role === 'admin' || userProfile?.permissions?.storeProducts?.delete;
+  const canViewProducts = userProfile?.role === 'admin'
+    || userProfile?.permissions?.storeProducts?.view
+    || userProfile?.permissions?.storeProducts?.edit
+    || userProfile?.permissions?.store;
 
   // Escuta produtos da vitrine em tempo real
   useEffect(() => {
+    if (!canViewProducts) {
+      setStoreProducts([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const unsub = firebaseStoreProductService.subscribeToStoreProducts(
       (list) => {
+        for (const item of list) {
+          const nextStatus: 'active' | 'paused' | 'hidden' = item.status || (item.active === false ? 'hidden' : 'active');
+          if (snapshotStatusByIdRef.current[item.id] !== nextStatus) {
+            snapshotStatusByIdRef.current[item.id] = nextStatus;
+            snapshotSeqByIdRef.current[item.id] = (snapshotSeqByIdRef.current[item.id] ?? 0) + 1;
+          }
+        }
         setStoreProducts(list);
         setLoading(false);
         setPermissionError(false);
@@ -166,18 +203,27 @@ export function StoreProducts() {
       }
     );
     return unsub;
-  }, []);
+  }, [canViewProducts]);
+
+  const displayProducts = useMemo(() => {
+    if (Object.keys(pendingStatusById).length === 0) return storeProducts;
+    return storeProducts.map((p) => {
+      const pending = pendingStatusById[p.id];
+      if (!pending) return p;
+      return { ...p, status: pending.status, active: pending.status !== 'hidden' };
+    });
+  }, [storeProducts, pendingStatusById]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
-    storeProducts.forEach((p) => {
+    displayProducts.forEach((p) => {
       if (p.category) set.add(p.category);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [storeProducts]);
+  }, [displayProducts]);
 
   const filteredProducts = useMemo(() => {
-    return storeProducts.filter((p) => {
+    return displayProducts.filter((p) => {
       const matchesSearch =
         !search.trim() ||
         p.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -196,7 +242,7 @@ export function StoreProducts() {
 
       return matchesSearch && matchesCat && matchesStatus;
     });
-  }, [storeProducts, search, filterCategory, filterStatus]);
+  }, [displayProducts, search, filterCategory, filterStatus]);
 
   // Reset de pagina ao filtrar ou alterar tamanho da pagina
   useEffect(() => {
@@ -224,27 +270,78 @@ export function StoreProducts() {
 
   async function handleDeleteConfirm() {
     if (!deleteTarget) return;
-    try {
-      await firebaseStoreProductService.deleteStoreProduct(deleteTarget.id);
-      toast.success('Produto removido da vitrine');
-    } catch {
-      toast.error('Erro ao excluir produto');
-    } finally {
-      setDeleteTarget(null);
-    }
+    await firebaseStoreProductService.deleteStoreProduct(deleteTarget.id);
+    toast.success('Produto removido da vitrine');
   }
 
   
+  function beginStatusUpdate(ids: string[], status: 'active' | 'paused' | 'hidden') {
+    const metaById: Record<string, { token: number; baseSnapshotSeq: number }> = {};
+    for (const id of ids) {
+      const token = ++statusRequestSeqRef.current;
+      latestStatusTokenRef.current[id] = token;
+      metaById[id] = { token, baseSnapshotSeq: snapshotSeqByIdRef.current[id] ?? 0 };
+    }
+    setPendingStatusById((prev) => {
+      const next = { ...prev };
+      for (const id of ids) {
+        next[id] = { status, token: metaById[id].token };
+      }
+      return next;
+    });
+    return metaById;
+  }
+
+  function commitStatusUpdate(
+    ids: string[],
+    status: 'active' | 'paused' | 'hidden',
+    metaById: Record<string, { token: number; baseSnapshotSeq: number }>,
+  ) {
+    const winningIds = new Set(ids.filter((id) => (
+      latestStatusTokenRef.current[id] === metaById[id].token
+      && (snapshotSeqByIdRef.current[id] ?? 0) === metaById[id].baseSnapshotSeq
+    )));
+    if (winningIds.size === 0) return false;
+    setStoreProducts((prev) => prev.map((item) => (
+      winningIds.has(item.id) ? { ...item, status, active: status !== 'hidden' } : item
+    )));
+    return true;
+  }
+
+  function clearPendingStatus(
+    ids: string[],
+    metaById: Record<string, { token: number; baseSnapshotSeq: number }>,
+  ) {
+    setPendingStatusById((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of ids) {
+        if (next[id]?.token === metaById[id].token) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }
+
   async function handleStatusChange(p: StoreProduct, status: 'active' | 'paused' | 'hidden') {
     if (!canEdit) {
       toast.error('Você não tem permissão para alterar produtos da vitrine');
       return;
     }
+    const targetIds = [p.id];
+    const tokenById = beginStatusUpdate(targetIds, status);
     try {
-      await firebaseStoreProductService.bulkUpdateStatus([p.id], status);
-      toast.success(`"${p.name}" ${status === 'active' ? 'ativado' : status === 'paused' ? 'pausado' : 'oculto'}!`);
+      await firebaseStoreProductService.bulkUpdateStatus(targetIds, status);
+      if (commitStatusUpdate(targetIds, status, tokenById)) {
+        toast.success(`"${p.name}" ${status === 'active' ? 'ativado' : status === 'paused' ? 'pausado' : 'oculto'}!`);
+      }
+      void propagationControllerRef.current?.track(p.id, { kind: 'single', label: p.name });
     } catch {
       toast.error('Erro ao alternar status da publicação');
+    } finally {
+      clearPendingStatus(targetIds, tokenById);
     }
   }
 
@@ -256,30 +353,39 @@ export function StoreProducts() {
       toast.error('Você não tem permissão para alterar produtos da vitrine.');
       return;
     }
+    const targetIds = [...selectedProductIds];
+    const tokenById = beginStatusUpdate(targetIds, status);
     setIsBulkStatusUpdating(true);
     try {
-      await firebaseStoreProductService.bulkUpdateStatus(selectedProductIds, status);
-      toast.success(
-        status === 'active'
-          ? `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação ativada' : 'publicações ativadas'} no catálogo.`
-          : status === 'paused'
-          ? `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação pausada' : 'publicações pausadas'} no catálogo.`
-          : `${selectedProductIds.length} ${selectedProductIds.length === 1 ? 'publicação oculta' : 'publicações ocultas'}.`
-      );
+      await firebaseStoreProductService.bulkUpdateStatus(targetIds, status);
+      if (commitStatusUpdate(targetIds, status, tokenById)) {
+        toast.success(
+          status === 'active'
+            ? `${targetIds.length} ${targetIds.length === 1 ? 'publicação ativada' : 'publicações ativadas'} no catálogo.`
+            : status === 'paused'
+            ? `${targetIds.length} ${targetIds.length === 1 ? 'publicação pausada' : 'publicações pausadas'} no catálogo.`
+            : `${targetIds.length} ${targetIds.length === 1 ? 'publicação oculta' : 'publicações ocultas'}.`
+        );
+      }
+      void propagationControllerRef.current?.track(BULK_PROPAGATION_KEY, {
+        kind: 'bulk',
+        count: targetIds.length,
+      });
       setSelectedProductIds([]);
     } catch (err) {
       console.error('Erro na alteração em lote de status:', err);
       toast.error('Ocorreu um erro ao atualizar o status das publicações selecionadas.');
     } finally {
+      clearPendingStatus(targetIds, tokenById);
       setIsBulkStatusUpdating(false);
     }
   }
 
 
   
-  const activeCount = storeProducts.filter((p) => p.status === 'active' || (!p.status && p.active !== false)).length;
-  const pausedCount = storeProducts.filter((p) => p.status === 'paused').length;
-  const hiddenCount = storeProducts.filter((p) => p.status === 'hidden' || (!p.status && p.active === false)).length;
+  const activeCount = displayProducts.filter((p) => p.status === 'active' || (!p.status && p.active !== false)).length;
+  const pausedCount = displayProducts.filter((p) => p.status === 'paused').length;
+  const hiddenCount = displayProducts.filter((p) => p.status === 'hidden' || (!p.status && p.active === false)).length;
 
 
   return (
@@ -393,8 +499,14 @@ export function StoreProducts() {
         </div>
       )}
 
+      {!canViewProducts && canCreate && (
+        <div className="rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground" role="status">
+          Seu acesso permite cadastrar produtos. A lista de produtos existentes não fica disponível com esta permissão.
+        </div>
+      )}
+
       {/* Mini Cards de Indicadores Rápidos */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {canViewProducts && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Card className="bg-card/50">
           <CardContent className="p-4 flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
@@ -442,10 +554,10 @@ export function StoreProducts() {
             </div>
           </CardContent>
         </Card>
-      </div>
+      </div>}
 
             {/* Barra de Filtros e Busca */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-card p-3 rounded-2xl border border-border shadow-2xs">
+      {canViewProducts && <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-card p-3 rounded-2xl border border-border shadow-2xs">
         <div className="w-full lg:flex-1 relative min-w-0">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -550,7 +662,7 @@ export function StoreProducts() {
             </button>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Barra de Ações em Massa - Totalmente Adaptativa (Excelente em Retrato/Mobile e Paisagem/Desktop) */}
       {selectedProductIds.length > 0 && (canDelete || canEdit) && !isAnyModalOpen && (
@@ -709,13 +821,26 @@ export function StoreProducts() {
         </div>
       )}
 
+      {/* Resumo transitório da propagação de alteração em massa (some sozinho após confirmar) */}
+      {propagationEntries[BULK_PROPAGATION_KEY] && (
+        <div
+          aria-label="Status de propagação da alteração em massa"
+          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-border bg-card/80 shadow-2xs"
+        >
+          <CatalogPropagationBadge
+            entry={propagationEntries[BULK_PROPAGATION_KEY]}
+            onRetry={(key) => void propagationControllerRef.current?.retry(key)}
+          />
+        </div>
+      )}
+
       {/* Grade / Lista de Produtos */}
       {loading ? (
         <div className="py-24 text-center text-muted-foreground text-sm flex flex-col items-center gap-2">
           <Loader2 className="size-6 animate-spin text-primary" />
           <span>Carregando vitrine da lojinha...</span>
         </div>
-      ) : filteredProducts.length === 0 ? (
+      ) : !canViewProducts && canCreate ? null : filteredProducts.length === 0 ? (
         <div className="py-16 text-center text-muted-foreground border border-dashed rounded-3xl p-8 space-y-3 bg-muted/10">
           <Store size={40} className="mx-auto opacity-30 text-primary" />
           <div className="space-y-1">
@@ -820,6 +945,14 @@ export function StoreProducts() {
                   <h3 className="text-xs sm:text-sm font-bold text-foreground line-clamp-2 leading-tight break-words" title={prod.name}>
                     {prod.name}
                   </h3>
+                  {propagationEntries[prod.id] && (
+                    <div className="pt-0.5">
+                      <CatalogPropagationBadge
+                        entry={propagationEntries[prod.id]}
+                        onRetry={(key) => void propagationControllerRef.current?.retry(key)}
+                      />
+                    </div>
+                  )}
                   {prod.description && (
                     <p className="text-[11px] text-muted-foreground line-clamp-2 pt-0.5 leading-relaxed break-words">
                       {prod.description}
@@ -938,6 +1071,12 @@ export function StoreProducts() {
                     <span className="text-[11px] text-muted-foreground">
                       • Até {prod.leadTimeDays} dias úteis{prod.isCustomizable ? ' • Personalizável' : ''}
                     </span>
+                    {propagationEntries[prod.id] && (
+                      <CatalogPropagationBadge
+                        entry={propagationEntries[prod.id]}
+                        onRetry={(key) => void propagationControllerRef.current?.retry(key)}
+                      />
+                    )}
                   </div>
                 </div>
               </div>
@@ -1019,6 +1158,20 @@ export function StoreProducts() {
         onOpenChange={setFormOpen}
         editing={editingProduct}
         existingCategories={categories}
+        onProductStatusSave={(productId, status) => {
+          const targetIds = [productId];
+          const tokenById = beginStatusUpdate(targetIds, status);
+          return {
+            commit: () => { commitStatusUpdate(targetIds, status, tokenById); },
+            finish: () => clearPendingStatus(targetIds, tokenById),
+          };
+        }}
+        onProductSaved={(productId, productName) => {
+          void propagationControllerRef.current?.track(productId, {
+            kind: 'single',
+            label: productName,
+          });
+        }}
       />
 
       {/* Modal de Exclusão em Massa */}
@@ -1043,23 +1196,12 @@ export function StoreProducts() {
         onImported={() => {}}
       />
 
-      {/* Confirmação de Exclusão */}
-      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remover produto da vitrine?</AlertDialogTitle>
-            <AlertDialogDescription className="text-xs">
-              O produto <strong>{deleteTarget?.name}</strong> deixará de ser exibido na lojinha online pública. Os pedidos anteriores não serão afetados.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDeleteConfirm} className="bg-red-600 hover:bg-red-700 text-white">
-              Sim, remover
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <SingleDeleteStoreProductDialog
+        open={Boolean(deleteTarget)}
+        productName={deleteTarget?.name}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+      />
     </div>
   );
 }

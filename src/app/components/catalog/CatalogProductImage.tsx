@@ -6,7 +6,8 @@ export function normalizeCatalogProductImageUrl(src?: string | null): string | u
   if (typeof src !== 'string' || !src.trim()) return undefined;
   try {
     const url = new URL(src, typeof window === 'undefined' ? 'https://catalog.invalid' : window.location.origin);
-    if (['images.unsplash.com', 'source.unsplash.com'].includes(url.hostname.toLowerCase())) return undefined;
+    const hostname = url.hostname.toLowerCase().replace(/\.+$/, '');
+    if (['images.unsplash.com', 'source.unsplash.com'].includes(hostname)) return undefined;
     return url.href;
   } catch {
     return undefined;

@@ -64,6 +64,27 @@ service cloud.firestore {
       );
     }
 
+    // União dos perfis que escrevem em storeProducts: admin, store:true e as
+    // permissões granulares storeProducts.create/.edit/.delete. É exatamente o
+    // conjunto autorizado a subir catalogVersion em storeSettings/public
+    // (Fase 1 — status em tempo real): quem não escreve produto não está aqui.
+    function canWriteStoreProducts() {
+      return isAdmin()
+        || getEmployeePermissions().get('store', false) == true
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'create')
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'edit')
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'delete');
+    }
+
+    // Update restrito ao sinal da Fase 1: SOMENTE catalogVersion muda e o novo
+    // valor é exatamente o anterior + 1. O motor de Rules resolve o transform
+    // FieldValue.increment(1) em request.resource.data, então a escrita do
+    // cliente passa; salto arbitrário, regressão e deleteField não passam.
+    function isCatalogVersionOnlyUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['catalogVersion'])
+        && request.resource.data.get('catalogVersion', 0) == resource.data.get('catalogVersion', 0) + 1;
+    }
+
     function canUpdateCatalogOrderStatus() {
       return canManageCatalogOrders()
         && resource.data.get('status', '') != 'converted'
@@ -1025,40 +1046,126 @@ service cloud.firestore {
         || getEmployeePermissions().get('store', false) == true
         || getEmployeePermissions().get('settings', false) == true
       );
+      // Fase 1 (status em tempo real): o incremento de catalogVersion viaja no
+      // MESMO writeBatch da escrita do produto. Perfis granulares de produto
+      // (storeProducts.create/.edit/.delete, sem store/settings) precisam desta
+      // perna — restrita ao documento 'public', SOMENTE ao campo catalogVersion
+      // e ao passo exato de +1. Nenhum outro campo ou documento é alcançado,
+      // e delete continua exclusivo do caminho amplo acima.
+      allow update: if docId == 'public'
+        && isActiveUser()
+        && canWriteStoreProducts()
+        && isCatalogVersionOnlyUpdate();
+      // Documento 'public' ainda inexistente (ambiente novo): a mesma perna
+      // pode criá-lo contendo apenas catalogVersion == 1, que é o resultado
+      // do increment(1) inicial do cliente.
+      allow create: if docId == 'public'
+        && isActiveUser()
+        && canWriteStoreProducts()
+        && request.resource.data.keys().hasOnly(['catalogVersion'])
+        && request.resource.data.get('catalogVersion', 0) == 1;
     }
 
     // Regras para catálogo de produtos da lojinha pública (storeProducts)
     match /storeProducts/{productId} {
+      // Definição ÚNICA de galeria canônica (Núcleo A, item 8 — alinhada
+      // com functions/orders/catalogCore.js): canônico ⟺ `images` é lista
+      // E `galleryRevision` é int ≥ 0. Os dois campos nascem juntos
+      // (create do front/MCP) e são gravados juntos (commit da galeria).
+      // Doc com UM só dos dois é PARCIAL (decisão do Caio, item 8 opção
+      // 1): escrita direta só de escalares — estrutura E capa congeladas,
+      // como no canônico; capa/galeria de parcial só mudam pela callable
+      // do core. Doc com NENHUM dos dois é legado puro: regime histórico.
+      function hasCanonicalGallery() {
+        return 'images' in resource.data
+          && resource.data.images is list
+          && 'galleryRevision' in resource.data
+          && resource.data.galleryRevision is int
+          && resource.data.galleryRevision >= 0;
+      }
+
+      function hasPartialGallery() {
+        return !hasCanonicalGallery()
+          && (('images' in resource.data && resource.data.images is list)
+            || ('galleryRevision' in resource.data
+              && resource.data.galleryRevision is int
+              && resource.data.galleryRevision >= 0));
+      }
+
+      function galleryFieldsUnchanged() {
+        return !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['images', 'galleryRevision', 'imageUrl']);
+      }
+
+      // Estrutura da galeria (images/galleryRevision) intocada nesta
+      // escrita: nada foi adicionado, removido ou alterado nesses campos.
+      function galleryStructureUnchanged() {
+        return !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['images', 'galleryRevision']);
+      }
+
       // A vitrine pública recebe apenas os campos liberados por getPublicCatalogProducts.
       // Documentos internos podem conter userId e internalProductId.
-      allow read: if isActiveUser() && (
+      allow get: if isActiveUser() && (
         isAdmin()
         || hasPerm(getEmployeePermissions().get('storeProducts', false), 'view')
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'edit')
+        || getEmployeePermissions().get('store', false) == true
+        || (hasPerm(getEmployeePermissions().get('storeProducts', false), 'create')
+          && resource.data.get('userId', '') == request.auth.uid)
+      );
+      allow list: if isActiveUser() && (
+        isAdmin()
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'view')
+        || hasPerm(getEmployeePermissions().get('storeProducts', false), 'edit')
         || getEmployeePermissions().get('store', false) == true
       );
 
-      // Criação permitida para administradores ou usuários ativos com permissão de criação em loja
+      // Criação permitida para administradores ou usuários ativos com permissão de criação em loja.
+      // Âncora de dono (correção do veto): create de cliente só grava o
+      // PRÓPRIO uid como userId — plantar produto em nome de outro usuário
+      // forjaria o dono que as pernas de leitura/callable/update (item 3)
+      // conferem. Campo AUSENTE é tolerado (há payload legítimo sem
+      // userId, ex.: create legado do editor), mas doc sem dono não casa
+      // com âncora nenhuma: não é legível nem recuperável pelo perfil
+      // create — omissão não rende direito.
       allow create: if isActiveUser() && (
         isAdmin()
         || ('storeProducts' in getEmployeePermissions() && hasPerm(getEmployeePermissions().storeProducts, 'create'))
         || getEmployeePermissions().get('store', false) == true
-      ) && isValidProduct(request.resource.data);
+      )
+        && request.resource.data.get('userId', request.auth.uid) == request.auth.uid
+        && !('images' in request.resource.data)
+        && !('galleryRevision' in request.resource.data)
+        && isValidProduct(request.resource.data);
 
-      // Atualização permitida para administradores ou usuários ativos com permissão de edição em loja, preservando userId
+      // Atualização permitida para administradores ou usuários ativos com permissão de edição em loja, preservando userId.
+      // Exceção ESTREITA (Núcleo A, item 3): o perfil só-criação recupera o
+      // PRÓPRIO rascunho ainda NÃO consolidado (não canônico) corrigindo
+      // campos comuns, sem tocar em nenhum campo de galeria — é a quarta
+      // perna do fluxo de rascunho (leitura, Storage e callable já tinham
+      // o ramo create+dono). Produto consolidado ou alheio segue negado.
       allow update: if isActiveUser() && (
         isAdmin()
         || ('storeProducts' in getEmployeePermissions() && hasPerm(getEmployeePermissions().storeProducts, 'edit'))
         || getEmployeePermissions().get('store', false) == true
+        || (hasPerm(getEmployeePermissions().get('storeProducts', false), 'create')
+          && resource.data.get('userId', '') == request.auth.uid
+          && !hasCanonicalGallery()
+          && galleryFieldsUnchanged())
       )
         && (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId)
+        && (
+          // Canônico e PARCIAL: estrutura + capa congeladas pra escrita
+          // direta (galleryFieldsUnchanged inclui imageUrl). Legado puro:
+          // só a estrutura congela — imageUrl direto segue como sempre.
+          ((hasCanonicalGallery() || hasPartialGallery()) && galleryFieldsUnchanged())
+          || (!hasCanonicalGallery() && !hasPartialGallery() && galleryStructureUnchanged())
+        )
         && isValidProduct(request.resource.data);
 
-      // Exclusão permitida para administradores ou usuários ativos com permissão de exclusão em loja
-      allow delete: if isActiveUser() && (
-        isAdmin()
-        || ('storeProducts' in getEmployeePermissions() && hasPerm(getEmployeePermissions().storeProducts, 'delete'))
-        || getEmployeePermissions().get('store', false) == true
-      );
+      // Deletes passam pela callable, que grava tombstones de Storage atomicamente.
+      allow delete: if false;
     }
 
     // Regras para histórico de pedidos da Lojinha Pública (catalogOrders)

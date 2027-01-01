@@ -1,5 +1,6 @@
 ---
 name: backend-functions
+aliases: [backend, functions, seu-madruga]
 role: Backend & Functions Architect (Firebase Gen2 / Vercel API)
 tier: nucleo-fixo
 ---

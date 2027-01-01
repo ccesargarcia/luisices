@@ -63,7 +63,7 @@ export function canDeleteStoreOrders(role?: UserRole, p?: Permission | null): bo
 
 /** Retorna true quando o perfil pode visualizar produtos da vitrine/lojinha (alinhado a `storeProducts` em `firestore.rules`). */
 export function canAccessStoreProducts(p?: Permission | null): boolean {
-  return Boolean(p?.storeProducts?.view || p?.store);
+  return Boolean(p?.storeProducts?.view || p?.storeProducts?.edit || p?.storeProducts?.create || p?.store);
 }
 
 /** Retorna true quando o perfil pode personalizar aparência e configurações comerciais da lojinha. */

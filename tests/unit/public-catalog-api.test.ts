@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getPublicProducts, getPublicSettings } = vi.hoisted(() => ({
+const { getPublicProducts, getPublicProductsWithVersion, getPublicSettings, onSnapshotMock } = vi.hoisted(() => ({
   getPublicProducts: vi.fn(),
+  getPublicProductsWithVersion: vi.fn(),
   getPublicSettings: vi.fn(),
+  onSnapshotMock: vi.fn(),
 }));
 
 vi.mock('../../src/app/utils/betaHost', () => ({
@@ -10,12 +12,16 @@ vi.mock('../../src/app/utils/betaHost', () => ({
 }));
 
 vi.mock('../../src/services/firebaseCatalogOrderService', () => ({
-  firebaseCatalogOrderService: { getPublicCatalogProducts: getPublicProducts },
+  firebaseCatalogOrderService: {
+    getPublicCatalogProducts: getPublicProducts,
+    getPublicCatalogProductsWithVersion: getPublicProductsWithVersion,
+  },
 }));
 
 vi.mock('firebase/firestore', () => ({
   doc: (...args: unknown[]) => args,
   getDoc: getPublicSettings,
+  onSnapshot: onSnapshotMock,
 }));
 
 vi.mock('../../src/lib/firebase', () => ({ db: {} }));
@@ -44,7 +50,7 @@ describe('public catalog snapshot', () => {
 
   it('uses the existing GCP product fallback and public Firestore settings when the edge API fails', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
-    getPublicProducts.mockResolvedValue([{ id: 'fallback-product' }]);
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'fallback-product' }], catalogVersion: null });
     getPublicSettings.mockResolvedValue({
       exists: () => true,
       data: () => ({ catalogBanner: 'https://cdn.test/fallback-banner.jpg' }),
@@ -52,17 +58,18 @@ describe('public catalog snapshot', () => {
     const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
 
     await expect(getPublicCatalogSnapshot()).resolves.toEqual({
+      versionUnconfirmed: true,
       products: [{ id: 'fallback-product' }],
       storefrontSettings: { catalogBanner: 'https://cdn.test/fallback-banner.jpg' },
     });
-    expect(getPublicProducts).toHaveBeenCalledOnce();
+    expect(getPublicProductsWithVersion).toHaveBeenCalledOnce();
     expect(getPublicSettings).toHaveBeenCalledOnce();
   });
 
   it('uses Firebase Emulator fixtures without requesting the Edge API', async () => {
     vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'true');
     vi.stubGlobal('fetch', vi.fn());
-    getPublicProducts.mockResolvedValue([{ id: 'emulator-product' }]);
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'emulator-product' }], catalogVersion: null });
     getPublicSettings.mockResolvedValue({
       exists: () => true,
       data: () => ({ catalogBanner: 'https://cdn.test/emulator-banner.jpg' }),
@@ -70,12 +77,47 @@ describe('public catalog snapshot', () => {
     const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
 
     await expect(getPublicCatalogSnapshot()).resolves.toEqual({
+      versionUnconfirmed: true,
       products: [{ id: 'emulator-product' }],
       storefrontSettings: { catalogBanner: 'https://cdn.test/emulator-banner.jpg' },
     });
     expect(fetch).not.toHaveBeenCalled();
-    expect(getPublicProducts).toHaveBeenCalledOnce();
+    expect(getPublicProductsWithVersion).toHaveBeenCalledOnce();
     expect(getPublicSettings).toHaveBeenCalledOnce();
+  });
+
+  it('(P2 #499) fallback carimba a versão PAREADA aos produtos, nunca a da leitura separada de settings', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    // Produtos respondidos sob a V1; entre as leituras, settings já está na V2.
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'p-v1' }], catalogVersion: 111 });
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogVersion: 222, catalogBanner: 'https://cdn.test/fallback-banner.jpg' }),
+    });
+    const { fetchPublicCatalogSnapshotFresh } = await import('../../src/app/utils/publicCatalogApi');
+
+    const snapshot = await fetchPublicCatalogSnapshotFresh();
+    expect(snapshot.products).toEqual([{ id: 'p-v1' }]);
+    expect(snapshot.catalogVersion).toBe(111);
+    // O conteúdo de settings continua vindo do doc (sem carimbar versão).
+    expect(snapshot.storefrontSettings).toEqual({ catalogVersion: 222, catalogBanner: 'https://cdn.test/fallback-banner.jpg' });
+  });
+
+  it('(P2 #499) sem versão pareada, o snapshot do fallback sai SEM carimbo (recuperação normal assume)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'p-sem-versao' }], catalogVersion: null });
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogVersion: 222 }),
+    });
+    const { fetchPublicCatalogSnapshotFresh } = await import('../../src/app/utils/publicCatalogApi');
+
+    const snapshot = await fetchPublicCatalogSnapshotFresh();
+    expect(snapshot.products).toEqual([{ id: 'p-sem-versao' }]);
+    expect(snapshot).not.toHaveProperty('catalogVersion');
+    // E o snapshot se declara NÃO confirmado: o controlador não pode
+    // carimbar a versão alvo sobre estes produtos (P2 da #502).
+    expect(snapshot.versionUnconfirmed).toBe(true);
   });
 
   it('permite cache HTTP/CDN na leitura da vitrine e extrai bootstrap JSON com segurança', async () => {
@@ -109,5 +151,84 @@ describe('public catalog snapshot', () => {
     });
     expect(readBootstrappedStoreSettings()).toBeNull();
     vi.unstubAllGlobals();
+  });
+
+  it('fetchPublicCatalogSnapshotFresh não memoiza e propaga catalogVersion do payload', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ products: [{ id: 'p1' }], catalogVersion: 100 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ products: [{ id: 'p2' }], catalogVersion: 101 }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+
+    const first = await mod.fetchPublicCatalogSnapshotFresh();
+    const second = await mod.fetchPublicCatalogSnapshotFresh();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(first).toEqual({ products: [{ id: 'p1' }], catalogVersion: 100 });
+    expect(second).toEqual({ products: [{ id: 'p2' }], catalogVersion: 101 });
+  });
+
+  it('(P1) refresh por versão fura cache HTTP do navegador com ?v=<versão> e cache: no-store', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ products: [{ id: 'p1', status: 'paused' }], catalogVersion: 101 }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+
+    await mod.fetchPublicCatalogSnapshotFresh({ version: 101 });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.test/api/public-catalog-products?v=101',
+      { method: 'GET', cache: 'no-store' },
+    );
+  });
+
+  it('subscribeCatalogVersion emite só quando catalogVersion muda e silencia escritas de outros campos', async () => {
+    let snapshotCallback: ((snap: { exists: () => boolean; data: () => Record<string, unknown>; metadata?: { fromCache?: boolean } }) => void) | null = null;
+    const unsubscribeMock = vi.fn();
+    onSnapshotMock.mockImplementation((_ref: unknown, onNext: typeof snapshotCallback) => {
+      snapshotCallback = onNext;
+      return unsubscribeMock;
+    });
+
+    const onVersion = vi.fn();
+    const onHeartbeat = vi.fn();
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+    const unsubscribe = mod.subscribeCatalogVersion(onVersion, onHeartbeat);
+
+    await vi.waitFor(() => expect(onSnapshotMock).toHaveBeenCalledTimes(1));
+
+    // Primeira emissão fixa versão 10
+    snapshotCallback!({ exists: () => true, data: () => ({ catalogVersion: 10, catalogStoreName: 'A' }), metadata: { fromCache: false } });
+    // Escrita de outro campo sem mudar versão -> silêncio (mas conta heartbeat)
+    snapshotCallback!({ exists: () => true, data: () => ({ catalogVersion: 10, catalogStoreName: 'B' }), metadata: { fromCache: false } });
+    // Snapshot de cache local não conta como heartbeat
+    snapshotCallback!({ exists: () => true, data: () => ({ catalogVersion: 10, catalogStoreName: 'C' }), metadata: { fromCache: true } });
+    // Mudança real de versão -> emite 11
+    snapshotCallback!({ exists: () => true, data: () => ({ catalogVersion: 11, catalogStoreName: 'B' }), metadata: { fromCache: false } });
+
+    expect(onVersion).toHaveBeenCalledTimes(2);
+    expect(onVersion).toHaveBeenNthCalledWith(1, 10);
+    expect(onVersion).toHaveBeenNthCalledWith(2, 11);
+    expect(onHeartbeat).toHaveBeenCalledTimes(3);
+
+    unsubscribe();
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('readPublicCatalogVersion lê a versão do doc público via getDoc', async () => {
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogVersion: 555 }),
+    });
+    const mod = await import('../../src/app/utils/publicCatalogApi');
+    await expect(mod.readPublicCatalogVersion()).resolves.toBe(555);
   });
 });

@@ -14,6 +14,12 @@ import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import sharp from 'sharp';
+import { findTombstonedGalleryPath, normalizeObjectUrls } from './store-product-gallery-migration.mjs';
+import {
+  nextDestinationCatalogVersion,
+  omitDestinationVersionFields,
+  shouldPublishCatalogVersion,
+} from './migrate-products-sanitize.mjs';
 
 function parseServiceAccount(raw, name) {
   if (!raw) {
@@ -32,6 +38,11 @@ const migrateStorageFiles = process.env.MIGRATE_STORAGE_FILES !== 'false';
 const migrateStoreSettings = process.env.MIGRATE_STORE_SETTINGS !== 'false';
 const migrateStoreProducts = process.env.MIGRATE_STORE_PRODUCTS !== 'false';
 const migrateInternalProducts = process.env.MIGRATE_INTERNAL_PRODUCTS !== 'false';
+const galleryWriteFreezeConfirmed = process.env.STORE_PRODUCT_GALLERY_WRITE_FREEZE_CONFIRMED === 'true';
+
+if ((migrateStorageFiles || migrateStoreProducts) && !galleryWriteFreezeConfirmed) {
+  throw new Error('❌ Antes da migração, pause gravações da galeria em Dev e Prod e defina STORE_PRODUCT_GALLERY_WRITE_FREEZE_CONFIRMED=true.');
+}
 
 console.log('====================================================');
 console.log('📦 MIGRAÇÃO COMPLETA FIREBASE: DEV ➔ PROD');
@@ -82,47 +93,65 @@ const prodStorage = getStorage(prodApp);
 
 const devBucket = devStorage.bucket(devBucketName);
 const prodBucket = prodStorage.bucket(prodBucketName);
-
-/**
- * Normaliza URLs substituindo referências de Dev por Produção
- */
-function normalizeUrlToProd(url) {
-  if (!url || typeof url !== 'string') return url;
-  return url
-    .replace(/cdn-dev\.luisices\.com\.br/g, 'cdn.luisices.com.br')
-    .replace(/luisices-dev\.firebasestorage\.app/g, 'papelaria-dashboard.firebasestorage.app')
-    .replace(/luisices-dev\.appspot\.com/g, 'papelaria-dashboard.firebasestorage.app');
+const [devTombstoneSnapshot, prodTombstoneSnapshot] = await Promise.all([
+  devDb.collection('storeProductGalleryTombstones').get(),
+  prodDb.collection('storeProductGalleryTombstones').get(),
+]);
+const tombstonedStoreProductPaths = new Set([...devTombstoneSnapshot.docs, ...prodTombstoneSnapshot.docs]
+  .map((document) => document.data()?.storagePath)
+  .filter((path) => typeof path === 'string'));
+const storeProductStorageFiles = migrateStorageFiles
+  ? await Promise.all([
+    devBucket.getFiles({ prefix: 'store/' }),
+    devBucket.getFiles({ prefix: 'users/' }),
+  ]).then(([[storeFiles], [userFiles]]) => [...storeFiles, ...userFiles])
+  : [];
+const tombstonedStoreProductFile = storeProductStorageFiles.find((file) =>
+  file.name.startsWith('store/products/') && tombstonedStoreProductPaths.has(file.name));
+if (tombstonedStoreProductFile) {
+  throw new Error(`❌ Migração abortada: o path de produto ${tombstonedStoreProductFile.name} está tombstonado.`);
 }
 
-function normalizeObjectUrls(obj) {
-  if (!obj || typeof obj !== 'object') return obj;
-  if (Array.isArray(obj)) return obj.map(normalizeObjectUrls);
-
-  const cleaned = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (typeof value === 'string' && (value.startsWith('http://') || value.startsWith('https://'))) {
-      cleaned[key] = normalizeUrlToProd(value);
-    } else if (typeof value === 'object' && value !== null) {
-      cleaned[key] = normalizeObjectUrls(value);
-    } else {
-      cleaned[key] = value;
+const normalizedStoreProducts = new Map();
+if (migrateStoreProducts) {
+  const storeProductPreflight = await devDb.collection('storeProducts').get();
+  for (const productDoc of storeProductPreflight.docs) {
+    const images = Array.isArray(productDoc.data()?.images) ? productDoc.data().images : [];
+    const tombstonedPath = findTombstonedGalleryPath(images, tombstonedStoreProductPaths);
+    if (tombstonedPath) {
+      throw new Error(`❌ Migração abortada: o produto ${productDoc.id} referencia path tombstonado: ${tombstonedPath}.`);
     }
+    normalizedStoreProducts.set(productDoc.id, normalizeObjectUrls(productDoc.data()));
   }
-  return cleaned;
+}
+const settingsPreflight = migrateStoreSettings
+  ? await devDb.collection('storeSettings').doc('public').get()
+  : null;
+const normalizedStoreSettings = settingsPreflight?.exists ? normalizeObjectUrls(settingsPreflight.data()) : null;
+const internalProductsPreflight = migrateInternalProducts
+  ? await devDb.collection('products').get()
+  : null;
+const normalizedInternalProducts = new Map();
+for (const productDoc of internalProductsPreflight?.docs || []) {
+  normalizedInternalProducts.set(productDoc.id, normalizeObjectUrls(productDoc.data()));
 }
 
 let totalMigrated = 0;
+// Gravações reais de catálogo (fora de dry-run): decidem a publicação
+// da catalogVersion ao fim da migração (item 21, outro lado da trava).
+let wroteStoreSettings = false;
+let wroteStoreProducts = false;
+// Erro de qualquer etapa da migração: capturado (não lançado) pra
+// finalização protegida publicar a versão do que já foi gravado antes
+// de o erro ser reportado — ver a seção 6.
+let migrationError = null;
 
 try {
   // ─── 2. Transferir e Otimizar Arquivos Binários do Storage em WebP ─────────────
   if (migrateStorageFiles) {
     console.log(`🖼️ [1/4] Transferindo e otimizando imagens de Dev (${devBucketName}) para Prod (${prodBucketName})...`);
     try {
-      // Busca arquivos das pastas 'store/' e 'users/'
-      const [storeFiles] = await devBucket.getFiles({ prefix: 'store/' }).catch(() => [[]]);
-      const [userFiles] = await devBucket.getFiles({ prefix: 'users/' }).catch(() => [[]]);
-      const allFiles = [...storeFiles, ...userFiles];
-
+      const allFiles = storeProductStorageFiles;
       if (allFiles.length === 0) {
         console.log('ℹ️ Nenhum arquivo de imagem encontrado no bucket de Dev.');
       } else {
@@ -193,11 +222,12 @@ try {
   // ─── 3. Migrar Configurações Completas da Lojinha (Banners, Rodapé, Header) ─────
   if (migrateStoreSettings) {
     console.log('🎨 [2/4] Consultando storeSettings/public em Dev...');
-    const settingsDoc = await devDb.collection('storeSettings').doc('public').get();
+    const settingsDoc = settingsPreflight;
 
     if (settingsDoc.exists) {
-      const rawData = settingsDoc.data();
-      const data = normalizeObjectUrls(rawData);
+      // Trava do item 21: sem catalogVersion no payload, o merge preserva
+      // a versão monotônica de produção (a de dev poderia regredi-la).
+      const data = omitDestinationVersionFields(normalizedStoreSettings);
 
       console.log('✔ Configurações da Lojinha encontradas em Dev:');
       console.log(`  • Nome da Loja: "${data.catalogStoreName || data.name || data.businessName || 'Não definido'}"`);
@@ -215,6 +245,7 @@ try {
 
       if (!isDryRun) {
         await prodDb.collection('storeSettings').doc('public').set(data, { merge: true });
+        wroteStoreSettings = true;
         console.log('✅ Configurações completas (Banners, Rodapé, Header, URLs normalizadas) salvas em Produção!');
       } else {
         console.log('🟡 [Simulação] storeSettings/public NÃO foi gravado.');
@@ -229,7 +260,7 @@ try {
   // ─── 4. Migrar storeProducts (Produtos da Vitrine da Lojinha) ─────────────────
   if (migrateStoreProducts) {
     console.log('🛍️ [3/4] Consultando coleção storeProducts em Dev (luisices-dev)...');
-    const snap = await devDb.collection('storeProducts').get();
+    const snap = { docs: [...normalizedStoreProducts].map(([id, data]) => ({ id, data: () => data })), empty: normalizedStoreProducts.size === 0, size: normalizedStoreProducts.size };
 
     if (snap.empty) {
       console.log('ℹ️ Nenhum produto encontrado na vitrine de Dev.');
@@ -240,7 +271,15 @@ try {
 
       snap.docs.forEach((doc, idx) => {
         const rawData = doc.data();
-        const data = normalizeObjectUrls(rawData);
+        const images = Array.isArray(rawData.images) ? rawData.images : [];
+        for (const image of images) {
+          if (typeof image?.storagePath === 'string' && tombstonedStoreProductPaths.has(image.storagePath)) {
+            throw new Error(`❌ Migração abortada: o produto ${doc.id} referencia path tombstonado.`);
+          }
+        }
+        // Trava do item 21: sem galleryRevision/catalogVersion no
+        // payload, o merge preserva os contadores de produção.
+        const data = omitDestinationVersionFields(rawData);
 
         console.log(`  [${idx + 1}/${snap.size}] ID: ${doc.id} | Nome: "${data.name || 'Sem nome'}" | Preço: R$ ${Number(data.price ?? 0).toFixed(2)} | Imagem: ${data.imageUrl ? 'Sim' : 'Não'}`);
 
@@ -252,6 +291,7 @@ try {
 
       if (!isDryRun) {
         await batch.commit();
+        wroteStoreProducts = true;
         console.log(`\n✅ Sucesso! ${snap.size} produtos da vitrine copiados para Produção (papelaria-dashboard).`);
       } else {
         console.log(`\n🟡 [Simulação] ${snap.size} produtos da vitrine listados. Nenhum produto foi gravado no banco.`);
@@ -264,7 +304,7 @@ try {
   // ─── 5. Migrar products (Catálogo Geral do Ateliê) ───────────────────────────
   if (migrateInternalProducts) {
     console.log('📋 [4/4] Consultando coleção products (Catálogo Geral) em Dev...');
-    const internalSnap = await devDb.collection('products').get();
+    const internalSnap = { docs: [...normalizedInternalProducts].map(([id, data]) => ({ id, data: () => data })), empty: normalizedInternalProducts.size === 0, size: normalizedInternalProducts.size };
 
     if (internalSnap.empty) {
       console.log('ℹ️ Nenhum produto encontrado no catálogo geral em Dev.');
@@ -274,8 +314,7 @@ try {
       const batch = prodDb.batch();
 
       internalSnap.docs.forEach((doc, idx) => {
-        const rawData = doc.data();
-        const data = normalizeObjectUrls(rawData);
+        const data = doc.data();
 
         console.log(`  [${idx + 1}/${internalSnap.size}] ID: ${doc.id} | Nome: "${data.name || 'Sem nome'}" | Preço: R$ ${Number(data.unitPrice ?? data.price ?? 0).toFixed(2)} | Categoria: ${data.category || 'Geral'}`);
 
@@ -295,13 +334,56 @@ try {
     }
   }
 
-  console.log('\n====================================================');
-  console.log(`🎉 Migração concluída! Total de itens processados: ${totalMigrated}`);
-  if (isDryRun) {
-    console.log('💡 DICA: Para aplicar em Produção, execute novamente desmarcando a opção Dry Run.');
-  }
-  console.log('====================================================');
 } catch (err) {
-  console.error('\n❌ Erro durante a migração:', err);
+  migrationError = err;
+}
+
+// ─── 6. Publicar catalogVersion monotônica do destino ─────────────────────
+// Outro lado da trava do item 21 (re-review da PR #505): a cópia omite
+// a versão de dev, mas sem publicar uma versão NOVA a borda segue na
+// mesma chave de cache e as vitrines abertas ignoram o token já
+// aplicado — o catálogo migrado ficaria invisível até outra escrita
+// qualquer bumpar. O incremento é calculado do valor atual DO
+// DESTINO, lido numa transação AGORA (estado final, já com todas as
+// gravações da migração e qualquer escrita concorrente), com a mesma
+// fórmula dos escritores do core/MCP. Uma única publicação, ao fim, e
+// só quando houve gravação real de catálogo; dry-run não publica.
+//
+// Finalização PROTEGIDA (re-review seguinte da PR #505): esta seção
+// roda fora do try das etapas, guiada pelas flags de escrita. Se uma
+// etapa POSTERIOR às gravações da vitrine falhar — ex.: o commit do
+// catálogo interno (products), que é independente —, settings e
+// storeProducts já estão commitados e nada é revertido; sem publicar,
+// as vitrines seguiriam ignorando o conteúdo migrado. Publicar aqui
+// NÃO mascara o erro: ele é reportado logo abaixo, com exit 1, e um
+// erro da própria publicação nunca substitui o erro original.
+if (shouldPublishCatalogVersion({ isDryRun, wroteSettings: wroteStoreSettings, wroteStoreProducts: wroteStoreProducts })) {
+  try {
+    const settingsRef = prodDb.collection('storeSettings').doc('public');
+    const publishedCatalogVersion = await prodDb.runTransaction(async (tx) => {
+      const current = await tx.get(settingsRef);
+      const next = nextDestinationCatalogVersion(current.data()?.catalogVersion, Date.now());
+      tx.set(settingsRef, { catalogVersion: next }, { merge: true });
+      return next;
+    });
+    console.log(`\n🔖 catalogVersion de Produção publicada: ${publishedCatalogVersion} (incremento monotônico calculado do destino).`);
+  } catch (publishErr) {
+    if (migrationError) {
+      console.warn(`⚠️ A publicação da catalogVersion falhou após o erro da migração: ${publishErr.message}`);
+    } else {
+      migrationError = publishErr;
+    }
+  }
+}
+
+if (migrationError) {
+  console.error('\n❌ Erro durante a migração:', migrationError);
   process.exit(1);
 }
+
+console.log('\n====================================================');
+console.log(`🎉 Migração concluída! Total de itens processados: ${totalMigrated}`);
+if (isDryRun) {
+  console.log('💡 DICA: Para aplicar em Produção, execute novamente desmarcando a opção Dry Run.');
+}
+console.log('====================================================');

@@ -1,12 +1,37 @@
 import { getEdgePublicApiUrl } from './betaHost';
 
+export type CatalogVersionToken = number | string;
+
 export interface PublicCatalogSnapshot {
   products: Array<Record<string, unknown> & { id: string }>;
   storefrontSettings?: Record<string, unknown>;
+  catalogVersion?: CatalogVersionToken;
+  /**
+   * Marcado SOMENTE pelo fallback (callable/Firestore) quando a resposta
+   * não trouxe a catalogVersion pareada aos produtos: o conteúdo é
+   * exibível, mas nenhuma versão pode ser dada como aplicada a partir
+   * dele (P2 da #502). Payloads da rota primária nunca trazem o marcador
+   * — a degradação legada deles segue intacta no controlador.
+   */
+  versionUnconfirmed?: boolean;
 }
 
 const STORE_BOOTSTRAP_SCRIPT_ID = 'luisices-store-bootstrap';
 let publicCatalogRequest: Promise<PublicCatalogSnapshot> | null = null;
+
+/** Normalizes catalogVersion token from Edge, callable or Firestore settings doc. */
+export function normalizeCatalogVersion(raw: unknown): CatalogVersionToken | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const asNumber = Number(trimmed);
+    return Number.isFinite(asNumber) ? asNumber : trimmed;
+  }
+  return null;
+}
 
 /** Reads sanitized storefront settings embedded in HTML by the frontend worker on first paint. */
 export function readBootstrappedStoreSettings(): Record<string, unknown> | null {
@@ -25,43 +50,153 @@ export function readBootstrappedStoreSettings(): Record<string, unknown> | null 
   }
 }
 
+export interface FetchPublicCatalogOptions {
+  /** Requested catalogVersion for refreshes; bypasses browser HTTP cache with ?v= and cache: 'no-store'. */
+  version?: CatalogVersionToken | null;
+}
+
+/** Fetches a fresh, unmemoized public catalog snapshot (edge API -> GCP/Firestore fallback). */
+export function fetchPublicCatalogSnapshotFresh(
+  options?: FetchPublicCatalogOptions,
+): Promise<PublicCatalogSnapshot> {
+  const requestedVersion = normalizeCatalogVersion(options?.version);
+  const path = requestedVersion !== null
+    ? `/api/public-catalog-products?v=${encodeURIComponent(String(requestedVersion))}`
+    : '/api/public-catalog-products';
+  const fetchInit: RequestInit = requestedVersion !== null
+    ? { method: 'GET', cache: 'no-store' }
+    : { method: 'GET' };
+
+  const apiRequest = import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true'
+    ? Promise.reject(new Error('Catálogo de teste deve usar o Firebase Emulator.'))
+    : fetch(getEdgePublicApiUrl(path), fetchInit).then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`Falha ao carregar a vitrine (${response.status}).`);
+        }
+        const data = await response.json();
+        const catalogVersion = normalizeCatalogVersion(data?.catalogVersion);
+        const snapshot: PublicCatalogSnapshot = {
+          products: Array.isArray(data?.products) ? data.products : [],
+          storefrontSettings: data?.storefrontSettings && typeof data.storefrontSettings === 'object'
+            ? data.storefrontSettings
+            : undefined,
+        };
+        if (catalogVersion !== null) {
+          snapshot.catalogVersion = catalogVersion;
+        }
+        return snapshot;
+      });
+
+  return apiRequest.catch(async (apiError) => {
+    // Dev pode desligar Vercel no Worker; reaproveita o fallback GCP já mantido pelo serviço.
+    const [{ firebaseCatalogOrderService }, { doc, getDoc }, { db }] = await Promise.all([
+      import('../../services/firebaseCatalogOrderService'),
+      import('firebase/firestore'),
+      import('../../lib/firebase'),
+    ]);
+    const [paired, settingsSnapshot] = await Promise.all([
+      firebaseCatalogOrderService.getPublicCatalogProductsWithVersion(),
+      getDoc(doc(db, 'storeSettings', 'public')),
+    ]);
+    const products = paired.products;
+    if (!settingsSnapshot.exists() && products.length === 0) throw apiError;
+    const settingsData = settingsSnapshot.exists() ? settingsSnapshot.data() : undefined;
+    const snapshot: PublicCatalogSnapshot = {
+      products: products.map((product) => ({ ...product })),
+      storefrontSettings: settingsData,
+    };
+    // O carimbo é SOMENTE a versão pareada aos produtos (lida na mesma
+    // resposta). A leitura de settings acima serve ao conteúdo de
+    // storefrontSettings — carimbar a versão DELA nestes produtos marcaria
+    // como aplicada uma versão que eles não refletem (P2 da #499). Sem
+    // versão pareada, o snapshot sai sem carimbo e a recuperação normal
+    // (listener/retry) assume.
+    const catalogVersion = normalizeCatalogVersion(paired.catalogVersion);
+    if (catalogVersion !== null) {
+      snapshot.catalogVersion = catalogVersion;
+    } else {
+      // Sem versão pareada, o snapshot se declara NÃO confirmado: exibir
+      // pode, carimbar versão alvo não (P2 da #502 — o ramo de degradação
+      // do controlador carimbava a alvo sobre produtos não confirmados).
+      snapshot.versionUnconfirmed = true;
+    }
+    return snapshot;
+  });
+}
+
 /** Reuses the public API response for catalog data and storefront presentation settings. */
 export function getPublicCatalogSnapshot(): Promise<PublicCatalogSnapshot> {
   if (!publicCatalogRequest) {
-    const apiRequest = import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true'
-      ? Promise.reject(new Error('Catálogo de teste deve usar o Firebase Emulator.'))
-      : fetch(getEdgePublicApiUrl('/api/public-catalog-products'), {
-          method: 'GET',
-        }).then(async (response) => {
-          if (!response.ok) {
-            throw new Error(`Falha ao carregar a vitrine (${response.status}).`);
-          }
-          const data = await response.json();
-          return {
-            products: Array.isArray(data?.products) ? data.products : [],
-            storefrontSettings: data?.storefrontSettings && typeof data.storefrontSettings === 'object'
-              ? data.storefrontSettings
-              : undefined,
-          };
-        });
-
-    publicCatalogRequest = apiRequest.catch(async (apiError) => {
-      // Dev pode desligar Vercel no Worker; reaproveita o fallback GCP já mantido pelo serviço.
-      const [{ firebaseCatalogOrderService }, { doc, getDoc }, { db }] = await Promise.all([
-        import('../../services/firebaseCatalogOrderService'),
-        import('firebase/firestore'),
-        import('../../lib/firebase'),
-      ]);
-      const [products, settingsSnapshot] = await Promise.all([
-        firebaseCatalogOrderService.getPublicCatalogProducts(),
-        getDoc(doc(db, 'storeSettings', 'public')),
-      ]);
-      if (!settingsSnapshot.exists() && products.length === 0) throw apiError;
-      return {
-        products: products.map((product) => ({ ...product })),
-        storefrontSettings: settingsSnapshot.exists() ? settingsSnapshot.data() : undefined,
-      };
-    });
+    publicCatalogRequest = fetchPublicCatalogSnapshotFresh();
   }
-  return publicCatalogRequest!;
+  return publicCatalogRequest;
+}
+
+/** Reads only the current public catalogVersion token (used by the visibilitychange safety net). */
+export async function readPublicCatalogVersion(): Promise<CatalogVersionToken | null> {
+  try {
+    const [{ doc, getDoc }, { db }] = await Promise.all([
+      import('firebase/firestore'),
+      import('../../lib/firebase'),
+    ]);
+    const settingsSnapshot = await getDoc(doc(db, 'storeSettings', 'public'));
+    if (!settingsSnapshot.exists()) return null;
+    return normalizeCatalogVersion(settingsSnapshot.data()?.catalogVersion);
+  } catch (error) {
+    console.warn('Falha ao conferir catalogVersion:', error);
+    return null;
+  }
+}
+
+/**
+ * Subscribes directly to storeSettings/public via Firestore SDK (no Cloud Function cold start).
+ * Emits only when catalogVersion actually changes; unrelated settings writes are silent.
+ */
+export function subscribeCatalogVersion(
+  onVersion: (version: CatalogVersionToken) => void,
+  onHeartbeat?: () => void,
+): () => void {
+  let cancelled = false;
+  let unsubscribe: (() => void) | null = null;
+  let hasEmitted = false;
+  let lastVersion: CatalogVersionToken | null = null;
+
+  Promise.all([
+    import('firebase/firestore'),
+    import('../../lib/firebase'),
+  ])
+    .then(([{ doc, onSnapshot }, { db }]) => {
+      if (cancelled) return;
+      unsubscribe = onSnapshot(
+        doc(db, 'storeSettings', 'public'),
+        (snapshot) => {
+          if (cancelled) return;
+          if (!snapshot.metadata?.fromCache) {
+            onHeartbeat?.();
+          }
+          if (!snapshot.exists()) return;
+          const version = normalizeCatalogVersion(snapshot.data()?.catalogVersion);
+          if (version === null) return;
+          if (!hasEmitted || version !== lastVersion) {
+            hasEmitted = true;
+            lastVersion = version;
+            onVersion(version);
+          }
+        },
+        (error) => {
+          console.warn('Listener de versão do catálogo indisponível:', error);
+        },
+      );
+    })
+    .catch((error) => {
+      console.warn('Falha ao iniciar listener de versão do catálogo:', error);
+    });
+
+  return () => {
+    cancelled = true;
+    if (unsubscribe) {
+      unsubscribe();
+      unsubscribe = null;
+    }
+  };
 }

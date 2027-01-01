@@ -48,26 +48,20 @@ export function BulkDeleteStoreProductsDialog({
       onOpenChange(false);
     } catch (err) {
       console.error('Erro na exclusão em lote:', err);
-      // Fallback unitário se batch falhar
-      try {
-        let ok = 0;
-        for (const id of selectedIds) {
-          await firebaseStoreProductService.deleteStoreProduct(id);
-          ok++;
-        }
-        toast.success(`${ok} produto(s) removido(s) da vitrine.`);
-        onSuccess();
-        onOpenChange(false);
-      } catch (fallbackErr) {
-        toast.error('Ocorreu um erro ao processar a exclusão dos itens.');
-      }
+      toast.error(err instanceof Error ? err.message : 'Não foi possível remover os produtos. A seleção foi mantida para tentar novamente.');
     } finally {
       setIsDeleting(false);
     }
   }
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && isDeleting) return;
+        onOpenChange(nextOpen);
+      }}
+    >
       <AlertDialogContent className="w-[95vw] sm:max-w-md max-h-[85dvh] overflow-y-auto rounded-2xl p-4 sm:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] sm:pb-6 bg-background border shadow-xl">
         <AlertDialogHeader className="space-y-2.5 text-left">
           <div className="size-11 rounded-2xl bg-red-500/10 text-red-600 flex items-center justify-center shrink-0">
@@ -77,7 +71,7 @@ export function BulkDeleteStoreProductsDialog({
             Remover {selectedIds.length} {selectedIds.length === 1 ? 'item' : 'itens'} da vitrine online?
           </AlertDialogTitle>
           <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
-            Esta operação desvinculará e removerá permanentemente os itens selecionados do catálogo público. Suas fotos e páginas de divulgação deixarão de estar acessíveis aos clientes.
+            Os itens sairão do catálogo público. Fotos vinculadas ao armazenamento do ateliê entram na fila de remoção; imagens sem esse vínculo podem continuar acessíveis pelo endereço original.
           </AlertDialogDescription>
 
           {/* Prévia dos itens selecionados */}
@@ -106,10 +100,11 @@ export function BulkDeleteStoreProductsDialog({
 
         <AlertDialogFooter className="mt-4 flex flex-col gap-2.5 sm:flex-row-reverse sm:gap-2">
           <Button
+            variant="destructive"
             type="button"
             disabled={isDeleting}
             onClick={handleConfirmDelete}
-            className="w-full sm:w-auto h-10 sm:h-9 text-xs font-bold bg-red-600 hover:bg-red-700 text-white gap-1.5 cursor-pointer shadow-xs active:scale-[0.98] transition-transform"
+            className="w-full sm:w-auto min-h-[44px] text-xs font-bold gap-1.5 cursor-pointer shadow-xs active:scale-[0.98] transition-transform"
           >
             {isDeleting ? (
               <>
