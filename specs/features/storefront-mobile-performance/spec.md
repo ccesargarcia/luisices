@@ -1,7 +1,7 @@
 # Desempenho e experiência da loja pública
 
 - **ID:** `storefront-mobile-performance`
-- **Status:** H1–H3 mergeadas em `develop` e publicadas em Dev; H4/H5 auditadas; ajuste visual aprovado localmente e em preparação de PR para `develop`; comparação PSI de produção pendente
+- **Status:** H1–H3 mergeadas em `develop` e publicadas em Dev; H4/H5 auditadas; ajuste visual aprovado e aberto na PR #508 para `develop`; comparação PSI de produção pendente
 - **Atualizado em:** 2027-01-01
 - **Referências:** [BannerCarousel](../../../src/app/components/catalog/BannerCarousel.tsx), [PublicCatalog](../../../src/app/pages/PublicCatalog.tsx), [PageSpeed Insights mobile](https://pagespeed.web.dev/analysis/https-loja-luisices-com-br/kmf0ql5q497x47lfpnrs1t?hl=pt_BR&form_factor=mobile)
 
