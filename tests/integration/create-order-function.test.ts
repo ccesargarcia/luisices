@@ -19,6 +19,19 @@ afterAll(async () => {
   if (adminApp) await deleteApp(adminApp);
 });
 
+// Datas relativas ao dia da execução: os orçamentos de fixture precisam estar
+// dentro da validade em qualquer ano em que a suíte rode. Um validUntil fixo
+// ('2026-12-31') expirou na virada de 2027 e passou a rejeitar as conversões
+// válidas com 'Este orçamento expirou e não pode ser aprovado.'.
+const dateInDays = (days: number): string => {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+const QUOTE_DELIVERY_DATE = dateInDays(10);
+const QUOTE_VALID_UNTIL = dateInDays(30);
+
 describe('Cloud Function: criação atômica de pedidos no backend (handleCreateOrder)', () => {
   describe('regressão: hash completo do comando original', () => {
     async function setup(suffix: string) {
@@ -270,9 +283,9 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
         customerPhone: '',
         items: [{ name: 'Convite Especial', quantity: 1, unitPrice: 120 }],
         totalPrice: 120,
-        deliveryDate: '2026-12-10',
+        deliveryDate: QUOTE_DELIVERY_DATE,
         notes: '',
-        validUntil: '2026-12-31',
+        validUntil: QUOTE_VALID_UNTIL,
       }),
     ]);
 
@@ -286,7 +299,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
       pricingMode: 'unit',
       unitPrice: 120,
       status: 'pending',
-      deliveryDate: '2026-12-10',
+      deliveryDate: QUOTE_DELIVERY_DATE,
       notes: `Gerado do orçamento ORC-${quoteId}`,
       isExchange: false,
     };
@@ -348,9 +361,9 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
         customerPhone: '',
         items: quoteItems,
         totalPrice: count * 10,
-        deliveryDate: '2026-12-10',
+        deliveryDate: QUOTE_DELIVERY_DATE,
         notes: '',
-        validUntil: '2026-12-31',
+        validUntil: QUOTE_VALID_UNTIL,
       }),
     ]);
 
@@ -364,7 +377,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
       unitPrice: null,
       items: quoteItems.map((item) => ({ ...item, price: 10 })),
       status: 'pending',
-      deliveryDate: '2026-12-10',
+      deliveryDate: QUOTE_DELIVERY_DATE,
       notes: `Gerado do orçamento ORC-${quoteId}`,
       isExchange: false,
     };
@@ -398,9 +411,9 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
       customerPhone: '',
       items: quoteItems,
       totalPrice: 21 * 10,
-      deliveryDate: '2026-12-10',
+      deliveryDate: QUOTE_DELIVERY_DATE,
       notes: '',
-      validUntil: '2026-12-31',
+      validUntil: QUOTE_VALID_UNTIL,
     };
     await Promise.all([
       adminDb.doc(`userProfiles/${uid}`).set({
@@ -421,7 +434,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
       unitPrice: null,
       items: quoteItems.map((item) => ({ ...item, price: 10 })),
       status: 'pending',
-      deliveryDate: '2026-12-10',
+      deliveryDate: QUOTE_DELIVERY_DATE,
       notes: `Gerado do orçamento ORC-${quoteId}`,
       isExchange: false,
     };
@@ -516,8 +529,8 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
           { name: 'Produto B', quantity: 1, unitPrice: 10 },
         ],
         discount: 0.01, discountType: 'fixed', totalPrice: 39.99,
-        deliveryDate: '2026-12-10', notes: '', isExchange: false,
-        validUntil: '2026-12-31',
+        deliveryDate: QUOTE_DELIVERY_DATE, notes: '', isExchange: false,
+        validUntil: QUOTE_VALID_UNTIL,
       }),
     ]);
 
@@ -535,7 +548,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
             { name: 'Produto B', quantity: 1, unitPrice: 10, price: 10 },
           ],
           pricingMode: 'items', unitPrice: null, status: 'pending',
-          deliveryDate: '2026-12-10', notes: `Gerado do orçamento ${quoteNumber}`,
+          deliveryDate: QUOTE_DELIVERY_DATE, notes: `Gerado do orçamento ${quoteNumber}`,
           isExchange: false,
         },
       },
@@ -566,8 +579,8 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
         customerName: 'Cliente Item Único', customerPhone: '',
         items: [{ name: 'Produto Único', quantity: 3, unitPrice: 10 }],
         discount: 0.01, discountType: 'fixed', totalPrice: 29.99,
-        deliveryDate: '2026-12-10', notes: '', isExchange: false,
-        validUntil: '2026-12-31',
+        deliveryDate: QUOTE_DELIVERY_DATE, notes: '', isExchange: false,
+        validUntil: QUOTE_VALID_UNTIL,
       }),
     ]);
 
@@ -581,7 +594,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
           // The service rounds items, but passes the top-level unitPrice through.
           items: [{ name: 'Produto Único', quantity: 3, unitPrice: 10, price: 29.99 }],
           pricingMode: 'unit', unitPrice: transportUnitPrice, status: 'pending',
-          deliveryDate: '2026-12-10', notes: `Gerado do orçamento ${quoteNumber}`,
+          deliveryDate: QUOTE_DELIVERY_DATE, notes: `Gerado do orçamento ${quoteNumber}`,
           isExchange: false,
         },
       },
@@ -605,7 +618,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
       customerName: 'Cliente do Tenant', customerPhone: '', customerId: undefined,
       productName: 'Produto (2x)', quantity: 2, price: 100,
       items: [{ name: 'Produto', quantity: 2, unitPrice: 50, price: 100 }],
-      pricingMode: 'unit', unitPrice: 50, status: 'pending', deliveryDate: '2026-12-10',
+      pricingMode: 'unit', unitPrice: 50, status: 'pending', deliveryDate: QUOTE_DELIVERY_DATE,
       notes: `Gerado do orçamento ${quoteNumber}`, tags: undefined, cardColor: undefined,
       isExchange: false, exchangeNotes: undefined,
     };
@@ -614,7 +627,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
         permissions: { orders: { create: true }, quotes: { edit: true } } }),
       adminDb.doc(`quotes/${quoteId}`).set({ userId: ownerUid, quoteNumber, status: 'sent',
         customerName: 'Cliente do Tenant', customerPhone: '', items: [{ name: 'Produto', quantity: 2, unitPrice: 50 }],
-        totalPrice: 100, deliveryDate: '2026-12-10', notes: '', isExchange: false, validUntil: '2026-12-31' }),
+        totalPrice: 100, deliveryDate: QUOTE_DELIVERY_DATE, notes: '', isExchange: false, validUntil: QUOTE_VALID_UNTIL }),
     ]);
 
     const result = await handleCreateOrder({ auth: { uid: actorUid, token: { auth_time: 1 } },
@@ -635,12 +648,12 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
         permissions: { orders: { create: true }, quotes: { edit: true } } }),
       adminDb.doc(`quotes/${quoteId}`).set({ userId: uid, quoteNumber: 'ORC-STALE', status: 'sent',
         customerName: 'Cliente', customerPhone: '', items: [{ name: 'Produto', quantity: 1, unitPrice: 100 }],
-        totalPrice: 100, deliveryDate: '2026-12-10', notes: '', isExchange: false, validUntil: '2026-12-31' }),
+        totalPrice: 100, deliveryDate: QUOTE_DELIVERY_DATE, notes: '', isExchange: false, validUntil: QUOTE_VALID_UNTIL }),
     ]);
     await expect(handleCreateOrder({ auth: { uid, token: { auth_time: 1 } }, data: { quoteId,
       orderData: { customerName: 'Cliente', customerPhone: '', productName: 'Produto', quantity: 1,
         price: 99, items: [{ name: 'Produto', quantity: 1, unitPrice: 99, price: 99 }],
-        pricingMode: 'unit', unitPrice: 99, status: 'pending', deliveryDate: '2026-12-10',
+        pricingMode: 'unit', unitPrice: 99, status: 'pending', deliveryDate: QUOTE_DELIVERY_DATE,
         notes: 'Gerado do orçamento ORC-STALE', isExchange: false } } }, adminDb))
       .rejects.toMatchObject({ code: 'failed-precondition', details: { reason: 'quote-changed', operationState: 'not-applied' } });
     expect((await adminDb.doc(`quotes/${quoteId}`).get()).data()?.status).toBe('sent');
@@ -656,7 +669,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
         role: 'user', active: true, permissions: { orders: { create: true } },
       }),
       adminDb.doc(`quotes/${quoteId}`).set({
-        userId: uid, status: 'sent', totalPrice: 120, validUntil: '2026-12-31',
+        userId: uid, status: 'sent', totalPrice: 120, validUntil: QUOTE_VALID_UNTIL,
       }),
     ]);
 
@@ -680,7 +693,7 @@ describe('Cloud Function: criação atômica de pedidos no backend (handleCreate
         role: 'user', active: true, permissions: { orders: { create: true }, quotes: { edit: true } },
       }),
       adminDb.doc(`quotes/${quoteId}`).set({
-        userId: `other-${uid}`, status: 'sent', totalPrice: 120, validUntil: '2026-12-31',
+        userId: `other-${uid}`, status: 'sent', totalPrice: 120, validUntil: QUOTE_VALID_UNTIL,
       }),
     ]);
 
