@@ -607,4 +607,182 @@ describe('publicCatalogRefreshController (Fase 2B)', () => {
       222,
     );
   });
+
+  it('(h) (Núcleo A item 18) carga inicial falha por completo → appliedVersion null → a 1ª emissão NÃO é baseline: dispara o refresh da versão', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>()
+      .mockRejectedValue(new Error('rede indisponível'));
+    const fetchFresh = vi.fn<(version: unknown) => Promise<PublicCatalogSnapshot>>()
+      .mockResolvedValue({
+        products: [{ id: 'p9', name: 'Caneca', status: 'active' }],
+        catalogVersion: 777,
+      });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      isMounted: () => true,
+    });
+
+    await controller.startInitialLoad();
+    expect(onInitialError).toHaveBeenCalledTimes(1);
+    expect(controller.getAppliedVersion()).toBeNull();
+    expect(applySnapshot).not.toHaveBeenCalled();
+
+    // Sem o conserto, esta emissão seria consumida como baseline e a
+    // vitrine ficaria presa no erro com appliedVersion nula.
+    controller.onVersion(777);
+    await vi.waitFor(() => expect(fetchFresh).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(applySnapshot).toHaveBeenCalledTimes(1));
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ catalogVersion: 777 }),
+      777,
+    );
+    expect(controller.getAppliedVersion()).toBe(777);
+  });
+
+  it('(i) (Núcleo A item 18) snapshot inicial SEM versão (appliedVersion null) → a 1ª emissão dispara o refresh', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    const applySnapshot = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockResolvedValue({
+      products: [{ id: 'p1', name: 'Caderno', status: 'active' }],
+      // sem catalogVersion: transição/fallback sem versão pareada
+    } as PublicCatalogSnapshot);
+    const fetchFresh = vi.fn<(version: unknown) => Promise<PublicCatalogSnapshot>>()
+      .mockResolvedValue({
+        products: [{ id: 'p2', name: 'Agenda', status: 'active' }],
+        catalogVersion: 50,
+      });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      isMounted: () => true,
+    });
+
+    await controller.startInitialLoad();
+    expect(controller.getAppliedVersion()).toBeNull();
+
+    controller.onVersion(50);
+    await vi.waitFor(() => expect(fetchFresh).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(controller.getAppliedVersion()).toBe(50));
+  });
+
+  it('(j) (Núcleo A item 18, regressão) baseline normal: appliedVersion definida e MESMA versão na 1ª emissão NÃO dispara refresh', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    const applySnapshot = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockResolvedValue({
+      products: [{ id: 'p1' }],
+      catalogVersion: 42,
+    });
+    const fetchFresh = vi.fn<(version: unknown) => Promise<PublicCatalogSnapshot>>()
+      .mockResolvedValue({ products: [{ id: 'p1' }], catalogVersion: 43 });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      isMounted: () => true,
+    });
+
+    await controller.startInitialLoad();
+    controller.onVersion(42);
+    await Promise.resolve();
+    expect(fetchFresh).not.toHaveBeenCalled();
+
+    controller.onVersion(43);
+    await vi.waitFor(() => expect(fetchFresh).toHaveBeenCalledTimes(1));
+  });
+
+  it('(k) (Núcleo A item 18) retryInitialLoad reexecuta a carga inicial após o erro (botão tentar de novo)', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>()
+      .mockRejectedValueOnce(new Error('rede caiu'))
+      .mockResolvedValue({ products: [{ id: 'p7' }], catalogVersion: 9 });
+    const fetchFresh = vi.fn<(version: unknown) => Promise<PublicCatalogSnapshot>>();
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      isMounted: () => true,
+    });
+
+    await controller.startInitialLoad();
+    expect(onInitialError).toHaveBeenCalledTimes(1);
+    expect(applySnapshot).not.toHaveBeenCalled();
+
+    await (controller as any).retryInitialLoad();
+    expect(fetchInitial).toHaveBeenCalledTimes(2);
+    expect(applySnapshot).toHaveBeenCalledTimes(1);
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ catalogVersion: 9 }),
+      9,
+    );
+    expect(controller.getAppliedVersion()).toBe(9);
+  });
+
+  it('(l) (Codex #505) retry manual NÃO reutiliza a promise rejeitada memoizada da carga inicial', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    // fetchInitial memoizado como o getPublicCatalogSnapshot de produção:
+    // a primeira promise é retida pra sempre — se ela rejeita, toda
+    // chamada seguinte devolve a MESMA rejeição sem tocar na rede.
+    let networkCalls = 0;
+    let memoized: Promise<PublicCatalogSnapshot> | null = null;
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>(() => {
+      if (!memoized) {
+        networkCalls += 1;
+        memoized = Promise.reject(new Error('borda fora do ar'));
+      }
+      return memoized;
+    });
+    // Requisição NÃO memoizada (fetchPublicCatalogSnapshotFresh): cada
+    // tentativa manual busca de verdade.
+    const fetchInitialRetry = vi.fn<() => Promise<PublicCatalogSnapshot>>(async () => {
+      networkCalls += 1;
+      return { products: [{ id: 'p9' }], catalogVersion: 33 };
+    });
+    const fetchFresh = vi.fn<(version: unknown) => Promise<PublicCatalogSnapshot>>();
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchInitialRetry,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      isMounted: () => true,
+    });
+
+    await controller.startInitialLoad();
+    expect(onInitialError).toHaveBeenCalledTimes(1);
+    expect(applySnapshot).not.toHaveBeenCalled();
+    expect(networkCalls).toBe(1);
+
+    await controller.retryInitialLoad();
+    // O retry foi à rede de novo PELA requisição fresh (não pela promise
+    // memoizada rejeitada) e a vitrine recuperou.
+    expect(fetchInitialRetry).toHaveBeenCalledTimes(1);
+    expect(networkCalls).toBe(2);
+    expect(applySnapshot).toHaveBeenCalledTimes(1);
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ catalogVersion: 33 }),
+      33,
+    );
+    expect(controller.getAppliedVersion()).toBe(33);
+  });
 });

@@ -43,7 +43,7 @@ import {
 import { toast } from 'sonner';
 import { useAuth } from '../../../contexts/AuthContext';
 import { StoreProduct } from '../../types';
-import { firebaseStoreProductService } from '../../../services/firebaseStoreProductService';
+import { firebaseStoreProductService, type StoreProductGallerySaveIntent } from '../../../services/firebaseStoreProductService';
 import { firebaseStorageService } from '../../../services/firebaseStorageService';
 import { FormattedDescription } from '../FormattedDescription';
 import { optimizeImageForAi } from '../../utils/imageOptimizer';
@@ -170,11 +170,13 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
   const galleryConflictRef = useRef(false);
   const lastGalleryCommitSignatureRef = useRef('');
   const lastGalleryCommitImagesRef = useRef<Array<{ id: string; url: string; storagePath: string | null }> | null>(null);
+  // Intenção de salvamento (Núcleo A, item 15): a tentativa de commit da
+  // galeria congela operationId + revisão base + payload-alvo; o retry da
+  // MESMA intenção (assinatura idêntica) reenvia o payload congelado em
+  // vez de reconstruir a lista do estado atual.
   const lastGalleryCommitPayloadRef = useRef<{
     signature: string;
-    operationId: string;
-    expectedRevision: number;
-    images: Array<{ id: string; url: string; storagePath: string | null }>;
+    intent: StoreProductGallerySaveIntent;
     updates: Partial<StoreProduct>;
   } | null>(null);
   const galleryBaseImagesRef = useRef<Array<{ id: string; url: string; storagePath: string | null }>>([]);
@@ -521,14 +523,14 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         const retryingSameAttempt = galleryCommitAttemptedRef.current
           && lastGalleryCommitSignatureRef.current === requestSignature
           && lastGalleryCommitPayloadRef.current?.signature === requestSignature;
-        let operationId = retryingSameAttempt ? lastGalleryCommitPayloadRef.current!.operationId : galleryOperationId;
+        let operationId = retryingSameAttempt ? lastGalleryCommitPayloadRef.current!.intent.operationId : galleryOperationId;
         if (galleryCommitAttemptedRef.current && !retryingSameAttempt) {
           operationId = secureRandomId(32);
           setGalleryOperationId(operationId);
         }
         const finalImages: Array<{ id: string; url: string; storagePath: string | null }> = [];
         if (retryingSameAttempt) {
-          finalImages.push(...lastGalleryCommitPayloadRef.current!.images);
+          finalImages.push(...lastGalleryCommitPayloadRef.current!.intent.images);
           commitUpdates = lastGalleryCommitPayloadRef.current!.updates;
         } else {
           for (let index = 0; index < galleryImages.length; index += 1) {
@@ -542,7 +544,7 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
           }
         }
         let expectedGalleryRevision = retryingSameAttempt
-          ? lastGalleryCommitPayloadRef.current!.expectedRevision
+          ? lastGalleryCommitPayloadRef.current!.intent.expectedGalleryRevision
           : baseRevisionForCommit;
         if (galleryCommitAttemptedRef.current && !retryingSameAttempt) {
           const latest = await firebaseStoreProductService.getStoreProduct(prodId);
@@ -566,9 +568,11 @@ export function StoreProductDialog({ open, onOpenChange, editing, existingCatego
         lastGalleryCommitImagesRef.current = finalImages;
         lastGalleryCommitPayloadRef.current = {
           signature: requestSignature,
-          operationId,
-          expectedRevision: expectedGalleryRevision,
-          images: finalImages,
+          intent: {
+            operationId,
+            expectedGalleryRevision,
+            images: finalImages,
+          },
           updates: commitUpdates,
         };
         await firebaseStoreProductService.commitStoreProductGallery(

@@ -1068,13 +1068,40 @@ service cloud.firestore {
 
     // Regras para catálogo de produtos da lojinha pública (storeProducts)
     match /storeProducts/{productId} {
+      // Definição ÚNICA de galeria canônica (Núcleo A, item 8 — alinhada
+      // com functions/orders/catalogCore.js): canônico ⟺ `images` é lista
+      // E `galleryRevision` é int ≥ 0. Os dois campos nascem juntos
+      // (create do front/MCP) e são gravados juntos (commit da galeria).
+      // Doc com UM só dos dois é PARCIAL (decisão do Caio, item 8 opção
+      // 1): escrita direta só de escalares — estrutura E capa congeladas,
+      // como no canônico; capa/galeria de parcial só mudam pela callable
+      // do core. Doc com NENHUM dos dois é legado puro: regime histórico.
       function hasCanonicalGallery() {
-        return 'images' in resource.data || 'galleryRevision' in resource.data;
+        return 'images' in resource.data
+          && resource.data.images is list
+          && 'galleryRevision' in resource.data
+          && resource.data.galleryRevision is int
+          && resource.data.galleryRevision >= 0;
+      }
+
+      function hasPartialGallery() {
+        return !hasCanonicalGallery()
+          && (('images' in resource.data && resource.data.images is list)
+            || ('galleryRevision' in resource.data
+              && resource.data.galleryRevision is int
+              && resource.data.galleryRevision >= 0));
       }
 
       function galleryFieldsUnchanged() {
         return !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(['images', 'galleryRevision', 'imageUrl']);
+      }
+
+      // Estrutura da galeria (images/galleryRevision) intocada nesta
+      // escrita: nada foi adicionado, removido ou alterado nesses campos.
+      function galleryStructureUnchanged() {
+        return !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['images', 'galleryRevision']);
       }
 
       // A vitrine pública recebe apenas os campos liberados por getPublicCatalogProducts.
@@ -1094,28 +1121,46 @@ service cloud.firestore {
         || getEmployeePermissions().get('store', false) == true
       );
 
-      // Criação permitida para administradores ou usuários ativos com permissão de criação em loja
+      // Criação permitida para administradores ou usuários ativos com permissão de criação em loja.
+      // Âncora de dono (correção do veto): create de cliente só grava o
+      // PRÓPRIO uid como userId — plantar produto em nome de outro usuário
+      // forjaria o dono que as pernas de leitura/callable/update (item 3)
+      // conferem. Campo AUSENTE é tolerado (há payload legítimo sem
+      // userId, ex.: create legado do editor), mas doc sem dono não casa
+      // com âncora nenhuma: não é legível nem recuperável pelo perfil
+      // create — omissão não rende direito.
       allow create: if isActiveUser() && (
         isAdmin()
         || ('storeProducts' in getEmployeePermissions() && hasPerm(getEmployeePermissions().storeProducts, 'create'))
         || getEmployeePermissions().get('store', false) == true
       )
+        && request.resource.data.get('userId', request.auth.uid) == request.auth.uid
         && !('images' in request.resource.data)
         && !('galleryRevision' in request.resource.data)
         && isValidProduct(request.resource.data);
 
-      // Atualização permitida para administradores ou usuários ativos com permissão de edição em loja, preservando userId
+      // Atualização permitida para administradores ou usuários ativos com permissão de edição em loja, preservando userId.
+      // Exceção ESTREITA (Núcleo A, item 3): o perfil só-criação recupera o
+      // PRÓPRIO rascunho ainda NÃO consolidado (não canônico) corrigindo
+      // campos comuns, sem tocar em nenhum campo de galeria — é a quarta
+      // perna do fluxo de rascunho (leitura, Storage e callable já tinham
+      // o ramo create+dono). Produto consolidado ou alheio segue negado.
       allow update: if isActiveUser() && (
         isAdmin()
         || ('storeProducts' in getEmployeePermissions() && hasPerm(getEmployeePermissions().storeProducts, 'edit'))
         || getEmployeePermissions().get('store', false) == true
+        || (hasPerm(getEmployeePermissions().get('storeProducts', false), 'create')
+          && resource.data.get('userId', '') == request.auth.uid
+          && !hasCanonicalGallery()
+          && galleryFieldsUnchanged())
       )
         && (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId)
         && (
-          (hasCanonicalGallery() && galleryFieldsUnchanged())
-          || (!hasCanonicalGallery()
-            && !('images' in request.resource.data)
-            && !('galleryRevision' in request.resource.data))
+          // Canônico e PARCIAL: estrutura + capa congeladas pra escrita
+          // direta (galleryFieldsUnchanged inclui imageUrl). Legado puro:
+          // só a estrutura congela — imageUrl direto segue como sempre.
+          ((hasCanonicalGallery() || hasPartialGallery()) && galleryFieldsUnchanged())
+          || (!hasCanonicalGallery() && !hasPartialGallery() && galleryStructureUnchanged())
         )
         && isValidProduct(request.resource.data);
 

@@ -15,6 +15,11 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import sharp from 'sharp';
 import { findTombstonedGalleryPath, normalizeObjectUrls } from './store-product-gallery-migration.mjs';
+import {
+  nextDestinationCatalogVersion,
+  omitDestinationVersionFields,
+  shouldPublishCatalogVersion,
+} from './migrate-products-sanitize.mjs';
 
 function parseServiceAccount(raw, name) {
   if (!raw) {
@@ -132,6 +137,14 @@ for (const productDoc of internalProductsPreflight?.docs || []) {
 }
 
 let totalMigrated = 0;
+// Gravações reais de catálogo (fora de dry-run): decidem a publicação
+// da catalogVersion ao fim da migração (item 21, outro lado da trava).
+let wroteStoreSettings = false;
+let wroteStoreProducts = false;
+// Erro de qualquer etapa da migração: capturado (não lançado) pra
+// finalização protegida publicar a versão do que já foi gravado antes
+// de o erro ser reportado — ver a seção 6.
+let migrationError = null;
 
 try {
   // ─── 2. Transferir e Otimizar Arquivos Binários do Storage em WebP ─────────────
@@ -212,7 +225,9 @@ try {
     const settingsDoc = settingsPreflight;
 
     if (settingsDoc.exists) {
-      const data = normalizedStoreSettings;
+      // Trava do item 21: sem catalogVersion no payload, o merge preserva
+      // a versão monotônica de produção (a de dev poderia regredi-la).
+      const data = omitDestinationVersionFields(normalizedStoreSettings);
 
       console.log('✔ Configurações da Lojinha encontradas em Dev:');
       console.log(`  • Nome da Loja: "${data.catalogStoreName || data.name || data.businessName || 'Não definido'}"`);
@@ -230,6 +245,7 @@ try {
 
       if (!isDryRun) {
         await prodDb.collection('storeSettings').doc('public').set(data, { merge: true });
+        wroteStoreSettings = true;
         console.log('✅ Configurações completas (Banners, Rodapé, Header, URLs normalizadas) salvas em Produção!');
       } else {
         console.log('🟡 [Simulação] storeSettings/public NÃO foi gravado.');
@@ -261,7 +277,9 @@ try {
             throw new Error(`❌ Migração abortada: o produto ${doc.id} referencia path tombstonado.`);
           }
         }
-        const data = rawData;
+        // Trava do item 21: sem galleryRevision/catalogVersion no
+        // payload, o merge preserva os contadores de produção.
+        const data = omitDestinationVersionFields(rawData);
 
         console.log(`  [${idx + 1}/${snap.size}] ID: ${doc.id} | Nome: "${data.name || 'Sem nome'}" | Preço: R$ ${Number(data.price ?? 0).toFixed(2)} | Imagem: ${data.imageUrl ? 'Sim' : 'Não'}`);
 
@@ -273,6 +291,7 @@ try {
 
       if (!isDryRun) {
         await batch.commit();
+        wroteStoreProducts = true;
         console.log(`\n✅ Sucesso! ${snap.size} produtos da vitrine copiados para Produção (papelaria-dashboard).`);
       } else {
         console.log(`\n🟡 [Simulação] ${snap.size} produtos da vitrine listados. Nenhum produto foi gravado no banco.`);
@@ -315,13 +334,56 @@ try {
     }
   }
 
-  console.log('\n====================================================');
-  console.log(`🎉 Migração concluída! Total de itens processados: ${totalMigrated}`);
-  if (isDryRun) {
-    console.log('💡 DICA: Para aplicar em Produção, execute novamente desmarcando a opção Dry Run.');
-  }
-  console.log('====================================================');
 } catch (err) {
-  console.error('\n❌ Erro durante a migração:', err);
+  migrationError = err;
+}
+
+// ─── 6. Publicar catalogVersion monotônica do destino ─────────────────────
+// Outro lado da trava do item 21 (re-review da PR #505): a cópia omite
+// a versão de dev, mas sem publicar uma versão NOVA a borda segue na
+// mesma chave de cache e as vitrines abertas ignoram o token já
+// aplicado — o catálogo migrado ficaria invisível até outra escrita
+// qualquer bumpar. O incremento é calculado do valor atual DO
+// DESTINO, lido numa transação AGORA (estado final, já com todas as
+// gravações da migração e qualquer escrita concorrente), com a mesma
+// fórmula dos escritores do core/MCP. Uma única publicação, ao fim, e
+// só quando houve gravação real de catálogo; dry-run não publica.
+//
+// Finalização PROTEGIDA (re-review seguinte da PR #505): esta seção
+// roda fora do try das etapas, guiada pelas flags de escrita. Se uma
+// etapa POSTERIOR às gravações da vitrine falhar — ex.: o commit do
+// catálogo interno (products), que é independente —, settings e
+// storeProducts já estão commitados e nada é revertido; sem publicar,
+// as vitrines seguiriam ignorando o conteúdo migrado. Publicar aqui
+// NÃO mascara o erro: ele é reportado logo abaixo, com exit 1, e um
+// erro da própria publicação nunca substitui o erro original.
+if (shouldPublishCatalogVersion({ isDryRun, wroteSettings: wroteStoreSettings, wroteStoreProducts: wroteStoreProducts })) {
+  try {
+    const settingsRef = prodDb.collection('storeSettings').doc('public');
+    const publishedCatalogVersion = await prodDb.runTransaction(async (tx) => {
+      const current = await tx.get(settingsRef);
+      const next = nextDestinationCatalogVersion(current.data()?.catalogVersion, Date.now());
+      tx.set(settingsRef, { catalogVersion: next }, { merge: true });
+      return next;
+    });
+    console.log(`\n🔖 catalogVersion de Produção publicada: ${publishedCatalogVersion} (incremento monotônico calculado do destino).`);
+  } catch (publishErr) {
+    if (migrationError) {
+      console.warn(`⚠️ A publicação da catalogVersion falhou após o erro da migração: ${publishErr.message}`);
+    } else {
+      migrationError = publishErr;
+    }
+  }
+}
+
+if (migrationError) {
+  console.error('\n❌ Erro durante a migração:', migrationError);
   process.exit(1);
 }
+
+console.log('\n====================================================');
+console.log(`🎉 Migração concluída! Total de itens processados: ${totalMigrated}`);
+if (isDryRun) {
+  console.log('💡 DICA: Para aplicar em Produção, execute novamente desmarcando a opção Dry Run.');
+}
+console.log('====================================================');

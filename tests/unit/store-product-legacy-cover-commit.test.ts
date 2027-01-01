@@ -124,3 +124,45 @@ describe('Correção #499 P2 — capa legada crua preservada até o commit', () 
     expect(() => assertLegacyManagedGalleryImages(sent, { ...STORED })).not.toThrow();
   });
 });
+
+describe('Codex #505 — produto nascido só com imageUrl CANÔNICA: editar preservando a foto passa no core', () => {
+  const CANONICAL_ASSET_ID = '0123456789abcdef0123456789abcdef';
+  const CANONICAL_PATH = `store/products/store_product_prod1_asset-${CANONICAL_ASSET_ID}.webp`;
+  const CANONICAL_URL = `https://cdn.luisices.com.br/${CANONICAL_PATH}`;
+  const BORN = {
+    name: 'Produto nascido só com imageUrl',
+    price: 10,
+    userId: 'owner-1',
+    imageUrl: CANONICAL_URL,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (import.meta.env as any).VITE_STORAGE_CDN_URL = 'https://cdn.luisices.com.br';
+    mocks.captured.payload = null;
+    mocks.callable.mockImplementation(async (payload: any) => {
+      mocks.captured.payload = payload;
+      return { data: { success: true, productId: 'prod1', galleryRevision: 1, catalogVersion: 2 } };
+    });
+    mocks.getDoc.mockResolvedValue({ exists: () => true, data: () => ({ ...BORN }) });
+  });
+
+  it('trocar a capa preservando a foto gerenciada original: o payload é ACEITO pelo normalizeGallery real do core', async () => {
+    await firebaseStoreProductService.updateStoreProduct('prod1', { imageUrl: 'https://images.example/capa-nova.jpg' });
+    const sent = mocks.captured.payload.images;
+    expect(sent.map((image: any) => image.url)).toEqual([
+      'https://images.example/capa-nova.jpg',
+      CANONICAL_URL,
+    ]);
+    // A guarda que rejeitava: normalizeGallery recupera o storagePath da
+    // URL canônica e exige image.id === assetId do caminho. Com o id
+    // legacy-<hash> da normalização, o commit morria em invalid-argument.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { normalizeGallery } = require('../../functions/orders/storeProductGalleryCore.js');
+    let normalized: any;
+    expect(() => { normalized = normalizeGallery(sent, 'prod1'); }).not.toThrow();
+    const preserved = normalized.find((image: any) => image.url === CANONICAL_URL);
+    expect(preserved.id).toBe(CANONICAL_ASSET_ID);
+    expect(preserved.storagePath).toBe(CANONICAL_PATH);
+  });
+});

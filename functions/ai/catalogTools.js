@@ -3,6 +3,7 @@ const { CATALOG_PRODUCTS_RAW_LIMIT, CATALOG_LIST_LIMIT, STORE_PRODUCTS_RAW_LIMIT
 const { MAX_ORDER_ITEMS } = require('./repositories');
 const {
   handleCommitStoreProductGallery,
+  assertStorageObjectsExist,
   isPublicStorageUrlForPath,
   managedStoragePathFromUrl,
   parseCanonicalStoragePath,
@@ -25,19 +26,49 @@ function readIdempotentResult(snapshot, payloadHash) {
   return previous.result;
 }
 
-function normalizeStoredGalleryImages(product) {
+// Identidade canônica de uma foto a partir da URL: quando a URL é
+// gerenciada e o caminho é o canônico DESTE produto, a entry É o objeto
+// canônico — { assetId, storagePath } extraídos do caminho. Produto
+// nascido só com `imageUrl` (create do item 7) guarda a foto gerenciada
+// SEM entry: sem esta recuperação, a normalização a transformava em
+// `legacy-<hash>` com storagePath null, o normalizeGallery do core
+// recuperava o caminho da URL e REJEITAVA a entry porque o id não era o
+// assetId (invalid-argument) — trocar a capa preservando a foto original
+// era impossível (Codex #505). URL de OUTRO produto não parseia pro
+// productId e segue legada (o core rejeita no commit, como hoje).
+function canonicalGalleryIdentityFromUrl(url, productId) {
+  if (typeof url !== 'string' || typeof productId !== 'string' || !productId) return null;
+  const managedPath = managedStoragePathFromUrl(url);
+  if (!managedPath) return null;
+  const parsed = parseCanonicalStoragePath(managedPath, productId);
+  if (!parsed) return null;
+  return { assetId: parsed.assetId, storagePath: managedPath };
+}
+
+function normalizeStoredGalleryImages(product, productId) {
   const values = Array.isArray(product.images) ? product.images : [];
   const images = [];
   const seenUrls = new Set();
   const seenIds = new Set();
   for (const value of values) {
     let image = null;
-    if (typeof value === 'string' && value.startsWith('https://')) {
+    // SEM portão de prefixo — paridade EXATA com o front
+    // (firebaseStoreProductService.normalizeStoredGalleryImages): qualquer
+    // string vira candidata e o único filtro é o parse
+    // `new URL(url).protocol === 'https:'` abaixo, que normaliza o esquema.
+    // O antigo `startsWith('https://')` descartava formas que o front
+    // mantém ('HTTPS://…', ' https://… ', 'https:host') e a foto sumia da
+    // galeria commitada. A entry preserva a string ORIGINAL, como no front.
+    if (typeof value === 'string') {
       image = {
         id: `legacy-${crypto.createHash('sha256').update(value).digest('hex').slice(0, 24)}`,
         url: value,
         storagePath: null,
       };
+      const canonical = canonicalGalleryIdentityFromUrl(value, productId);
+      if (canonical) {
+        image = { id: canonical.assetId, url: value, storagePath: canonical.storagePath };
+      }
     } else if (value && typeof value === 'object' && !Array.isArray(value)
       && typeof value.id === 'string' && typeof value.url === 'string'
       && (typeof value.storagePath === 'string' || value.storagePath === null)) {
@@ -50,12 +81,38 @@ function normalizeStoredGalleryImages(product) {
     images.push(image);
     if (images.length === 6) break;
   }
-  if (!images.length && typeof product.imageUrl === 'string' && product.imageUrl.startsWith('https://')) {
-    images.push({
-      id: `legacy-${crypto.createHash('sha256').update(product.imageUrl).digest('hex').slice(0, 24)}`,
-      url: product.imageUrl,
-      storagePath: null,
-    });
+  // Capa efetiva = imageUrl ?? photoUrl (mesma regra do front,
+  // firebaseStoreProductService.normalizeStoredGalleryImages): sem objetos
+  // canônicos em `images`, a capa legada é promovida à frente — inclusive
+  // quando ela vive SÓ em photoUrl. Ignorar o photoUrl aqui fazia a troca
+  // de capa via MCP apagar a capa antiga em silêncio (o commit apaga o
+  // campo photoUrl) — Núcleo A, item 1.
+  const legacyCover = typeof product.imageUrl === 'string' ? product.imageUrl : product.photoUrl;
+  const hasCanonicalObjects = values.some((value) => value && typeof value === 'object' && !Array.isArray(value));
+  if (!hasCanonicalObjects && typeof legacyCover === 'string') {
+    try {
+      if (new URL(legacyCover).protocol === 'https:') {
+        const existingIndex = images.findIndex((image) => image.url === legacyCover);
+        let synthesizedCover = null;
+        if (existingIndex < 0) {
+          synthesizedCover = {
+            id: `legacy-${crypto.createHash('sha256').update(legacyCover).digest('hex').slice(0, 24)}`,
+            url: legacyCover,
+            storagePath: null,
+          };
+          // Capa que vive só em imageUrl/photoUrl de produto nascido sem
+          // galeria: se a URL é a canônica do produto, a entry promovida
+          // já nasce com a identidade canônica (Codex #505).
+          const canonical = canonicalGalleryIdentityFromUrl(legacyCover, productId);
+          if (canonical) {
+            synthesizedCover = { id: canonical.assetId, url: legacyCover, storagePath: canonical.storagePath };
+          }
+        }
+        const cover = images[existingIndex] || synthesizedCover;
+        if (existingIndex >= 0) images.splice(existingIndex, 1);
+        images.unshift(cover);
+      }
+    } catch { /* invalid legacy cover is omitted */ }
   }
   return images;
 }
@@ -88,11 +145,26 @@ function requireCatalogOrderPermission(scope, label) {
   fail('permission-denied', `Você não possui permissão para ${label}.`);
 }
 
-function bumpCatalogVersion(db, transaction) {
-  const settingsRef = typeof db.doc === 'function'
+function catalogSettingsRef(db) {
+  return typeof db.doc === 'function'
     ? db.doc('storeSettings/public')
     : db.collection('storeSettings').doc('public');
-  transaction.set(settingsRef, { catalogVersion: Date.now() }, { merge: true });
+}
+
+// Bump monotônico da Fase 1 — MESMO contrato do core da galeria
+// (storeProductGalleryCore): lê o existente DENTRO da transação e devolve
+// max(agora, existente + 1). O Date.now() puro anterior podia REGREDIR a
+// versão (relógio atrás de um max já publicado) ou repetir o token (duas
+// escritas no mesmo milissegundo), deixando a mudança invisível pra
+// vitrine em tempo real — Núcleo A, item 6. Chamar na fase de LEITURAS da
+// transação (antes de qualquer escrita) e gravar o valor devolvido junto
+// das demais escritas.
+async function readCatalogVersionBump(db, transaction) {
+  const settingsRef = catalogSettingsRef(db);
+  const snap = await transaction.get(settingsRef);
+  const data = snap.exists ? snap.data() || {} : {};
+  const existing = Number.isSafeInteger(data.catalogVersion) ? data.catalogVersion : 0;
+  return { settingsRef, catalogVersion: Math.max(Date.now(), existing + 1) };
 }
 
 function cleanString(value, max, label, { required = false } = {}) {
@@ -278,40 +350,51 @@ async function createStoreProduct(repos, args, scope) {
   const db = repos.db;
   const ref = db.collection('storeProducts').doc();
   const managedPath = imageUrl ? managedStoragePathFromUrl(imageUrl) : null;
-  let imageEntry = null;
-  if (imageUrl) {
-    if (managedPath === null) {
-      imageEntry = {
-        id: `mcp-${crypto.createHash('sha256').update(imageUrl).digest('hex').slice(0, 24)}`,
-        url: imageUrl,
-        storagePath: null,
-      };
-    } else {
-      const parsedPath = parseCanonicalStoragePath(managedPath, ref.id);
-      if (!parsedPath) {
-        fail('invalid-argument', 'URL gerenciada não pertence ao produto sendo criado.');
-      }
-      const expectedBucketName = repos.storageBucketName
-        || (typeof repos.storage?.bucket === 'function' ? repos.storage.bucket().name : undefined);
-      if (!isPublicStorageUrlForPath(imageUrl, managedPath, expectedBucketName)) {
-        fail('invalid-argument', 'URL gerenciada inválida para o bucket ou caminho do produto.');
-      }
-      imageEntry = {
+  if (imageUrl && managedPath !== null) {
+    const parsedPath = parseCanonicalStoragePath(managedPath, ref.id);
+    if (!parsedPath) {
+      fail('invalid-argument', 'URL gerenciada não pertence ao produto sendo criado.');
+    }
+    const expectedBucketName = repos.storageBucketName
+      || (typeof repos.storage?.bucket === 'function' ? repos.storage.bucket().name : undefined);
+    if (!isPublicStorageUrlForPath(imageUrl, managedPath, expectedBucketName)) {
+      fail('invalid-argument', 'URL gerenciada inválida para o bucket ou caminho do produto.');
+    }
+    // URL gerenciada precisa apontar pra um objeto REAL e íntegro — a
+    // mesma exigência que o commit da galeria faz (assertStorageObjectsExist
+    // do core). Sem isso o produto nascia com foto quebrada/estrangeira e a
+    // PRÓXIMA edição de galeria travava na entry pré-existente — Núcleo A,
+    // item 7. URL externa (sem caminho gerenciado) não valida objeto,
+    // como no front.
+    let storage = repos.storage || null;
+    if (!storage) {
+      try { storage = require('firebase-admin/storage').getStorage(); } catch { storage = null; }
+    }
+    if (!storage?.bucket) fail('failed-precondition', 'O armazenamento de imagens não está disponível.');
+    try {
+      await assertStorageObjectsExist(storage, ref.id, [{
         id: parsedPath.assetId,
         url: imageUrl,
         storagePath: managedPath,
-      };
+      }]);
+    } catch (error) {
+      if (error?.code === 'failed-precondition') {
+        fail('invalid-argument', 'A foto gerenciada não está disponível no Storage ou seus metadados não correspondem ao produto.');
+      }
+      throw error;
     }
   }
-  const images = imageEntry ? [imageEntry] : [];
   const payload = {
     name,
     price: price / 100,
     category: cleanString(args.category, 100, 'Categoria') || 'Geral',
     description: cleanString(args.description, 4000, 'Descrição') || '',
     ...(imageUrl ? { imageUrl } : {}),
-    images,
-    galleryRevision: 0,
+    // Nascimento igual ao do front (Núcleo A, item 7): SÓ imageUrl — sem
+    // `images` e sem `galleryRevision`. A galeria canônica nasce no
+    // primeiro commit, que grava os dois campos juntos; nascer com os dois
+    // aqui colocava o produto sob o regime estrito desde o nascimento,
+    // divergindo do front e da definição alinhada de canônico (item 8).
     leadTimeDays: args.leadTimeDays === undefined ? 5 : args.leadTimeDays,
     badge: cleanString(args.badge, 80, 'Selo') || null,
     isCustomizable: args.isCustomizable !== false,
@@ -338,8 +421,9 @@ async function createStoreProduct(repos, args, scope) {
         fail('failed-precondition', 'Esta foto já foi removida e não pode voltar à galeria.');
       }
     }
+    const bump = await readCatalogVersionBump(db, tx);
     tx.set(ref, payload);
-    bumpCatalogVersion(db, tx);
+    tx.set(bump.settingsRef, { catalogVersion: bump.catalogVersion }, { merge: true });
     const result = { success: true, productId: ref.id, status, active: payload.active };
     tx.set(idempotency.ref, { completed: true, payloadHash: idempotency.payloadHash, result, createdAt: now });
     return result;
@@ -381,27 +465,96 @@ async function updateStoreProduct(repos, args, scope) {
     const previousOperation = await idempotency.ref.get();
     const replay = readIdempotentResult(previousOperation, idempotency.payloadHash);
     if (replay) return replay;
+    // Recibo autoritativo do CORE antes de reler o produto (Núcleo A,
+    // itens 2+16): se uma tentativa anterior aplicou o commit da galeria
+    // mas o recibo MCP se perdeu (crash entre os dois), o resultado é
+    // reconstruído do recibo do core e o recibo MCP é regravado
+    // (backfill) — SEM tocar no produto. Reler o produto antes devolvia
+    // not-found quando ele era excluído depois do commit, mascarando um
+    // sucesso já consumado.
+    const coreOperationRef = typeof db.doc === 'function'
+      ? db.doc(`storeProductGalleryOperations/${scope.uid}_${idempotency.operationId}`)
+      : db.collection('storeProductGalleryOperations').doc(`${scope.uid}_${idempotency.operationId}`);
+    const coreOperation = await coreOperationRef.get();
+    if (coreOperation.exists) {
+      const previousCore = coreOperation.data() || {};
+      if (previousCore.payloadHash !== idempotency.payloadHash) {
+        fail('already-exists', 'Esta chave já foi usada com outros dados.');
+      }
+      if (previousCore.result) {
+        const result = { success: true, productId, ...(updates.status ? { status: updates.status, active: updates.active } : {}) };
+        await db.runTransaction(async (tx) => {
+          tx.set(idempotency.ref, { completed: true, payloadHash: idempotency.payloadHash, result, createdAt: new Date() });
+        });
+        return result;
+      }
+    }
     const requestedCover = updates.imageUrl;
     delete updates.imageUrl;
     const productSnap = await ref.get();
     if (!productSnap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
     const product = productSnap.data() || {};
-    const currentImages = normalizeStoredGalleryImages(product);
+    const currentImages = normalizeStoredGalleryImages(product, productId);
     let images;
     if (requestedCover) {
-      const current = currentImages.find((image) => image.url === requestedCover);
+      // Match de capa por EQUIVALÊNCIA de representação (Núcleo A,
+      // item 1): mesma URL exata OU mesmo caminho gerenciado
+      // (managedStoragePathFromUrl dos dois lados cobre crua do Firebase
+      // × CDN). A entry casada preserva a URL PERSISTIDA — criar uma
+      // entry mcp-<hash> pra mesma foto duplicava a galeria ou travava
+      // o update na guarda de legadas do core.
+      // As formas comparadas são APARADAS (trim) dos dois lados, como o
+      // isCover do front, que compara via toPublicCdnUrl (cdnUtils apara
+      // antes de comparar): depois que o normalize passou a preservar
+      // entries com espaços em paridade com o front, a entry externa
+      // ' https://… ' × pedido limpo não casava sem o trim e o commit
+      // duplicava a mesma foto na galeria (célula C1 da re-review).
+      // E o pedido entra no match TAMBÉM na forma CRUA aparada
+      // (args.imageUrl, antes do cleanImageUrl): o cleanImageUrl devolve
+      // parsed.toString(), que canonicaliza a URL (espaço interno vira
+      // '%20'), enquanto a URL externa persistida pode guardar o espaço
+      // LITERAL ('https://…/a b.jpg', preservada pelo normalize em
+      // paridade com o front) e caminho gerenciado de host externo é
+      // nulo — comparar só a forma limpa não casava a mesma foto pedida
+      // com o mesmo texto e o commit a DUPLICAVA (célula final do
+      // item 1). O front casa porque o isCover dele compara as formas
+      // cruas aparadas (toPublicCdnUrl em host externo devolve a string
+      // aparada, sem codificar). Equivalência final: forma crua aparada
+      // ∨ forma limpa aparada ∨ mesmo caminho gerenciado (de qualquer
+      // das formas). O que o cleanImageUrl GRAVA pra foto nova não muda
+      // — a correção é só no match.
+      const requestedTrimmed = requestedCover.trim();
+      const requestedRawTrimmed = typeof args.imageUrl === 'string' ? args.imageUrl.trim() : '';
+      const requestedPaths = new Set(
+        [requestedTrimmed, requestedRawTrimmed]
+          .map((form) => managedStoragePathFromUrl(form))
+          .filter((path) => path !== null && path !== ''),
+      );
+      const isSameCover = (image) => {
+        const candidate = image.url.trim();
+        if (candidate === requestedTrimmed || candidate === requestedRawTrimmed) return true;
+        if (!requestedPaths.size) return false;
+        const candidatePath = managedStoragePathFromUrl(candidate);
+        return candidatePath !== null && candidatePath !== '' && requestedPaths.has(candidatePath);
+      };
+      const current = currentImages.find(isSameCover);
       const nextCover = current || {
         id: `mcp-${crypto.createHash('sha256').update(requestedCover).digest('hex').slice(0, 24)}`,
         url: requestedCover,
         storagePath: null,
       };
-      images = [nextCover, ...currentImages.filter((image) => image.url !== requestedCover)].slice(0, 6);
+      images = [nextCover, ...currentImages.filter((image) => !isSameCover(image))].slice(0, 6);
     } else {
       images = currentImages.slice(1, 6);
     }
     const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;
     const hasOwnedStoragePaths = images.some((image) => image.storagePath !== null);
-    const storage = hasOwnedStoragePaths ? require('firebase-admin/storage').getStorage() : null;
+    // Mesmo padrão do create_store_product: o storage injetado nos
+    // repositórios tem precedência; o getStorage() global é o fallback
+    // do runtime das functions.
+    const storage = hasOwnedStoragePaths
+      ? (repos.storage || require('firebase-admin/storage').getStorage())
+      : null;
     await handleCommitStoreProductGallery({
       auth: { uid: scope.uid, token: { auth_time: 0 } },
       data: { productId, expectedGalleryRevision: revision, operationId: idempotency.operationId, images },
@@ -419,8 +572,9 @@ async function updateStoreProduct(repos, args, scope) {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
+    const bump = await readCatalogVersionBump(db, tx);
     tx.update(ref, updates);
-    bumpCatalogVersion(db, tx);
+    tx.set(bump.settingsRef, { catalogVersion: bump.catalogVersion }, { merge: true });
     return { success: true, productId, ...(updates.status ? { status: updates.status, active: updates.active } : {}) };
   });
 }
@@ -436,8 +590,9 @@ async function toggleStoreProductStatus(repos, args, scope) {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
+    const bump = await readCatalogVersionBump(db, tx);
     tx.update(ref, { status, active: status !== 'hidden', updatedAt: new Date() });
-    bumpCatalogVersion(db, tx);
+    tx.set(bump.settingsRef, { catalogVersion: bump.catalogVersion }, { merge: true });
     return { success: true, productId, status, active: status !== 'hidden' };
   });
 }

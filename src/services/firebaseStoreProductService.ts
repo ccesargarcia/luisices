@@ -39,6 +39,45 @@ function stableLegacyGalleryId(url: string): string {
   return `legacy-${hash.toString(16).padStart(16, '0')}`;
 }
 
+/** Caminho gerenciado de uma URL pública (CDN próprio ou Firebase Storage); null fora dos hosts gerenciados. Espelha managedStoragePathFromUrl do core da galeria. */
+function managedStoragePathFromUrl(value: string): string | null {
+  let url: URL;
+  try { url = new URL(value); } catch { return null; }
+  const hostname = url.hostname.toLowerCase().replace(/\.+$/, '');
+  if (hostname === 'cdn.luisices.com.br' || hostname === 'cdn-dev.luisices.com.br') {
+    try { return decodeURIComponent(url.pathname.replace(/^\/+/, '')); } catch { return ''; }
+  }
+  if (hostname === 'firebasestorage.googleapis.com') {
+    const match = url.pathname.match(/\/o\/(.+)$/);
+    if (!match) return '';
+    try { return decodeURIComponent(match[1]); } catch { return ''; }
+  }
+  return null;
+}
+
+/**
+ * Identidade canônica de uma foto a partir da URL: caminho gerenciado
+ * canônico DESTE produto → { assetId, storagePath }. Produto nascido só
+ * com `imageUrl` (ex.: create via MCP) guarda a foto gerenciada sem
+ * entry: sem esta recuperação, a normalização a transformava em
+ * `legacy-<hash>` com storagePath null, o normalizeGallery do core
+ * recuperava o caminho da URL e REJEITAVA a entry porque o id não era o
+ * assetId (invalid-argument) — editar a galeria preservando a foto
+ * original era impossível (Codex #505). URL de outro produto não
+ * parseia pro productId e segue legada (o core rejeita, como hoje).
+ */
+function canonicalGalleryIdentityFromUrl(
+  url: string,
+  productId: string,
+): { assetId: string; storagePath: string } | null {
+  if (!productId) return null;
+  const managedPath = managedStoragePathFromUrl(url);
+  if (!managedPath) return null;
+  const match = managedPath.match(/^store\/products\/store_product_([A-Za-z0-9_-]{1,128})_asset-([a-f0-9]{32})\.webp$/);
+  if (!match || match[1] !== productId) return null;
+  return { assetId: match[2], storagePath: managedPath };
+}
+
 function sameCreatePayload(existing: Record<string, any>, payload: Record<string, any>): boolean {
   return Object.entries(payload)
     .filter(([key]) => !['createdAt', 'updatedAt', 'imageUrl', 'images', 'galleryRevision'].includes(key))
@@ -56,6 +95,23 @@ export interface StoreProductGalleryCommitResult {
   productId: string;
   galleryRevision: number;
   catalogVersion: number;
+}
+
+/**
+ * Intenção de salvamento da galeria (Núcleo A, item 15): o chamador gera
+ * o operationId e congela o payload-alvo (lista `images` pretendida +
+ * revisão base) quando um salvamento com galeria COMEÇA. Retries da
+ * MESMA intenção reenviam exatamente este commit — o recibo do core
+ * (storeProductGalleryOperations) responde sem reaplicar — em vez de
+ * reler o produto e reconstruir a lista do estado atual (a reconstrução
+ * relativa fazia o retry de uma remoção de capa apagar a foto seguinte).
+ * Qualquer edição na galeria ou sucesso encerra a intenção: o próximo
+ * salvamento prepara uma intenção nova.
+ */
+export interface StoreProductGallerySaveIntent {
+  operationId: string;
+  expectedGalleryRevision: number;
+  images: StoreProductGalleryImage[];
 }
 
 export interface StoreProductAiSuggestion {
@@ -109,7 +165,7 @@ class FirebaseStoreProductService {
   }
 
   private mapDoc(id: string, data: Record<string, any>): StoreProduct {
-    const images = this.normalizeStoredGalleryImages(data);
+    const images = this.normalizeStoredGalleryImages(data, id);
     return {
       id,
       name: data.name || '',
@@ -259,7 +315,7 @@ class FirebaseStoreProductService {
     };
   }
 
-  private normalizeStoredGalleryImages(product: Record<string, any>): StoreProductGalleryImage[] {
+  private normalizeStoredGalleryImages(product: Record<string, any>, productId?: string): StoreProductGalleryImage[] {
     const rawImages = Array.isArray(product.images) ? product.images : [];
     const images: StoreProductGalleryImage[] = [];
     const seenUrls = new Set<string>();
@@ -272,6 +328,10 @@ class FirebaseStoreProductService {
         // pra CDN aqui reescreveria a capa e o commit seria rejeitado como
         // "remoção de legada" (achado #499 P2). CDN é só exibição (mapDoc).
         image = { id: stableLegacyGalleryId(value), url: value, storagePath: null };
+        const canonical = productId ? canonicalGalleryIdentityFromUrl(value, productId) : null;
+        if (canonical) {
+          image = { id: canonical.assetId, url: value, storagePath: canonical.storagePath };
+        }
       } else if (value && typeof value === 'object' && !Array.isArray(value)
         && typeof value.id === 'string' && typeof value.url === 'string'
         && (typeof value.storagePath === 'string' || value.storagePath === null)) {
@@ -291,7 +351,18 @@ class FirebaseStoreProductService {
       try {
         if (new URL(url).protocol === 'https:') {
           const existingIndex = images.findIndex((image) => image.url === url);
-          const cover = images[existingIndex] || { id: stableLegacyGalleryId(url), url, storagePath: null };
+          let synthesizedCover: StoreProductGalleryImage | null = null;
+          if (existingIndex < 0) {
+            synthesizedCover = { id: stableLegacyGalleryId(url), url, storagePath: null };
+            // Capa que vive só em imageUrl/photoUrl de produto nascido
+            // sem galeria: se a URL é a canônica do produto, a entry
+            // promovida já nasce com a identidade canônica (Codex #505).
+            const canonical = productId ? canonicalGalleryIdentityFromUrl(url, productId) : null;
+            if (canonical) {
+              synthesizedCover = { id: canonical.assetId, url, storagePath: canonical.storagePath };
+            }
+          }
+          const cover = images[existingIndex] || synthesizedCover!;
           if (existingIndex >= 0) images.splice(existingIndex, 1);
           images.unshift(cover);
         }
@@ -414,11 +485,11 @@ class FirebaseStoreProductService {
     }
   }
 
-  async updateStoreProductWithPhoto(id: string, changes: Partial<StoreProduct>, file: File): Promise<string> {
+  async updateStoreProductWithPhoto(id: string, changes: Partial<StoreProduct>, file: File, galleryIntent?: StoreProductGallerySaveIntent): Promise<string> {
     this.validateStoreProductPayload(changes, false);
     const imageUrl = await firebaseStorageService.uploadStoreProductPhoto(file, id);
     try {
-      await this.updateStoreProduct(id, { ...changes, imageUrl });
+      await this.updateStoreProduct(id, { ...changes, imageUrl }, galleryIntent);
       return imageUrl;
     } catch (error) {
       if (this.isDefinitiveWriteRejection(error)) {
@@ -432,7 +503,36 @@ class FirebaseStoreProductService {
     }
   }
 
-  async updateStoreProduct(id: string, changes: Partial<StoreProduct>): Promise<void> {
+  /**
+   * Prepara a intenção de salvamento da galeria para uma troca/remoção de
+   * capa: lê o produto UMA vez e congela { operationId, revisão base,
+   * lista-alvo }. É a ÚNICA leitura que monta a lista — retries reusam a
+   * intenção devolvida (ver StoreProductGallerySaveIntent).
+   */
+  async prepareStoreProductGallerySaveIntent(id: string, imageUrl: string | null): Promise<StoreProductGallerySaveIntent> {
+    const productSnapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
+    if (!productSnapshot.exists()) throw new Error('Produto da vitrine não encontrado.');
+    const product = productSnapshot.data();
+    const currentImages = this.normalizeStoredGalleryImages(product, id);
+    const normalizedCover = typeof imageUrl === 'string' ? toPublicCdnUrl(imageUrl) : null;
+    // A capa pode chegar na forma CDN enquanto a foto persistida está na
+    // URL crua (ou vice-versa): o casamento é pela forma CDN (chave de
+    // equivalência), mas a entrada encontrada mantém a URL PERSISTIDA —
+    // é ela que a function confere no commit.
+    const isCover = (image: StoreProductGalleryImage) => normalizedCover !== null
+      && toPublicCdnUrl(image.url) === normalizedCover;
+    const images = normalizedCover
+      ? [
+        currentImages.find(isCover)
+          || { id: `external-${secureRandomId(24)}`, url: normalizedCover, storagePath: null },
+        ...currentImages.filter((image) => !isCover(image)),
+      ].slice(0, 6)
+      : currentImages.slice(1, 6);
+    const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;
+    return { operationId: secureRandomId(32), expectedGalleryRevision: revision, images };
+  }
+
+  async updateStoreProduct(id: string, changes: Partial<StoreProduct>, galleryIntent?: StoreProductGallerySaveIntent): Promise<void> {
     this.validateStoreProductPayload(changes, false);
     const { id: _id, createdAt: _ca, imageUrl, ...rest } = changes as any;
     const sanitized: Record<string, any> = {};
@@ -455,26 +555,12 @@ class FirebaseStoreProductService {
       await batch.commit();
     }
     if (imageUrl !== undefined) {
-      const productSnapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
-      if (!productSnapshot.exists()) throw new Error('Produto da vitrine não encontrado.');
-      const product = productSnapshot.data();
-      const currentImages = this.normalizeStoredGalleryImages(product);
-      const normalizedCover = typeof imageUrl === 'string' ? toPublicCdnUrl(imageUrl) : null;
-      // A capa pode chegar na forma CDN enquanto a foto persistida está na
-      // URL crua (ou vice-versa): o casamento é pela forma CDN (chave de
-      // equivalência), mas a entrada encontrada mantém a URL PERSISTIDA —
-      // é ela que a function confere no commit.
-      const isCover = (image: StoreProductGalleryImage) => normalizedCover !== null
-        && toPublicCdnUrl(image.url) === normalizedCover;
-      const images = normalizedCover
-        ? [
-          currentImages.find(isCover)
-            || { id: `external-${secureRandomId(24)}`, url: normalizedCover, storagePath: null },
-          ...currentImages.filter((image) => !isCover(image)),
-        ].slice(0, 6)
-        : currentImages.slice(1, 6);
-      const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;
-      await this.commitStoreProductGallery(id, revision, images, secureRandomId(32), sanitized);
+      // Com intenção, o commit é EXATAMENTE o payload congelado — sem
+      // reler nem reconstruir (item 15). Sem intenção, a intenção é
+      // preparada agora, a partir de uma única leitura.
+      const intent = galleryIntent
+        ?? await this.prepareStoreProductGallerySaveIntent(id, typeof imageUrl === 'string' ? imageUrl : null);
+      await this.commitStoreProductGallery(id, intent.expectedGalleryRevision, intent.images, intent.operationId, sanitized);
     }
   }
 
@@ -578,7 +664,7 @@ class FirebaseStoreProductService {
       if (!snapshot.exists()) throw new Error('Produto da vitrine não encontrado.');
       const data = snapshot.data();
       const legacyUrl = typeof data.imageUrl === 'string' ? data.imageUrl : undefined;
-      const currentImages = this.normalizeStoredGalleryImages({ ...data, imageUrl: legacyUrl });
+      const currentImages = this.normalizeStoredGalleryImages({ ...data, imageUrl: legacyUrl }, productId);
       const images = [uploaded, ...currentImages.filter((image) => image.url !== uploaded.url)].slice(0, 6);
       const revision = Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0 ? data.galleryRevision : 0;
       pending.commitInput = { revision, images };

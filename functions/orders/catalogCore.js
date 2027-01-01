@@ -68,10 +68,13 @@ function publicGalleryImage(value) {
 
 function normalizePublicGallery(data) {
   const rawImages = Array.isArray(data.images) ? data.images : [];
-  const hasCanonicalObjects = rawImages.some((image) => image && typeof image === 'object' && !Array.isArray(image));
-  const hasCanonicalGallery = hasCanonicalObjects || (
-    Array.isArray(data.images) && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0
-  );
+  // Definição ÚNICA de galeria canônica (Núcleo A, item 8 — alinhada com
+  // firestore.rules): canônico ⟺ `images` é array E `galleryRevision` é
+  // inteiro ≥ 0 válido. Os dois campos nascem juntos (create do front/MCP)
+  // e são gravados juntos (commit da galeria); doc com um só dos dois é
+  // LEGADO e a capa imageUrl/photoUrl volta a ser candidata da galeria.
+  const hasCanonicalGallery = Array.isArray(data.images)
+    && Number.isSafeInteger(data.galleryRevision) && data.galleryRevision >= 0;
   const imageUrl = typeof data.imageUrl === 'string' ? data.imageUrl.trim() : '';
   const photoUrl = typeof data.photoUrl === 'string' ? data.photoUrl.trim() : '';
   const candidates = hasCanonicalGallery

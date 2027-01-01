@@ -587,4 +587,72 @@ describe('catalogPropagationController (Fase 3 — fail-first)', () => {
 
     controller.dispose();
   });
+
+  it('(10) (Núcleo A item 19) track com leitura que NUNCA assenta cai em unconfirmed recuperável após o teto — e o retry posterior confirma', async () => {
+    const { createCatalogPropagationController, READ_TIMEOUT_MS } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    let readImpl: () => Promise<CatalogVersionToken | null> = () => new Promise(() => {});
+    const readTargetVersion = vi.fn(() => readImpl());
+    const probeEdgeVersion = vi.fn<(v: CatalogVersionToken) => Promise<CatalogVersionToken | null>>()
+      .mockImplementation(async (v) => v);
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion,
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    const trackPromise = controller.track('p12', { kind: 'single', label: 'Garrafa' });
+    // Antes do teto: segue propagando, preso na leitura.
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
+    expect(controller.getEntries().p12).toMatchObject({ status: 'propagating' });
+
+    // No teto, a leitura é tratada como falhada: unconfirmed recuperável.
+    await vi.advanceTimersByTimeAsync(1);
+    await trackPromise;
+    expect(controller.getEntries().p12).toMatchObject({
+      status: 'unconfirmed',
+      expectedVersion: null,
+      retrying: false,
+    });
+
+    // Com a leitura saudável, o retry recupera a versão e confirma.
+    readImpl = async () => 999;
+    await controller.retry('p12');
+    expect(controller.getEntries().p12).toMatchObject({ status: 'confirmed', expectedVersion: 999 });
+
+    controller.dispose();
+  });
+
+  it('(11) (Núcleo A item 19) retry com sonda pendurada libera o botão após o teto (retrying volta a false)', async () => {
+    const { createCatalogPropagationController, READ_TIMEOUT_MS, TIMEOUT_MS } = await import(
+      '../../src/app/utils/catalogPropagationController'
+    );
+
+    let probeImpl: (v: CatalogVersionToken) => Promise<CatalogVersionToken | null> = async () => null;
+    const probeEdgeVersion = vi.fn((v: CatalogVersionToken) => probeImpl(v));
+
+    const controller = createCatalogPropagationController({
+      readTargetVersion: vi.fn().mockResolvedValue(555),
+      probeEdgeVersion,
+      onChange: () => {},
+    });
+
+    await controller.track('p13', { kind: 'single', label: 'Botton' });
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(controller.getEntries().p13).toMatchObject({ status: 'unconfirmed', retrying: false });
+
+    // A sonda do retry nunca assenta (getDoc/fetch offline pendurado).
+    probeImpl = () => new Promise(() => {});
+    const retryPromise = controller.retry('p13');
+    expect(controller.getEntries().p13).toMatchObject({ status: 'unconfirmed', retrying: true });
+
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+    await retryPromise;
+    expect(controller.getEntries().p13).toMatchObject({ status: 'unconfirmed', retrying: false });
+
+    controller.dispose();
+  });
 });

@@ -285,6 +285,9 @@ export function PublicCatalog() {
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [loadingSettings, setLoadingSettings] = useState<boolean>(() => !initialStoreSnapshot.hasInitial);
   const [catalogLoadError, setCatalogLoadError] = useState(false);
+  // Retry da carga do catálogo (Núcleo A, item 18): o controlador vive
+  // dentro do efeito de carga; o botão "tentar de novo" chama por esta ref.
+  const catalogRetryRef = useRef<(() => void) | null>(null);
 
   // Limpeza de caches obsoletos de produtos no localStorage
   useEffect(() => {
@@ -858,6 +861,10 @@ export function PublicCatalog() {
 
     const controller = createCatalogRefreshController({
       fetchInitial: getPublicCatalogSnapshot,
+      // Retry manual ("tentar de novo") NÃO pode reusar a promise
+      // memoizada de getPublicCatalogSnapshot: ela retém a rejeição e a
+      // nova tentativa nem contataria a borda restaurada (Codex #505).
+      fetchInitialRetry: () => fetchPublicCatalogSnapshotFresh(),
       fetchInitialFallback: async () => {
         const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
         const paired = await firebaseCatalogOrderService.getPublicCatalogProductsWithVersion();
@@ -888,6 +895,11 @@ export function PublicCatalog() {
       isMounted: () => isMounted,
     });
 
+    catalogRetryRef.current = () => {
+      setCatalogLoadError(false);
+      setLoadingProducts(true);
+      void controller.retryInitialLoad();
+    };
     void controller.startInitialLoad();
 
     const unsubscribeVersion = subscribeCatalogVersion(
@@ -916,6 +928,7 @@ export function PublicCatalog() {
 
     return () => {
       isMounted = false;
+      catalogRetryRef.current = null;
       unsubscribeVersion();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
@@ -2104,7 +2117,14 @@ export function PublicCatalog() {
           }>
             {catalogLoadError && products.length > 0 && (
               <div className="col-span-full rounded-xl border border-amber-300/70 bg-amber-50/90 px-4 py-3 text-sm text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100" role="status">
-                Exibindo os produtos carregados anteriormente. Aguarde alguns instantes e atualize a página para tentar novamente.
+                Exibindo os produtos carregados anteriormente.
+                <button
+                  type="button"
+                  onClick={() => catalogRetryRef.current?.()}
+                  className="ml-2 font-semibold underline underline-offset-2 cursor-pointer"
+                >
+                  Tentar de novo
+                </button>
               </div>
             )}
             {loadingProducts && products.length === 0 ? (
@@ -2383,11 +2403,20 @@ export function PublicCatalog() {
               </p>
               <p className="text-xs text-stone-400 mt-1">
                 {catalogLoadError && products.length === 0
-                  ? 'A conexão pode estar temporariamente limitada. Aguarde um pouco e atualize a página.'
+                  ? 'A conexão pode estar temporariamente limitada.'
                   : products.length === 0
                   ? 'Os produtos marcados como públicos no painel aparecerão aqui.'
                   : 'Tente buscar por outros termos ou selecione "Todos os produtos".'}
               </p>
+              {catalogLoadError && products.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => catalogRetryRef.current?.()}
+                  className="mt-4 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--store-primary,#613d3e)] text-white cursor-pointer"
+                >
+                  Tentar de novo
+                </button>
+              )}
               {products.length > 0 && (searchQuery || !isAllCategories) && (
                 <button
                   onClick={() => { setSearchQuery(''); clearCategories(); }}
