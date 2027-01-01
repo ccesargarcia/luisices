@@ -1,15 +1,15 @@
 # Desempenho e experiência da loja pública
 
 - **ID:** `storefront-mobile-performance`
-- **Status:** H1–H3 implementadas localmente e aprovadas; H4/H5 auditadas localmente; H6 aguarda PSI pós-publicação
+- **Status:** H1–H3 mergeadas em `develop` e publicadas em Dev; H4/H5 auditadas; ajuste visual aprovado localmente e em preparação de PR para `develop`; comparação PSI de produção pendente
 - **Atualizado em:** 2027-01-01
 - **Referências:** [BannerCarousel](../../../src/app/components/catalog/BannerCarousel.tsx), [PublicCatalog](../../../src/app/pages/PublicCatalog.tsx), [PageSpeed Insights mobile](https://pagespeed.web.dev/analysis/https-loja-luisices-com-br/kmf0ql5q497x47lfpnrs1t?hl=pt_BR&form_factor=mobile)
 
 ## Contexto e decisão
 
-A medição móvel disponível aponta performance 86, LCP 3,3 s, TBT 220 ms, TTI 9,7 s e CLS 0. O banner é o elemento LCP e a auditoria estima economia de aproximadamente 81 KiB nas imagens. O relatório também mostra carga de Firebase, gráficos, GTM e Sentry na rota pública, CSS bloqueante e eventos de timeout/404 que ainda precisam ser atribuídos à versão atual.
+A medição PSI mobile mais recente de Dev (2027-01-01) aponta performance 80, LCP 4,8 s, FCP 1,1 s, TBT 0 ms e CLS 0,051. O primeiro banner é o elemento LCP; a requisição não é descoberta no HTML inicial e acumula cerca de 2,2 s de atraso. A auditoria estima 353 KiB de economia nas imagens e 202 KiB de JavaScript não usado. SEO 69 reflete `x-robots-tag: noindex, nofollow, noarchive`, esperado em Dev. [Relatório PSI mobile de Dev](https://pagespeed.web.dev/analysis/https-loja-dev-luisices-com-br/h1ng1wcn9rrhondbfb8rni?form_factor=mobile).
 
-Decisão visual aprovada: opção A — conservar a arte integral existente, sem recorte ou redesign; entregar uma variante proporcional menor em telas estreitas. A variante é opcional no contrato para que banners antigos continuem funcionando com a imagem original. Nenhum fallback genérico deve substituir arte ausente ou quebrada.
+Decisão visual aprovada: conservar a arte integral, sem recorte, e usar variante proporcional menor em telas estreitas. Como as proporções persistidas variam, a imagem pode não preencher a caixa do carrossel; o contêiner não deve pintar gradiente por trás, pois essa diferença aparece como bordas em volta da arte. Banners antigos continuam usando `imageUrl`; nenhum fallback genérico substitui arte ausente ou quebrada.
 
 ## Histórias
 
