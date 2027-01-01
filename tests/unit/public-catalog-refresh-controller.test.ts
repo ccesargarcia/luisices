@@ -733,4 +733,56 @@ describe('publicCatalogRefreshController (Fase 2B)', () => {
     );
     expect(controller.getAppliedVersion()).toBe(9);
   });
+
+  it('(l) (Codex #505) retry manual NÃO reutiliza a promise rejeitada memoizada da carga inicial', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+
+    const applySnapshot = vi.fn();
+    const onInitialError = vi.fn();
+    // fetchInitial memoizado como o getPublicCatalogSnapshot de produção:
+    // a primeira promise é retida pra sempre — se ela rejeita, toda
+    // chamada seguinte devolve a MESMA rejeição sem tocar na rede.
+    let networkCalls = 0;
+    let memoized: Promise<PublicCatalogSnapshot> | null = null;
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>(() => {
+      if (!memoized) {
+        networkCalls += 1;
+        memoized = Promise.reject(new Error('borda fora do ar'));
+      }
+      return memoized;
+    });
+    // Requisição NÃO memoizada (fetchPublicCatalogSnapshotFresh): cada
+    // tentativa manual busca de verdade.
+    const fetchInitialRetry = vi.fn<() => Promise<PublicCatalogSnapshot>>(async () => {
+      networkCalls += 1;
+      return { products: [{ id: 'p9' }], catalogVersion: 33 };
+    });
+    const fetchFresh = vi.fn<(version: unknown) => Promise<PublicCatalogSnapshot>>();
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchInitialRetry,
+      fetchFresh,
+      applySnapshot,
+      onInitialError,
+      isMounted: () => true,
+    });
+
+    await controller.startInitialLoad();
+    expect(onInitialError).toHaveBeenCalledTimes(1);
+    expect(applySnapshot).not.toHaveBeenCalled();
+    expect(networkCalls).toBe(1);
+
+    await controller.retryInitialLoad();
+    // O retry foi à rede de novo PELA requisição fresh (não pela promise
+    // memoizada rejeitada) e a vitrine recuperou.
+    expect(fetchInitialRetry).toHaveBeenCalledTimes(1);
+    expect(networkCalls).toBe(2);
+    expect(applySnapshot).toHaveBeenCalledTimes(1);
+    expect(applySnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({ catalogVersion: 33 }),
+      33,
+    );
+    expect(controller.getAppliedVersion()).toBe(33);
+  });
 });

@@ -861,6 +861,10 @@ export function PublicCatalog() {
 
     const controller = createCatalogRefreshController({
       fetchInitial: getPublicCatalogSnapshot,
+      // Retry manual ("tentar de novo") NÃO pode reusar a promise
+      // memoizada de getPublicCatalogSnapshot: ela retém a rejeição e a
+      // nova tentativa nem contataria a borda restaurada (Codex #505).
+      fetchInitialRetry: () => fetchPublicCatalogSnapshotFresh(),
       fetchInitialFallback: async () => {
         const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
         const paired = await firebaseCatalogOrderService.getPublicCatalogProductsWithVersion();

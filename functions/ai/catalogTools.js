@@ -26,7 +26,26 @@ function readIdempotentResult(snapshot, payloadHash) {
   return previous.result;
 }
 
-function normalizeStoredGalleryImages(product) {
+// Identidade canônica de uma foto a partir da URL: quando a URL é
+// gerenciada e o caminho é o canônico DESTE produto, a entry É o objeto
+// canônico — { assetId, storagePath } extraídos do caminho. Produto
+// nascido só com `imageUrl` (create do item 7) guarda a foto gerenciada
+// SEM entry: sem esta recuperação, a normalização a transformava em
+// `legacy-<hash>` com storagePath null, o normalizeGallery do core
+// recuperava o caminho da URL e REJEITAVA a entry porque o id não era o
+// assetId (invalid-argument) — trocar a capa preservando a foto original
+// era impossível (Codex #505). URL de OUTRO produto não parseia pro
+// productId e segue legada (o core rejeita no commit, como hoje).
+function canonicalGalleryIdentityFromUrl(url, productId) {
+  if (typeof url !== 'string' || typeof productId !== 'string' || !productId) return null;
+  const managedPath = managedStoragePathFromUrl(url);
+  if (!managedPath) return null;
+  const parsed = parseCanonicalStoragePath(managedPath, productId);
+  if (!parsed) return null;
+  return { assetId: parsed.assetId, storagePath: managedPath };
+}
+
+function normalizeStoredGalleryImages(product, productId) {
   const values = Array.isArray(product.images) ? product.images : [];
   const images = [];
   const seenUrls = new Set();
@@ -46,6 +65,10 @@ function normalizeStoredGalleryImages(product) {
         url: value,
         storagePath: null,
       };
+      const canonical = canonicalGalleryIdentityFromUrl(value, productId);
+      if (canonical) {
+        image = { id: canonical.assetId, url: value, storagePath: canonical.storagePath };
+      }
     } else if (value && typeof value === 'object' && !Array.isArray(value)
       && typeof value.id === 'string' && typeof value.url === 'string'
       && (typeof value.storagePath === 'string' || value.storagePath === null)) {
@@ -70,11 +93,22 @@ function normalizeStoredGalleryImages(product) {
     try {
       if (new URL(legacyCover).protocol === 'https:') {
         const existingIndex = images.findIndex((image) => image.url === legacyCover);
-        const cover = images[existingIndex] || {
-          id: `legacy-${crypto.createHash('sha256').update(legacyCover).digest('hex').slice(0, 24)}`,
-          url: legacyCover,
-          storagePath: null,
-        };
+        let synthesizedCover = null;
+        if (existingIndex < 0) {
+          synthesizedCover = {
+            id: `legacy-${crypto.createHash('sha256').update(legacyCover).digest('hex').slice(0, 24)}`,
+            url: legacyCover,
+            storagePath: null,
+          };
+          // Capa que vive só em imageUrl/photoUrl de produto nascido sem
+          // galeria: se a URL é a canônica do produto, a entry promovida
+          // já nasce com a identidade canônica (Codex #505).
+          const canonical = canonicalGalleryIdentityFromUrl(legacyCover, productId);
+          if (canonical) {
+            synthesizedCover = { id: canonical.assetId, url: legacyCover, storagePath: canonical.storagePath };
+          }
+        }
+        const cover = images[existingIndex] || synthesizedCover;
         if (existingIndex >= 0) images.splice(existingIndex, 1);
         images.unshift(cover);
       }
@@ -460,7 +494,7 @@ async function updateStoreProduct(repos, args, scope) {
     const productSnap = await ref.get();
     if (!productSnap.exists) fail('not-found', 'Produto da vitrine não encontrado.');
     const product = productSnap.data() || {};
-    const currentImages = normalizeStoredGalleryImages(product);
+    const currentImages = normalizeStoredGalleryImages(product, productId);
     let images;
     if (requestedCover) {
       // Match de capa por EQUIVALÊNCIA de representação (Núcleo A,
@@ -515,7 +549,12 @@ async function updateStoreProduct(repos, args, scope) {
     }
     const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;
     const hasOwnedStoragePaths = images.some((image) => image.storagePath !== null);
-    const storage = hasOwnedStoragePaths ? require('firebase-admin/storage').getStorage() : null;
+    // Mesmo padrão do create_store_product: o storage injetado nos
+    // repositórios tem precedência; o getStorage() global é o fallback
+    // do runtime das functions.
+    const storage = hasOwnedStoragePaths
+      ? (repos.storage || require('firebase-admin/storage').getStorage())
+      : null;
     await handleCommitStoreProductGallery({
       auth: { uid: scope.uid, token: { auth_time: 0 } },
       data: { productId, expectedGalleryRevision: revision, operationId: idempotency.operationId, images },

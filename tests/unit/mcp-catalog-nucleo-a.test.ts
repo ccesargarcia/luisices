@@ -508,3 +508,65 @@ describe('Núcleo A — item 7: create_store_product nasce como o front e valida
     expect(created).not.toHaveProperty('galleryRevision');
   });
 });
+
+describe('Codex #505 — produto nascido só com imageUrl canônica: editar a capa preservando a foto COMMITA', () => {
+  const ASSET_ID = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const MANAGED_PATH = `store/products/store_product_new-prod-1_asset-${ASSET_ID}.webp`;
+  const MANAGED_URL = `https://cdn.luisices.com.br/${MANAGED_PATH}`;
+  const BUCKET = 'papelaria-dashboard.firebasestorage.app';
+
+  function makeStorage(metadataByPath: Map<string, any>) {
+    return {
+      bucket: () => ({
+        name: BUCKET,
+        file: (path: string) => ({
+          getMetadata: async () => {
+            if (!metadataByPath.has(path)) {
+              throw Object.assign(new Error('object not found'), { code: 404 });
+            }
+            return [metadataByPath.get(path)];
+          },
+        }),
+      }),
+    };
+  }
+
+  it('create-then-edit: a foto gerenciada original é preservada como entry canônica (antes: invalid-argument)', async () => {
+    const { db, records } = seedGalleryDb();
+    const storage = makeStorage(new Map([[MANAGED_PATH, {
+      contentType: 'image/webp',
+      metadata: { productId: 'new-prod-1', assetId: ASSET_ID, userId: 'u' },
+    }]]));
+    const executor = new AiToolsExecutor({ db, storage, storageBucketName: BUCKET });
+
+    const created = await executor.executeCreateStoreProduct({
+      name: 'Nascido MCP', price: 10, imageUrl: MANAGED_URL,
+      idempotencyKey: 'codex505-create-1', confirmed: true,
+    }, EDIT_SCOPE);
+    expect(created).toMatchObject({ success: true, productId: 'new-prod-1' });
+    // Nascimento continua SÓ com imageUrl (contrato do item 7 preservado).
+    const born = records.get('storeProducts/new-prod-1');
+    expect(born).not.toHaveProperty('images');
+    expect(born).not.toHaveProperty('galleryRevision');
+
+    // Troca a capa por uma foto nova, preservando a gerenciada original.
+    const updated = await executor.executeUpdateStoreProduct({
+      productId: 'new-prod-1', imageUrl: 'https://images.example/capa-nova.jpg',
+      idempotencyKey: 'codex505-update-1', confirmed: true,
+    }, EDIT_SCOPE);
+    expect(updated).toMatchObject({ success: true, productId: 'new-prod-1' });
+
+    const product = records.get('storeProducts/new-prod-1');
+    expect(product.imageUrl).toBe('https://images.example/capa-nova.jpg');
+    expect(product.galleryRevision).toBe(1);
+    expect(product.images.map((image: any) => image.url)).toEqual([
+      'https://images.example/capa-nova.jpg',
+      MANAGED_URL,
+    ]);
+    // A foto original NÃO virou legacy-<hash>: a normalização recuperou a
+    // identidade canônica (assetId + storagePath do caminho da URL).
+    const preserved = product.images[1];
+    expect(preserved.id).toBe(ASSET_ID);
+    expect(preserved.storagePath).toBe(MANAGED_PATH);
+  });
+});

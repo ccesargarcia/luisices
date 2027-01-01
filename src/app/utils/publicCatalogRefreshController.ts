@@ -6,6 +6,14 @@ import {
 
 export interface CatalogRefreshControllerOptions {
   fetchInitial: () => Promise<PublicCatalogSnapshot>;
+  /**
+   * Requisição NÃO memoizada usada SOMENTE no retry manual
+   * (retryInitialLoad). A carga inicial automática pode reusar a promise
+   * memoizada de getPublicCatalogSnapshot — mas ela retém a rejeição pra
+   * sempre, então o "tentar de novo" precisa buscar de verdade (Codex
+   * #505). Sem esta opção, o retry reusa fetchInitial.
+   */
+  fetchInitialRetry?: () => Promise<PublicCatalogSnapshot>;
   fetchInitialFallback?: () => Promise<PublicCatalogSnapshot>;
   fetchFresh: (version: CatalogVersionToken) => Promise<PublicCatalogSnapshot>;
   applySnapshot: (snapshot: PublicCatalogSnapshot, appliedVersion: CatalogVersionToken | null) => void;
@@ -64,6 +72,7 @@ export function createCatalogRefreshController(
 ): CatalogRefreshController {
   const {
     fetchInitial,
+    fetchInitialRetry,
     fetchInitialFallback,
     fetchFresh,
     applySnapshot,
@@ -206,12 +215,14 @@ export function createCatalogRefreshController(
     }
   };
 
-  const startInitialLoad = async (): Promise<void> => {
+  const runInitialLoad = async (
+    fetcher: () => Promise<PublicCatalogSnapshot>,
+  ): Promise<void> => {
     const seq = ++latestSeq;
     inFlight = true;
 
     try {
-      const snapshot = await fetchInitial();
+      const snapshot = await fetcher();
       if (!isMounted() || seq !== latestSeq) return;
       applyInitialOrFallbackSnapshot(snapshot);
     } catch (error) {
@@ -279,12 +290,18 @@ export function createCatalogRefreshController(
     void runRefresh(normalized);
   };
 
+  const startInitialLoad = async (): Promise<void> => runInitialLoad(fetchInitial);
+
   const retryInitialLoad = async (): Promise<void> => {
     // Botão "tentar de novo" da vitrine (item 18): reabre a carga inicial.
     // Sem resetar o flag, uma nova falha nunca voltaria a sinalizar
     // onInitialError (finalizeInitialLoadWithError é bloqueado por ele).
     initialLoadFinalized = false;
-    await startInitialLoad();
+    // Retry manual busca de verdade: a requisição NÃO memoizada
+    // (fetchInitialRetry). Reusar a promise memoizada de
+    // getPublicCatalogSnapshot devolveria a rejeição retida sem tocar
+    // na borda restaurada (Codex #505).
+    await runInitialLoad(fetchInitialRetry ?? fetchInitial);
   };
 
   return {
