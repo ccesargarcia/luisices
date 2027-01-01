@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { secureRandomId } from '../utils/random';
 import { acquireAsyncOperationLock } from '../utils/asyncOperationLock';
+import { useCatalogBannerRotationDraft } from '../hooks/useCatalogBannerRotationDraft';
 import { deleteCatalogBannerImages, getCatalogBannerImageUrls } from '../utils/catalogBannerAssets';
 import { firebaseAiAgentService } from '../../services/firebaseAiAgentService';
 import { parseLlmJson } from '../../lib/robustJsonParser';
@@ -299,8 +300,14 @@ export function StoreCustomization() {
   const [currentCatalogAboutImage, setCurrentCatalogAboutImage] = useState<string | null>(null);
   const [catalogBanners, setCatalogBanners] = useState<CatalogBannerItem[]>([]);
   const [pendingBannerImageDeletes, setPendingBannerImageDeletes] = useState<string[]>([]);
-  const [catalogBannerInterval, setCatalogBannerInterval] = useState<number>(5);
-  const [catalogBannerAutoPlay, setCatalogBannerAutoPlay] = useState<boolean>(true);
+  const {
+    interval: catalogBannerInterval,
+    autoPlay: catalogBannerAutoPlay,
+    updateInterval: setCatalogBannerInterval,
+    updateAutoPlay: setCatalogBannerAutoPlay,
+    hydrate: hydrateCatalogBannerRotation,
+    markPersisted: markCatalogBannerRotationPersisted,
+  } = useCatalogBannerRotationDraft();
   const [currentCatalogHeaderBackground, setCurrentCatalogHeaderBackground] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState('identity');
 
@@ -798,12 +805,10 @@ export function StoreCustomization() {
         setCatalogBanners(loadedBanners);
 
         const loadedInterval = Number(pubData?.catalogBannerInterval || settings?.catalogBannerInterval) || 5;
-        setCatalogBannerInterval(loadedInterval);
-
         const loadedAutoPlay = pubData?.catalogBannerAutoPlay !== undefined
           ? Boolean(pubData.catalogBannerAutoPlay)
           : (settings?.catalogBannerAutoPlay !== undefined ? Boolean(settings.catalogBannerAutoPlay) : true);
-        setCatalogBannerAutoPlay(loadedAutoPlay);
+        hydrateCatalogBannerRotation({ interval: loadedInterval, autoPlay: loadedAutoPlay });
 
         // Listas dinâmicas institucionais
         let loadedPillars: InstitutionalPillarItem[] = [];
@@ -1696,6 +1701,7 @@ IMPORTANTE:
       };
 
       await updateSettings(payload);
+      markCatalogBannerRotationPersisted();
       if (pendingBannerImageDeletes.length > 0) {
         await deleteCatalogBannerImages(pendingBannerImageDeletes, deleteCatalogBannerImage);
         setPendingBannerImageDeletes([]);

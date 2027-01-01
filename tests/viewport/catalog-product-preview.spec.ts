@@ -814,6 +814,8 @@ test('StoreIdentityTab salva a legenda do segundo banner e mantém após recarre
   await page.goto(STORE_BANNER_UPLOAD_FIXTURE);
   const title = page.getByLabel('Legenda / Título do banner 2');
   await title.fill('Volta às Aulas');
+  await page.getByRole('button', { name: '10s' }).click();
+  await page.getByRole('switch', { name: 'Rotação Automática' }).click();
 
   await page.getByRole('button', { name: 'Salvar legenda e link do banner 2' }).click();
   await expect(page.getByTestId('metadata-saving')).toHaveText('true');
@@ -824,6 +826,7 @@ test('StoreIdentityTab salva a legenda do segundo banner e mantém após recarre
   await expect(page.getByTitle('Subir posição (exibir antes)').nth(1)).toBeDisabled();
   await expect(page.getByTitle('Remover este banner').nth(1)).toBeDisabled();
   await expect(page.getByTestId('persisted-banner-title')).toHaveText('Volta às Aulas');
+  await expect(page.getByTestId('banner-rotation-draft')).toHaveText('10|false');
   await expect(title).toBeEnabled();
 
   await page.getByRole('button', { name: 'Simular recarga' }).click();

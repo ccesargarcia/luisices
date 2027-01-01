@@ -38,7 +38,8 @@ Critérios verificáveis:
 3. Arquivos próximos de 3:1, incluindo 1600 × 533, são aceitos; a variante mobile mantém a mesma proporção.
 4. Campos de legenda e link têm rótulos acessíveis e uma ação explícita de salvar junto ao banner. O salvamento grava o conjunto de banners nos documentos privado e público; erro de gravação não mostra sucesso nem atualiza cache como se tivesse persistido.
 5. Depois de salvar e recarregar o estado a partir da fonte persistida, os campos e o título exibido no carrossel continuam iguais.
-6. Nenhum fluxo de IA (Copiloto/Gemini ou MCP/ChatGPT) é afetado; são metadados visuais da loja pública, sem mudança de schema de ferramenta ou contrato de API.
+6. Salvar legenda/link não descarta alterações locais ainda não salvas de autoplay e intervalo; o salvamento geral passa a liberar a hidratação de valores persistidos.
+7. Nenhum fluxo de IA (Copiloto/Gemini ou MCP/ChatGPT) é afetado; são metadados visuais da loja pública, sem mudança de schema de ferramenta ou contrato de API.
 
 ### H2 — Reduzir trabalho do Firebase na rota pública sem perder atualização do catálogo
 
