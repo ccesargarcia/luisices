@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 const FIXTURE = '/tests/viewport/catalog-product-preview.fixture.html';
 const PUBLIC_CATALOG_FIXTURE = '/tests/viewport/catalog-product-preview-public-catalog.fixture.html';
 const BANNER_CAROUSEL_FIXTURE = '/tests/viewport/banner-carousel.fixture.html';
+const STORE_BANNER_UPLOAD_FIXTURE = '/tests/viewport/store-banner-upload.fixture.html';
 const PUBLIC_TEST_PRODUCT = {
   id: 'preview-route-product',
   name: 'Caderno de teste da rota',
@@ -67,6 +68,42 @@ test('PublicCatalog conserva placeholder neutro para foto ausente e quebrada na 
     await expect(cart.locator('img[src*="images.unsplash.com"]')).toHaveCount(0);
     await cart.getByRole('button', { name: 'Fechar sacola' }).click();
   }
+});
+
+test('PublicCatalog não importa serviços Firebase administrativos no fluxo público', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubPublicCatalogApi(page);
+  const requestedUrls: string[] = [];
+  page.on('request', (request) => requestedUrls.push(request.url()));
+
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+  await expect(page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota, personalizar' })).toBeVisible();
+  await expect.poll(() => requestedUrls.some((url) => url.includes('firebasePublicCatalog'))).toBe(true);
+
+  expect(requestedUrls.filter((url) => /recharts|firebase\/(auth|storage|database|functions|analytics|performance)/i.test(url))).toEqual([]);
+});
+
+test('checkout importa o serviço tardio e registra o pedido depois de usar Firestore público', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await stubPublicCatalogApi(page, [{ ...PUBLIC_TEST_PRODUCT, isCustomizable: false }]);
+  const orderRequests: string[] = [];
+  await page.route('**/submitPublicCatalogOrder', (route) => {
+    orderRequests.push(route.request().url());
+    return route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ result: { orderId: 'order-late-import', orderCode: 'LJ-TEST', subtotal: 84.5, totalItems: 1 } }),
+    });
+  });
+
+  await page.goto(PUBLIC_CATALOG_FIXTURE);
+  await page.getByRole('button', { name: 'Adicionar à Sacola: Caderno de teste da rota' }).click();
+  const cart = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sacola de Encomendas' }) });
+  await expect(cart).toBeVisible();
+  await cart.getByRole('button', { name: 'Confirmar & Enviar Pedido no WhatsApp' }).click();
+
+  await expect.poll(() => orderRequests.length).toBe(1);
+  await expect(page.getByText('Pedido #LJ-TEST')).toBeVisible();
 });
 
 test('cache legado de catálogo e sacola remove URL Unsplash quando a API pública falha', async ({ page }) => {
@@ -223,6 +260,11 @@ test('portal recebe tema da loja e atualiza variáveis quando a configuração m
 });
 
 test('desktop preserva o layout de produção: foto coberta, detalhes roláveis e CTA na mesma superfície', async ({ page }) => {
+  await page.route('https://example.com/caderno.jpg', (route) => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800"><rect width="1200" height="800" fill="pink"/></svg>',
+  }));
   await page.setViewportSize({ width: 1440, height: 720 });
   const dialog = await openPreview(page);
   const productImage = dialog.getByRole('img', {
@@ -574,6 +616,75 @@ test('BannerCarousel mantém a arte livre no mobile e controles acessíveis no d
   await page.keyboard.press('Tab');
   await expect(previous).toBeFocused();
   await expect(previous).toHaveCSS('opacity', '1');
+});
+
+test('BannerCarousel escolhe variante mobile e preserva a arte integral sem recorte', async ({ page }) => {
+  await page.route('https://example.com/banner-*-mobile.webp', (route) => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200"><rect width="800" height="200" fill="pink"/></svg>',
+  }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=1`);
+  const image = page.getByRole('img', { name: 'Banner 1' });
+  await expect(image).toBeVisible();
+  await expect(image).toHaveJSProperty('currentSrc', 'https://example.com/banner-1-mobile.webp');
+  await expect(image).toHaveCSS('object-fit', 'contain');
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth / element.naturalHeight)).toBe(4);
+
+  await page.setViewportSize({ width: 639, height: 844 });
+  await expect(image).toHaveJSProperty('currentSrc', 'https://example.com/banner-1-mobile.webp');
+
+  await page.setViewportSize({ width: 640, height: 844 });
+  expect(await image.evaluate((element: HTMLImageElement) => element.currentSrc.startsWith('data:image/svg+xml,'))).toBe(true);
+  await expect(image).toHaveCSS('object-fit', 'contain');
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await image.evaluate((element: HTMLImageElement) => element.currentSrc.startsWith('data:image/svg+xml,'))).toBe(true);
+  await expect(image).toHaveCSS('object-fit', 'contain');
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth / element.naturalHeight)).toBe(4);
+});
+
+test('BannerCarousel mantém banners legados sem mobileImageUrl e usa variante em cada slide mobile', async ({ page }) => {
+  await page.route('https://example.com/banner-*-mobile.webp', (route) => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200"><rect width="800" height="200" fill="pink"/></svg>',
+  }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=3`);
+  const firstImage = page.getByRole('img', { name: 'Banner 1' });
+  await expect(firstImage).toHaveJSProperty('currentSrc', 'https://example.com/banner-1-mobile.webp');
+
+  await page.getByRole('button', { name: 'Ir para o banner 2' }).click();
+  const secondImage = page.getByRole('img', { name: 'Banner 2' });
+  await expect(secondImage).toHaveJSProperty('currentSrc', 'https://example.com/banner-2-mobile.webp');
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await secondImage.evaluate((element: HTMLImageElement) => element.currentSrc.startsWith('data:image/svg+xml,'))).toBe(true);
+  await expect(secondImage).toHaveCSS('object-fit', 'contain');
+  await expect.poll(() => secondImage.evaluate((element: HTMLImageElement) => element.naturalWidth / element.naturalHeight)).toBe(4);
+
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=1&legacy=true`);
+  const legacyImage = page.getByRole('img', { name: 'Banner 1' });
+  await expect(legacyImage).toBeVisible();
+  expect(await legacyImage.evaluate((element: HTMLImageElement) => element.currentSrc.startsWith('data:image/svg+xml,'))).toBe(true);
+  await expect(page.locator('picture source')).toHaveCount(0);
+});
+
+test('StoreIdentityTab bloqueia reabrir o seletor de arquivo durante upload de banner', async ({ page }) => {
+  await page.goto(STORE_BANNER_UPLOAD_FIXTURE);
+  await expect(page.getByText(/Banners Rotativos & Vitrine/)).toBeVisible();
+  const input = page.locator('#store-banner-upload-multi');
+  await input.setInputFiles({ name: 'banner.webp', mimeType: 'image/webp', buffer: Buffer.from('banner') });
+
+  await expect(page.getByTestId('upload-count')).toHaveText('1');
+  await expect(input).toBeDisabled();
+  await expect(page.getByText('Enviando banner...')).toBeVisible();
+  const saveButton = page.getByRole('button', { name: 'Salvar todas as configurações' });
+  await expect(saveButton).toBeDisabled();
+  await saveButton.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.getByTestId('save-count')).toHaveText('0');
 });
 
 test('PublicCatalog fecha a sacola por Escape/backdrop e preserva a rota base', async ({ page }) => {

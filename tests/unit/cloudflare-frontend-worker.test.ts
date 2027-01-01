@@ -229,6 +229,32 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(await externalRes.text()).not.toContain('rel="preload"');
   });
 
+  it('pré-carrega cada variante do banner no breakpoint correto sem baixar a arte desktop no celular', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      products: [],
+      storefrontSettings: {
+        catalogBanners: [{
+          id: 'responsive-banner',
+          imageUrl: 'https://cdn.luisices.com.br/store/catalog-banner/banner.webp',
+          mobileImageUrl: 'https://cdn.luisices.com.br/store/catalog-banner/banner_mobile.webp',
+        }],
+      },
+    }), { status: 200 })));
+    const assetsFetch = vi.fn(async () => new Response(SAMPLE_HTML, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    }));
+
+    const response = await frontendWorker.fetch(
+      new Request('https://luisices.com.br/loja'),
+      { ASSETS: { fetch: assetsFetch } },
+    );
+    const html = await response.text();
+
+    expect(html).toContain('<link rel="preload" as="image" href="https://cdn.luisices.com.br/store/catalog-banner/banner_mobile.webp" media="(max-width: 639px)" fetchpriority="high" />');
+    expect(html).toContain('<link rel="preload" as="image" href="https://cdn.luisices.com.br/store/catalog-banner/banner.webp" media="(min-width: 640px)" fetchpriority="high" />');
+  });
+
   it('mantém o preview Dev no catálogo compartilhado sem usar dados de Produção e não indexa o preview', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'dev api unavailable' }), { status: 503 }))
@@ -269,6 +295,7 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
         catalogBanners: [{
           id: 'beta-banner',
           imageUrl: 'https://firebasestorage.googleapis.com/v0/b/luisices-dev/o/store%2Fcatalog-banner%2Fbeta.webp?alt=media',
+          mobileImageUrl: 'https://firebasestorage.googleapis.com/v0/b/luisices-dev/o/store%2Fcatalog-banner%2Fbeta_mobile.webp?alt=media',
         }],
       },
     }), { status: 200 }));
@@ -286,7 +313,10 @@ describe('Cloudflare Frontend Worker — Preview Open Graph (/loja e /catalogo)'
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       'https://api.beta.luisices.com.br/api/public-catalog-products',
     ]);
-    expect(await response.text()).toContain('href="https://cdn-dev.luisices.com.br/store/catalog-banner/beta.webp?alt=media" fetchpriority="high"');
+    const html = await response.text();
+    expect(html).toContain('<link rel="preload" as="image" href="https://cdn-dev.luisices.com.br/store/catalog-banner/beta.webp?alt=media" media="(min-width: 640px)" fetchpriority="high" />');
+    expect(html).toContain('<link rel="preload" as="image" href="https://cdn-dev.luisices.com.br/store/catalog-banner/beta_mobile.webp?alt=media" media="(max-width: 639px)" fetchpriority="high" />');
+    expect(html).toContain('"mobileImageUrl":"https://cdn-dev.luisices.com.br/store/catalog-banner/beta_mobile.webp?alt=media"');
     expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive');
   });
 

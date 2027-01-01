@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { secureRandomId } from '../utils/random';
+import { acquireAsyncOperationLock } from '../utils/asyncOperationLock';
+import { deleteCatalogBannerImages, getCatalogBannerImageUrls } from '../utils/catalogBannerAssets';
 import { firebaseAiAgentService } from '../../services/firebaseAiAgentService';
 import { parseLlmJson } from '../../lib/robustJsonParser';
 import { Button } from '../components/ui/button';
@@ -16,6 +18,7 @@ import { StoreContactTab } from '../components/store-customization/StoreContactT
 import { StoreOperationsTab } from '../components/store-customization/StoreOperationsTab';
 import { StoreInstitutionalTab } from '../components/store-customization/StoreInstitutionalTab';
 import { StoreIdentityTab } from '../components/store-customization/StoreIdentityTab';
+import { StoreSettingsSaveButton } from '../components/store-customization/StoreSettingsSaveButton';
 import { StoreAiInstitutionalModal } from '../components/store-customization/StoreAiInstitutionalModal';
 import {
   Store,
@@ -275,7 +278,7 @@ export function StoreCustomization() {
     updateSettings, 
     uploadCatalogLogo, 
     removeCatalogLogo,
-    uploadCatalogBannerImage,
+    uploadCatalogBannerImages,
     deleteCatalogBannerImage,
     uploadCatalogHeaderBackground,
     removeCatalogHeaderBackground,
@@ -286,6 +289,8 @@ export function StoreCustomization() {
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
+  const uploadingBannerRef = useRef(false);
+  const storeSettingsOperationRef = useRef(false);
   const [uploadingHeaderBackground, setUploadingHeaderBackground] = useState(false);
   const [uploadingAboutImage, setUploadingAboutImage] = useState(false);
   const [currentCatalogLogo, setCurrentCatalogLogo] = useState<string | null>(null);
@@ -964,26 +969,33 @@ export function StoreCustomization() {
       toast.error('A imagem deve ter no máximo 5 MB.');
       return;
     }
+    const releaseUploadLock = acquireAsyncOperationLock(storeSettingsOperationRef);
+    if (!releaseUploadLock) {
+      toast.error('Aguarde a operação atual terminar antes de alterar os banners.');
+      return;
+    }
 
+    uploadingBannerRef.current = true;
     setUploadingBanner(true);
     try {
-      const url = await uploadCatalogBannerImage(file);
+      const { imageUrl, mobileImageUrl } = await uploadCatalogBannerImages(file);
       const newBanner: CatalogBannerItem = {
         id: `b-${Date.now()}-${secureRandomId()}`,
-        imageUrl: url,
+        imageUrl,
+        mobileImageUrl,
         title: '',
         linkUrl: '',
       };
       const updated = [...catalogBanners, newBanner];
       setCatalogBanners(updated);
-      setCurrentCatalogBanner(updated[0]?.imageUrl || url);
+      setCurrentCatalogBanner(updated[0]?.imageUrl || imageUrl);
 
       try {
         const cached = localStorage.getItem('luisices_public_store_settings');
         if (cached) {
           const parsed = JSON.parse(cached);
-          parsed.banner = updated[0]?.imageUrl || url;
-          parsed.catalogBanner = updated[0]?.imageUrl || url;
+          parsed.banner = updated[0]?.imageUrl || imageUrl;
+          parsed.catalogBanner = updated[0]?.imageUrl || imageUrl;
           parsed.banners = updated;
           parsed.catalogBanners = updated;
           parsed.bannerInterval = catalogBannerInterval;
@@ -999,6 +1011,8 @@ export function StoreCustomization() {
       console.error('Erro ao adicionar banner:', error);
       toast.error(error instanceof Error ? error.message : 'Erro ao adicionar banner');
     } finally {
+      uploadingBannerRef.current = false;
+      releaseUploadLock();
       setUploadingBanner(false);
     }
   };
@@ -1012,7 +1026,8 @@ export function StoreCustomization() {
     setCatalogBanners(updated);
     setCurrentCatalogBanner(updated[0]?.imageUrl || null);
 
-    setPendingBannerImageDeletes((pending) => [...new Set([...pending, bannerToRemove.imageUrl])]);
+    const removedImageUrls = getCatalogBannerImageUrls(bannerToRemove);
+    setPendingBannerImageDeletes((pending) => [...new Set([...pending, ...removedImageUrls])]);
 
     try {
       const cached = localStorage.getItem('luisices_public_store_settings');
@@ -1493,8 +1508,17 @@ IMPORTANTE:
   };
 
   const handleSave = async () => {
+    if (uploadingBannerRef.current) {
+      toast.error('Aguarde o upload do banner terminar antes de salvar as configurações.');
+      return;
+    }
     if (!canEdit) {
       toast.error('Você não tem permissão para salvar personalizações da loja.');
+      return;
+    }
+    const releaseSaveLock = acquireAsyncOperationLock(storeSettingsOperationRef);
+    if (!releaseSaveLock) {
+      if (uploadingBannerRef.current) toast.error('Aguarde o upload do banner terminar antes de salvar as configurações.');
       return;
     }
     setSaving(true);
@@ -1610,7 +1634,7 @@ IMPORTANTE:
 
       await updateSettings(payload);
       if (pendingBannerImageDeletes.length > 0) {
-        await Promise.all(pendingBannerImageDeletes.map((url) => deleteCatalogBannerImage(url)));
+        await deleteCatalogBannerImages(pendingBannerImageDeletes, deleteCatalogBannerImage);
         setPendingBannerImageDeletes([]);
       }
 
@@ -1653,6 +1677,7 @@ IMPORTANTE:
       console.error('Erro ao salvar personalizações:', err);
       toast.error('Erro ao salvar configurações da lojinha');
     } finally {
+      releaseSaveLock();
       setSaving(false);
     }
   };
@@ -1771,19 +1796,14 @@ IMPORTANTE:
               <ExternalLink className="size-3.5 opacity-60" />
             </Button>
           </a>
-          <Button onClick={handleSave} disabled={saving} className="gap-2 shadow-sm">
-            {saving ? (
-              <>
-                <Loader2 className="size-4 animate-spin" />
-                Salvando...
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="size-4" />
-                Salvar Alterações
-              </>
-            )}
-          </Button>
+          <StoreSettingsSaveButton
+            onClick={handleSave}
+            saving={saving}
+            uploadingBanner={uploadingBanner}
+            label="Salvar Alterações"
+            savingLabel="Salvando..."
+            className="gap-2 shadow-sm"
+          />
         </div>
       </div>
 
@@ -1971,19 +1991,15 @@ IMPORTANTE:
           </Tabs>
 
           <div className="flex justify-end pt-2">
-            <Button onClick={handleSave} disabled={saving} size="lg" className="gap-2 px-8">
-              {saving ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" />
-                  Salvando...
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="size-4" />
-                  Salvar Todas as Configurações
-                </>
-              )}
-            </Button>
+            <StoreSettingsSaveButton
+              onClick={handleSave}
+              saving={saving}
+              uploadingBanner={uploadingBanner}
+              label="Salvar Todas as Configurações"
+              savingLabel="Salvando..."
+              size="lg"
+              className="gap-2 px-8"
+            />
           </div>
         </div>
 

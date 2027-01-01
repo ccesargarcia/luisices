@@ -135,6 +135,63 @@ describe('uploadStoreProductPhoto: formatos nativos e limites', () => {
     expect(storageMocks.uploadBytes).not.toHaveBeenCalled();
   });
 
+  it('envia banner original e variante proporcional mobile de até 800px', async () => {
+    const source = makeWebPFile();
+
+    const result = await firebaseStorageService.uploadResponsiveCatalogBanner(source, 'user-1');
+
+    expect(optimizerMocks.optimizeImageToWebP).toHaveBeenCalledWith(source, expect.objectContaining({
+      maxDimension: 800,
+      quality: 0.82,
+      fallbackOnError: false,
+      forceResize: true,
+    }));
+    expect(storageMocks.uploadBytes).toHaveBeenCalledTimes(2);
+    expect(storageMocks.ref.mock.calls.map(([, path]) => path)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^store\/catalog-banner\/catalog-banner_\d+_[a-f0-9]{12}\.webp$/),
+      expect.stringMatching(/^store\/catalog-banner\/catalog-banner_mobile_\d+_[a-f0-9]{12}\.webp$/),
+    ]));
+    expect(result.imageUrl).toContain('catalog-banner_');
+    expect(result.mobileImageUrl).toContain('catalog-banner_mobile_');
+  });
+
+  it('usa caminhos distintos em uploads de banner concorrentes no mesmo milissegundo', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+
+    try {
+      await Promise.all([
+        firebaseStorageService.uploadResponsiveCatalogBanner(makeWebPFile(), 'user-1'),
+        firebaseStorageService.uploadResponsiveCatalogBanner(makeWebPFile(), 'user-2'),
+      ]);
+
+      const paths = storageMocks.ref.mock.calls.map(([, path]) => path);
+      expect(paths).toHaveLength(4);
+      expect(new Set(paths).size).toBe(4);
+      expect(paths.every((path) => path.includes('_1800000000000_'))).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('remove o original do Storage se o upload da variante mobile falhar', async () => {
+    storageMocks.uploadBytes.mockImplementationOnce(async () => undefined).mockRejectedValueOnce(new Error('mobile upload failed'));
+
+    await expect(firebaseStorageService.uploadResponsiveCatalogBanner(makeWebPFile(), 'user-1'))
+      .rejects.toThrow('mobile upload failed');
+
+    expect(storageMocks.uploadBytes).toHaveBeenCalledTimes(2);
+    expect(storageMocks.deleteObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserva o erro original de upload mesmo quando a limpeza do original também falha', async () => {
+    storageMocks.uploadBytes.mockImplementationOnce(async () => undefined).mockRejectedValueOnce(new Error('mobile upload failed'));
+    storageMocks.deleteObject.mockRejectedValueOnce(new Error('cleanup failed'));
+
+    await expect(firebaseStorageService.uploadResponsiveCatalogBanner(makeWebPFile(), 'user-1'))
+      .rejects.toThrow('mobile upload failed');
+    expect(storageMocks.deleteObject).toHaveBeenCalledTimes(1);
+  });
+
   it('rejeita WebP de saída com assinatura inválida ou decoder indisponível', async () => {
     optimizerMocks.optimizeImageToWebP.mockResolvedValueOnce(new File([new Uint8Array(32)], 'bad.webp', { type: 'image/webp' }));
     await expect(firebaseStorageService.uploadStoreProductPhoto(makeHeifFile('heic', 'image/heic'), 'id'))

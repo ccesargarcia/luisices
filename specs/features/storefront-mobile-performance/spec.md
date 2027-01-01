@@ -1,0 +1,91 @@
+# Desempenho e experiência da loja pública
+
+- **ID:** `storefront-mobile-performance`
+- **Status:** H1–H3 implementadas localmente e aprovadas; H4/H5 auditadas localmente; H6 aguarda PSI pós-publicação
+- **Atualizado em:** 2027-01-01
+- **Referências:** [BannerCarousel](../../../src/app/components/catalog/BannerCarousel.tsx), [PublicCatalog](../../../src/app/pages/PublicCatalog.tsx), [PageSpeed Insights mobile](https://pagespeed.web.dev/analysis/https-loja-luisices-com-br/kmf0ql5q497x47lfpnrs1t?hl=pt_BR&form_factor=mobile)
+
+## Contexto e decisão
+
+A medição móvel disponível aponta performance 86, LCP 3,3 s, TBT 220 ms, TTI 9,7 s e CLS 0. O banner é o elemento LCP e a auditoria estima economia de aproximadamente 81 KiB nas imagens. O relatório também mostra carga de Firebase, gráficos, GTM e Sentry na rota pública, CSS bloqueante e eventos de timeout/404 que ainda precisam ser atribuídos à versão atual.
+
+Decisão visual aprovada: opção A — conservar a arte integral existente, sem recorte ou redesign; entregar uma variante proporcional menor em telas estreitas. A variante é opcional no contrato para que banners antigos continuem funcionando com a imagem original. Nenhum fallback genérico deve substituir arte ausente ou quebrada.
+
+## Histórias
+
+### H1 — Entregar banners responsivos sem cortar a arte
+
+Como visitante da loja em celular, quero receber uma imagem adequada à largura do aparelho e ver toda a arte, para a página abrir mais rápido sem perder conteúdo visual.
+
+Critérios verificáveis:
+
+1. Novos banners geram e persistem `mobileImageUrl` proporcional com dimensão máxima de 800 px, além do original existente.
+2. Viewports de até 639 px selecionam `mobileImageUrl`; banners legados sem esse campo continuam usando `imageUrl`.
+3. A imagem completa permanece visível em desktop e mobile (`object-fit: contain`), sem mudança no conteúdo da arte.
+4. Remover banner agenda a exclusão das duas URLs quando ambas existirem; a limpeza continua tolerando falha de Storage.
+5. Teste de viewport prova seleção por breakpoint, ausência de corte e compatibilidade legada.
+6. Durante upload, não é possível abrir outro seletor, alterar/remover/reordenar banners nem salvar uma lista desatualizada; as operações ficam serializadas.
+
+### H2 — Reduzir trabalho do Firebase na rota pública sem perder atualização do catálogo
+
+Como visitante, quero abrir a loja sem baixar serviços administrativos desnecessários, mantendo mudanças de catálogo dentro dos tetos de propagação já especificados em `catalog-status-realtime`.
+
+Critérios verificáveis: inventário de import graph e waterfall identifica cada SDK; a separação reduz bytes/execução no caminho público; listener de versão, cache, invalidadores e tetos de propagação permanecem cobertos por testes; falha de rede mantém o comportamento público definido.
+
+Implementação local em revisão: `firebaseApp.ts` passou a compartilhar configuração/app sem puxar os demais serviços; `firebasePublicCatalog.ts` possui a instância de Firestore usada pela rota e pelo bootstrap completo; os chunks Firebase agora são separados por serviço. O contrato do listener e fallback permanece igual.
+
+### H3 — Impedir carga de gráficos na loja
+
+Como visitante da loja, não quero baixar módulos de relatórios; a tela de relatórios continua carregando e funcionando quando acessada. Confirmar initiator/build e provar que o chunk não aparece na navegação pública.
+
+O build identificou o initiator indireto em `clsx`: `cn()` da UI era compartilhado com Recharts, então Rollup colocava `clsx` dentro do chunk de charts. Um chunk `vendor-classnames` próprio remove essa ligação.
+
+### H4 — Resultado da auditoria local
+
+Busca no source e no build atual não encontrou `G-5ZNMHWYTD3` nem loader GTM; a captura Playwright da build local não fez requisições de script de terceiros. Sentry só é importado depois de `requestIdleCallback` (timeout de 5 s) ou do evento `load`, e `initSentry()` retorna sem DSN. A folha CSS global mede 378,267 bytes, 45,806 bytes em gzip. Nenhuma mudança CSS/GTM/Sentry foi justificada pelo código ou pelo waterfall local; configurações externas do domínio publicado não foram auditadas.
+
+### H5 — Resultado da reprodução local
+
+Na build local atual, durante 12 s e usando a API pública, o Playwright observou zero respostas HTTP ≥400, zero requests falhadas e zero warnings/errors no console. O 404 do logo e os Listen timeouts do relatório PSI não foram reproduzidos nessa versão. Nenhum fallback ou retry foi alterado sem reproduzir a causa.
+
+### H4 — Auditar GTM, Sentry e CSS de bloqueio
+
+Como visitante, quero menos JavaScript de terceiros e CSS no caminho crítico. Encontrar a origem de `G-5ZNMHWYTD3`, validar consentimento e eventos, avaliar adiamento de Sentry e extrair apenas CSS crítico se a medição justificar, preservando telemetria e estilos.
+
+### H5 — Resolver falhas reais de assets e Firestore
+
+Como visitante, quero que o logo carregue e que a loja permaneça utilizável durante latência do Firestore. Reproduzir o 404 de `catalog-logo` e os Listen timeouts com URL/build e horário; corrigir apenas a causa confirmada, cobrindo ausência real da imagem e recuperação do listener.
+
+### H6 — Demonstrar ganho sem regressão
+
+Como responsável pelo produto, quero comparação reproduzível antes/depois no mesmo perfil móvel, build e condições, com métricas LCP, TBT, TTI, transferência, chunks e inspeção visual; checkout, navegação, busca, filtros, banners e atualização do catálogo permanecem funcionais.
+
+## Limites e invariantes
+
+- Não fazer deploy, publicar ou promover ambientes nesta rodada.
+- Não mudar sem evidência os tetos/regras de propagação de `catalog-status-realtime`.
+- Não fazer redesign, recortar banners, trocar URLs de origem antigas em lote nem remover o banner original.
+- Medições Lighthouse anteriores são referência, não prova de que erros de console persistem no build atual.
+- Registrar impacto em Copiloto (Gemini) e MCP/ChatGPT: nenhuma mudança de contrato de ferramentas planejada; verificar novamente se H2 alterar APIs compartilhadas.
+
+## Evidência da H1 (local)
+
+- Fail-first de viewport, antes da correção: `PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium-browser 2>/dev/null || command -v chromium)" npm run test:catalog-preview -- --grep "BannerCarousel escolhe variante mobile"` executou 1 teste e falhou porque o `currentSrc` era a arte desktop. O mesmo cenário passou após a mudança.
+- Fail-first do Worker, antes do preload condicional: `npx vitest run tests/unit/cloudflare-frontend-worker.test.ts -t "pré-carrega cada variante do banner" --reporter=verbose` executou e falhou nos dois preloads condicionais esperados; passou após a correção.
+- `npm run typecheck` — passou.
+- `npx vitest run tests/unit/catalog-banner-assets.test.ts tests/unit/async-operation-lock.test.ts tests/unit/store-product-image-validation.test.ts tests/unit/cdn-and-image-optimizer.test.ts tests/unit/cloudflare-frontend-worker.test.ts --reporter=dot` — 88/88 testes passaram, incluindo dois uploads concorrentes com o relógio fixo, remoção original+mobile, legado e deduplicação.
+- `PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium-browser 2>/dev/null || command -v chromium)" npm run test:catalog-preview` — 36/36 testes passaram; Chromium do sistema no Termux.
+- QA e revisão rígida independentes aprovaram H1 após a correção de colisão em uploads concorrentes. Viewports são emulados, sem validação em aparelho físico. Não houve deploy nem comparação PSI pós-deploy.
+
+## Evidência local de H2/H3 (aprovadas)
+
+- Baseline da build anterior: `vendor-firebase` 1,175.50 kB / 281.84 kB gzip e `vendor-charts` 434.60 kB / 116.32 kB gzip; uma captura Playwright real da build local em `/loja` solicitou ambos.
+- Após a divisão por serviço e o chunk `vendor-classnames`, `npm run build` passou. A captura Playwright da build local em `/loja` não solicitou `vendor-charts` nem chunks de Auth, Storage, RTDB, Functions, Analytics ou Performance. Requisições Firebase ficaram em Firestore/core/webchannel/app, cerca de 190.96 kB gzip pelo tamanho medido dos arquivos locais.
+- `npx vitest run tests/unit/public-catalog-api.test.ts tests/unit/public-catalog-refresh-controller.test.ts tests/unit/catalog-propagation-controller.test.ts tests/unit/firebase-public-catalog-products.test.ts --reporter=dot` — 53/53 antes das novas regressões de cache. Após a correção de lifecycle, `npx vitest run tests/unit/firebase-public-catalog-products.test.ts tests/unit/public-catalog-api.test.ts --reporter=dot` passou 15/15; as novas células provam a tentativa de purga na instância pública e que o fallback espera a purga antes de chamar Firestore.
+- `PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium-browser 2>/dev/null || command -v chromium)" npm run test:catalog-preview -- --grep "não importa serviços Firebase administrativos"` — 1/1 em Vite dev.
+- A revisão rígida identificou que `clearIndexedDbPersistence(db).catch(...)` também podia lançar sincronamente após inicialização, quebrando a importação lazy. A primeira correção capturou esse throw, mas a re-review encontrou que a purga ficava atrasada no módulo completo e podia não limpar o IndexedDB legado no caminho público.
+- A purga foi movida para `firebasePublicCatalog.ts`, iniciada junto da instância leve antes de qualquer leitura; os acessos públicos ao Firestore aguardam `legacyFirestoreCacheCleanup`. A importação lazy também conserva captura síncrona e assíncrona. O teste `checkout importa o serviço tardio e registra o pedido depois de usar Firestore público` passou 1/1 e cobre sacola, callable e confirmação após uso do Firestore público.
+- `PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium-browser 2>/dev/null || command -v chromium)" npm run test:storefront-bundle` — build + 4/4 Playwright contra `vite preview`, cobrindo API, payload legado, fallback callable e Reports (incluindo solicitação sob demanda de charts).
+- Após a purga antecipada, a suíte viewport completa passou 38/38, incluindo o fluxo de checkout carregado sob demanda.
+- QA e revisão rígida independente aprovaram H2/H3 após fechar os achados de lifecycle e purga antecipada.
+- Nenhum listener, cache, invalidator ou teto de frescor foi removido ou alterado; não houve medição PSI de um ambiente publicado nem deploy.

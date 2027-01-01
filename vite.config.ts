@@ -80,20 +80,24 @@ export default defineConfig(() => {
               case '@radix-ui/react-alert-dialog':
                 return 'vendor-ui';
 
-              // Firebase (mantido coeso para integridade de dependências internas)
-              case 'firebase':
-              case '@firebase/app':
-              case '@firebase/auth':
-              case '@firebase/firestore':
-              case '@firebase/storage':
-              case '@firebase/functions':
-              case '@firebase/analytics':
-              case '@firebase/performance':
-                return 'vendor-firebase';
+              // Firebase separado por serviço: a vitrine pública usa Firestore,
+              // enquanto Auth, Storage, RTDB e Functions ficam fora do caminho inicial.
+              case 'firebase': {
+                const service = pkgPath.split('/')[1];
+                if (['app', 'auth', 'database', 'firestore', 'functions', 'storage', 'analytics', 'performance'].includes(service)) {
+                  return `vendor-firebase-${service}`;
+                }
+                return 'vendor-firebase-core';
+              }
 
               // Charting/visualização (carregado apenas em Reports)
               case 'recharts':
                 return 'vendor-charts';
+
+              // `cn()` é compartilhado pela UI pública e pelos charts; mantenha clsx
+              // fora do chunk de Recharts para que a vitrine não o carregue por tabela.
+              case 'clsx':
+                return 'vendor-classnames';
 
               // PDF generation (carregado apenas quando exportar)
               case 'jspdf':
@@ -112,7 +116,13 @@ export default defineConfig(() => {
                 return 'vendor-sentry';
 
               default:
-                if (pkgName.startsWith('@firebase/')) return 'vendor-firebase';
+                if (pkgName.startsWith('@firebase/')) {
+                  const service = pkgName.slice('@firebase/'.length);
+                  if (['app', 'component', 'logger', 'util', 'installations', 'installations-compat', 'app-check', 'app-check-compat'].includes(service)) {
+                    return 'vendor-firebase-core';
+                  }
+                  return `vendor-firebase-${service}`;
+                }
                 return;
             }
           },

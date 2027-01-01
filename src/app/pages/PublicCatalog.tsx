@@ -301,7 +301,11 @@ export function PublicCatalog() {
     const saved: any = initialStoreSnapshot.settings;
     const rawBanners = saved?.catalogBanners || saved?.banners;
     const normalizedBanners: CatalogBannerItem[] = Array.isArray(rawBanners) && rawBanners.length > 0
-      ? rawBanners.map((b: CatalogBannerItem) => ({ ...b, imageUrl: toCdnUrl(b.imageUrl) }))
+      ? rawBanners.map((b: CatalogBannerItem) => ({
+        ...b,
+        imageUrl: toCdnUrl(b.imageUrl),
+        ...(b.mobileImageUrl ? { mobileImageUrl: toCdnUrl(b.mobileImageUrl) } : {}),
+      }))
       : (saved?.catalogBanner || saved?.banner
         ? [{ id: 'b-default', imageUrl: toCdnUrl(saved?.catalogBanner || saved?.banner) }]
         : []);
@@ -572,7 +576,11 @@ export function PublicCatalog() {
         logo: toCdnUrl(s.catalogLogo) || '',
         banner: toCdnUrl(s.catalogBanner) || '',
         banners: Array.isArray(s.catalogBanners) && s.catalogBanners.length > 0
-          ? s.catalogBanners.map((b: CatalogBannerItem) => ({ ...b, imageUrl: toCdnUrl(b.imageUrl) }))
+          ? s.catalogBanners.map((b: CatalogBannerItem) => ({
+            ...b,
+            imageUrl: toCdnUrl(b.imageUrl),
+            ...(b.mobileImageUrl ? { mobileImageUrl: toCdnUrl(b.mobileImageUrl) } : {}),
+          }))
           : (s.catalogBanner ? [{ id: 'b-default', imageUrl: toCdnUrl(s.catalogBanner) }] : []),
         bannerInterval: Number(s.catalogBannerInterval) || prev.bannerInterval || 5,
         bannerAutoPlay: s.catalogBannerAutoPlay !== undefined ? Boolean(s.catalogBannerAutoPlay) : true,
@@ -747,10 +755,14 @@ export function PublicCatalog() {
         }
 
         // Compatibilidade temporária com respostas antigas do endpoint público.
-        const [{ doc, getDoc }, { db }] = await Promise.all([
+        const [{ doc, getDoc }, { db, legacyFirestoreCacheCleanup }] = await Promise.all([
           import('firebase/firestore'),
-          import('../../lib/firebase'),
+          import('../../lib/firebasePublicCatalog').then(({ publicCatalogDb, legacyFirestoreCacheCleanup }) => ({
+            db: publicCatalogDb,
+            legacyFirestoreCacheCleanup,
+          })),
         ]);
+        await legacyFirestoreCacheCleanup;
         const publicSettingsSnap = await getDoc(doc(db, 'storeSettings', 'public'));
         if (isMounted && publicSettingsSnap.exists()) {
           const s = publicSettingsSnap.data();
@@ -866,8 +878,8 @@ export function PublicCatalog() {
       // nova tentativa nem contataria a borda restaurada (Codex #505).
       fetchInitialRetry: () => fetchPublicCatalogSnapshotFresh(),
       fetchInitialFallback: async () => {
-        const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
-        const paired = await firebaseCatalogOrderService.getPublicCatalogProductsWithVersion();
+        const { getPublicCatalogProductsWithVersion } = await import('../../services/firebasePublicCatalogProducts');
+        const paired = await getPublicCatalogProductsWithVersion();
         const snapshot: PublicCatalogSnapshot = {
           products: paired.products.map((product) => ({ ...product })),
         };

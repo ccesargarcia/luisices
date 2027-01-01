@@ -1,21 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getPublicProducts, getPublicProductsWithVersion, getPublicSettings, onSnapshotMock } = vi.hoisted(() => ({
+const { getPublicProducts, getPublicProductsWithVersion, getPublicSettings, onSnapshotMock, cleanupState } = vi.hoisted(() => ({
   getPublicProducts: vi.fn(),
   getPublicProductsWithVersion: vi.fn(),
   getPublicSettings: vi.fn(),
   onSnapshotMock: vi.fn(),
+  cleanupState: { current: Promise.resolve() as Promise<void> },
 }));
 
 vi.mock('../../src/app/utils/betaHost', () => ({
   getEdgePublicApiUrl: (path: string) => `https://api.test${path}`,
 }));
 
-vi.mock('../../src/services/firebaseCatalogOrderService', () => ({
-  firebaseCatalogOrderService: {
-    getPublicCatalogProducts: getPublicProducts,
-    getPublicCatalogProductsWithVersion: getPublicProductsWithVersion,
-  },
+vi.mock('../../src/services/firebasePublicCatalogProducts', () => ({
+  getPublicCatalogProductsWithVersion: getPublicProductsWithVersion,
 }));
 
 vi.mock('firebase/firestore', () => ({
@@ -25,11 +23,16 @@ vi.mock('firebase/firestore', () => ({
 }));
 
 vi.mock('../../src/lib/firebase', () => ({ db: {} }));
+vi.mock('../../src/lib/firebasePublicCatalog', () => ({
+  publicCatalogDb: {},
+  get legacyFirestoreCacheCleanup() { return cleanupState.current; },
+}));
 
 describe('public catalog snapshot', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    cleanupState.current = Promise.resolve();
     vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'false');
   });
 
@@ -63,6 +66,24 @@ describe('public catalog snapshot', () => {
       storefrontSettings: { catalogBanner: 'https://cdn.test/fallback-banner.jpg' },
     });
     expect(getPublicProductsWithVersion).toHaveBeenCalledOnce();
+    expect(getPublicSettings).toHaveBeenCalledOnce();
+  });
+
+  it('waits for the legacy IndexedDB purge before the public Firestore fallback read', async () => {
+    let finishCleanup!: () => void;
+    cleanupState.current = new Promise<void>((resolve) => { finishCleanup = resolve; });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'fallback-product' }], catalogVersion: null });
+    getPublicSettings.mockResolvedValue({ exists: () => true, data: () => ({}) });
+    const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
+
+    const snapshotRequest = getPublicCatalogSnapshot();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getPublicProductsWithVersion).not.toHaveBeenCalled();
+    expect(getPublicSettings).not.toHaveBeenCalled();
+
+    finishCleanup();
+    await expect(snapshotRequest).resolves.toMatchObject({ products: [{ id: 'fallback-product' }] });
     expect(getPublicSettings).toHaveBeenCalledOnce();
   });
 

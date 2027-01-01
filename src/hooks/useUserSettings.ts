@@ -137,10 +137,10 @@ export function useUserSettings() {
   };
 
   // Upload individual de imagem de banner para múltiplos banners rotativos
-  const uploadCatalogBannerImage = async (file: File): Promise<string> => {
+  const uploadCatalogBannerImages = async (file: File): Promise<{ imageUrl: string; mobileImageUrl: string }> => {
     if (!user) throw new Error('Usuário não autenticado');
     try {
-      return await firebaseStorageService.uploadImage(file, user.uid, 'catalog-banner');
+      return await firebaseStorageService.uploadResponsiveCatalogBanner(file, user.uid);
     } catch (err) {
       setError(err as Error);
       throw err;
@@ -339,7 +339,7 @@ export function useUserSettings() {
     uploadOrderTrackingLogo,
     uploadCatalogLogo,
     uploadCatalogBanner,
-    uploadCatalogBannerImage,
+    uploadCatalogBannerImages,
     deleteCatalogBannerImage,
     uploadCatalogHeaderBackground,
     uploadCatalogAboutImage,

@@ -5,15 +5,10 @@
  * Dados persistentes do SDK não devem ser gravados sem criptografia no IndexedDB.
  */
 
-import { initializeApp } from 'firebase/app';
 import { browserLocalPersistence, inMemoryPersistence, getAuth, setPersistence } from 'firebase/auth';
 import {
-  initializeFirestore,
-  memoryLocalCache,
   terminate,
   clearIndexedDbPersistence,
-  connectFirestoreEmulator,
-  Firestore,
 } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import { getDatabase, connectDatabaseEmulator } from 'firebase/database';
@@ -22,49 +17,17 @@ import { resolveFunctionsCustomDomain } from '../app/utils/betaHost';
 import { connectAuthEmulator } from 'firebase/auth';
 import { initializeAnalytics, isSupported, Analytics } from 'firebase/analytics';
 import { getPerformance, FirebasePerformance, trace as firebaseTrace } from 'firebase/performance';
-
-// Configuração do Firebase - valores vêm do .env.local (com fallback seguro para CI/testes)
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'demo-luisices.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'demo-luisices',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'demo-luisices.appspot.com',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '1234567890',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:1234567890:web:abcdef123456',
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
-  databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL || `https://${import.meta.env.VITE_FIREBASE_PROJECT_ID || 'demo-luisices'}-default-rtdb.firebaseio.com`,
-};
-const useFirebaseEmulator = import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true';
+import { app, firebaseConfig, useFirebaseEmulator } from './firebaseApp';
+import { publicCatalogDb as db, legacyFirestoreCacheCleanup } from './firebasePublicCatalog';
 
 // A SuperFrete integration uses the sandbox credential and is available only
 // in the development Firebase project (or a local emulator).
 export const isSuperfreteDevEnvironment =
   firebaseConfig.projectId === 'luisices-dev' || import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true';
 
-// Inicializar Firebase
-const app = initializeApp(firebaseConfig);
+export { db };
 
-// O cache persistente nativo do Firestore grava documentos em IndexedDB sem
-// criptografia configurável pelo aplicativo. Usamos somente memória.
-export const db: Firestore = initializeFirestore(app, {
-  localCache: memoryLocalCache(),
-  ignoreUndefinedProperties: true,
-});
-
-/** Remove o cache IndexedDB legado do Firestore antes da aplicação iniciar. */
-const clearLegacyFirestoreCache = clearIndexedDbPersistence(db).catch(error => {
-  console.warn('[Firebase] Não foi possível limpar o cache IndexedDB legado do Firestore:', error);
-});
-export const legacyFirestoreCacheCleanup = new Promise<void>(resolve => {
-  const timeout = setTimeout(() => {
-    console.warn('[Firebase] A limpeza do cache legado demorou; a inicialização seguirá sem cache persistente.');
-    resolve();
-  }, 1500);
-  void clearLegacyFirestoreCache.then(() => {
-    clearTimeout(timeout);
-    resolve();
-  });
-});
+export { legacyFirestoreCacheCleanup };
 
 /**
  * Recuperação de cache do Firestore em memória após asserções internas (ex.: b815).
@@ -120,7 +83,6 @@ export const functions = functionsCustomDomain
 if (useFirebaseEmulator) {
   const host = import.meta.env.VITE_FIREBASE_EMULATOR_HOST || 'localhost';
   try {
-    connectFirestoreEmulator(db, host, 8080);
     connectDatabaseEmulator(database, host, 9000);
     connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true });
     connectStorageEmulator(storage, host, 9199);

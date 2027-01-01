@@ -89,13 +89,14 @@ export function fetchPublicCatalogSnapshotFresh(
 
   return apiRequest.catch(async (apiError) => {
     // Dev pode desligar Vercel no Worker; reaproveita o fallback GCP já mantido pelo serviço.
-    const [{ firebaseCatalogOrderService }, { doc, getDoc }, { db }] = await Promise.all([
-      import('../../services/firebaseCatalogOrderService'),
+    const [{ getPublicCatalogProductsWithVersion }, { doc, getDoc }, { db, legacyFirestoreCacheCleanup }] = await Promise.all([
+      import('../../services/firebasePublicCatalogProducts'),
       import('firebase/firestore'),
-      import('../../lib/firebase'),
+      import('../../lib/firebasePublicCatalog').then(({ publicCatalogDb: db, legacyFirestoreCacheCleanup }) => ({ db, legacyFirestoreCacheCleanup })),
     ]);
+    await legacyFirestoreCacheCleanup;
     const [paired, settingsSnapshot] = await Promise.all([
-      firebaseCatalogOrderService.getPublicCatalogProductsWithVersion(),
+      getPublicCatalogProductsWithVersion(),
       getDoc(doc(db, 'storeSettings', 'public')),
     ]);
     const products = paired.products;
@@ -135,10 +136,11 @@ export function getPublicCatalogSnapshot(): Promise<PublicCatalogSnapshot> {
 /** Reads only the current public catalogVersion token (used by the visibilitychange safety net). */
 export async function readPublicCatalogVersion(): Promise<CatalogVersionToken | null> {
   try {
-    const [{ doc, getDoc }, { db }] = await Promise.all([
+    const [{ doc, getDoc }, { db, legacyFirestoreCacheCleanup }] = await Promise.all([
       import('firebase/firestore'),
-      import('../../lib/firebase'),
+      import('../../lib/firebasePublicCatalog').then(({ publicCatalogDb: db, legacyFirestoreCacheCleanup }) => ({ db, legacyFirestoreCacheCleanup })),
     ]);
+    await legacyFirestoreCacheCleanup;
     const settingsSnapshot = await getDoc(doc(db, 'storeSettings', 'public'));
     if (!settingsSnapshot.exists()) return null;
     return normalizeCatalogVersion(settingsSnapshot.data()?.catalogVersion);
@@ -163,9 +165,10 @@ export function subscribeCatalogVersion(
 
   Promise.all([
     import('firebase/firestore'),
-    import('../../lib/firebase'),
+    import('../../lib/firebasePublicCatalog').then(({ publicCatalogDb: db, legacyFirestoreCacheCleanup }) => ({ db, legacyFirestoreCacheCleanup })),
   ])
-    .then(([{ doc, onSnapshot }, { db }]) => {
+    .then(async ([{ doc, onSnapshot }, { db, legacyFirestoreCacheCleanup }]) => {
+      await legacyFirestoreCacheCleanup;
       if (cancelled) return;
       unsubscribe = onSnapshot(
         doc(db, 'storeSettings', 'public'),

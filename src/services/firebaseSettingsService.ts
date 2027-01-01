@@ -11,6 +11,8 @@ import { CustomerTiersSettings } from '../app/utils/customerMetrics';
 export interface CatalogBannerItem {
   id: string;
   imageUrl: string;
+  /** Variante proporcional compacta para viewports móveis; ausente em banners legados. */
+  mobileImageUrl?: string;
   title?: string;
   linkUrl?: string;
 }
