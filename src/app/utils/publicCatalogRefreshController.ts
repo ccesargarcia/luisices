@@ -16,6 +16,7 @@ export interface CatalogRefreshControllerOptions {
   fetchInitialRetry?: () => Promise<PublicCatalogSnapshot>;
   fetchInitialFallback?: () => Promise<PublicCatalogSnapshot>;
   fetchFresh: (version: CatalogVersionToken) => Promise<PublicCatalogSnapshot>;
+  applyStorefrontSettings?: (settings: Record<string, unknown>) => void;
   applySnapshot: (snapshot: PublicCatalogSnapshot, appliedVersion: CatalogVersionToken | null) => void;
   onInitialError?: (error: unknown) => void;
   onRefreshError?: (error: unknown, targetVersion: CatalogVersionToken) => void;
@@ -75,6 +76,7 @@ export function createCatalogRefreshController(
     fetchInitialRetry,
     fetchInitialFallback,
     fetchFresh,
+    applyStorefrontSettings,
     applySnapshot,
     onInitialError,
     onRefreshError,
@@ -89,6 +91,16 @@ export function createCatalogRefreshController(
   let hasPending = false;
   let pendingVersion: CatalogVersionToken | null = null;
   let latestSeq = 0;
+
+  const applyAcceptedSnapshot = (
+    snapshot: PublicCatalogSnapshot,
+    version: CatalogVersionToken | null,
+  ) => {
+    if (snapshot.storefrontSettings) {
+      applyStorefrontSettings?.(snapshot.storefrontSettings);
+    }
+    applySnapshot(snapshot, version);
+  };
 
   const finalizeInitialLoadAsApplied = () => {
     initialLoadFinalized = true;
@@ -126,7 +138,7 @@ export function createCatalogRefreshController(
         pendingVersion = null;
         appliedVersion = responseVersion;
         finalizeInitialLoadAsApplied();
-        applySnapshot(snapshot, responseVersion);
+        applyAcceptedSnapshot(snapshot, responseVersion);
       }
       // Se divergir (ou não tiver versão), descarta para não regredir nem sujar o seed;
       // o flushPending() no finally buscará pendingVersion.
@@ -139,7 +151,7 @@ export function createCatalogRefreshController(
     }
     appliedVersion = responseVersion;
     finalizeInitialLoadAsApplied();
-    applySnapshot(snapshot, responseVersion);
+    applyAcceptedSnapshot(snapshot, responseVersion);
   };
 
   const runRefresh = async (targetVersion: CatalogVersionToken): Promise<void> => {
@@ -176,7 +188,7 @@ export function createCatalogRefreshController(
         }
         appliedVersion = responseVersion;
         finalizeInitialLoadAsApplied();
-        applySnapshot(snapshot, responseVersion);
+        applyAcceptedSnapshot(snapshot, responseVersion);
         return;
       }
 
@@ -188,14 +200,14 @@ export function createCatalogRefreshController(
         // alvo depois. Não confundir com a degradação legada abaixo,
         // que é dos payloads primários antigos sem versão.
         finalizeInitialLoadAsApplied();
-        applySnapshot(snapshot, appliedVersion);
+        applyAcceptedSnapshot(snapshot, appliedVersion);
         return;
       }
 
       // Degradação graciosa (transição pré-Fase 2): sem catalogVersion no payload, vale só a guarda de sequência.
       appliedVersion = targetVersion;
       finalizeInitialLoadAsApplied();
-      applySnapshot(snapshot, targetVersion);
+      applyAcceptedSnapshot(snapshot, targetVersion);
     } catch (error) {
       if (!isMounted()) return;
       if (!initialLoadFinalized) {

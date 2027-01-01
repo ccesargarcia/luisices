@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 export interface CatalogBannerItem {
   id: string;
   imageUrl: string;
+  mobileImageUrl?: string;
   title?: string;
   linkUrl?: string;
 }
@@ -28,6 +29,61 @@ interface BannerCarouselProps {
   className?: string;
   showControls?: boolean;
   storeName?: string;
+  /** Preenche letterbox com a própria arte sem expô-la ao fundo da página ou cortá-la. */
+  fillLetterbox?: boolean;
+}
+
+function BannerImage({
+  banner,
+  alt,
+  fillLetterbox,
+  loading,
+  fetchPriority,
+  onImageLoad,
+  onImageError,
+}: {
+  banner: CatalogBannerItem;
+  alt: string;
+  fillLetterbox: boolean;
+  loading: 'eager' | 'lazy';
+  fetchPriority: 'high' | 'low';
+  onImageLoad: () => void;
+  onImageError: () => void;
+}) {
+  return (
+    <>
+      {fillLetterbox && (
+        <div data-slot="banner-backdrop" className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <picture className="block h-full w-full">
+            {banner.mobileImageUrl && <source media="(max-width: 639px)" srcSet={banner.mobileImageUrl} />}
+            <img
+              src={banner.imageUrl}
+              alt=""
+              className="h-full w-full scale-[1.08] object-cover blur-md opacity-40"
+              decoding="async"
+              loading={loading}
+              onLoad={onImageLoad}
+              onError={onImageError}
+              {...({ fetchpriority: 'low' } as any)}
+            />
+          </picture>
+        </div>
+      )}
+      <picture className="relative z-10 block h-full w-full">
+        {banner.mobileImageUrl && <source media="(max-width: 639px)" srcSet={banner.mobileImageUrl} />}
+        <img
+          src={banner.imageUrl}
+          alt={alt}
+          className="h-full w-full object-contain"
+          decoding="async"
+          loading={loading}
+          onLoad={onImageLoad}
+          onError={onImageError}
+          {...({ fetchpriority: fetchPriority } as any)}
+        />
+      </picture>
+    </>
+  );
 }
 
 export function BannerCarousel({
@@ -39,11 +95,13 @@ export function BannerCarousel({
   className = '',
   showControls = true,
   storeName = 'Ateliê',
+  fillLetterbox = false,
 }: BannerCarouselProps) {
   const validBanners = banners.filter((b) => Boolean(b && b.imageUrl));
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [mountedSlideIndices, setMountedSlideIndices] = useState<Set<number>>(() => new Set([0]));
+  const [failedBannerKeys, setFailedBannerKeys] = useState<Set<string>>(() => new Set());
   const touchStartXRef = useRef<number | null>(null);
   const touchEndXRef = useRef<number | null>(null);
 
@@ -154,6 +212,21 @@ export function BannerCarousel({
     touchEndXRef.current = null;
   };
 
+  const bannerKey = (banner: CatalogBannerItem) => `${banner.id}:${banner.imageUrl}:${banner.mobileImageUrl || ''}`;
+  const markBannerLoaded = (banner: CatalogBannerItem) => {
+    const key = bannerKey(banner);
+    setFailedBannerKeys((previous) => {
+      if (!previous.has(key)) return previous;
+      const next = new Set(previous);
+      next.delete(key);
+      return next;
+    });
+  };
+  const markBannerFailed = (banner: CatalogBannerItem) => {
+    const key = bannerKey(banner);
+    setFailedBannerKeys((previous) => previous.has(key) ? previous : new Set(previous).add(key));
+  };
+
   if (validBanners.length === 0) {
     return null;
   }
@@ -162,16 +235,21 @@ export function BannerCarousel({
   if (validBanners.length === 1) {
     const single = validBanners[0];
     const content = (
-      <div className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)] ${className}`}>
-        <img
-          src={single.imageUrl}
+      <div
+        data-slot="banner-media"
+        className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm ${className} ${fillLetterbox && failedBannerKeys.has(bannerKey(single)) ? 'bg-muted' : ''}`}
+      >
+        <BannerImage
+          banner={single}
           alt={single.title || `Banner de capa de ${storeName}`}
-          className="w-full h-full object-cover"
-          decoding="async"
-          {...({ fetchpriority: 'high' } as any)}
+          fillLetterbox={fillLetterbox}
+          loading="eager"
+          fetchPriority="high"
+          onImageLoad={() => markBannerLoaded(single)}
+          onImageError={() => markBannerFailed(single)}
         />
         {single.title && (
-          <div className="absolute bottom-2 left-3 bg-black/50 backdrop-blur-xs text-white text-[11px] px-2.5 py-1 rounded-lg">
+          <div data-slot="banner-title" className="absolute bottom-2 left-3 z-20 bg-black/50 backdrop-blur-xs text-white text-[11px] px-2.5 py-1 rounded-lg">
             {single.title}
           </div>
         )}
@@ -194,6 +272,8 @@ export function BannerCarousel({
     return content;
   }
 
+  const activeBanner = validBanners[currentIndex] ?? validBanners[0];
+
   // Múltiplos banners: Carrossel com transição suave e controles
   return (
     <div
@@ -206,7 +286,7 @@ export function BannerCarousel({
     >
       <div
         data-slot="banner-media"
-        className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)]`}
+        className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm ${fillLetterbox && failedBannerKeys.has(bannerKey(activeBanner)) ? 'bg-muted' : ''}`}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -218,13 +298,14 @@ export function BannerCarousel({
           const innerContent = (
             <>
               {shouldRenderImage && (
-                <img
-                  src={banner.imageUrl}
+                <BannerImage
+                  banner={banner}
                   alt={banner.title || `Banner ${idx + 1} de ${storeName}`}
-                  className="w-full h-full object-cover object-center"
-                  decoding="async"
+                  fillLetterbox={fillLetterbox}
                   loading={idx === 0 ? 'eager' : 'lazy'}
-                  {...({ fetchpriority: idx === 0 ? 'high' : 'low' } as any)}
+                  fetchPriority={idx === 0 ? 'high' : 'low'}
+                  onImageLoad={() => markBannerLoaded(banner)}
+                  onImageError={() => markBannerFailed(banner)}
                 />
               )}
 

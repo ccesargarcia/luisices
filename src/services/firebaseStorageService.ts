@@ -57,6 +57,8 @@ async function computeSha256Hex(blob: Blob): Promise<string> {
 }
 
 const MAX_IMAGE_PIXELS = 40_000_000;
+const CATALOG_BANNER_ASPECT_RATIO = 3;
+const CATALOG_BANNER_ASPECT_TOLERANCE = 0.01;
 const MAX_STORE_PRODUCT_SOURCE_BYTES = 8 * 1024 * 1024;
 const MAX_STORE_PRODUCT_WEBP_BYTES = 5 * 1024 * 1024;
 
@@ -87,11 +89,11 @@ async function detectHeifMime(file: File | Blob): Promise<AllowedStorageMime | n
   return null;
 }
 
-async function decodeRasterImage(file: File | Blob): Promise<boolean> {
+async function readRasterImageDimensions(file: File | Blob): Promise<{ width: number; height: number } | null> {
   if (typeof createImageBitmap === 'function') {
     const bitmap = await createImageBitmap(file);
     try {
-      return bitmap.width > 0 && bitmap.height > 0 && bitmap.width * bitmap.height <= MAX_IMAGE_PIXELS;
+      return { width: bitmap.width, height: bitmap.height };
     } finally {
       bitmap.close();
     }
@@ -101,11 +103,10 @@ async function decodeRasterImage(file: File | Blob): Promise<boolean> {
   if (typeof Image !== 'undefined' && typeof URL.createObjectURL === 'function') {
     const objectUrl = URL.createObjectURL(file);
     try {
-      return await new Promise<boolean>((resolve) => {
+      return await new Promise<{ width: number; height: number } | null>((resolve) => {
         const image = new Image();
-        image.onload = () => resolve(image.naturalWidth > 0 && image.naturalHeight > 0
-          && image.naturalWidth * image.naturalHeight <= MAX_IMAGE_PIXELS);
-        image.onerror = () => resolve(false);
+        image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+        image.onerror = () => resolve(null);
         image.src = objectUrl;
       });
     } finally {
@@ -114,7 +115,13 @@ async function decodeRasterImage(file: File | Blob): Promise<boolean> {
   }
 
   // Se não houver decoder nativo, falha fechado: a assinatura sozinha não prova que a imagem decodifica.
-  return false;
+  return null;
+}
+
+async function decodeRasterImage(file: File | Blob): Promise<boolean> {
+  const dimensions = await readRasterImageDimensions(file);
+  return Boolean(dimensions && dimensions.width > 0 && dimensions.height > 0
+    && dimensions.width * dimensions.height <= MAX_IMAGE_PIXELS);
 }
 
 /**
@@ -335,7 +342,8 @@ export class FirebaseStorageService {
   async uploadImage(
     file: File,
     userId: string,
-    folder: 'avatar' | 'logo' | 'tracking-logo' | 'banner' | 'catalog-logo' | 'catalog-banner' | 'catalog-header' | 'catalog-about'
+    folder: 'avatar' | 'logo' | 'tracking-logo' | 'banner' | 'catalog-logo' | 'catalog-banner' | 'catalog-header' | 'catalog-about',
+    variant?: 'mobile'
   ): Promise<string> {
     const allowedImageTypes: AllowedStorageMime[] = folder === 'tracking-logo'
       ? ['image/jpeg', 'image/png', 'image/webp']
@@ -383,7 +391,8 @@ export class FirebaseStorageService {
     // Criar referência única
     const timestamp = Date.now();
     const extension = optimizedFile.name.split('.').pop() || 'webp';
-    const fileName = `${folder}_${timestamp}.${extension}`;
+    const uniqueSuffix = folder === 'catalog-banner' ? `_${secureRandomId(12)}` : '';
+    const fileName = `${folder}${variant ? `_${variant}` : ''}_${timestamp}${uniqueSuffix}.${extension}`;
     const storagePath = folder.startsWith('catalog-')
       ? `store/${folder}/${fileName}`
       : `users/${userId}/${folder}/${fileName}`;
@@ -411,6 +420,42 @@ export class FirebaseStorageService {
 
     // Obter URL pública
     return toPublicCdnUrl(storageRef.fullPath);
+  }
+
+  /** Faz upload de banner 3:1 e da variante proporcional mobile como um conjunto. */
+  async uploadResponsiveCatalogBanner(
+    file: File,
+    userId: string,
+  ): Promise<{ imageUrl: string; mobileImageUrl: string }> {
+    const dimensions = await readRasterImageDimensions(file);
+    if (!dimensions || dimensions.width <= 0 || dimensions.height <= 0
+      || dimensions.width * dimensions.height > MAX_IMAGE_PIXELS) {
+      throw new Error('A imagem do banner está corrompida ou não pode ser lida.');
+    }
+    const aspectRatio = dimensions.width / dimensions.height;
+    if (Math.abs(aspectRatio - CATALOG_BANNER_ASPECT_RATIO) > CATALOG_BANNER_ASPECT_TOLERANCE) {
+      throw new Error('Use um banner na proporção 3:1 (exemplo: 1600 × 533 px). A imagem não será cortada nem esticada.');
+    }
+
+    const imageUrl = await this.uploadImage(file, userId, 'catalog-banner');
+    try {
+      const mobileFile = await optimizeImageToWebP(file, {
+        maxDimension: 800,
+        quality: 0.82,
+        fallbackOnError: false,
+        forceResize: true,
+      });
+      const mobileImageUrl = await this.uploadImage(mobileFile, userId, 'catalog-banner', 'mobile');
+      return { imageUrl, mobileImageUrl };
+    } catch (error) {
+      // Se a variante falhar, não deixe um original órfão que nunca será publicado.
+      try {
+        await this.deleteImage(imageUrl);
+      } catch {
+        // A limpeza é best-effort; preserve o erro que explica por que o upload não concluiu.
+      }
+      throw error;
+    }
   }
 
   /**

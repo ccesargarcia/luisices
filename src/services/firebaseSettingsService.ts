@@ -4,13 +4,15 @@
  * Serviço para gerenciar configurações e personalização do usuário
  */
 
-import { deleteField, doc, getDoc, setDoc, writeBatch } from 'firebase/firestore';
+import { deleteField, doc, getDoc, increment, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { CustomerTiersSettings } from '../app/utils/customerMetrics';
 
 export interface CatalogBannerItem {
   id: string;
   imageUrl: string;
+  /** Variante proporcional compacta para viewports móveis; ausente em banners legados. */
+  mobileImageUrl?: string;
   title?: string;
   linkUrl?: string;
 }
@@ -187,7 +189,7 @@ export interface UserSettings {
   catalogStoreTagline?: string;              // Slogan/Subtítulo exclusivo da lojinha pública online (desacoplado do painel)
   catalogWhatsappPhone?: string;             // WhatsApp exclusivo de recebimento de pedidos da Lojinha (segregado do ateliê)
   catalogLogo?: string;                      // Logo exclusivo da lojinha pública online (independente do painel)
-  catalogBanner?: string;                    // Banner de capa exclusivo da lojinha pública online (formato LinkedIn / 4:1)
+  catalogBanner?: string;                    // Banner de capa exclusivo da lojinha pública online (formato 3:1)
   catalogBanners?: CatalogBannerItem[];       // Lista de banners rotativos (estilo propaganda)
   catalogBannerInterval?: number;            // Tempo de transição em segundos (ex: 3, 5, 7, 10)
   catalogBannerAutoPlay?: boolean;           // Rotação automática ativa (autoplay)
@@ -453,7 +455,7 @@ export class FirebaseSettingsService {
         }
       }
 
-      // Banner exclusivo da lojinha pública online (formato LinkedIn / 4:1)
+      // Banner exclusivo da lojinha pública online (formato 3:1)
       if (settings.catalogBanner !== undefined) {
         if (settings.catalogBanner && settings.catalogBanner.trim() !== '') {
           publicData.catalogBanner = settings.catalogBanner;
@@ -596,6 +598,19 @@ export class FirebaseSettingsService {
       if (settings.superfreteEnabled !== undefined) publicData.superfreteEnabled = settings.superfreteEnabled;
       if (settings.superfreteDefaultPackage !== undefined) publicData.superfreteDefaultPackage = settings.superfreteDefaultPackage;
 
+      // O listener da vitrine reage somente à versão. Agrupar o incremento na mesma
+      // escrita pública propaga banners sem criar outra gravação de documento.
+      const bannerFields: Array<keyof typeof settings> = [
+        'catalogBanner',
+        'catalogBanners',
+        'catalogBannerFixed',
+        'catalogBannerInterval',
+        'catalogBannerAutoPlay',
+      ];
+      if (bannerFields.some((field) => settings[field] !== undefined)) {
+        publicData.catalogVersion = increment(1);
+      }
+
       if (Object.keys(publicData).length > 1) {
         batch.set(doc(db, 'storeSettings', 'public'), publicData, { merge: true });
       }
@@ -652,7 +667,7 @@ export class FirebaseSettingsService {
   }
 
   /**
-   * Atualizar banner exclusivo do catálogo / lojinha pública online (formato LinkedIn / 4:1)
+   * Atualizar banner exclusivo do catálogo / lojinha pública online (formato 3:1)
    */
   async updateCatalogBanner(userId: string, catalogBannerUrl: string | null): Promise<void> {
     const docRef = doc(db, 'users', userId, 'settings', 'profile');
@@ -662,6 +677,7 @@ export class FirebaseSettingsService {
     batch.set(docRef, { catalogBanner: isRemove ? null : catalogBannerUrl, userId, updatedAt: new Date() }, { merge: true });
     batch.set(doc(db, 'storeSettings', 'public'), {
       catalogBanner: isRemove ? null : catalogBannerUrl,
+      catalogVersion: increment(1),
       updatedAt: new Date(),
     }, { merge: true });
     await batch.commit();
@@ -757,6 +773,7 @@ export class FirebaseSettingsService {
       publicCatalogFields.map((field) => [field, deleteField()])
     );
     publicReset.storePublished = true;
+    publicReset.catalogVersion = increment(1);
     publicReset.storeUnpublishMessage = deleteField();
     publicReset.featureFlags = deleteField();
 

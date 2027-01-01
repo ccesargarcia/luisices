@@ -4,6 +4,7 @@ const mockGetDoc = vi.fn();
 const mockSetDoc = vi.fn();
 const mockBatchSet = vi.hoisted(() => vi.fn());
 const mockBatchCommit = vi.hoisted(() => vi.fn());
+const mockIncrement = vi.hoisted(() => vi.fn((value: number) => ({ __increment: value })));
 
 vi.mock('../../src/lib/firebase', () => ({
   db: { id: 'mock-db' },
@@ -16,6 +17,7 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db, ...parts) => ({ path: parts.join('/') })),
   getDoc: vi.fn((...args) => mockGetDoc(...args)),
   setDoc: vi.fn((...args) => mockSetDoc(...args)),
+  increment: (...args: [number]) => mockIncrement(...args),
   writeBatch: vi.fn(() => ({
     set: (...args: unknown[]) => mockBatchSet(...args),
     commit: (...args: unknown[]) => mockBatchCommit(...args),
@@ -81,6 +83,26 @@ describe('Funcionalidade: Configurações, Dashboard Cards e Sistema de Cores', 
         { merge: true }
       );
       expect(mockBatchCommit).toHaveBeenCalledTimes(1);
+    });
+
+    it('updateSettings preserva legenda e link dos banners no perfil e na configuração pública', async () => {
+      const catalogBanners = [
+        { id: 'banner-1', imageUrl: 'https://cdn.test/banner-1.webp', title: 'Volta às Aulas', linkUrl: 'https://luisices.com.br/loja' },
+        { id: 'banner-2', imageUrl: 'https://cdn.test/banner-2.webp', title: 'Novidades', linkUrl: '' },
+      ];
+
+      await firebaseSettingsService.updateSettings('user-1', { catalogBanners });
+
+      expect(mockBatchSet).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'users/user-1/settings/profile' }),
+        expect.objectContaining({ catalogBanners }),
+        { merge: true }
+      );
+      expect(mockBatchSet).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'storeSettings/public' }),
+        expect.objectContaining({ catalogBanners, catalogVersion: { __increment: 1 } }),
+        { merge: true }
+      );
     });
 
     it('não informa sucesso se uma gravação do lote de configurações falhar', async () => {
@@ -180,10 +202,21 @@ describe('Funcionalidade: Configurações, Dashboard Cards e Sistema de Cores', 
         expect.objectContaining({ path: 'storeSettings/public' }),
         expect.objectContaining({
           catalogBanner: 'https://cdn.luisices.com.br/banner.png',
+          catalogVersion: { __increment: 1 },
         }),
         { merge: true }
       );
       expect(mockBatchCommit).toHaveBeenCalledTimes(1);
+    });
+
+    it('não invalida o catálogo em uma alteração privada sem campos de banner', async () => {
+      await firebaseSettingsService.updateSettings('user-1', { businessName: 'Nome interno' });
+
+      expect(mockBatchSet).not.toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'storeSettings/public' }),
+        expect.objectContaining({ catalogVersion: expect.anything() }),
+        { merge: true }
+      );
     });
   });
 

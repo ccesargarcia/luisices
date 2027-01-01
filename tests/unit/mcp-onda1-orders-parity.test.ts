@@ -1224,7 +1224,7 @@ describe('MCP Onda 1: Paridade de Pedidos, Brindes, Permuta, Ciclo de Vida e Wid
         idempotencyKey: 'onda1-quote-long-summary-01',
       }, quoteScope);
 
-      expect(res.orderCreated).toBe('#2026-0001');
+      expect(res.orderCreated).toBe(`#${new Date().getFullYear()}-0001`);
       const createdOrder = records.get('orders/generated-1');
       expect(createdOrder.productName.length).toBeLessThanOrEqual(300);
       expect(createdOrder.items).toHaveLength(2);

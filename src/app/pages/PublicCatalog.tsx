@@ -301,7 +301,11 @@ export function PublicCatalog() {
     const saved: any = initialStoreSnapshot.settings;
     const rawBanners = saved?.catalogBanners || saved?.banners;
     const normalizedBanners: CatalogBannerItem[] = Array.isArray(rawBanners) && rawBanners.length > 0
-      ? rawBanners.map((b: CatalogBannerItem) => ({ ...b, imageUrl: toCdnUrl(b.imageUrl) }))
+      ? rawBanners.map((b: CatalogBannerItem) => ({
+        ...b,
+        imageUrl: toCdnUrl(b.imageUrl),
+        ...(b.mobileImageUrl ? { mobileImageUrl: toCdnUrl(b.mobileImageUrl) } : {}),
+      }))
       : (saved?.catalogBanner || saved?.banner
         ? [{ id: 'b-default', imageUrl: toCdnUrl(saved?.catalogBanner || saved?.banner) }]
         : []);
@@ -558,6 +562,8 @@ export function PublicCatalog() {
   }, [customerNotes]);
 
   // Carregar configurações públicas da loja com cache local inteligente
+  const applyStorefrontSettingsRef = useRef<((settings: Record<string, unknown>) => void) | null>(null);
+
   useEffect(() => {
     let isMounted = true;
 
@@ -572,7 +578,11 @@ export function PublicCatalog() {
         logo: toCdnUrl(s.catalogLogo) || '',
         banner: toCdnUrl(s.catalogBanner) || '',
         banners: Array.isArray(s.catalogBanners) && s.catalogBanners.length > 0
-          ? s.catalogBanners.map((b: CatalogBannerItem) => ({ ...b, imageUrl: toCdnUrl(b.imageUrl) }))
+          ? s.catalogBanners.map((b: CatalogBannerItem) => ({
+            ...b,
+            imageUrl: toCdnUrl(b.imageUrl),
+            ...(b.mobileImageUrl ? { mobileImageUrl: toCdnUrl(b.mobileImageUrl) } : {}),
+          }))
           : (s.catalogBanner ? [{ id: 'b-default', imageUrl: toCdnUrl(s.catalogBanner) }] : []),
         bannerInterval: Number(s.catalogBannerInterval) || prev.bannerInterval || 5,
         bannerAutoPlay: s.catalogBannerAutoPlay !== undefined ? Boolean(s.catalogBannerAutoPlay) : true,
@@ -721,6 +731,7 @@ export function PublicCatalog() {
         setFeatureFlags((prev) => ({ ...prev, ...s.featureFlags }));
       }
     };
+    applyStorefrontSettingsRef.current = applySettings;
 
     // Tentar carregar do bootstrap HTML ou cache local primeiro para renderização imediata
     if (initialStoreSnapshot.settings) {
@@ -747,10 +758,14 @@ export function PublicCatalog() {
         }
 
         // Compatibilidade temporária com respostas antigas do endpoint público.
-        const [{ doc, getDoc }, { db }] = await Promise.all([
+        const [{ doc, getDoc }, { db, legacyFirestoreCacheCleanup }] = await Promise.all([
           import('firebase/firestore'),
-          import('../../lib/firebase'),
+          import('../../lib/firebasePublicCatalog').then(({ publicCatalogDb, legacyFirestoreCacheCleanup }) => ({
+            db: publicCatalogDb,
+            legacyFirestoreCacheCleanup,
+          })),
         ]);
+        await legacyFirestoreCacheCleanup;
         const publicSettingsSnap = await getDoc(doc(db, 'storeSettings', 'public'));
         if (isMounted && publicSettingsSnap.exists()) {
           const s = publicSettingsSnap.data();
@@ -861,13 +876,12 @@ export function PublicCatalog() {
 
     const controller = createCatalogRefreshController({
       fetchInitial: getPublicCatalogSnapshot,
-      // Retry manual ("tentar de novo") NÃO pode reusar a promise
-      // memoizada de getPublicCatalogSnapshot: ela retém a rejeição e a
-      // nova tentativa nem contataria a borda restaurada (Codex #505).
+      // Retry manual ("tentar de novo") sempre busca um snapshot novo, sem
+      // depender de uma resposta inicial compartilhada por chamadas simultâneas.
       fetchInitialRetry: () => fetchPublicCatalogSnapshotFresh(),
       fetchInitialFallback: async () => {
-        const { firebaseCatalogOrderService } = await import('../../services/firebaseCatalogOrderService');
-        const paired = await firebaseCatalogOrderService.getPublicCatalogProductsWithVersion();
+        const { getPublicCatalogProductsWithVersion } = await import('../../services/firebasePublicCatalogProducts');
+        const paired = await getPublicCatalogProductsWithVersion();
         const snapshot: PublicCatalogSnapshot = {
           products: paired.products.map((product) => ({ ...product })),
         };
@@ -878,6 +892,12 @@ export function PublicCatalog() {
         return snapshot;
       },
       fetchFresh: (version) => fetchPublicCatalogSnapshotFresh({ version }),
+      applyStorefrontSettings: (settings) => {
+        try {
+          localStorage.setItem('luisices_public_store_settings', JSON.stringify(settings));
+        } catch {}
+        applyStorefrontSettingsRef.current?.(settings);
+      },
       applySnapshot: (snapshot, appliedVersion) => {
         processProducts(
           snapshot.products.map((product) => ({ id: product.id, data: () => product })),
@@ -1730,13 +1750,15 @@ export function PublicCatalog() {
                 intervalSeconds={businessInfo.bannerInterval}
                 autoPlay={businessInfo.bannerAutoPlay}
                 storeName={businessInfo.name}
+                aspectRatioClass="aspect-[3/1]"
+                fillLetterbox
               />
             </div>
           </div>
         ) : loadingSettings ? (
           <div className="w-full relative z-0" aria-hidden="true">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4">
-              <div className="w-full aspect-[3.2/1] sm:aspect-[4/1] md:aspect-[4.5/1] rounded-2xl sm:rounded-3xl bg-muted/60 animate-pulse border border-border/40" />
+              <div className="w-full aspect-[3/1] rounded-2xl sm:rounded-3xl bg-muted/60 animate-pulse border border-border/40" />
             </div>
           </div>
         ) : null}

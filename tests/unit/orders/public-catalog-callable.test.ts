@@ -109,6 +109,7 @@ describe('getPublicCatalogProducts callable', () => {
         id: 'gallery-product',
         data: () => ({
           name: 'Caixa floral', price: 10, status: 'active', imageUrl: 'https://old.example/cover.webp',
+          galleryRevision: 1,
           images: [validImages[0], { ...validImages[0] }, { id: 'http', url: 'http://unsafe.example/photo.webp' }, ...validImages.slice(1)],
         }),
       }],

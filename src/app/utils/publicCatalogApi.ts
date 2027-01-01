@@ -8,8 +8,10 @@ export interface PublicCatalogSnapshot {
   catalogVersion?: CatalogVersionToken;
   /**
    * Marcado SOMENTE pelo fallback (callable/Firestore) quando a resposta
-   * não trouxe a catalogVersion pareada aos produtos: o conteúdo é
-   * exibível, mas nenhuma versão pode ser dada como aplicada a partir
+   * não trouxe a catalogVersion pareada aos produtos OU quando a versão
+   * dos settings lidos separadamente diverge da pareada (P2 da #512 —
+   * nesse caso o snapshot também sai SEM storefrontSettings): o conteúdo
+   * é exibível, mas nenhuma versão pode ser dada como aplicada a partir
    * dele (P2 da #502). Payloads da rota primária nunca trazem o marcador
    * — a degradação legada deles segue intacta no controlador.
    */
@@ -89,13 +91,14 @@ export function fetchPublicCatalogSnapshotFresh(
 
   return apiRequest.catch(async (apiError) => {
     // Dev pode desligar Vercel no Worker; reaproveita o fallback GCP já mantido pelo serviço.
-    const [{ firebaseCatalogOrderService }, { doc, getDoc }, { db }] = await Promise.all([
-      import('../../services/firebaseCatalogOrderService'),
+    const [{ getPublicCatalogProductsWithVersion }, { doc, getDoc }, { db, legacyFirestoreCacheCleanup }] = await Promise.all([
+      import('../../services/firebasePublicCatalogProducts'),
       import('firebase/firestore'),
-      import('../../lib/firebase'),
+      import('../../lib/firebasePublicCatalog').then(({ publicCatalogDb: db, legacyFirestoreCacheCleanup }) => ({ db, legacyFirestoreCacheCleanup })),
     ]);
+    await legacyFirestoreCacheCleanup;
     const [paired, settingsSnapshot] = await Promise.all([
-      firebaseCatalogOrderService.getPublicCatalogProductsWithVersion(),
+      getPublicCatalogProductsWithVersion(),
       getDoc(doc(db, 'storeSettings', 'public')),
     ]);
     const products = paired.products;
@@ -103,31 +106,60 @@ export function fetchPublicCatalogSnapshotFresh(
     const settingsData = settingsSnapshot.exists() ? settingsSnapshot.data() : undefined;
     const snapshot: PublicCatalogSnapshot = {
       products: products.map((product) => ({ ...product })),
-      storefrontSettings: settingsData,
     };
     // O carimbo é SOMENTE a versão pareada aos produtos (lida na mesma
-    // resposta). A leitura de settings acima serve ao conteúdo de
-    // storefrontSettings — carimbar a versão DELA nestes produtos marcaria
-    // como aplicada uma versão que eles não refletem (P2 da #499). Sem
-    // versão pareada, o snapshot sai sem carimbo e a recuperação normal
-    // (listener/retry) assume.
+    // resposta). Carimbar a versão da leitura separada de settings nestes
+    // produtos marcaria como aplicada uma versão que eles não refletem
+    // (P2 da #499).
     const catalogVersion = normalizeCatalogVersion(paired.catalogVersion);
-    if (catalogVersion !== null) {
+    const settingsVersion = normalizeCatalogVersion(settingsData?.catalogVersion);
+    if (catalogVersion !== null && settingsVersion === catalogVersion) {
+      // Concordância: os settings lidos pertencem à MESMA versão pareada
+      // aos produtos — o snapshot confirma a versão COM os settings.
       snapshot.catalogVersion = catalogVersion;
+      snapshot.storefrontSettings = settingsData;
+    } else if (catalogVersion === null && settingsVersion === null) {
+      // Legado: nenhuma versão existe em nenhuma das leituras — não há
+      // versão a confirmar nem divergência a proteger. Os settings são
+      // exibíveis, mas o snapshot se declara NÃO confirmado (P2 da #502 —
+      // o ramo de degradação do controlador carimbava a alvo sobre
+      // produtos não confirmados).
+      snapshot.storefrontSettings = settingsData;
+      snapshot.versionUnconfirmed = true;
     } else {
-      // Sem versão pareada, o snapshot se declara NÃO confirmado: exibir
-      // pode, carimbar versão alvo não (P2 da #502 — o ramo de degradação
-      // do controlador carimbava a alvo sobre produtos não confirmados).
+      // DIVERGÊNCIA (P2 da #512): a versão dos PRÓPRIOS settings difere da
+      // pareada aos produtos — inclui settings sem catalogVersion com
+      // versão pareada presente e o inverso. Corrida real: o getDoc
+      // resolve ANTES de um salvamento de banners e o callable DEPOIS; os
+      // settings lidos são da versão ANTERIOR. O snapshot sai NÃO
+      // confirmado e SEM os settings divergentes: o controlador aplica
+      // storefrontSettings de qualquer snapshot aceito (confirmado ou
+      // não), então anexá-los aplicaria os banners da versão errada — e
+      // carimbar a versão nova os deixaria presos, porque o listener
+      // deduplica pelo token e essa versão nunca dispara nova busca. Sem
+      // carimbo, a recuperação normal (listener/retry/safety net) busca
+      // de novo e confirma quando as leituras concordarem.
       snapshot.versionUnconfirmed = true;
     }
     return snapshot;
   });
 }
 
-/** Reuses the public API response for catalog data and storefront presentation settings. */
+/** Shares only concurrent initial requests for catalog and storefront presentation data. */
 export function getPublicCatalogSnapshot(): Promise<PublicCatalogSnapshot> {
   if (!publicCatalogRequest) {
-    publicCatalogRequest = fetchPublicCatalogSnapshotFresh();
+    const request = fetchPublicCatalogSnapshotFresh();
+    publicCatalogRequest = request;
+    // Deduplica somente chamadas simultâneas. Manter uma Promise já concluída
+    // serviria dados obsoletos se a rota da vitrine fosse reaberta no SPA.
+    void request.then(
+      () => {
+        if (publicCatalogRequest === request) publicCatalogRequest = null;
+      },
+      () => {
+        if (publicCatalogRequest === request) publicCatalogRequest = null;
+      },
+    );
   }
   return publicCatalogRequest;
 }
@@ -135,10 +167,11 @@ export function getPublicCatalogSnapshot(): Promise<PublicCatalogSnapshot> {
 /** Reads only the current public catalogVersion token (used by the visibilitychange safety net). */
 export async function readPublicCatalogVersion(): Promise<CatalogVersionToken | null> {
   try {
-    const [{ doc, getDoc }, { db }] = await Promise.all([
+    const [{ doc, getDoc }, { db, legacyFirestoreCacheCleanup }] = await Promise.all([
       import('firebase/firestore'),
-      import('../../lib/firebase'),
+      import('../../lib/firebasePublicCatalog').then(({ publicCatalogDb: db, legacyFirestoreCacheCleanup }) => ({ db, legacyFirestoreCacheCleanup })),
     ]);
+    await legacyFirestoreCacheCleanup;
     const settingsSnapshot = await getDoc(doc(db, 'storeSettings', 'public'));
     if (!settingsSnapshot.exists()) return null;
     return normalizeCatalogVersion(settingsSnapshot.data()?.catalogVersion);
@@ -163,9 +196,10 @@ export function subscribeCatalogVersion(
 
   Promise.all([
     import('firebase/firestore'),
-    import('../../lib/firebase'),
+    import('../../lib/firebasePublicCatalog').then(({ publicCatalogDb: db, legacyFirestoreCacheCleanup }) => ({ db, legacyFirestoreCacheCleanup })),
   ])
-    .then(([{ doc, onSnapshot }, { db }]) => {
+    .then(async ([{ doc, onSnapshot }, { db, legacyFirestoreCacheCleanup }]) => {
+      await legacyFirestoreCacheCleanup;
       if (cancelled) return;
       unsubscribe = onSnapshot(
         doc(db, 'storeSettings', 'public'),

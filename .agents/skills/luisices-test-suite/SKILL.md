@@ -109,6 +109,14 @@ npm run test:catalog-preview
 
 As configs `playwright.config.ts` e `playwright.catalog-preview.config.ts` passam esse caminho a `launchOptions.executablePath` e usam `--no-sandbox --disable-gpu`. Para outra suíte, aplique as mesmas variáveis ao script Playwright correspondente. Se o comando falhar antes de abrir o Chromium, registre a saída exata e confira `command -v chromium-browser || command -v chromium` e `chromium --version`; não conte esse caso como teste executado.
 
+### Automação Android via CDP (`playwright-termux`)
+
+Se o Playwright Node continuar falhando antes de executar testes no Android/Termux, use o Chromium nativo com a biblioteca [`playwright-termux`](https://github.com/HOLYMFBULL/playwright-termux), que dirige o navegador por Chrome DevTools Protocol (CDP). Não tente baixar os browsers Linux do Playwright no Android.
+
+Pré-requisitos documentados pelo projeto: Python e o pacote `chromium-browser` do Termux. Instale a biblioteca no ambiente Python do Termux (`python -m pip install playwright-termux`) e use `from playwright_termux import Chromium`; o modo headless usa `with Chromium(headless=True) as browser`, `page = browser.new_page()` e as APIs de navegação/locators da biblioteca. Para inspeção visual, o projeto documenta `headless=False` com Termux:X11 em execução e `DISPLAY=:0`.
+
+Use CDP para executar verificações reais de browser no Android quando o runner Node não subir; não declare que a suíte `@playwright/test` passou: scripts Python/CDP são uma camada de prova separada. Prefira automatizar os mesmos cenários e seletores de `tests/viewport/` e registrar o comando/script, dispositivo/Chromium, resultados e limites. A suíte Node continua sendo executada pelo Chromium do sistema quando esse caminho funcionar. Viewport emulado não prova Safari/iOS nem comportamento de aparelho que depende de APIs nativas.
+
 ---
 
 ## 5. Known Gotchas & Troubleshooting

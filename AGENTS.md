@@ -40,6 +40,8 @@ Ao executar tarefas neste repositório, consulte e siga as skills dedicadas em `
    * Ao concluir uma etapa relevante, indique o próximo passo concreto e pergunte se o usuário quer que você prossiga; execute diretamente o que já foi solicitado.
 11. **Documentação Contínua:** [luisices-documentation](.agents/skills/luisices-documentation/SKILL.md)
    * Use em toda alteração de código, configuração, workflow, contrato, correção ou funcionalidade nova. Avalie explicitamente impacto no Copiloto (Gemini) e no MCP/ChatGPT; revise os documentos afetados, atualize o que divergir e confira links e evidências. Registre justificativa quando não houver impacto ou atualização necessária.
+12. **Custos e FinOps do GCP:** [gcp-finops](.agents/skills/gcp-finops/SKILL.md)
+   * Use antes de alterações que possam mudar consumo ou custo no GCP. Estime os componentes por serviço/região e valide preços atuais no pricing calculator e, quando disponível, no Billing Export; valores de referência da skill não substituem essa verificação.
 
 ---
 

@@ -96,9 +96,9 @@ describe('Etapa 5: Aprovação Idempotente de Orçamentos (Achado 8)', () => {
     );
 
     // Pedido e venda gravados na mesma transação (atomicidade do pedido)
-    expect(mockTransactionSet).toHaveBeenCalledWith(
+      expect(mockTransactionSet).toHaveBeenCalledWith(
       expect.objectContaining({ coll: 'orders' }),
-      expect.objectContaining({ orderNumber: '#2026-0011' })
+        expect.objectContaining({ orderNumber: `#${new Date().getFullYear()}-0011` })
     );
     expect(mockTransactionSet).toHaveBeenCalledWith(
       expect.objectContaining({ coll: 'salesLedger' }),

@@ -98,9 +98,8 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     expect(pricingSrc).toContain('bg-pricing-accent-surface');
 
     const bannerSrc = fs.readFileSync(path.resolve('src/app/components/catalog/BannerCarousel.tsx'), 'utf8');
-    expect(bannerSrc).toContain(
-      '[background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)]',
-    );
+    expect(bannerSrc).not.toContain('[background-image:var(--banner-fallback-gradient-light)]');
+    expect(bannerSrc).not.toContain('[background-image:var(--banner-fallback-gradient-dark)]');
 
     const customSrc = fs.readFileSync(path.resolve('src/app/pages/StoreCustomization.tsx'), 'utf8');
     expect(customSrc).toContain('[background-image:var(--banner-fallback-gradient-light)]');
@@ -639,6 +638,6 @@ describe('Design System — Pacote de correção + Emenda do Caio (equivalência
     const bannerSrc = fs.readFileSync(path.resolve('src/app/components/catalog/BannerCarousel.tsx'), 'utf8');
     expect(
       (bannerSrc.match(/\[background-image:var\(--banner-fallback-gradient-light\)\] dark:\[background-image:var\(--banner-fallback-gradient-dark\)\]/g) ?? []).length,
-    ).toBe(2);
+    ).toBe(0);
   });
 });
