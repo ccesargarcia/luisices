@@ -9,6 +9,11 @@ const migrationState = vi.hoisted(() => ({
     dev: [] as Array<{ id: string; data: Record<string, unknown> }>,
     prod: [] as Array<{ id: string; data: Record<string, unknown> }>,
   },
+  internalProducts: {
+    dev: [] as Array<{ id: string; data: Record<string, unknown> }>,
+    prod: [] as Array<{ id: string; data: Record<string, unknown> }>,
+  },
+  failInternalProductsCommit: false,
   settings: {
     dev: { exists: true, data: { catalogStoreName: 'Ateliê Dev' } },
     prod: { exists: false, data: {} },
@@ -48,7 +53,19 @@ vi.mock('firebase-admin/firestore', () => ({
                 data: () => data,
               })),
             }),
-            doc: (id: string) => ({ id }),
+            doc: (id: string) => ({ id, path: `storeProducts/${id}` }),
+          };
+        }
+
+        if (collectionName === 'products') {
+          return {
+            get: async () => ({
+              docs: migrationState.internalProducts[environment].map(({ id, data }) => ({
+                id,
+                data: () => data,
+              })),
+            }),
+            doc: (id: string) => ({ id, path: `products/${id}` }),
           };
         }
 
@@ -73,14 +90,24 @@ vi.mock('firebase-admin/firestore', () => ({
 
         throw new Error(`Coleção inesperada no harness: ${collectionName}`);
       },
-      batch: () => ({
-        set: (_reference: unknown, data: unknown) => {
-          migrationState.writes.push({ kind: 'firestore-batch-set', detail: data });
-        },
-        commit: async () => {
-          migrationState.writes.push({ kind: 'firestore-batch-commit' });
-        },
-      }),
+      batch: () => {
+        const refPaths: string[] = [];
+        return {
+          set: (reference: { path?: string }, data: unknown) => {
+            if (typeof reference?.path === 'string') refPaths.push(reference.path);
+            migrationState.writes.push({ kind: 'firestore-batch-set', detail: data });
+          },
+          commit: async () => {
+            if (
+              migrationState.failInternalProductsCommit
+              && refPaths.some((path) => path.startsWith('products/'))
+            ) {
+              throw new Error('Falha simulada no commit do catálogo interno (products)');
+            }
+            migrationState.writes.push({ kind: 'firestore-batch-commit' });
+          },
+        };
+      },
       runTransaction: async (updateFunction: (tx: unknown) => Promise<unknown>) => {
         const tx = {
           get: async (reference: { path?: string }) => {
@@ -137,6 +164,9 @@ describe('preflight da migração Dev → Prod da galeria', () => {
     migrationState.tombstones.prod = [];
     migrationState.storeProducts.dev = [{ id: 'product-1', data: { name: 'Produto válido', images: [] } }];
     migrationState.storeProducts.prod = [];
+    migrationState.internalProducts.dev = [];
+    migrationState.internalProducts.prod = [];
+    migrationState.failInternalProductsCommit = false;
     migrationState.settings.dev = { exists: true, data: { catalogStoreName: 'Ateliê Dev' } };
     migrationState.settings.prod = { exists: false, data: {} };
     migrationState.storageFiles.dev = [];
@@ -281,6 +311,46 @@ describe('preflight da migração Dev → Prod da galeria', () => {
       const productCopy = migrationState.writes.find(({ kind }) => kind === 'firestore-batch-set');
       expect(productCopy?.detail as Record<string, unknown>).not.toHaveProperty('galleryRevision');
       expect(productCopy?.detail as Record<string, unknown>).not.toHaveProperty('catalogVersion');
+    });
+
+    // Re-review seguinte da PR #505: settings e storeProducts já
+    // gravados, mas o commit do catálogo interno (products) — etapa
+    // posterior e independente — falha. A publicação da versão precisa
+    // acontecer mesmo assim (finalização protegida guiada pelas flags
+    // de escrita), SEM mascarar o erro da etapa que falhou.
+    it('commit do catálogo interno falha depois das gravações da vitrine: publica a versão E mantém o erro visível', async () => {
+      vi.stubEnv('MIGRATE_INTERNAL_PRODUCTS', 'true');
+      migrationState.internalProducts.dev = [{ id: 'internal-1', data: { name: 'Produto interno', unitPrice: 12 } }];
+      migrationState.failInternalProductsCommit = true;
+      migrationState.settings.prod = { exists: true, data: { catalogVersion: 500 } };
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+
+      // As gravações da vitrine aconteceram (settings + storeProducts).
+      expect(migrationState.writes.some(({ kind }) => kind === 'firestore-document-set')).toBe(true);
+      expect(migrationState.writes.some(({ kind }) => kind === 'firestore-batch-set')).toBe(true);
+      // A versão do destino É publicada, uma única vez, apesar da falha.
+      const published = publishedVersion();
+      expect(published).toBeGreaterThan(500);
+      expect(transactionWrites()).toHaveLength(1);
+      expect(migrationState.settings.prod.data.catalogVersion).toBe(published);
+      // O erro da etapa que falhou NÃO é mascarado: exit 1 + erro visível.
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      const errorOutput = vi.mocked(console.error).mock.calls.flat().map(String).join(' ');
+      expect(errorOutput).toMatch(/Erro durante a migração/);
+      expect(errorOutput).toMatch(/Falha simulada no commit do catálogo interno/);
+    });
+
+    it('sucesso com catálogo interno ligado: publica exatamente uma vez (sem bump duplo)', async () => {
+      vi.stubEnv('MIGRATE_INTERNAL_PRODUCTS', 'true');
+      migrationState.internalProducts.dev = [{ id: 'internal-1', data: { name: 'Produto interno', unitPrice: 12 } }];
+      migrationState.settings.prod = { exists: true, data: { catalogVersion: 500 } };
+
+      await import('../../scripts/migrate-products-dev-to-prod.mjs');
+
+      expect(publishedVersion()).toBeGreaterThan(500);
+      expect(transactionWrites()).toHaveLength(1);
     });
   });
 });

@@ -38,8 +38,12 @@ export function nextDestinationCatalogVersion(existing, now) {
 /**
  * A publicação da versão acontece UMA vez, ao fim da migração, e só
  * quando houve gravação real de catálogo (settings e/ou produtos da
- * vitrine). Dry-run não grava nada — logo, não publica nada. Função
- * pura de decisão; a escrita em si fica no script principal.
+ * vitrine). Dry-run não grava nada — logo, não publica nada. A decisão
+ * é guiada pelas flags de escrita justamente pra finalização ser
+ * protegida: se uma etapa posterior e independente falhar depois das
+ * gravações da vitrine, a versão do que já foi commitado ainda é
+ * publicada (o erro continua reportado à parte). Função pura de
+ * decisão; a escrita em si fica no script principal.
  */
 export function shouldPublishCatalogVersion({ isDryRun, wroteSettings, wroteStoreProducts }) {
   return !isDryRun && Boolean(wroteSettings || wroteStoreProducts);
