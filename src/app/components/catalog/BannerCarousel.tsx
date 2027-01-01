@@ -163,7 +163,10 @@ export function BannerCarousel({
   if (validBanners.length === 1) {
     const single = validBanners[0];
     const content = (
-      <div className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)] ${className}`}>
+      <div
+        data-slot="banner-media"
+        className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm ${className}`}
+      >
         <picture className="block h-full w-full">
           {single.mobileImageUrl && <source media="(max-width: 639px)" srcSet={single.mobileImageUrl} />}
           <img
@@ -210,7 +213,7 @@ export function BannerCarousel({
     >
       <div
         data-slot="banner-media"
-        className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)]`}
+        className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm`}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}

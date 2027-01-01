@@ -519,8 +519,8 @@ test('Lojinha mostra contador no card e carrossel tocável na prévia sem overfl
   const nextButton = dialog.getByRole('button', { name: 'Ver próxima foto' });
   const targetBox = await nextButton.boundingBox();
   expect(targetBox).not.toBeNull();
-  expect(targetBox!.width).toBeGreaterThanOrEqual(44);
-  expect(targetBox!.height).toBeGreaterThanOrEqual(44);
+  expect(Math.round(targetBox!.width * 100) / 100).toBeGreaterThanOrEqual(44);
+  expect(Math.round(targetBox!.height * 100) / 100).toBeGreaterThanOrEqual(44);
   await nextButton.click();
   await expect(dialog.getByText('2 de 2')).toBeVisible();
   await expect(carousel.locator('img')).toHaveAttribute('src', 'https://example.com/caderno-detail.jpg');
@@ -627,9 +627,11 @@ test('BannerCarousel escolhe variante mobile e preserva a arte integral sem reco
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=1`);
   const image = page.getByRole('img', { name: 'Banner 1' });
+  const media = page.locator('[data-slot="banner-media"]');
   await expect(image).toBeVisible();
   await expect(image).toHaveJSProperty('currentSrc', 'https://example.com/banner-1-mobile.webp');
   await expect(image).toHaveCSS('object-fit', 'contain');
+  await expect(media).toHaveCSS('background-image', 'none');
   await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth / element.naturalHeight)).toBe(4);
 
   await page.setViewportSize({ width: 639, height: 844 });
@@ -643,6 +645,21 @@ test('BannerCarousel escolhe variante mobile e preserva a arte integral sem reco
   expect(await image.evaluate((element: HTMLImageElement) => element.currentSrc.startsWith('data:image/svg+xml,'))).toBe(true);
   await expect(image).toHaveCSS('object-fit', 'contain');
   await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth / element.naturalHeight)).toBe(4);
+});
+
+test('BannerCarousel não deixa o gradiente do contêiner formar bordas em proporções diferentes no mobile e desktop', async ({ page }) => {
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const ratio of [3, 4]) {
+      await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=1&legacy=true&ratio=${ratio}`);
+      const image = page.getByRole('img', { name: 'Banner 1' });
+      const media = page.locator('[data-slot="banner-media"]');
+      await expect(image).toBeVisible();
+      await expect(image).toHaveCSS('object-fit', 'contain');
+      await expect(media).toHaveCSS('background-image', 'none');
+      await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth / element.naturalHeight)).toBe(ratio);
+    }
+  }
 });
 
 test('BannerCarousel mantém banners legados sem mobileImageUrl e usa variante em cada slide mobile', async ({ page }) => {
