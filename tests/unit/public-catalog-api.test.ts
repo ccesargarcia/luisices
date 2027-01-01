@@ -135,9 +135,12 @@ describe('public catalog snapshot', () => {
     expect(getPublicSettings).toHaveBeenCalledOnce();
   });
 
-  it('(P2 #499) fallback carimba a versão PAREADA aos produtos, nunca a da leitura separada de settings', async () => {
+  it('(P2 #499 + #512) settings em versão DIFERENTE da pareada: snapshot sai NÃO confirmado e SEM os settings divergentes', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
     // Produtos respondidos sob a V1; entre as leituras, settings já está na V2.
+    // Os settings lidos NÃO pertencem à versão pareada aos produtos: nem o
+    // carimbo da versão deles (defeito original da #499) nem o conteúdo pode
+    // ser confirmado sob a versão pareada (P2 da #512).
     getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'p-v1' }], catalogVersion: 111 });
     getPublicSettings.mockResolvedValue({
       exists: () => true,
@@ -147,9 +150,61 @@ describe('public catalog snapshot', () => {
 
     const snapshot = await fetchPublicCatalogSnapshotFresh();
     expect(snapshot.products).toEqual([{ id: 'p-v1' }]);
-    expect(snapshot.catalogVersion).toBe(111);
-    // O conteúdo de settings continua vindo do doc (sem carimbar versão).
-    expect(snapshot.storefrontSettings).toEqual({ catalogVersion: 222, catalogBanner: 'https://cdn.test/fallback-banner.jpg' });
+    expect(snapshot).not.toHaveProperty('catalogVersion');
+    expect(snapshot.versionUnconfirmed).toBe(true);
+    expect(snapshot.storefrontSettings).toBeUndefined();
+  });
+
+  it('(P2 #512) corrida banners × versão: settings ainda em V1 e callable já em V2 — snapshot NÃO confirma V2 pros banners', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    // A corrida da #512: o getDoc de settings resolveu ANTES do salvamento
+    // dos banners (conteúdo e catalogVersion em V1) e o callable DEPOIS
+    // (produtos + versão pareada em V2). Carimbar V2 com os banners de V1
+    // aplicaria a ordem antiga e marcaria V2 como aplicada — presa.
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'p-v2' }], catalogVersion: 222 });
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogVersion: 111, catalogBanners: [{ id: 'banner-velho' }] }),
+    });
+    const { fetchPublicCatalogSnapshotFresh } = await import('../../src/app/utils/publicCatalogApi');
+
+    const snapshot = await fetchPublicCatalogSnapshotFresh();
+    expect(snapshot.products).toEqual([{ id: 'p-v2' }]);
+    expect(snapshot).not.toHaveProperty('catalogVersion');
+    expect(snapshot.versionUnconfirmed).toBe(true);
+    expect(snapshot.storefrontSettings).toBeUndefined();
+  });
+
+  it('(P2 #512) settings SEM catalogVersion (legado) com versão pareada presente também é divergência', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'p-v2' }], catalogVersion: 222 });
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogBanners: [{ id: 'banner-legado' }] }),
+    });
+    const { fetchPublicCatalogSnapshotFresh } = await import('../../src/app/utils/publicCatalogApi');
+
+    const snapshot = await fetchPublicCatalogSnapshotFresh();
+    expect(snapshot.products).toEqual([{ id: 'p-v2' }]);
+    expect(snapshot).not.toHaveProperty('catalogVersion');
+    expect(snapshot.versionUnconfirmed).toBe(true);
+    expect(snapshot.storefrontSettings).toBeUndefined();
+  });
+
+  it('(P2 #512) settings e callable na MESMA versão: snapshot confirma a versão COM os settings', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'p-v2' }], catalogVersion: 222 });
+    getPublicSettings.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ catalogVersion: 222, catalogBanners: [{ id: 'banner-novo' }] }),
+    });
+    const { fetchPublicCatalogSnapshotFresh } = await import('../../src/app/utils/publicCatalogApi');
+
+    const snapshot = await fetchPublicCatalogSnapshotFresh();
+    expect(snapshot.products).toEqual([{ id: 'p-v2' }]);
+    expect(snapshot.catalogVersion).toBe(222);
+    expect(snapshot.versionUnconfirmed).toBeUndefined();
+    expect(snapshot.storefrontSettings).toEqual({ catalogVersion: 222, catalogBanners: [{ id: 'banner-novo' }] });
   });
 
   it('(P2 #499) sem versão pareada, o snapshot do fallback sai SEM carimbo (recuperação normal assume)', async () => {
@@ -167,6 +222,9 @@ describe('public catalog snapshot', () => {
     // E o snapshot se declara NÃO confirmado: o controlador não pode
     // carimbar a versão alvo sobre estes produtos (P2 da #502).
     expect(snapshot.versionUnconfirmed).toBe(true);
+    // Settings têm versão (222) mas os produtos não têm versão pareada:
+    // divergência — os settings não são confirmados neste snapshot (#512).
+    expect(snapshot.storefrontSettings).toBeUndefined();
   });
 
   it('permite cache HTTP/CDN na leitura da vitrine e extrai bootstrap JSON com segurança', async () => {
