@@ -124,7 +124,7 @@ export function useUserSettings() {
     }
   };
 
-  // Upload de banner da lojinha pública (formato LinkedIn / 4:1)
+  // Upload de banner da lojinha pública (formato 3:1)
   const uploadCatalogBanner = async (file: File, oldUrl?: string): Promise<string> => {
     if (!user) throw new Error('Usuário não autenticado');
 

@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { secureRandomId } from '../utils/random';
 import { acquireAsyncOperationLock } from '../utils/asyncOperationLock';
+import { useCatalogBannerRotationDraft } from '../hooks/useCatalogBannerRotationDraft';
 import { deleteCatalogBannerImages, getCatalogBannerImageUrls } from '../utils/catalogBannerAssets';
 import { firebaseAiAgentService } from '../../services/firebaseAiAgentService';
 import { parseLlmJson } from '../../lib/robustJsonParser';
@@ -287,6 +288,7 @@ export function StoreCustomization() {
     toggleStorePublished,
   } = useUserSettings();
   const [saving, setSaving] = useState(false);
+  const [savingBannerIndex, setSavingBannerIndex] = useState<number | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const uploadingBannerRef = useRef(false);
@@ -298,8 +300,14 @@ export function StoreCustomization() {
   const [currentCatalogAboutImage, setCurrentCatalogAboutImage] = useState<string | null>(null);
   const [catalogBanners, setCatalogBanners] = useState<CatalogBannerItem[]>([]);
   const [pendingBannerImageDeletes, setPendingBannerImageDeletes] = useState<string[]>([]);
-  const [catalogBannerInterval, setCatalogBannerInterval] = useState<number>(5);
-  const [catalogBannerAutoPlay, setCatalogBannerAutoPlay] = useState<boolean>(true);
+  const {
+    interval: catalogBannerInterval,
+    autoPlay: catalogBannerAutoPlay,
+    updateInterval: setCatalogBannerInterval,
+    updateAutoPlay: setCatalogBannerAutoPlay,
+    hydrate: hydrateCatalogBannerRotation,
+    markPersisted: markCatalogBannerRotationPersisted,
+  } = useCatalogBannerRotationDraft();
   const [currentCatalogHeaderBackground, setCurrentCatalogHeaderBackground] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState('identity');
 
@@ -797,12 +805,10 @@ export function StoreCustomization() {
         setCatalogBanners(loadedBanners);
 
         const loadedInterval = Number(pubData?.catalogBannerInterval || settings?.catalogBannerInterval) || 5;
-        setCatalogBannerInterval(loadedInterval);
-
         const loadedAutoPlay = pubData?.catalogBannerAutoPlay !== undefined
           ? Boolean(pubData.catalogBannerAutoPlay)
           : (settings?.catalogBannerAutoPlay !== undefined ? Boolean(settings.catalogBannerAutoPlay) : true);
-        setCatalogBannerAutoPlay(loadedAutoPlay);
+        hydrateCatalogBannerRotation({ interval: loadedInterval, autoPlay: loadedAutoPlay });
 
         // Listas dinâmicas institucionais
         let loadedPillars: InstitutionalPillarItem[] = [];
@@ -1022,44 +1028,106 @@ export function StoreCustomization() {
     if (!bannerToRemove) return;
     if (!confirm(`Deseja realmente remover o Banner #${index + 1}?`)) return;
 
-    const updated = catalogBanners.filter((_, i) => i !== index);
-    setCatalogBanners(updated);
-    setCurrentCatalogBanner(updated[0]?.imageUrl || null);
-
-    const removedImageUrls = getCatalogBannerImageUrls(bannerToRemove);
-    setPendingBannerImageDeletes((pending) => [...new Set([...pending, ...removedImageUrls])]);
+    const releaseOperationLock = acquireAsyncOperationLock(storeSettingsOperationRef);
+    if (!releaseOperationLock) {
+      toast.error('Aguarde a operação atual terminar antes de remover o banner.');
+      return;
+    }
 
     try {
-      const cached = localStorage.getItem('luisices_public_store_settings');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        parsed.banner = updated[0]?.imageUrl || '';
-        parsed.catalogBanner = updated[0]?.imageUrl || '';
-        parsed.banners = updated;
-        parsed.catalogBanners = updated;
-        localStorage.setItem('luisices_public_store_settings', JSON.stringify(parsed));
-      }
-    } catch {}
+      const updated = catalogBanners.filter((_, i) => i !== index);
+      setCatalogBanners(updated);
+      setCurrentCatalogBanner(updated[0]?.imageUrl || null);
 
-    toast.success('Banner removido do carrossel!');
+      const removedImageUrls = getCatalogBannerImageUrls(bannerToRemove);
+      setPendingBannerImageDeletes((pending) => [...new Set([...pending, ...removedImageUrls])]);
+
+      try {
+        const cached = localStorage.getItem('luisices_public_store_settings');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          parsed.banner = updated[0]?.imageUrl || '';
+          parsed.catalogBanner = updated[0]?.imageUrl || '';
+          parsed.banners = updated;
+          parsed.catalogBanners = updated;
+          localStorage.setItem('luisices_public_store_settings', JSON.stringify(parsed));
+        }
+      } catch {}
+
+      toast.success('Banner removido do carrossel!');
+    } finally {
+      releaseOperationLock();
+    }
   };
 
   const handleMoveBanner = (index: number, direction: 'up' | 'down') => {
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= catalogBanners.length) return;
 
-    const updated = [...catalogBanners];
-    const [moved] = updated.splice(index, 1);
-    updated.splice(targetIndex, 0, moved);
+    const releaseOperationLock = acquireAsyncOperationLock(storeSettingsOperationRef);
+    if (!releaseOperationLock) {
+      toast.error('Aguarde a operação atual terminar antes de reordenar os banners.');
+      return;
+    }
 
-    setCatalogBanners(updated);
-    setCurrentCatalogBanner(updated[0]?.imageUrl || null);
+    try {
+      const updated = [...catalogBanners];
+      const [moved] = updated.splice(index, 1);
+      updated.splice(targetIndex, 0, moved);
+
+      setCatalogBanners(updated);
+      setCurrentCatalogBanner(updated[0]?.imageUrl || null);
+    } finally {
+      releaseOperationLock();
+    }
   };
 
   const handleUpdateBannerField = (index: number, field: 'title' | 'linkUrl', value: string) => {
     setCatalogBanners((prev) =>
       prev.map((b, i) => (i === index ? { ...b, [field]: value } : b))
     );
+  };
+
+  const handleSaveBannerDetails = async (index: number) => {
+    if (!catalogBanners[index]) return;
+    if (!canEdit) {
+      toast.error('Você não tem permissão para salvar dados dos banners.');
+      return;
+    }
+    const releaseSaveLock = acquireAsyncOperationLock(storeSettingsOperationRef);
+    if (!releaseSaveLock) {
+      toast.error('Aguarde a operação atual terminar antes de salvar os textos dos banners.');
+      return;
+    }
+
+    setSavingBannerIndex(index);
+    setSaving(true);
+    try {
+      await updateSettings({ catalogBanners });
+
+      try {
+        const cached = localStorage.getItem('luisices_public_store_settings');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          parsed.banner = catalogBanners[0]?.imageUrl || '';
+          parsed.catalogBanner = catalogBanners[0]?.imageUrl || '';
+          parsed.banners = catalogBanners;
+          parsed.catalogBanners = catalogBanners;
+          localStorage.setItem('luisices_public_store_settings', JSON.stringify(parsed));
+        }
+      } catch {
+        // Cache local é opcional; Firestore já confirmou a gravação canônica.
+      }
+
+      toast.success(`Legenda e link do banner ${index + 1} salvos.`);
+    } catch (error) {
+      console.error('Erro ao salvar texto do banner:', error);
+      toast.error(error instanceof Error ? error.message : 'Não foi possível salvar o texto do banner.');
+    } finally {
+      setSavingBannerIndex(null);
+      setSaving(false);
+      releaseSaveLock();
+    }
   };
 
   const handleHeaderBackgroundUpload = async (file: File) => {
@@ -1633,6 +1701,7 @@ IMPORTANTE:
       };
 
       await updateSettings(payload);
+      markCatalogBannerRotationPersisted();
       if (pendingBannerImageDeletes.length > 0) {
         await deleteCatalogBannerImages(pendingBannerImageDeletes, deleteCatalogBannerImage);
         setPendingBannerImageDeletes([]);
@@ -1916,8 +1985,11 @@ IMPORTANTE:
                 setCatalogBannerAutoPlay={setCatalogBannerAutoPlay}
                 catalogBannerInterval={catalogBannerInterval}
                 setCatalogBannerInterval={setCatalogBannerInterval}
+                saving={saving}
                 uploadingBanner={uploadingBanner}
                 handleAddBanner={handleAddBanner}
+                handleSaveBannerDetails={handleSaveBannerDetails}
+                savingBannerIndex={savingBannerIndex}
                 handleRemoveBanner={handleRemoveBanner}
                 handleUpdateBannerField={handleUpdateBannerField}
                 handleMoveBanner={handleMoveBanner}
@@ -2247,7 +2319,7 @@ IMPORTANTE:
                 Na aba <strong>"Logo & Vitrine"</strong>, você pode montar um carrossel no topo do catálogo:
               </p>
               <ul className="text-xs text-muted-foreground space-y-1 list-disc pl-4">
-                <li><strong>Formato Recomendado:</strong> Imagens na proporção 4:1 (estilo banner do LinkedIn, ex: 1200x300px ou 1600x400px).</li>
+                <li><strong>Formato recomendado:</strong> imagem na proporção 3:1 (por exemplo, 1600 × 533 px). Banners fora dessa proporção precisam ser ajustados antes do envio.</li>
                 <li><strong>Rotação Automática:</strong> Alterne a velocidade da propaganda (3s, 5s, 7s ou 10s).</li>
                 <li><strong>Efeito Parallax / Vitrine Fixa:</strong> Mantém o banner fixo no fundo com os produtos rolando suavemente por cima.</li>
               </ul>

@@ -137,6 +137,7 @@ describe('uploadStoreProductPhoto: formatos nativos e limites', () => {
 
   it('envia banner original e variante proporcional mobile de até 800px', async () => {
     const source = makeWebPFile();
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1600, height: 533, close: vi.fn() }));
 
     const result = await firebaseStorageService.uploadResponsiveCatalogBanner(source, 'user-1');
 
@@ -155,8 +156,19 @@ describe('uploadStoreProductPhoto: formatos nativos e limites', () => {
     expect(result.mobileImageUrl).toContain('catalog-banner_mobile_');
   });
 
+  it('rejeita banners fora de 3:1 antes de gravar qualquer variante no Storage', async () => {
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1600, height: 400, close: vi.fn() }));
+
+    await expect(firebaseStorageService.uploadResponsiveCatalogBanner(makeWebPFile(), 'user-1'))
+      .rejects.toThrow(/3:1|1600 × 533/i);
+
+    expect(storageMocks.uploadBytes).not.toHaveBeenCalled();
+    expect(optimizerMocks.optimizeImageToWebP).not.toHaveBeenCalled();
+  });
+
   it('usa caminhos distintos em uploads de banner concorrentes no mesmo milissegundo', async () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1600, height: 533, close: vi.fn() }));
 
     try {
       await Promise.all([
@@ -174,6 +186,7 @@ describe('uploadStoreProductPhoto: formatos nativos e limites', () => {
   });
 
   it('remove o original do Storage se o upload da variante mobile falhar', async () => {
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1600, height: 533, close: vi.fn() }));
     storageMocks.uploadBytes.mockImplementationOnce(async () => undefined).mockRejectedValueOnce(new Error('mobile upload failed'));
 
     await expect(firebaseStorageService.uploadResponsiveCatalogBanner(makeWebPFile(), 'user-1'))
@@ -184,6 +197,7 @@ describe('uploadStoreProductPhoto: formatos nativos e limites', () => {
   });
 
   it('preserva o erro original de upload mesmo quando a limpeza do original também falha', async () => {
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1600, height: 533, close: vi.fn() }));
     storageMocks.uploadBytes.mockImplementationOnce(async () => undefined).mockRejectedValueOnce(new Error('mobile upload failed'));
     storageMocks.deleteObject.mockRejectedValueOnce(new Error('cleanup failed'));
 
