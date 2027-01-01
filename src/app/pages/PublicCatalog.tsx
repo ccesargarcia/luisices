@@ -1742,13 +1742,15 @@ export function PublicCatalog() {
                 intervalSeconds={businessInfo.bannerInterval}
                 autoPlay={businessInfo.bannerAutoPlay}
                 storeName={businessInfo.name}
+                aspectRatioClass="aspect-[3/1]"
+                fillLetterbox
               />
             </div>
           </div>
         ) : loadingSettings ? (
           <div className="w-full relative z-0" aria-hidden="true">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4">
-              <div className="w-full aspect-[3.2/1] sm:aspect-[4/1] md:aspect-[4.5/1] rounded-2xl sm:rounded-3xl bg-muted/60 animate-pulse border border-border/40" />
+              <div className="w-full aspect-[3/1] rounded-2xl sm:rounded-3xl bg-muted/60 animate-pulse border border-border/40" />
             </div>
           </div>
         ) : null}

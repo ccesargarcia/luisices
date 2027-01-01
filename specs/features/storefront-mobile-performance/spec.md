@@ -1,7 +1,7 @@
 # Desempenho e experiência da loja pública
 
 - **ID:** `storefront-mobile-performance`
-- **Status:** H1–H3 mergeadas em `develop` e publicadas em Dev; H4/H5 auditadas; ajuste visual aprovado e aberto na PR #508 para `develop`; comparação PSI de produção pendente
+- **Status:** H1–H3 mergeadas em `develop` e publicadas em Dev; H4/H5 auditadas; correção visual reaberta após Dev confirmar letterbox residual; PR #509 aberta, Codex/PR Fast Checks/CodeQL passaram no HEAD `eda0931`; merge e verificação visual pós-merge pendentes; PSI de produção pendente
 - **Atualizado em:** 2027-01-01
 - **Referências:** [BannerCarousel](../../../src/app/components/catalog/BannerCarousel.tsx), [PublicCatalog](../../../src/app/pages/PublicCatalog.tsx), [PageSpeed Insights mobile](https://pagespeed.web.dev/analysis/https-loja-luisices-com-br/kmf0ql5q497x47lfpnrs1t?hl=pt_BR&form_factor=mobile)
 
@@ -9,7 +9,7 @@
 
 A medição PSI mobile mais recente de Dev (2027-01-01) aponta performance 80, LCP 4,8 s, FCP 1,1 s, TBT 0 ms e CLS 0,051. O primeiro banner é o elemento LCP; a requisição não é descoberta no HTML inicial e acumula cerca de 2,2 s de atraso. A auditoria estima 353 KiB de economia nas imagens e 202 KiB de JavaScript não usado. SEO 69 reflete `x-robots-tag: noindex, nofollow, noarchive`, esperado em Dev. [Relatório PSI mobile de Dev](https://pagespeed.web.dev/analysis/https-loja-dev-luisices-com-br/h1ng1wcn9rrhondbfb8rni?form_factor=mobile).
 
-Decisão visual aprovada: conservar a arte integral, sem recorte, e usar variante proporcional menor em telas estreitas. Como as proporções persistidas variam, a imagem pode não preencher a caixa do carrossel; o contêiner não deve pintar gradiente por trás, pois essa diferença aparece como bordas em volta da arte. Banners antigos continuam usando `imageUrl`; nenhum fallback genérico substitui arte ausente ou quebrada.
+Decisão visual aprovada: conservar a arte integral, sem recorte, e usar variante proporcional menor em telas estreitas. A loja pública usa uma moldura estável 3:1 em todos os slides, para evitar mudança de altura durante load e autoplay. A imagem nítida permanece em `object-contain`; uma camada da mesma imagem preenche as sobras em `object-cover`, com blur sutil e recorte no frame. Assim, não aparecem faixas do fundo da página e a arte não é cortada. A prévia do editor mantém sua moldura explícita sem a camada de preenchimento. Banners antigos continuam usando `imageUrl`; nenhum fallback genérico substitui arte ausente ou quebrada.
 
 ## Histórias
 
@@ -21,10 +21,11 @@ Critérios verificáveis:
 
 1. Novos banners geram e persistem `mobileImageUrl` proporcional com dimensão máxima de 800 px, além do original existente.
 2. Viewports de até 639 px selecionam `mobileImageUrl`; banners legados sem esse campo continuam usando `imageUrl`.
-3. A imagem completa permanece visível em desktop e mobile (`object-fit: contain`), sem mudança no conteúdo da arte.
+3. A imagem completa permanece visível em desktop e mobile (`object-fit: contain`), sem mudança no conteúdo da arte; diferenças de proporção são preenchidas com uma cópia suave da mesma imagem atrás.
 4. Remover banner agenda a exclusão das duas URLs quando ambas existirem; a limpeza continua tolerando falha de Storage.
-5. Teste de viewport prova seleção por breakpoint, ausência de corte e compatibilidade legada.
+5. Teste de viewport prova seleção por breakpoint, ausência de corte, compatibilidade legada e preenchimento ligado ao mesmo asset sem transferência duplicada.
 6. Durante upload, não é possível abrir outro seletor, alterar/remover/reordenar banners nem salvar uma lista desatualizada; as operações ficam serializadas.
+7. A moldura permanece 3:1 ao carregar e alternar slides; os grupos de fundo/imagem nítida fazem fade juntos e a prévia do editor conserva a proporção definida pelo chamador. O título de banner único permanece acima da imagem.
 
 ### H2 — Reduzir trabalho do Firebase na rota pública sem perder atualização do catálogo
 
@@ -73,6 +74,13 @@ Como responsável pelo produto, quero comparação reproduzível antes/depois no
 ## Evidência da H1 (local)
 
 - Fail-first de viewport, antes da correção: `PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v chromium-browser 2>/dev/null || command -v chromium)" npm run test:catalog-preview -- --grep "BannerCarousel escolhe variante mobile"` executou 1 teste e falhou porque o `currentSrc` era a arte desktop. O mesmo cenário passou após a mudança.
+- O primeiro ajuste de borda removeu o gradiente mas ainda deixava letterbox. Em Dev, Chromium Android em 390 px mediu moldura 358×111,875 (3,2:1) para a imagem 1600×533 (3,002:1), deixando cerca de 11 px sem imagem em cada lado. Em 1280 px, a moldura estava em 4,5:1 para a mesma arte 3,002:1. O carrossel contém ainda uma arte 1600×400 (4:1); variar a altura por slide introduziria saltos recorrentes durante autoplay.
+- A regressão visual cobre proporções 3:1 e 4:1 em 390/640/1280 px, moldura estável antes/depois do load, autoplay com frame invariável, camadas agrupadas durante fade, fonte da camada de preenchimento igual à arte principal e uma única transferência, além da prévia fixa do editor.
+- Fail-first do T7: a nova regressão foi copiada para snapshot de `origin/develop` e `env NODE_OPTIONS=--require=/tmp/luisices-playwright-termux-selective-platform.cjs PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/data/data/com.termux/files/usr/bin/chromium-browser npm run test:catalog-preview -- --grep "moldura 3:1 estável"` falhou porque a versão base não renderizava `banner-backdrop`; na correção, o mesmo teste passou 1/1.
+- `npm run typecheck` — passou.
+- `npm run test:unit -- tests/unit/design-system-correcao.test.tsx --reporter=dot` — 11/11.
+- `env NODE_OPTIONS=--require=/tmp/luisices-playwright-termux-selective-platform.cjs PLAYWRIGHT_BROWSERS_PATH=0 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/data/data/com.termux/files/usr/bin/chromium-browser npm run test:catalog-preview` — 40/40.
+- Re-review independente rígida — aprovada sem achados. Cobertura em Chromium/viewport emulado; sem aparelho físico iPhone/Safari e sem PSI após publicação.
 - Fail-first do Worker, antes do preload condicional: `npx vitest run tests/unit/cloudflare-frontend-worker.test.ts -t "pré-carrega cada variante do banner" --reporter=verbose` executou e falhou nos dois preloads condicionais esperados; passou após a correção.
 - `npm run typecheck` — passou.
 - `npx vitest run tests/unit/catalog-banner-assets.test.ts tests/unit/async-operation-lock.test.ts tests/unit/store-product-image-validation.test.ts tests/unit/cdn-and-image-optimizer.test.ts tests/unit/cloudflare-frontend-worker.test.ts --reporter=dot` — 88/88 testes passaram, incluindo dois uploads concorrentes com o relógio fixo, remoção original+mobile, legado e deduplicação.
