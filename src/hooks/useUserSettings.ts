@@ -12,6 +12,7 @@ import {
   firebaseSettingsService,
 } from '../services/firebaseSettingsService';
 import { firebaseStorageService } from '../services/firebaseStorageService';
+import { getCatalogBannersImageUrls } from '../app/utils/catalogBannerAssets';
 
 export function useUserSettings() {
   const { user } = useAuth();
@@ -307,7 +308,7 @@ export function useUserSettings() {
         settings?.catalogAboutImageUrl,
         settings?.banner,
         settings?.orderTrackingTemplate?.logoUrl,
-        ...(settings?.catalogBanners || []).map((banner) => banner.imageUrl),
+        ...getCatalogBannersImageUrls(settings?.catalogBanners || []),
       ].filter((url): url is string => Boolean(url)));
 
       // Primeiro limpa as referências no banco; falha no Storage pode deixar

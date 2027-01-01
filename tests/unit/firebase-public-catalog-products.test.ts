@@ -65,6 +65,22 @@ describe('Firebase callable público do catálogo no Emulator', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('usa a recuperação local quando a flag textual do Emulator é false', async () => {
+    vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'false');
+    callable.mockRejectedValue(new Error('functions unavailable'));
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ products: [{ id: 'local-product', name: 'Produto local' }], catalogVersion: 7 }),
+    } as Response);
+
+    const { getPublicCatalogProductsWithVersion } = await import('../../src/services/firebasePublicCatalogProducts');
+    await expect(getPublicCatalogProductsWithVersion()).resolves.toEqual({
+      products: [{ id: 'local-product', name: 'Produto local' }],
+      catalogVersion: 7,
+    });
+    expect(fetch).toHaveBeenCalledWith('/api/public-catalog-products', expect.any(Object));
+  });
+
   it('inicializa Firestore com cache em memória e o conecta ao Emulator uma vez', async () => {
     const { publicCatalogDb, legacyFirestoreCacheCleanup } = await import('../../src/lib/firebasePublicCatalog');
 

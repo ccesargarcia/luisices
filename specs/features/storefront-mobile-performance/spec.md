@@ -34,6 +34,8 @@ Critérios verificáveis: inventário de import graph e waterfall identifica cad
 
 Implementação local em revisão: `firebaseApp.ts` passou a compartilhar configuração/app sem puxar os demais serviços; `firebasePublicCatalog.ts` possui a instância de Firestore usada pela rota e pelo bootstrap completo; os chunks Firebase agora são separados por serviço. O contrato do listener e fallback permanece igual.
 
+Correções do review Codex da PR #507: o fallback local considera a flag do Emulator ativa somente para o valor textual `'true'`; no reset das configurações, as URLs original e mobile de cada banner são coletadas para limpeza do Storage. A regressão da flag foi reproduzida antes da correção; ambos os casos têm testes unitários. A revisão externa permanece pendente.
+
 ### H3 — Impedir carga de gráficos na loja
 
 Como visitante da loja, não quero baixar módulos de relatórios; a tela de relatórios continua carregando e funcionando quando acessada. Confirmar initiator/build e provar que o chunk não aparece na navegação pública.

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { deleteCatalogBannerImages, getCatalogBannerImageUrls } from '../../src/app/utils/catalogBannerAssets';
+import { deleteCatalogBannerImages, getCatalogBannerImageUrls, getCatalogBannersImageUrls } from '../../src/app/utils/catalogBannerAssets';
 
 describe('catálogo de arquivos de banners responsivos', () => {
   it('agenda e exclui imagem original e variante mobile exatamente uma vez', async () => {
@@ -23,5 +23,16 @@ describe('catálogo de arquivos de banners responsivos', () => {
       imageUrl: 'https://cdn.example/same.webp',
       mobileImageUrl: 'https://cdn.example/same.webp',
     })).toEqual(['https://cdn.example/same.webp']);
+  });
+
+  it('coleta originais e variantes mobile ao restaurar as configurações da loja', () => {
+    expect(getCatalogBannersImageUrls([
+      { imageUrl: 'https://cdn.example/desktop.webp', mobileImageUrl: 'https://cdn.example/mobile.webp' },
+      { imageUrl: 'https://cdn.example/legacy.webp' },
+    ])).toEqual([
+      'https://cdn.example/desktop.webp',
+      'https://cdn.example/mobile.webp',
+      'https://cdn.example/legacy.webp',
+    ]);
   });
 });

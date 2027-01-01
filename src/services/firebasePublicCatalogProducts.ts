@@ -22,7 +22,7 @@ export async function getPublicCatalogProductsWithVersion(): Promise<PublicCatal
       catalogVersion: response.data?.catalogVersion,
     };
   } catch (error) {
-    if (import.meta.env.DEV && !import.meta.env.VITE_USE_FIREBASE_EMULATOR) {
+    if (import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATOR !== 'true') {
       const devResponse = await fetch('/api/public-catalog-products', { method: 'GET', cache: 'no-store' });
       if (devResponse.ok) {
         const data = await devResponse.json();
