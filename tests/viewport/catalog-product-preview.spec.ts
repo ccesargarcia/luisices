@@ -647,7 +647,7 @@ test('BannerCarousel escolhe variante mobile e preserva a arte integral sem reco
   await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth / element.naturalHeight)).toBe(4);
 });
 
-test('BannerCarousel não deixa o gradiente do contêiner formar bordas em proporções diferentes no mobile e desktop', async ({ page }) => {
+test('BannerCarousel não aplica gradiente próprio ao contêiner público', async ({ page }) => {
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     for (const ratio of [3, 4]) {
@@ -660,6 +660,107 @@ test('BannerCarousel não deixa o gradiente do contêiner formar bordas em propo
       await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth / element.naturalHeight)).toBe(ratio);
     }
   }
+});
+
+test('BannerCarousel mantém moldura 3:1 estável e preenche letterbox com a própria arte', async ({ page }) => {
+  await page.route('https://example.com/banner-*.svg', async (route) => {
+    await page.waitForTimeout(120);
+    const ratio = Number(route.request().url().match(/-(3|4)\.svg$/)?.[1] || 3);
+    await route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${ratio * 300}" height="300" viewBox="0 0 ${ratio * 300} 300"><rect width="${ratio * 300}" height="300" fill="${ratio === 3 ? 'hotpink' : 'darkblue'}"/><text x="${ratio * 150}" y="160" text-anchor="middle" font-size="48">Banner ${ratio}:1</text></svg>`,
+    });
+  });
+
+  for (const width of [390, 640, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const ratio of [3, 4]) {
+      await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=1&legacy=true&external=true&ratio=${ratio}`, { waitUntil: 'domcontentloaded' });
+      const media = page.locator('[data-slot="banner-media"]');
+      const image = media.getByRole('img', { name: 'Banner 1' });
+      await expect(image).toBeVisible();
+      const initialHeight = await media.evaluate((element) => element.getBoundingClientRect().height);
+      await expect(media.locator('[data-slot="banner-title"]')).toBeVisible();
+      await expect(media.locator('[data-slot="banner-title"]')).toHaveCSS('z-index', '20');
+      await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(ratio * 300);
+      const geometry = await media.evaluate((element) => {
+        const frame = element.getBoundingClientRect();
+        const sharp = element.querySelector('picture img:not([alt=""])')!;
+        const backdrop = element.querySelector('[data-slot="banner-backdrop"] img')!;
+        return {
+          frameRatio: frame.width / frame.height,
+          frameHeight: frame.height,
+          objectFit: getComputedStyle(sharp).objectFit,
+          backdropFit: getComputedStyle(backdrop).objectFit,
+          sameSource: (sharp as HTMLImageElement).currentSrc === (backdrop as HTMLImageElement).currentSrc,
+          backdropBlur: getComputedStyle(backdrop).filter,
+        };
+      });
+      expect(geometry.frameRatio).toBeCloseTo(3, 1);
+      expect(Math.abs(geometry.frameHeight - initialHeight)).toBeLessThan(0.1);
+      expect(geometry.objectFit).toBe('contain');
+      expect(geometry.backdropFit).toBe('cover');
+      expect(geometry.sameSource).toBe(true);
+      expect(geometry.backdropBlur).not.toBe('none');
+    }
+  }
+
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/banner-2-4.svg')) requests.push(request.url());
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=2&legacy=true&external=true&ratios=3,4&autoplay=true&interval=2`, { waitUntil: 'domcontentloaded' });
+  const media = page.locator('[data-slot="banner-media"]');
+  const initialHeight = await media.evaluate((element) => element.getBoundingClientRect().height);
+  await page.evaluate(() => {
+    const media = document.querySelector('[data-slot="banner-media"]')!;
+    (window as any).__bannerTransitionStarted = 0;
+    media.addEventListener('transitionrun', (event) => {
+      if ((event as TransitionEvent).propertyName === 'opacity') {
+        (window as any).__bannerTransitionStarted = performance.now();
+      }
+    }, true);
+  });
+  const secondIndicator = page.getByRole('button', { name: 'Ir para o banner 2' });
+  await expect(secondIndicator).toHaveAttribute('aria-current', 'true', { timeout: 5000 });
+  await page.waitForFunction(() => (window as any).__bannerTransitionStarted > 0);
+  await page.waitForFunction(() => {
+    const started = (window as any).__bannerTransitionStarted as number;
+    const elapsed = performance.now() - started;
+    return elapsed >= 250 && elapsed <= 550;
+  });
+  const slideOpacities = await media.locator(':scope > a').evaluateAll((slides) => slides.map((slide) => Number(getComputedStyle(slide).opacity)));
+  expect(slideOpacities).toHaveLength(2);
+  expect(slideOpacities.every((opacity) => opacity > 0 && opacity < 1)).toBe(true);
+  const activeSlide = media.locator(':scope > a[aria-hidden="false"]');
+  await expect(activeSlide.locator('[data-slot="banner-backdrop"] img')).toHaveCount(1);
+  await expect(activeSlide.locator('picture img[alt="Banner 2"]')).toHaveCount(1);
+  const slideSources = await activeSlide.locator('img').evaluateAll((images) => images.map((image) => (image as HTMLImageElement).currentSrc));
+  expect(slideSources).toHaveLength(2);
+  expect(slideSources[0]).toBe(slideSources[1]);
+  expect(requests.filter((url) => url.endsWith('/banner-2-4.svg'))).toHaveLength(1);
+  expect(await media.evaluate((element) => element.getBoundingClientRect().height)).toBeCloseTo(initialHeight, 1);
+
+  await page.route('https://example.com/banner-1-4.svg', (route) => route.abort());
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=1&legacy=true&external=true&ratio=4`);
+  const failedMedia = page.locator('[data-slot="banner-media"]');
+  const failedImage = failedMedia.getByRole('img', { name: 'Banner 1' });
+  await expect.poll(() => failedImage.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth === 0)).toBe(true);
+  await expect(failedMedia).toHaveClass(/bg-muted/);
+  await expect(failedMedia).toHaveCSS('background-image', 'none');
+  await expect(failedMedia).toHaveCSS('aspect-ratio', '3 / 1');
+
+  await page.goto(`${BANNER_CAROUSEL_FIXTURE}?count=1&legacy=true&ratio=4&stable=false&fill=false`);
+  const fixedPreview = page.locator('[data-slot="banner-media"]');
+  await expect.poll(async () => fixedPreview.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return box.width / box.height;
+  })).toBeCloseTo(3.2, 1);
+  await expect(fixedPreview.locator('[data-slot="banner-title"]')).toBeVisible();
+  await expect(fixedPreview.locator('[data-slot="banner-title"]')).toHaveCSS('z-index', '20');
+  await expect(fixedPreview.locator('[data-slot="banner-backdrop"]')).toHaveCount(0);
 });
 
 test('BannerCarousel mantém banners legados sem mobileImageUrl e usa variante em cada slide mobile', async ({ page }) => {
