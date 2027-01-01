@@ -51,6 +51,34 @@ describe('public catalog snapshot', () => {
     expect(getPublicSettings).not.toHaveBeenCalled();
   });
 
+  it('reuses an in-flight initial snapshot but fetches again after the first request settles', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ products: [{ id: 'old' }] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ products: [{ id: 'fresh' }] }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
+
+    await expect(getPublicCatalogSnapshot()).resolves.toMatchObject({ products: [{ id: 'old' }] });
+    await expect(getPublicCatalogSnapshot()).resolves.toMatchObject({ products: [{ id: 'fresh' }] });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('deduplicates callers that request the initial snapshot concurrently', async () => {
+    let resolveResponse!: (response: { ok: boolean; json: () => Promise<unknown> }) => void;
+    const fetchMock = vi.fn().mockImplementation(() => new Promise((resolve) => { resolveResponse = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { getPublicCatalogSnapshot } = await import('../../src/app/utils/publicCatalogApi');
+
+    const first = getPublicCatalogSnapshot();
+    const concurrent = getPublicCatalogSnapshot();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolveResponse({ ok: true, json: async () => ({ products: [{ id: 'shared' }] }) });
+
+    await expect(first).resolves.toMatchObject({ products: [{ id: 'shared' }] });
+    await expect(concurrent).resolves.toMatchObject({ products: [{ id: 'shared' }] });
+  });
+
   it('uses the existing GCP product fallback and public Firestore settings when the edge API fails', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
     getPublicProductsWithVersion.mockResolvedValue({ products: [{ id: 'fallback-product' }], catalogVersion: null });
