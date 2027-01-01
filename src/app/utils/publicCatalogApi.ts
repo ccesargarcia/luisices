@@ -125,7 +125,7 @@ export function fetchPublicCatalogSnapshotFresh(
   });
 }
 
-/** Reuses the public API response for catalog data and storefront presentation settings. */
+/** Shares only concurrent initial requests for catalog and storefront presentation data. */
 export function getPublicCatalogSnapshot(): Promise<PublicCatalogSnapshot> {
   if (!publicCatalogRequest) {
     const request = fetchPublicCatalogSnapshotFresh();

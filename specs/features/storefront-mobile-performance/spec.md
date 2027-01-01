@@ -1,7 +1,7 @@
 # Desempenho e experiência da loja pública
 
 - **ID:** `storefront-mobile-performance`
-- **Status:** H1–H3 mergeadas em `develop`; PR #509 mergeada e workflows de publicação Dev passaram em `0893475`; T8 (padrão 3:1 e persistência de legenda/link) implementada localmente; H8 (propagação da ordem dos banners para vitrines abertas e reabertas) implementada e validada localmente com typecheck, 70 testes unitários focados e 41 testes Playwright; revisão rígida independente pendente; sem deploy
+- **Status:** H1–H3 mergeadas em `develop`; PR #509 mergeada e workflows de publicação Dev passaram em `0893475`; T8 (padrão 3:1 e persistência de legenda/link) implementada localmente; H8 (propagação e aplicação da nova ordem dos banners) implementada e validada localmente com typecheck, 71 testes unitários focados e 41 testes Playwright; Codex P2 corrigido, re-review e checks do novo HEAD pendentes; sem deploy
 - **Atualizado em:** 2027-01-01
 - **Referências:** [BannerCarousel](../../../src/app/components/catalog/BannerCarousel.tsx), [PublicCatalog](../../../src/app/pages/PublicCatalog.tsx), [PageSpeed Insights mobile](https://pagespeed.web.dev/analysis/https-loja-luisices-com-br/kmf0ql5q497x47lfpnrs1t?hl=pt_BR&form_factor=mobile)
 

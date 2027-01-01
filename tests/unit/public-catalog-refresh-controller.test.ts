@@ -48,6 +48,39 @@ describe('publicCatalogRefreshController (Fase 2B)', () => {
     );
   });
 
+  it('aplica configurações públicas junto com o catálogo no refresh em tempo real', async () => {
+    const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
+    const applySnapshot = vi.fn();
+    const applyStorefrontSettings = vi.fn();
+    const fetchInitial = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockResolvedValue({
+      products: [{ id: 'p1' }],
+      storefrontSettings: { catalogBanners: [{ id: 'banner-a' }], catalogBannerAutoPlay: true },
+      catalogVersion: 20,
+    });
+    const fetchFresh = vi.fn<() => Promise<PublicCatalogSnapshot>>().mockResolvedValue({
+      products: [{ id: 'p1' }],
+      storefrontSettings: { catalogBanners: [{ id: 'banner-b' }], catalogBannerAutoPlay: false },
+      catalogVersion: 21,
+    });
+
+    const controller = createCatalogRefreshController({
+      fetchInitial,
+      fetchFresh,
+      applySnapshot,
+      applyStorefrontSettings,
+      isMounted: () => true,
+    });
+
+    await controller.startInitialLoad();
+    controller.onVersion(20);
+    controller.onVersion(21);
+    await vi.waitFor(() => expect(applyStorefrontSettings).toHaveBeenCalledTimes(2));
+
+    expect(applyStorefrontSettings).toHaveBeenNthCalledWith(1, { catalogBanners: [{ id: 'banner-a' }], catalogBannerAutoPlay: true });
+    expect(applyStorefrontSettings).toHaveBeenNthCalledWith(2, { catalogBanners: [{ id: 'banner-b' }], catalogBannerAutoPlay: false });
+    expect(applySnapshot).toHaveBeenCalledTimes(2);
+  });
+
   it('(b) mesma versão não dispara refetch', async () => {
     const { createCatalogRefreshController } = await import('../../src/app/utils/publicCatalogRefreshController');
 
