@@ -232,6 +232,19 @@ describe('Funcionalidade: Otimização de Mídias e CDN de Armazenamento', () =>
           2048, // 4000x2000 redimensionado proporcionalmente para max 2048
           1024
         );
+
+        await optimizeImageToWebP(imageFile, {
+          maxDimension: 800,
+          quality: 0.82,
+          forceResize: true,
+        });
+        expect(mockContext.drawImage).toHaveBeenLastCalledWith(
+          expect.anything(),
+          0,
+          0,
+          800,
+          400,
+        );
       } finally {
         URL.createObjectURL = originalCreateObjectURL;
         URL.revokeObjectURL = originalRevokeObjectURL;

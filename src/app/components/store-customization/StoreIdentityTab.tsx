@@ -222,6 +222,7 @@ export function StoreIdentityTab({
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
                       className="hidden"
+                      disabled={uploadingBanner}
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         e.target.value = '';
@@ -267,6 +268,7 @@ export function StoreIdentityTab({
                                 <Input
                                   placeholder="Ex: Volta às Aulas com 15% OFF"
                                   value={banner.title || ''}
+                                  disabled={uploadingBanner}
                                   onChange={(e) => handleUpdateBannerField(index, 'title', e.target.value)}
                                   className="h-8 text-xs bg-background/80"
                                 />
@@ -276,6 +278,7 @@ export function StoreIdentityTab({
                                 <Input
                                   placeholder="Ex: https://instagram.com/... ou link promocional"
                                   value={banner.linkUrl || ''}
+                                  disabled={uploadingBanner}
                                   onChange={(e) => handleUpdateBannerField(index, 'linkUrl', e.target.value)}
                                   className="h-8 text-xs bg-background/80"
                                 />
@@ -288,7 +291,7 @@ export function StoreIdentityTab({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                disabled={index === 0}
+                                disabled={uploadingBanner || index === 0}
                                 onClick={() => handleMoveBanner(index, 'up')}
                                 title="Subir posição (exibir antes)"
                                 className="size-8 text-muted-foreground hover:text-foreground"
@@ -299,7 +302,7 @@ export function StoreIdentityTab({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                disabled={index === catalogBanners.length - 1}
+                                disabled={uploadingBanner || index === catalogBanners.length - 1}
                                 onClick={() => handleMoveBanner(index, 'down')}
                                 title="Descer posição (exibir depois)"
                                 className="size-8 text-muted-foreground hover:text-foreground"
@@ -310,6 +313,7 @@ export function StoreIdentityTab({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
+                                disabled={uploadingBanner}
                                 onClick={() => handleRemoveBanner(index)}
                                 title="Remover este banner"
                                 className="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"

@@ -102,7 +102,13 @@ function sanitizeStorefrontBootstrapSettings(rawSettings, cdnOrigin) {
   if (Array.isArray(sanitized.catalogBanners)) {
     sanitized.catalogBanners = sanitized.catalogBanners.map((banner) => (
       banner && typeof banner === 'object' && !Array.isArray(banner)
-        ? { ...banner, imageUrl: normalizeBootstrapMediaUrl(banner.imageUrl, cdnOrigin) }
+        ? {
+          ...banner,
+          imageUrl: normalizeBootstrapMediaUrl(banner.imageUrl, cdnOrigin),
+          ...(typeof banner.mobileImageUrl === 'string'
+            ? { mobileImageUrl: normalizeBootstrapMediaUrl(banner.mobileImageUrl, cdnOrigin) }
+            : {}),
+        }
         : banner
     ));
   }
@@ -246,6 +252,7 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
     config.cdnOrigin || STORE_CDN_ORIGIN,
   );
   let preloadImage = '';
+  let preloadMobileImage = '';
   let noindex = false;
   if (productSlug) {
     url = `${CANONICAL_STORE_URL}/${productSlug}`;
@@ -276,14 +283,17 @@ export async function resolveStorePreviewMetadata(productSlug = null, config = r
       }
 
       const firstBanner = Array.isArray(storefrontSettings?.catalogBanners)
-        ? storefrontSettings.catalogBanners.find((banner) => isValidHttpUrl(banner?.imageUrl))?.imageUrl
-        : storefrontSettings?.catalogBanner;
-      if (isValidHttpUrl(firstBanner)) preloadImage = firstBanner.trim();
+        ? storefrontSettings.catalogBanners.find((banner) => isValidHttpUrl(banner?.imageUrl))
+        : null;
+      if (firstBanner && isValidHttpUrl(firstBanner.imageUrl)) {
+        preloadImage = firstBanner.imageUrl.trim();
+        if (isValidHttpUrl(firstBanner.mobileImageUrl)) preloadMobileImage = firstBanner.mobileImageUrl.trim();
+      } else if (isValidHttpUrl(storefrontSettings?.catalogBanner)) preloadImage = storefrontSettings.catalogBanner.trim();
       else if (firstWithImage) preloadImage = firstWithImage.imageUrl.trim();
     }
   }
 
-  return { title, description, url, image, preloadImage, bootstrapSettings, noindex };
+  return { title, description, url, image, preloadImage, preloadMobileImage, bootstrapSettings, noindex };
 }
 
 export function buildDynamicSitemapXml(products) {
@@ -313,7 +323,13 @@ function buildInjectedHeadTags(meta) {
   const safeImage = escapeHtmlAttr(meta.image);
   let preloadTag = '';
   const preloadUrl = resolvePreloadImageUrl(meta.preloadImage, meta.cdnOrigin);
-  if (preloadUrl) {
+  const preloadMobileUrl = resolvePreloadImageUrl(meta.preloadMobileImage, meta.cdnOrigin);
+  if (preloadUrl && preloadMobileUrl) {
+    preloadTag = [
+      `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadMobileUrl.toString())}" media="(max-width: 639px)" fetchpriority="high" />`,
+      `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadUrl.toString())}" media="(min-width: 640px)" fetchpriority="high" />`,
+    ].join('\n    ');
+  } else if (preloadUrl) {
     preloadTag = `<link rel="preload" as="image" href="${escapeHtmlAttr(preloadUrl.toString())}" fetchpriority="high" />`;
   }
   const bootstrapTag = meta.bootstrapSettings

@@ -33,8 +33,10 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
     }, { uid: 'u', active: true, permissions: { store: true } });
     expect(result).toMatchObject({ success: true, status: 'hidden', active: false });
     expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).toMatchObject({
-      status: 'hidden', active: false, userId: 'u', images: [], galleryRevision: 0,
+      status: 'hidden', active: false, userId: 'u',
     });
+    expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).not.toHaveProperty('images');
+    expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).not.toHaveProperty('galleryRevision');
     expect(writes.find((entry) => entry.ref.name === 'storeProducts')?.data).not.toHaveProperty('imageUrl');
     expect(writes.some((entry) => entry.ref.name === 'mcpIdempotency')).toBe(true);
     expect(writes.find((entry) => entry.ref.name === 'storeSettings')?.data.catalogVersion).toEqual(expect.any(Number));
@@ -399,11 +401,8 @@ describe('MCP Onda 3: catálogo e pedidos da lojinha', () => {
       expect(result).toMatchObject({ success: true, productId: 'new-prod-1' });
       const created = writes.find((entry) => entry.path === 'storeProducts/new-prod-1')?.data;
       expect(created.imageUrl).toBe(url);
-      expect(created.images).toEqual([{
-        id: expect.stringMatching(/^mcp-[a-f0-9]{24}$/),
-        url,
-        storagePath: null,
-      }]);
+      expect(created).not.toHaveProperty('images');
+      expect(created).not.toHaveProperty('galleryRevision');
     });
 
     it.each([

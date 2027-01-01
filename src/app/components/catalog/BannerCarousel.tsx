@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 export interface CatalogBannerItem {
   id: string;
   imageUrl: string;
+  mobileImageUrl?: string;
   title?: string;
   linkUrl?: string;
 }
@@ -163,13 +164,16 @@ export function BannerCarousel({
     const single = validBanners[0];
     const content = (
       <div className={`relative w-full ${aspectRatioClass} ${roundedClass} overflow-hidden shadow-sm [background-image:var(--banner-fallback-gradient-light)] dark:[background-image:var(--banner-fallback-gradient-dark)] ${className}`}>
-        <img
-          src={single.imageUrl}
-          alt={single.title || `Banner de capa de ${storeName}`}
-          className="w-full h-full object-cover"
-          decoding="async"
-          {...({ fetchpriority: 'high' } as any)}
-        />
+        <picture className="block h-full w-full">
+          {single.mobileImageUrl && <source media="(max-width: 639px)" srcSet={single.mobileImageUrl} />}
+          <img
+            src={single.imageUrl}
+            alt={single.title || `Banner de capa de ${storeName}`}
+            className="w-full h-full object-contain"
+            decoding="async"
+            {...({ fetchpriority: 'high' } as any)}
+          />
+        </picture>
         {single.title && (
           <div className="absolute bottom-2 left-3 bg-black/50 backdrop-blur-xs text-white text-[11px] px-2.5 py-1 rounded-lg">
             {single.title}
@@ -218,14 +222,17 @@ export function BannerCarousel({
           const innerContent = (
             <>
               {shouldRenderImage && (
-                <img
-                  src={banner.imageUrl}
-                  alt={banner.title || `Banner ${idx + 1} de ${storeName}`}
-                  className="w-full h-full object-cover object-center"
-                  decoding="async"
-                  loading={idx === 0 ? 'eager' : 'lazy'}
-                  {...({ fetchpriority: idx === 0 ? 'high' : 'low' } as any)}
-                />
+                <picture className="block h-full w-full">
+                  {banner.mobileImageUrl && <source media="(max-width: 639px)" srcSet={banner.mobileImageUrl} />}
+                  <img
+                    src={banner.imageUrl}
+                    alt={banner.title || `Banner ${idx + 1} de ${storeName}`}
+                    className="w-full h-full object-contain"
+                    decoding="async"
+                    loading={idx === 0 ? 'eager' : 'lazy'}
+                    {...({ fetchpriority: idx === 0 ? 'high' : 'low' } as any)}
+                  />
+                </picture>
               )}
 
               {/* Título ou Link indicador */}

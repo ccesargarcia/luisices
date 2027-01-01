@@ -335,7 +335,8 @@ export class FirebaseStorageService {
   async uploadImage(
     file: File,
     userId: string,
-    folder: 'avatar' | 'logo' | 'tracking-logo' | 'banner' | 'catalog-logo' | 'catalog-banner' | 'catalog-header' | 'catalog-about'
+    folder: 'avatar' | 'logo' | 'tracking-logo' | 'banner' | 'catalog-logo' | 'catalog-banner' | 'catalog-header' | 'catalog-about',
+    variant?: 'mobile'
   ): Promise<string> {
     const allowedImageTypes: AllowedStorageMime[] = folder === 'tracking-logo'
       ? ['image/jpeg', 'image/png', 'image/webp']
@@ -383,7 +384,8 @@ export class FirebaseStorageService {
     // Criar referência única
     const timestamp = Date.now();
     const extension = optimizedFile.name.split('.').pop() || 'webp';
-    const fileName = `${folder}_${timestamp}.${extension}`;
+    const uniqueSuffix = folder === 'catalog-banner' ? `_${secureRandomId(12)}` : '';
+    const fileName = `${folder}${variant ? `_${variant}` : ''}_${timestamp}${uniqueSuffix}.${extension}`;
     const storagePath = folder.startsWith('catalog-')
       ? `store/${folder}/${fileName}`
       : `users/${userId}/${folder}/${fileName}`;
@@ -411,6 +413,32 @@ export class FirebaseStorageService {
 
     // Obter URL pública
     return toPublicCdnUrl(storageRef.fullPath);
+  }
+
+  /** Faz upload da arte canônica e da variante compacta mobile como um conjunto. */
+  async uploadResponsiveCatalogBanner(
+    file: File,
+    userId: string,
+  ): Promise<{ imageUrl: string; mobileImageUrl: string }> {
+    const imageUrl = await this.uploadImage(file, userId, 'catalog-banner');
+    try {
+      const mobileFile = await optimizeImageToWebP(file, {
+        maxDimension: 800,
+        quality: 0.82,
+        fallbackOnError: false,
+        forceResize: true,
+      });
+      const mobileImageUrl = await this.uploadImage(mobileFile, userId, 'catalog-banner', 'mobile');
+      return { imageUrl, mobileImageUrl };
+    } catch (error) {
+      // Se a variante falhar, não deixe um original órfão que nunca será publicado.
+      try {
+        await this.deleteImage(imageUrl);
+      } catch {
+        // A limpeza é best-effort; preserve o erro que explica por que o upload não concluiu.
+      }
+      throw error;
+    }
   }
 
   /**
