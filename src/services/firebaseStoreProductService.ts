@@ -58,6 +58,23 @@ export interface StoreProductGalleryCommitResult {
   catalogVersion: number;
 }
 
+/**
+ * Intenção de salvamento da galeria (Núcleo A, item 15): o chamador gera
+ * o operationId e congela o payload-alvo (lista `images` pretendida +
+ * revisão base) quando um salvamento com galeria COMEÇA. Retries da
+ * MESMA intenção reenviam exatamente este commit — o recibo do core
+ * (storeProductGalleryOperations) responde sem reaplicar — em vez de
+ * reler o produto e reconstruir a lista do estado atual (a reconstrução
+ * relativa fazia o retry de uma remoção de capa apagar a foto seguinte).
+ * Qualquer edição na galeria ou sucesso encerra a intenção: o próximo
+ * salvamento prepara uma intenção nova.
+ */
+export interface StoreProductGallerySaveIntent {
+  operationId: string;
+  expectedGalleryRevision: number;
+  images: StoreProductGalleryImage[];
+}
+
 export interface StoreProductAiSuggestion {
   success: boolean;
   name?: string;
@@ -414,11 +431,11 @@ class FirebaseStoreProductService {
     }
   }
 
-  async updateStoreProductWithPhoto(id: string, changes: Partial<StoreProduct>, file: File): Promise<string> {
+  async updateStoreProductWithPhoto(id: string, changes: Partial<StoreProduct>, file: File, galleryIntent?: StoreProductGallerySaveIntent): Promise<string> {
     this.validateStoreProductPayload(changes, false);
     const imageUrl = await firebaseStorageService.uploadStoreProductPhoto(file, id);
     try {
-      await this.updateStoreProduct(id, { ...changes, imageUrl });
+      await this.updateStoreProduct(id, { ...changes, imageUrl }, galleryIntent);
       return imageUrl;
     } catch (error) {
       if (this.isDefinitiveWriteRejection(error)) {
@@ -432,7 +449,36 @@ class FirebaseStoreProductService {
     }
   }
 
-  async updateStoreProduct(id: string, changes: Partial<StoreProduct>): Promise<void> {
+  /**
+   * Prepara a intenção de salvamento da galeria para uma troca/remoção de
+   * capa: lê o produto UMA vez e congela { operationId, revisão base,
+   * lista-alvo }. É a ÚNICA leitura que monta a lista — retries reusam a
+   * intenção devolvida (ver StoreProductGallerySaveIntent).
+   */
+  async prepareStoreProductGallerySaveIntent(id: string, imageUrl: string | null): Promise<StoreProductGallerySaveIntent> {
+    const productSnapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
+    if (!productSnapshot.exists()) throw new Error('Produto da vitrine não encontrado.');
+    const product = productSnapshot.data();
+    const currentImages = this.normalizeStoredGalleryImages(product);
+    const normalizedCover = typeof imageUrl === 'string' ? toPublicCdnUrl(imageUrl) : null;
+    // A capa pode chegar na forma CDN enquanto a foto persistida está na
+    // URL crua (ou vice-versa): o casamento é pela forma CDN (chave de
+    // equivalência), mas a entrada encontrada mantém a URL PERSISTIDA —
+    // é ela que a function confere no commit.
+    const isCover = (image: StoreProductGalleryImage) => normalizedCover !== null
+      && toPublicCdnUrl(image.url) === normalizedCover;
+    const images = normalizedCover
+      ? [
+        currentImages.find(isCover)
+          || { id: `external-${secureRandomId(24)}`, url: normalizedCover, storagePath: null },
+        ...currentImages.filter((image) => !isCover(image)),
+      ].slice(0, 6)
+      : currentImages.slice(1, 6);
+    const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;
+    return { operationId: secureRandomId(32), expectedGalleryRevision: revision, images };
+  }
+
+  async updateStoreProduct(id: string, changes: Partial<StoreProduct>, galleryIntent?: StoreProductGallerySaveIntent): Promise<void> {
     this.validateStoreProductPayload(changes, false);
     const { id: _id, createdAt: _ca, imageUrl, ...rest } = changes as any;
     const sanitized: Record<string, any> = {};
@@ -455,26 +501,12 @@ class FirebaseStoreProductService {
       await batch.commit();
     }
     if (imageUrl !== undefined) {
-      const productSnapshot = await getDoc(doc(db, STORE_PRODUCTS_COLLECTION, id));
-      if (!productSnapshot.exists()) throw new Error('Produto da vitrine não encontrado.');
-      const product = productSnapshot.data();
-      const currentImages = this.normalizeStoredGalleryImages(product);
-      const normalizedCover = typeof imageUrl === 'string' ? toPublicCdnUrl(imageUrl) : null;
-      // A capa pode chegar na forma CDN enquanto a foto persistida está na
-      // URL crua (ou vice-versa): o casamento é pela forma CDN (chave de
-      // equivalência), mas a entrada encontrada mantém a URL PERSISTIDA —
-      // é ela que a function confere no commit.
-      const isCover = (image: StoreProductGalleryImage) => normalizedCover !== null
-        && toPublicCdnUrl(image.url) === normalizedCover;
-      const images = normalizedCover
-        ? [
-          currentImages.find(isCover)
-            || { id: `external-${secureRandomId(24)}`, url: normalizedCover, storagePath: null },
-          ...currentImages.filter((image) => !isCover(image)),
-        ].slice(0, 6)
-        : currentImages.slice(1, 6);
-      const revision = Number.isSafeInteger(product.galleryRevision) && product.galleryRevision >= 0 ? product.galleryRevision : 0;
-      await this.commitStoreProductGallery(id, revision, images, secureRandomId(32), sanitized);
+      // Com intenção, o commit é EXATAMENTE o payload congelado — sem
+      // reler nem reconstruir (item 15). Sem intenção, a intenção é
+      // preparada agora, a partir de uma única leitura.
+      const intent = galleryIntent
+        ?? await this.prepareStoreProductGallerySaveIntent(id, typeof imageUrl === 'string' ? imageUrl : null);
+      await this.commitStoreProductGallery(id, intent.expectedGalleryRevision, intent.images, intent.operationId, sanitized);
     }
   }
 

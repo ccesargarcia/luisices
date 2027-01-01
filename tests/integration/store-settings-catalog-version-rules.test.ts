@@ -199,8 +199,177 @@ describe('Firestore Rules — catalogVersion atômico × perfis granulares (PR #
     }));
   });
 
-  it('paridade no produto permanece: create-only não edita produto; edit-only não cria produto', async () => {
+  it('paridade no produto permanece: create-only não edita produto CONSOLIDADO nem alheio; edit-only não cria produto', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const firestore = context.firestore();
+      await firestore.doc('storeProducts/consolidado-proprio').set({
+        name: 'Consolidado', price: 10, userId: 'create-only',
+        images: [{ id: 'a', url: 'https://cdn.example/a.webp', storagePath: null }],
+        galleryRevision: 3,
+      });
+      await firestore.doc('storeProducts/rascunho-alheio').set({
+        name: 'Rascunho alheio', price: 10, userId: 'edit-only',
+      });
+    });
+    // Produto consolidado (canônico), mesmo sendo do próprio perfil: a
+    // intenção "create-only não edita produto" segue valendo aqui — a
+    // exceção do Núcleo A (item 3) é só pro rascunho NÃO consolidado.
+    await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/consolidado-proprio'), { name: 'X' }));
+    await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/rascunho-alheio'), { name: 'X' }));
     await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/existing'), { name: 'X' }));
     await assertFails(setDoc(doc(dbFor('edit-only'), 'storeProducts/outro'), { name: 'X', price: 1 }));
+  });
+});
+
+describe('Firestore Rules — Núcleo A item 3: recuperação de rascunho pelo perfil só-criação', () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const firestore = context.firestore();
+      // Rascunho NÃO consolidado do próprio perfil: nasceu pelo front/MCP
+      // sem images/galleryRevision (item 7), com capa legada direta.
+      await firestore.doc('storeProducts/rascunho-proprio').set({
+        name: 'Rascunho', price: 10, userId: 'create-only',
+        imageUrl: 'https://cdn.example/rascunho.webp',
+      });
+      await firestore.doc('storeProducts/rascunho-de-outro').set({
+        name: 'Rascunho de outro', price: 10, userId: 'edit-only',
+        imageUrl: 'https://cdn.example/alheio.webp',
+      });
+      await firestore.doc('storeProducts/consolidado-do-criador').set({
+        name: 'Consolidado', price: 10, userId: 'create-only',
+        images: [{ id: 'a', url: 'https://cdn.example/a.webp', storagePath: null }],
+        galleryRevision: 2,
+      });
+    });
+  });
+
+  it('só-create recupera o PRÓPRIO rascunho não consolidado corrigindo campos comuns', async () => {
+    await assertSucceeds(updateDoc(doc(dbFor('create-only'), 'storeProducts/rascunho-proprio'), {
+      name: 'Rascunho corrigido', price: 11,
+    }));
+  });
+
+  it('só-create NÃO recupera rascunho de OUTRO usuário', async () => {
+    await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/rascunho-de-outro'), {
+      name: 'Invasão',
+    }));
+  });
+
+  it('só-create NÃO edita o próprio produto CONSOLIDADO (canônico)', async () => {
+    await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/consolidado-do-criador'), {
+      name: 'X',
+    }));
+  });
+
+  it('só-create NÃO toca em campo de galeria nem na recuperação do próprio rascunho', async () => {
+    await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/rascunho-proprio'), {
+      imageUrl: 'https://cdn.example/trocada.webp',
+    }));
+    await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/rascunho-proprio'), {
+      images: [{ id: 'a', url: 'https://cdn.example/a.webp', storagePath: null }],
+    }));
+    await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/rascunho-proprio'), {
+      galleryRevision: 1,
+    }));
+  });
+});
+
+describe('Firestore Rules — Núcleo A item 8: definição de canônico alinhada (images E galleryRevision)', () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const firestore = context.firestore();
+      await firestore.doc('storeProducts/so-revisao').set({
+        name: 'Só revisão', price: 10, userId: 'edit-only',
+        galleryRevision: 2, imageUrl: 'https://cdn.example/so-revisao.webp',
+      });
+      await firestore.doc('storeProducts/so-images').set({
+        name: 'Só images', price: 10, userId: 'edit-only',
+        images: [{ id: 'a', url: 'https://cdn.example/so-images.webp', storagePath: null }],
+        imageUrl: 'https://cdn.example/so-images.webp',
+      });
+      await firestore.doc('storeProducts/canonico-cheio').set({
+        name: 'Canônico', price: 10, userId: 'edit-only',
+        images: [{ id: 'a', url: 'https://cdn.example/canonico.webp', storagePath: null }],
+        galleryRevision: 2, imageUrl: 'https://cdn.example/canonico.webp',
+      });
+      await firestore.doc('storeProducts/legado-puro').set({
+        name: 'Legado puro', price: 10, userId: 'edit-only',
+        imageUrl: 'https://cdn.example/legado-puro.webp',
+      });
+      await firestore.doc('storeProducts/rascunho-parcial').set({
+        name: 'Rascunho parcial', price: 10, userId: 'create-only',
+        galleryRevision: 0, imageUrl: 'https://cdn.example/rascunho-parcial.webp',
+      });
+    });
+  });
+
+  // Decisão do Caio (item 8, opção 1): doc PARCIAL congela TAMBÉM o
+  // imageUrl pra escrita direta — capa/galeria de parcial só muda pela
+  // callable do core, como no canônico. (Antes esta suíte fixava o
+  // comportamento contrário, do pacote: parcial tratado como legado com
+  // imageUrl livre — o alargamento que o veto derrubou.)
+  it('doc só-com-galleryRevision é PARCIAL: imageUrl direto NEGADO pra edit, store:true e admin', async () => {
+    for (const uid of ['edit-only', 'store-manager', 'admin']) {
+      await assertFails(updateDoc(doc(dbFor(uid), 'storeProducts/so-revisao'), {
+        imageUrl: 'https://cdn.example/so-revisao-nova.webp',
+      }));
+    }
+  });
+
+  it('doc só-com-images é PARCIAL: imageUrl direto NEGADO pra edit, store:true e admin', async () => {
+    for (const uid of ['edit-only', 'store-manager', 'admin']) {
+      await assertFails(updateDoc(doc(dbFor(uid), 'storeProducts/so-images'), {
+        imageUrl: 'https://cdn.example/so-images-nova.webp',
+      }));
+    }
+  });
+
+  it('doc parcial aceita escrita direta SÓ de campos escalares', async () => {
+    await assertSucceeds(updateDoc(doc(dbFor('edit-only'), 'storeProducts/so-revisao'), {
+      name: 'Só revisão renomeado',
+    }));
+    await assertSucceeds(updateDoc(doc(dbFor('edit-only'), 'storeProducts/so-images'), {
+      name: 'Só images renomeado',
+    }));
+  });
+
+  it('doc parcial segue com a ESTRUTURA da galeria congelada pra escrita direta (inclusive o campo que falta)', async () => {
+    await assertFails(updateDoc(doc(dbFor('edit-only'), 'storeProducts/so-images'), {
+      images: [{ id: 'b', url: 'https://cdn.example/b.webp', storagePath: null }],
+    }));
+    await assertFails(updateDoc(doc(dbFor('edit-only'), 'storeProducts/so-revisao'), {
+      galleryRevision: 3,
+    }));
+    // Completar o campo que falta também é escrita de galeria: negado.
+    await assertFails(updateDoc(doc(dbFor('edit-only'), 'storeProducts/so-images'), {
+      galleryRevision: 0,
+    }));
+    await assertFails(updateDoc(doc(dbFor('edit-only'), 'storeProducts/so-revisao'), {
+      images: [{ id: 'b', url: 'https://cdn.example/b.webp', storagePath: null }],
+    }));
+  });
+
+  it('doc LEGADO PURO (nenhum campo de galeria) segue EXATAMENTE como antes: imageUrl direto permitido', async () => {
+    await assertSucceeds(updateDoc(doc(dbFor('edit-only'), 'storeProducts/legado-puro'), {
+      imageUrl: 'https://cdn.example/legado-puro-nova.webp',
+    }));
+  });
+
+  it('item 3 × item 8: rascunho PARCIAL do próprio criador recupera ESCALARES pelo ramo create+dono; imageUrl segue negado', async () => {
+    await assertSucceeds(updateDoc(doc(dbFor('create-only'), 'storeProducts/rascunho-parcial'), {
+      name: 'Rascunho parcial ajustado',
+    }));
+    await assertFails(updateDoc(doc(dbFor('create-only'), 'storeProducts/rascunho-parcial'), {
+      imageUrl: 'https://cdn.example/rascunho-parcial-nova.webp',
+    }));
+  });
+
+  it('doc canônico completo mantém o regime estrito: imageUrl direto segue negado', async () => {
+    await assertFails(updateDoc(doc(dbFor('edit-only'), 'storeProducts/canonico-cheio'), {
+      imageUrl: 'https://cdn.example/forjada.webp',
+    }));
+    await assertSucceeds(updateDoc(doc(dbFor('edit-only'), 'storeProducts/canonico-cheio'), {
+      name: 'Canônico renomeado',
+    }));
   });
 });

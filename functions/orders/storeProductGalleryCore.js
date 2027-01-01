@@ -519,6 +519,7 @@ module.exports = {
   handleDeleteStoreProducts,
   handleProcessStoreProductGalleryTombstones,
   assertLegacyManagedGalleryImages,
+  assertStorageObjectsExist,
   isPublicStorageUrlForPath,
   managedStoragePathFromUrl,
   normalizeGallery,

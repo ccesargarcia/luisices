@@ -16,6 +16,7 @@ export interface CatalogRefreshControllerOptions {
 
 export interface CatalogRefreshController {
   startInitialLoad: () => Promise<void>;
+  retryInitialLoad: () => Promise<void>;
   onVersion: (version: CatalogVersionToken, options?: { retryIfUnapplied?: boolean }) => void;
   getAppliedVersion: () => CatalogVersionToken | null;
 }
@@ -254,7 +255,12 @@ export function createCatalogRefreshController(
         pendingVersion = normalized;
         return;
       }
-      if (appliedVersion !== null && appliedVersion !== normalized) {
+      // Núcleo A, item 18: com appliedVersion NULA (a carga inicial falhou
+      // por completo ou aplicou snapshot sem versão), a 1ª emissão NÃO é
+      // baseline — não há versão aplicada pra comparar. Consumir a
+      // emissão como baseline deixava a vitrine presa no erro/skeleton
+      // sem retry: a versão emitida dispara o refresh da versão vigente.
+      if (appliedVersion === null || appliedVersion !== normalized) {
         void runRefresh(normalized);
       }
       return;
@@ -273,8 +279,17 @@ export function createCatalogRefreshController(
     void runRefresh(normalized);
   };
 
+  const retryInitialLoad = async (): Promise<void> => {
+    // Botão "tentar de novo" da vitrine (item 18): reabre a carga inicial.
+    // Sem resetar o flag, uma nova falha nunca voltaria a sinalizar
+    // onInitialError (finalizeInitialLoadWithError é bloqueado por ele).
+    initialLoadFinalized = false;
+    await startInitialLoad();
+  };
+
   return {
     startInitialLoad,
+    retryInitialLoad,
     onVersion,
     getAppliedVersion: () => appliedVersion,
   };

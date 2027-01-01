@@ -5,6 +5,14 @@ export const SLOW_THRESHOLD_MS = 2_000;
 export const TIMEOUT_MS = 30_000;
 export const POLL_INTERVAL_MS = 750;
 export const DISMISS_AFTER_MS = 6_000;
+/**
+ * Teto das leituras/sondas pontuais do selo (Núcleo A, item 19): uma
+ * promise que nunca assenta (getDoc/fetch com a conexão zumbi) não pode
+ * prender o track() antes de armar os timers nem o retry() com
+ * `retrying` preso. Estoura o teto ⇒ a leitura conta como FALHADA e o
+ * fluxo segue pelos caminhos de recuperação existentes.
+ */
+export const READ_TIMEOUT_MS = 10_000;
 export const BULK_PROPAGATION_KEY = '__bulk__';
 
 export type PropagationStatus = 'propagating' | 'slow' | 'confirmed' | 'unconfirmed';
@@ -36,6 +44,7 @@ export interface CatalogPropagationControllerOptions {
   timeoutMs?: number;
   pollIntervalMs?: number;
   dismissAfterMs?: number;
+  readTimeoutMs?: number;
 }
 
 export interface CatalogPropagationController {
@@ -102,6 +111,7 @@ export function createCatalogPropagationController(
     timeoutMs = TIMEOUT_MS,
     pollIntervalMs = POLL_INTERVAL_MS,
     dismissAfterMs = DISMISS_AFTER_MS,
+    readTimeoutMs = READ_TIMEOUT_MS,
   } = options;
 
   let disposed = false;
@@ -138,6 +148,26 @@ export function createCatalogPropagationController(
   const isCurrentOp = (key: string, opId: number): boolean => (
     !disposed && opIds.get(key) === opId && entries.has(key)
   );
+
+  // Corrida com teto (item 19): rejeita se a leitura não assentar em
+  // readTimeoutMs; o timer é limpo assim que a leitura assenta.
+  const withReadCeiling = <T,>(read: () => Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Leitura do selo de propagação excedeu o teto de ${readTimeoutMs}ms.`));
+    }, readTimeoutMs);
+    let pending: Promise<T>;
+    try {
+      pending = read();
+    } catch (error) {
+      clearTimeout(timer);
+      reject(error);
+      return;
+    }
+    pending.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
 
   const isCurrentPollCycle = (key: string, opId: number, cycleId: number): boolean => {
     if (!isCurrentOp(key, opId) || pollCyclesByKey.get(key) !== cycleId) return false;
@@ -258,7 +288,9 @@ export function createCatalogPropagationController(
       expectedVersion = normalizeCatalogVersion(knownVersion);
     } else {
       try {
-        expectedVersion = normalizeCatalogVersion(await readTargetVersion());
+        // Teto (item 19): leitura pendurada cai no catch como leitura
+        // falhada → unconfirmed recuperável, sem prender o selo.
+        expectedVersion = normalizeCatalogVersion(await withReadCeiling(readTargetVersion));
       } catch {
         expectedVersion = null;
       }
@@ -335,8 +367,9 @@ export function createCatalogPropagationController(
         // conhecida — a leitura pós-save falhou ou track() recebeu
         // knownVersion nulo. O retry primeiro RELÊ a alvo; recuperada, ela
         // fica gravada na entry e a sonda da borda decide. Sem recuperar,
-        // cai no reset abaixo e o botão segue disponível pra nova tentativa.
-        expectedVersion = normalizeCatalogVersion(await readTargetVersion());
+        // cai no reset do finally e o botão segue disponível pra nova
+        // tentativa.
+        expectedVersion = normalizeCatalogVersion(await withReadCeiling(readTargetVersion));
         if (!isCurrentOp(key, opId)) return;
         const current = entries.get(key);
         if (!current || current.status !== 'unconfirmed' || !current.retrying) return;
@@ -346,7 +379,9 @@ export function createCatalogPropagationController(
         }
       }
       if (expectedVersion !== null) {
-        const echoed = normalizeCatalogVersion(await probeEdgeVersion(expectedVersion));
+        const echoed = normalizeCatalogVersion(
+          await withReadCeiling(() => probeEdgeVersion(expectedVersion)),
+        );
         if (!isCurrentOp(key, opId)) return;
         const after = entries.get(key);
         if (!after || after.status !== 'unconfirmed' || !after.retrying) return;
@@ -357,17 +392,22 @@ export function createCatalogPropagationController(
       }
     } catch {
       if (!isCurrentOp(key, opId)) return;
+    } finally {
+      // Item 19: `retrying` SEMPRE volta a false — inclusive quando uma
+      // leitura/sonda pendura além do teto ou o fluxo retorna cedo. Os
+      // guardas tornam o reset no-op quando a entry já confirmou, foi
+      // substituída ou cancelada.
+      const latest = entries.get(key);
+      if (latest && opIds.get(key) === opId && latest.status === 'unconfirmed' && latest.retrying) {
+        entries.set(key, {
+          ...latest,
+          status: 'unconfirmed',
+          elapsedMs: Math.max(0, now() - latest.startedAt),
+          retrying: false,
+        });
+        emit();
+      }
     }
-
-    const latest = entries.get(key);
-    if (!latest || opIds.get(key) !== opId || latest.status !== 'unconfirmed' || !latest.retrying) return;
-    entries.set(key, {
-      ...latest,
-      status: 'unconfirmed',
-      elapsedMs: Math.max(0, now() - latest.startedAt),
-      retrying: false,
-    });
-    emit();
   };
 
   const cancel = (key: string) => {

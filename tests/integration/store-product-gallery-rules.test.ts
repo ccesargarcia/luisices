@@ -194,6 +194,42 @@ describe('Correção #499 P1 — perfil só-criação × checagem de existência
   });
 });
 
+describe('Correção do veto — create de cliente amarra userId ao próprio uid (âncora de dono não forjável)', () => {
+  const createOnlyDb = () => env.authenticatedContext('create-only', { auth_time: 100 }).firestore();
+
+  it('(e) create com userId de OUTRO usuário é NEGADO e o documento não nasce', async () => {
+    const db = createOnlyDb();
+    await assertFails(setDoc(doc(db, 'storeProducts/forjado'), {
+      name: 'Plantado', price: 10, userId: 'editor',
+    }));
+    const after = await getDoc(doc(editorDb(), 'storeProducts/forjado'));
+    expect(after.exists()).toBe(false);
+  });
+
+  it('(f) create com o PRÓPRIO userId segue permitido (create-only e editor)', async () => {
+    const db = createOnlyDb();
+    await assertSucceeds(setDoc(doc(db, 'storeProducts/proprio-create-only'), {
+      name: 'Próprio', price: 10, userId: 'create-only',
+    }));
+    await assertSucceeds(setDoc(doc(editorDb(), 'storeProducts/proprio-editor'), {
+      name: 'Próprio do editor', price: 10, userId: 'editor',
+    }));
+  });
+
+  it('(g) célula combinada: create SEM userId (forma tolerada) NÃO dá leitura nem recuperação pelo ramo create+dono do item 3', async () => {
+    const db = createOnlyDb();
+    // A forma escolhida tolera o campo AUSENTE (payloads legítimos sem
+    // userId existem — ex.: o create legado do editor nesta suíte), mas
+    // doc sem dono não casa com a âncora `userId == uid` de nenhuma perna:
+    // nem a leitura do perfil create, nem o update de recuperação.
+    await assertSucceeds(setDoc(doc(db, 'storeProducts/sem-dono'), {
+      name: 'Sem dono', price: 10,
+    }));
+    await assertFails(getDoc(doc(db, 'storeProducts/sem-dono')));
+    await assertFails(updateDoc(doc(db, 'storeProducts/sem-dono'), { name: 'Recuperado' }));
+  });
+});
+
 describe('Storage Rules — product gallery objects', () => {
   it('allows public reads and valid immutable uploads, then denies client update and delete', async () => {
     const path = 'store/products/store_product_product-1_asset-0123456789abcdef0123456789abcdef.webp';

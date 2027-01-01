@@ -15,6 +15,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import sharp from 'sharp';
 import { findTombstonedGalleryPath, normalizeObjectUrls } from './store-product-gallery-migration.mjs';
+import { omitDestinationVersionFields } from './migrate-products-sanitize.mjs';
 
 function parseServiceAccount(raw, name) {
   if (!raw) {
@@ -212,7 +213,9 @@ try {
     const settingsDoc = settingsPreflight;
 
     if (settingsDoc.exists) {
-      const data = normalizedStoreSettings;
+      // Trava do item 21: sem catalogVersion no payload, o merge preserva
+      // a versão monotônica de produção (a de dev poderia regredi-la).
+      const data = omitDestinationVersionFields(normalizedStoreSettings);
 
       console.log('✔ Configurações da Lojinha encontradas em Dev:');
       console.log(`  • Nome da Loja: "${data.catalogStoreName || data.name || data.businessName || 'Não definido'}"`);
@@ -261,7 +264,9 @@ try {
             throw new Error(`❌ Migração abortada: o produto ${doc.id} referencia path tombstonado.`);
           }
         }
-        const data = rawData;
+        // Trava do item 21: sem galleryRevision/catalogVersion no
+        // payload, o merge preserva os contadores de produção.
+        const data = omitDestinationVersionFields(rawData);
 
         console.log(`  [${idx + 1}/${snap.size}] ID: ${doc.id} | Nome: "${data.name || 'Sem nome'}" | Preço: R$ ${Number(data.price ?? 0).toFixed(2)} | Imagem: ${data.imageUrl ? 'Sim' : 'Não'}`);
 
