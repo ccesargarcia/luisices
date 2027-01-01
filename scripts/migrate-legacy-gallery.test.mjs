@@ -219,6 +219,36 @@ test('achado alias: alias canônico exclusivo entra como entrada canônica; o de
   assert.match(plan2.skipReasons.join(' '), /outro produto/);
 });
 
+test('regressão Codex: imageUrl legada preserva a capa antes da galeria já existente', () => {
+  const existing = 'store/products/store_product_abc123_asset-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.webp';
+  const product = {
+    id: 'abc123', galleryRevision: 4,
+    images: [{ id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', url: `https://cdn.luisices.com.br/${existing}`, storagePath: existing }],
+    imageUrl: `https://cdn.luisices.com.br/${LEGACY}`,
+    photoUrl: null,
+  };
+  const plan = buildMigrationPlan(product, indexOf([[existing, [PRIMARY], 'dono1'], [LEGACY, [LEGACY_BUCKET], 'dono1']]), COLLECTED, PRIMARY);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.newImages[0].storagePath, canonicalPathFor('abc123', deterministicAssetId('abc123', LEGACY)));
+  assert.equal(plan.imageUrlAction.url, plan.newImages[0].url);
+});
+
+test('regressão Codex: valida alias canônico de bucket não primário antes de deduplicar path', () => {
+  const firebase = (bucket, path) => `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path)}?alt=media`;
+  const product = {
+    id: 'abc123', galleryRevision: 4,
+    images: [
+      { id: '0123456789abcdef0123456789abcdef', url: `https://cdn.luisices.com.br/${CANON}`, storagePath: CANON },
+      { id: 'legacy', url: `https://cdn.luisices.com.br/${LEGACY}`, storagePath: null },
+    ],
+    imageUrl: firebase(LEGACY_BUCKET, CANON),
+    photoUrl: null,
+  };
+  const plan = buildMigrationPlan(product, indexOf([[CANON, [PRIMARY, LEGACY_BUCKET], 'dono1'], [LEGACY, [PRIMARY], 'dono1']]), COLLECTED, PRIMARY);
+  assert.equal(plan.status, 'skip');
+  assert.match(plan.skipReasons.join(' '), /também existe no primário/);
+});
+
 test('achado alias: capa externa fora da galeria (images não vazio) pula pra revisão manual', () => {
   const product = { id: 'abc123', galleryRevision: 0, images: [{ id: 'x1', url: `https://cdn.luisices.com.br/${LEGACY}`, storagePath: null }], imageUrl: 'https://images.unsplash.com/photo-9', photoUrl: null };
   const plan = buildMigrationPlan(product, indexOf([[LEGACY, [PRIMARY], 'dono1']]), COLLECTED);

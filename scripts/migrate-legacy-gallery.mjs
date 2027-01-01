@@ -302,13 +302,15 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = [], 
     }
     if (classified.kind === 'canonical') {
       const path = classified.path;
-      if (pathsInImages.has(path) || aliasPaths.has(path)) return;
       const parsed = canonicalAssetOf(path);
       if (!parsed || parsed.ownerId !== productId) {
         skip(`alias canônico de outro produto ou malformado: ${path}`);
         return;
       }
       if (!proveCanonicalTarget(classified)) return;
+      // A validação do bucket nomeado vem antes da deduplicação por caminho:
+      // a mesma key em buckets diferentes pode representar fotos distintas.
+      if (pathsInImages.has(path) || aliasPaths.has(path)) return;
       aliasPaths.add(path);
       aliasUrls.add(cdnUrlFor(path));
       aliasEntries.push({ entry: { id: parsed.assetId, url: cdnUrlFor(path), storagePath: path }, isCover, fromPhotoUrl: !isCover });
@@ -337,13 +339,12 @@ export function buildMigrationPlan(product, objectIndex, collectedBuckets = [], 
     return plan;
   }
 
-  // Montagem: com images VAZIO, a entrada da capa (imageUrl) vai PRIMEIRO —
-  // vira images[0] e continua sendo a imageUrl — e os demais aliases depois.
-  // Com images não vazio, os aliases preservados são anexados ao fim.
-  if (images.length === 0) {
-    aliasEntries.sort((a, b) => (a.isCover === b.isCover ? 0 : a.isCover ? -1 : 1));
-  }
-  for (const { entry, fromPhotoUrl } of aliasEntries) {
+  // A capa indicada por imageUrl define a primeira foto também quando já há
+  // uma galeria. photoUrl é secundária e permanece depois das fotos existentes.
+  const coverEntries = aliasEntries.filter((alias) => alias.isCover);
+  const secondaryEntries = aliasEntries.filter((alias) => !alias.isCover);
+  newImages.unshift(...coverEntries.map((alias) => alias.entry));
+  for (const { entry, fromPhotoUrl } of secondaryEntries) {
     newImages.push(entry);
     if (fromPhotoUrl) plan.photoUrlAbsorbed = true;
   }
