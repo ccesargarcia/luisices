@@ -1,7 +1,7 @@
 # Desempenho e experiência da loja pública
 
 - **ID:** `storefront-mobile-performance`
-- **Status:** H1–H3 mergeadas em `develop`; PR #509 mergeada e workflows de publicação Dev passaram em `0893475`; T8 (padrão 3:1 no upload e persistência explícita de legenda/link) em andamento; validação visual final e PSI de produção pendentes
+- **Status:** H1–H3 mergeadas em `develop`; PR #509 mergeada e workflows de publicação Dev passaram em `0893475`; T8 (padrão 3:1 e persistência de legenda/link) implementada localmente; H8 (propagação e aplicação da nova ordem dos banners) implementada e validada localmente com typecheck, 71 testes unitários focados e 41 testes Playwright; Codex P2 corrigido, re-review e checks do novo HEAD pendentes; sem deploy
 - **Atualizado em:** 2027-01-01
 - **Referências:** [BannerCarousel](../../../src/app/components/catalog/BannerCarousel.tsx), [PublicCatalog](../../../src/app/pages/PublicCatalog.tsx), [PageSpeed Insights mobile](https://pagespeed.web.dev/analysis/https-loja-luisices-com-br/kmf0ql5q497x47lfpnrs1t?hl=pt_BR&form_factor=mobile)
 
@@ -40,6 +40,8 @@ Critérios verificáveis:
 5. Depois de salvar e recarregar o estado a partir da fonte persistida, os campos e o título exibido no carrossel continuam iguais.
 6. Salvar legenda/link não descarta alterações locais ainda não salvas de autoplay e intervalo; o salvamento geral passa a liberar a hidratação de valores persistidos.
 7. Nenhum fluxo de IA (Copiloto/Gemini ou MCP/ChatGPT) é afetado; são metadados visuais da loja pública, sem mudança de schema de ferramenta ou contrato de API.
+8. Salvar ordem, conteúdo ou configuração de banners incrementa `catalogVersion` atomicamente com os dados públicos, para vitrines abertas atualizarem a lista pelo listener existente. Configurações privadas não incrementam a versão.
+9. A requisição inicial é compartilhada somente enquanto estiver em voo; reabrir a rota após a resposta concluída busca um snapshot novo.
 
 ### H2 — Reduzir trabalho do Firebase na rota pública sem perder atualização do catálogo
 
@@ -84,6 +86,10 @@ Como responsável pelo produto, quero comparação reproduzível antes/depois no
 - Não fazer redesign, recortar banners, trocar URLs de origem antigas em lote nem remover o banner original.
 - Medições Lighthouse anteriores são referência, não prova de que erros de console persistem no build atual.
 - Registrar impacto em Copiloto (Gemini) e MCP/ChatGPT: nenhuma mudança de contrato de ferramentas planejada; verificar novamente se H2 alterar APIs compartilhadas.
+
+## Impacto estimado de billing do H8
+
+O incremento de `catalogVersion` entra na mesma gravação de `storeSettings/public` que já persiste as alterações de banner, sem novo documento nem uma segunda gravação. Para cada salvamento, uma vitrine conectada recebe uma leitura do listener Firestore; o refresh chama também a API de borda, que lê `storeSettings/public` para formar a chave versionada do cache. Estimativa conservadora: cerca de 2 leituras adicionais de documento por sessão conectada ao salvar; um cache frio por localização de borda pode ainda consultar os documentos de produto uma vez. Exemplo, fora de cota gratuita e assumindo preço Standard de USD 0,03 por 100 mil leituras: 1.000 sessões ativas representam aproximadamente 2.000 leituras (USD 0,0006), antes das consultas frias de produtos. A cota gratuita atual é 50 mil leituras/dia, mas região, moeda, edição do Firestore e uso real do projeto não foram confirmados no ambiente; não há export de Billing consultado. Portanto é estimativa unitária, não previsão de fatura. Referências: [preços do Firestore](https://cloud.google.com/firestore/pricing) e [cobrança de listeners](https://firebase.google.com/docs/firestore/pricing).
 
 ## Evidência da H1 (local)
 

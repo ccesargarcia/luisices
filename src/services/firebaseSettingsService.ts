@@ -4,7 +4,7 @@
  * Serviço para gerenciar configurações e personalização do usuário
  */
 
-import { deleteField, doc, getDoc, setDoc, writeBatch } from 'firebase/firestore';
+import { deleteField, doc, getDoc, increment, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { CustomerTiersSettings } from '../app/utils/customerMetrics';
 
@@ -598,6 +598,19 @@ export class FirebaseSettingsService {
       if (settings.superfreteEnabled !== undefined) publicData.superfreteEnabled = settings.superfreteEnabled;
       if (settings.superfreteDefaultPackage !== undefined) publicData.superfreteDefaultPackage = settings.superfreteDefaultPackage;
 
+      // O listener da vitrine reage somente à versão. Agrupar o incremento na mesma
+      // escrita pública propaga banners sem criar outra gravação de documento.
+      const bannerFields: Array<keyof typeof settings> = [
+        'catalogBanner',
+        'catalogBanners',
+        'catalogBannerFixed',
+        'catalogBannerInterval',
+        'catalogBannerAutoPlay',
+      ];
+      if (bannerFields.some((field) => settings[field] !== undefined)) {
+        publicData.catalogVersion = increment(1);
+      }
+
       if (Object.keys(publicData).length > 1) {
         batch.set(doc(db, 'storeSettings', 'public'), publicData, { merge: true });
       }
@@ -664,6 +677,7 @@ export class FirebaseSettingsService {
     batch.set(docRef, { catalogBanner: isRemove ? null : catalogBannerUrl, userId, updatedAt: new Date() }, { merge: true });
     batch.set(doc(db, 'storeSettings', 'public'), {
       catalogBanner: isRemove ? null : catalogBannerUrl,
+      catalogVersion: increment(1),
       updatedAt: new Date(),
     }, { merge: true });
     await batch.commit();
@@ -759,6 +773,7 @@ export class FirebaseSettingsService {
       publicCatalogFields.map((field) => [field, deleteField()])
     );
     publicReset.storePublished = true;
+    publicReset.catalogVersion = increment(1);
     publicReset.storeUnpublishMessage = deleteField();
     publicReset.featureFlags = deleteField();
 

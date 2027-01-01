@@ -125,10 +125,21 @@ export function fetchPublicCatalogSnapshotFresh(
   });
 }
 
-/** Reuses the public API response for catalog data and storefront presentation settings. */
+/** Shares only concurrent initial requests for catalog and storefront presentation data. */
 export function getPublicCatalogSnapshot(): Promise<PublicCatalogSnapshot> {
   if (!publicCatalogRequest) {
-    publicCatalogRequest = fetchPublicCatalogSnapshotFresh();
+    const request = fetchPublicCatalogSnapshotFresh();
+    publicCatalogRequest = request;
+    // Deduplica somente chamadas simultâneas. Manter uma Promise já concluída
+    // serviria dados obsoletos se a rota da vitrine fosse reaberta no SPA.
+    void request.then(
+      () => {
+        if (publicCatalogRequest === request) publicCatalogRequest = null;
+      },
+      () => {
+        if (publicCatalogRequest === request) publicCatalogRequest = null;
+      },
+    );
   }
   return publicCatalogRequest;
 }

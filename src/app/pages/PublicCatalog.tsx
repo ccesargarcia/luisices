@@ -562,6 +562,8 @@ export function PublicCatalog() {
   }, [customerNotes]);
 
   // Carregar configurações públicas da loja com cache local inteligente
+  const applyStorefrontSettingsRef = useRef<((settings: Record<string, unknown>) => void) | null>(null);
+
   useEffect(() => {
     let isMounted = true;
 
@@ -729,6 +731,7 @@ export function PublicCatalog() {
         setFeatureFlags((prev) => ({ ...prev, ...s.featureFlags }));
       }
     };
+    applyStorefrontSettingsRef.current = applySettings;
 
     // Tentar carregar do bootstrap HTML ou cache local primeiro para renderização imediata
     if (initialStoreSnapshot.settings) {
@@ -873,9 +876,8 @@ export function PublicCatalog() {
 
     const controller = createCatalogRefreshController({
       fetchInitial: getPublicCatalogSnapshot,
-      // Retry manual ("tentar de novo") NÃO pode reusar a promise
-      // memoizada de getPublicCatalogSnapshot: ela retém a rejeição e a
-      // nova tentativa nem contataria a borda restaurada (Codex #505).
+      // Retry manual ("tentar de novo") sempre busca um snapshot novo, sem
+      // depender de uma resposta inicial compartilhada por chamadas simultâneas.
       fetchInitialRetry: () => fetchPublicCatalogSnapshotFresh(),
       fetchInitialFallback: async () => {
         const { getPublicCatalogProductsWithVersion } = await import('../../services/firebasePublicCatalogProducts');
@@ -890,6 +892,12 @@ export function PublicCatalog() {
         return snapshot;
       },
       fetchFresh: (version) => fetchPublicCatalogSnapshotFresh({ version }),
+      applyStorefrontSettings: (settings) => {
+        try {
+          localStorage.setItem('luisices_public_store_settings', JSON.stringify(settings));
+        } catch {}
+        applyStorefrontSettingsRef.current?.(settings);
+      },
       applySnapshot: (snapshot, appliedVersion) => {
         processProducts(
           snapshot.products.map((product) => ({ id: product.id, data: () => product })),
