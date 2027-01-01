@@ -1,7 +1,7 @@
 # Desempenho e experiência da loja pública
 
 - **ID:** `storefront-mobile-performance`
-- **Status:** H1–H3 mergeadas em `develop` e publicadas em Dev; H4/H5 auditadas; primeira tentativa de remoção do gradiente (#508) mergeada, mas Dev confirmou letterbox causado pela proporção fixa; correção com moldura estável e preenchimento suave em revisão; comparação PSI de produção pendente
+- **Status:** H1–H3 mergeadas em `develop` e publicadas em Dev; H4/H5 auditadas; correção visual reaberta após Dev confirmar letterbox residual; PR #509 aberta, Codex/PR Fast Checks/CodeQL passaram no HEAD `eda0931`; merge e verificação visual pós-merge pendentes; PSI de produção pendente
 - **Atualizado em:** 2027-01-01
 - **Referências:** [BannerCarousel](../../../src/app/components/catalog/BannerCarousel.tsx), [PublicCatalog](../../../src/app/pages/PublicCatalog.tsx), [PageSpeed Insights mobile](https://pagespeed.web.dev/analysis/https-loja-luisices-com-br/kmf0ql5q497x47lfpnrs1t?hl=pt_BR&form_factor=mobile)
 
